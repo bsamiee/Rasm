@@ -104,22 +104,20 @@ public sealed partial class OutputConvention {
                 Name: name with { Version = version.Map<OutputVersioning>(static held => new OutputVersioning.Pinned(held)).IfNone(name.Version) },
                 Path: folder[part, name.Extension]));
 
-    internal Fin<HashMap<Seq<NamePart>, OutputVersion>> Versions(NamePart stem, Seq<Seq<NamePart>> scopes, Seq<string> entries) {
+    internal Fin<HashMap<(NamePart Stem, Seq<NamePart> Scope), OutputVersion>> Versions(Seq<(NamePart Stem, Seq<NamePart> Scope)> scopes, Seq<string> entries) {
         if (scopes.IsEmpty)
-            return HashMap<Seq<NamePart>, OutputVersion>();
+            return HashMap<(NamePart Stem, Seq<NamePart> Scope), OutputVersion>();
 
         FrozenDictionary<string, OutputVersion> latest = entries.AsEnumerable<string>()
             .SelectMany(Versions)
             .AggregateBy(static row => row.Scope, OutputVersion.MinValue, static (top, row) => row.Version.To() > top.To() ? row.Version : top, StringComparer.OrdinalIgnoreCase)
             .ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
-        return scopes.Traverse(scope => Next(stem, scope, latest)).As().Map(static versions => toHashMap(versions));
+        return scopes.Traverse(scope => Next(scope.Stem, scope.Scope, latest).Map(version => (scope, version))).As().Map(static versions => toHashMap(versions));
     }
 
-    private Fin<(Seq<NamePart> Scope, OutputVersion Version)> Next(NamePart stem, Seq<NamePart> scope, FrozenDictionary<string, OutputVersion> latest) {
+    private Fin<OutputVersion> Next(NamePart stem, Seq<NamePart> scope, FrozenDictionary<string, OutputVersion> latest) {
         string lead = string.Join(Separator, [stem.To(), .. scope.Map(static part => part.To())]);
-        return latest.TryGetValue(lead, out OutputVersion? top)
-            ? top.Next().Map(version => (Scope: scope, Version: version))
-            : (Scope: scope, Version: OutputVersion.MinValue);
+        return latest.TryGetValue(lead, out OutputVersion? top) ? top.Next() : OutputVersion.MinValue;
     }
 
     private IEnumerable<(string Scope, OutputVersion Version)> Versions(string entry)
@@ -138,8 +136,12 @@ public sealed partial class OutputConvention {
 
 public sealed record OutputName(Seq<NamePart> Scope, OutputVersioning Version, Seq<NamePart> Parts, Option<SequenceNumber> Number, FileExtension Extension) {
     public static IO<Seq<(OutputName Name, FilePath Path)>> Plan(FolderPath folder, NamePart stem, Seq<OutputName> names, Option<OutputConvention> convention = default,
-        FileWriteMode mode = FileWriteMode.CreateNew) {
-        Seq<Seq<NamePart>> scopes = names.Filter(static name => name.Version is OutputVersioning.Next).Map(static name => name.Scope).Distinct().Strict();
+        FileWriteMode mode = FileWriteMode.CreateNew) => Plan(folder, names.Map(name => (stem, name)), convention, mode);
+
+    public static IO<Seq<(OutputName Name, FilePath Path)>> Plan(FolderPath folder, Seq<(NamePart Stem, OutputName Name)> names,
+        Option<OutputConvention> convention = default, FileWriteMode mode = FileWriteMode.CreateNew) {
+        Seq<(NamePart Stem, Seq<NamePart> Scope)> scopes = names.Filter(static row => row.Name.Version is OutputVersioning.Next)
+            .Map(static row => (row.Stem, row.Name.Scope)).Distinct().Strict();
         OutputConvention rules = convention.IfNone(OutputConvention.Default);
         return from entries in !scopes.IsEmpty || mode is FileWriteMode.CreateNew
                    ? FilePublication.Answered(
@@ -148,8 +150,8 @@ public sealed record OutputName(Seq<NamePart> Scope, OutputVersioning Version, S
                            | @catch(FilePublication.Missing, static _ => IO.pure(Seq<string>())))
                    : IO.pure(Seq<string>())
                from limit in FilePublication.MaxNameBytes(folder)
-               from versions in IO.lift(rules.Versions(stem, scopes, entries))
-               from placed in IO.lift(names.Traverse(name => rules.Placed(folder, stem, name, name.Resolved(versions))).As())
+               from versions in IO.lift(rules.Versions(scopes, entries))
+               from placed in IO.lift(names.Traverse(row => rules.Placed(folder, row.Stem, row.Name, row.Name.Resolved(versions.Find((row.Stem, row.Name.Scope))))).As())
                from valid in IO.lift(Validate(
                    placed,
                    mode switch {
@@ -160,11 +162,11 @@ public sealed record OutputName(Seq<NamePart> Scope, OutputVersioning Version, S
                select placed;
     }
 
-    private Option<OutputVersion> Resolved(HashMap<Seq<NamePart>, OutputVersion> versions)
+    private Option<OutputVersion> Resolved(Option<OutputVersion> next)
         => Version switch {
             OutputVersioning.Unversioned => None,
             OutputVersioning.Pinned { Version: var pinned } => Some(pinned),
-            OutputVersioning.Next => versions.Find(Scope),
+            OutputVersioning.Next => next,
         };
 
     private static Fin<Unit> Validate(Seq<(OutputName Name, FilePath Path)> placed, FrozenSet<string> taken, Option<long> limit)

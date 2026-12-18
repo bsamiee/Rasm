@@ -38,8 +38,8 @@ describe('@rasm/ssh', () => {
             }).pipe(Effect.provide(context));
             yield* Effect.promise(() =>
                 Workload.measure(bench, inputs, (workload) => [
-                    workload('sftp.readFile MiB', { work: ({ remote }) => run(sftp.readFile(remote)), verify: (bytes, { content }) => assert.strictEqual(Buffer.compare(bytes, content), 0), digest: (bytes) => hash('sha256', bytes), cost: identity }),
-                    workload('sftp.writeFile MiB', { work: ({ upload, content }) => run(sftp.writeFile(upload, content)), verify: (_, { upload, content }) => assert.strictEqual(Buffer.compare(uploaded(upload), content), 0), cost: identity }),
+                    workload('sftp.readFile MiB', { work: ({ remote }) => run(sftp.readFile(remote)), verify: (bytes, { content }) => assert.strictEqual(Buffer.compare(bytes, content), 0), digest: (bytes) => hash('sha256', bytes) }),
+                    workload('sftp.writeFile MiB', { work: ({ upload, content }) => run(sftp.writeFile(upload, content)), verify: (_, { upload, content }) => assert.strictEqual(Buffer.compare(uploaded(upload), content), 0) }),
                 ]),
             );
         }).pipe(Effect.scoped, Effect.runPromise));

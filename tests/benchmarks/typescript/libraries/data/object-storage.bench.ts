@@ -6,7 +6,7 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { Workload } from '@rasm/bench/workload';
 import { Directory } from '@rasm/object-storage/providers/directory';
 import { ObjectStorage } from '@rasm/object-storage/storage';
-import { Array, ByteSize, Effect, FileSystem, identity, Layer, Order, Stream } from 'effect';
+import { Array, ByteSize, Effect, FileSystem, Layer, Order, Stream } from 'effect';
 import { assert, describe, it } from 'vitest';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -27,9 +27,8 @@ describe('@rasm/object-storage', () => {
                             assert.strictEqual(Buffer.compare(readFileSync(join(root, key)), body), 0);
                         },
                         digest: ({ key, size }) => [key, size],
-                        cost: identity,
                     }),
-                    workload('storage.get MiB', { work: ({ key }) => run(ObjectStorage.use((storage) => Effect.flatMap(storage.get(key), ({ bytes }) => bytes))), verify: (bytes, { body }) => assert.strictEqual(Buffer.compare(bytes, body), 0), digest: (bytes) => hash('sha256', bytes), cost: identity }),
+                    workload('storage.get MiB', { work: ({ key }) => run(ObjectStorage.use((storage) => Effect.flatMap(storage.get(key), ({ bytes }) => bytes))), verify: (bytes, { body }) => assert.strictEqual(Buffer.compare(bytes, body), 0), digest: (bytes) => hash('sha256', bytes) }),
                 ]),
             );
         }).pipe(Effect.scoped, Effect.provide(layer), Effect.runPromise));
@@ -66,7 +65,6 @@ describe('@rasm/object-storage', () => {
                                 expected,
                             ),
                         digest: (listed) => listed.map((entry) => (typeof entry === 'string' ? entry : entry.key)),
-                        cost: identity,
                     }),
                 ]),
             );

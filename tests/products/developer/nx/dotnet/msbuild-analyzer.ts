@@ -35,7 +35,7 @@ const test = it
                 packable: false,
                 publishable: false,
                 version: null,
-                evaluated: { configuration: 'Debug', outputs: [], published: [], documents: [], packed: '', testFrameworks: [], ...evaluated },
+                evaluated: { configuration: 'Debug', outputs: [], published: [], documents: [], packed: '', ...evaluated },
                 declared: [],
                 references: [],
                 inputs: [],

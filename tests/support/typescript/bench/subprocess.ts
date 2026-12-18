@@ -11,7 +11,7 @@ const WARMUP = 3;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const measureCommands = Effect.fnUntraced(function* <E, R, E2, R2>(
-    { mode, diagnostic, profiles }: { readonly mode: string; readonly diagnostic: boolean; readonly profiles: string },
+    { mode, profiles }: { readonly mode: string; readonly profiles: string },
     commands: (
         scratch: string,
     ) => Effect.Effect<
@@ -31,7 +31,7 @@ const measureCommands = Effect.fnUntraced(function* <E, R, E2, R2>(
             const output = join(folder, `${row.name.replaceAll(/[^\w\-.=]+/gv, '-')}.txt`);
             return Effect.andThen(fs.makeDirectory(dirname(output), { recursive: true }), start({ runs: 1, output }, added)).pipe(Effect.andThen(fs.readFileString(output)));
         };
-        return { check: Effect.andThen(written(join(scratch, 'verify')).pipe(Effect.flatMap((output) => verify(output, row.name))), mode === 'profile' && profile !== undefined ? written(profiles, profile) : Effect.void), measured: start(diagnostic ? { runs: 1 } : { runs, warmup: WARMUP }) };
+        return { check: Effect.andThen(written(join(scratch, 'verify')).pipe(Effect.flatMap((output) => verify(output, row.name))), mode === 'profile' && profile !== undefined ? written(profiles, profile) : Effect.void), measured: start(mode === 'compare' ? { runs, warmup: WARMUP } : { runs: 1 }) };
     });
     const every = <F>(failures: Array.NonEmptyReadonlyArray<F>) => Effect.failCause(Cause.fromReasons(Array.map(failures, (failure) => Cause.makeFailReason(failure))));
     yield* Effect.validate(rows, ({ check }) => check, { discard: true }).pipe(Effect.catch(every));

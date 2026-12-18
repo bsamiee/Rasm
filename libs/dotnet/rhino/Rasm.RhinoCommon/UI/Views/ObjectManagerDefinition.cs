@@ -36,7 +36,7 @@ public sealed record NodeDefinition(NodeKey Key, Presentation Presentation) {
 
     internal Seq<MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>> Entries
         => MenuEntry.Walked(
-            Uuid.NewNameBased(Key.Type, Key.Id), Default.ToSeq().Map(static run => Seq<CommandItem<Func<Seq<NodeKey>, IO<Unit>>>>(run)) + Commands, static run => run, "command");
+            Uuid.NewNameBased(Key.Type, Key.Id), Default.ToSeq().Map(static run => Seq<CommandItem<Func<Seq<NodeKey>, IO<Unit>>>>(run)) + Commands, None, "command");
 }
 
 public sealed record ObjectManagerDefinition(Presentation Presentation, Func<Option<NodeKey>, IO<Seq<NodeDefinition>>> Children) {
@@ -252,7 +252,7 @@ internal sealed class HostedCommand(HostedNode node, MenuEntry<Func<Seq<NodeKey>
 
     public override bool IsCheckbox => Entry is MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Item { Run.Marked.IsSome: true } item && item.Mark == MenuMark.Check;
 
-    public override bool IsRadioButton => Entry is MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Item item && item.Mark == MenuMark.Radio;
+    public override bool IsRadioButton => Entry is MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Item { Run.Marked.IsSome: true } item && item.Mark == MenuMark.Radio;
 
     public override bool SupportsMultipleSelection => !IsSeparator && node.Definition.SupportsMultipleSelection;
 

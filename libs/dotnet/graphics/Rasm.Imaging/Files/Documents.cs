@@ -11,6 +11,7 @@ using System.Text;
 using BitMiracle.LibTiff.Classic;
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
 using SixLabors.ImageSharp.Metadata.Profiles.Exif;
@@ -32,6 +33,8 @@ public closed record DocumentLayer {
 
     public sealed record Folder(string Name, Option<BlendingMode> Mode, float Opacity, bool Visible, bool Open, Seq<DocumentLayer> Children) : DocumentLayer(Name, Opacity, Visible);
 }
+
+public sealed record DocumentLayerSource(Seq<string> Path, IO<PixelFrame> Pixels, Option<IO<PixelFrame>> Mask);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -77,21 +80,46 @@ internal static class Documents {
                 from directory in IO.lift(headers.ToFin(Fault.Of(ImagingReason.Missing, SourceField.Tag)))
                 from pixels in TiffFiles.Pixels(tiff, name)
                 from merged in IO.lift(pixels.ToFin(Fault.Of(ImagingReason.Unsupported, TiffTag.ICCPROFILE)))
-                from layers in IO.lift(Fin<Seq<DocumentLayer>> (environment) => directory.Layers.FoldM(Seq(Seq<DocumentLayer>()), (groups, layer) =>
-                    layer.Appended(groups, directory.Data, directory.Depth, merged, environment.Token)).As().Bind(Fin<Seq<DocumentLayer>> (groups) =>
-                        groups is [var root] ? root : Fault.Of(ImagingReason.Malformed, groups.Count)))
+                from layers in IO.lift(Fin<Seq<DocumentLayer>> (environment) => directory.Decoded(merged, environment.Token))
                 select new ImageFile.Document(directory.Depth, layers, merged)).Bracket(),
             static (_, name) => IO.fail<ImageFile.Document>(Fault.Of(ImagingReason.Unsupported, name)));
 
-    private static IO<Option<(OutputDepth Depth, Seq<LayerHeader> Layers, LayerData Data)>> Headers(Tiff tiff)
+    internal static IO<Seq<DocumentLayerSource>> Sources(string path)
+        => ImageFile.Opened(path,
+            static _ => IO.pure(Seq<DocumentLayerSource>()),
+            static (stream, name) => (
+                from tiff in TiffFiles.Opened(stream, name, "r")
+                from headers in Headers(tiff)
+                from sources in headers.Traverse(directory => IO.lift(directory.Sources(tiff, name))).As()
+                select sources.IfNone([])).Bracket(),
+            static (_, _) => IO.pure(Seq<DocumentLayerSource>()));
+
+    private static IO<Option<LayerDirectory>> Headers(Tiff tiff)
         => IO.lift(() => tiff.GetField(SourceField.Tag) is [_, var bytes]
             ? LayerData.Directory(bytes.GetBytes())
-            : Option<(OutputDepth Depth, Seq<LayerHeader> Layers, LayerData Data)>.None);
+            : Option<LayerDirectory>.None);
+
+    private sealed record LayerDirectory(OutputDepth Depth, Seq<LayerHeader> Layers, LayerData Data) {
+        public Fin<Seq<DocumentLayerSource>> Sources(Tiff tiff, string path)
+            => from layout in TiffLayout.Of(tiff, path)
+               from encoding in TiffFiles.EncodingOf(tiff).ToFin(Fault.Of(ImagingReason.Unsupported, TiffTag.ICCPROFILE))
+               from root in Layers.FoldM(Seq(Seq<DocumentLayerSource>()), (groups, layer) =>
+                   layer.Indexed(groups, Data, Depth, layout.Extent, encoding)).As().Bind(Root)
+               select root;
+
+        public Fin<Seq<DocumentLayer>> Decoded(PixelFrame composite, CancellationToken token)
+            => Layers.FoldM(Seq(Seq<DocumentLayer>()), (groups, layer) =>
+                layer.Appended(groups, Data, Depth, composite, token)).As().Bind(Root);
+
+        private static Fin<Seq<T>> Root<T>(Seq<Seq<T>> groups) => groups is [var root] ? root : Fault.Of(ImagingReason.Malformed, groups.Count);
+    }
 
     private sealed class LayerData(ReadOnlyMemory<byte> source, bool littleEndian) {
         private ReadOnlyMemory<byte> _remaining = source;
 
-        public static Fin<Option<(OutputDepth Depth, Seq<LayerHeader> Layers, LayerData Data)>> Directory(ReadOnlyMemory<byte> bytes)
+        public LayerData FromStart() => new(_remaining, littleEndian);
+
+        public static Fin<Option<LayerDirectory>> Directory(ReadOnlyMemory<byte> bytes)
             => from _ in Fault.Unless(bytes.Span.StartsWith(DataBlock), ImagingReason.Malformed, SourceField.Tag)
                let source = bytes[DataBlock.Length..]
                from blocks in new LayerData(source, source.Span.StartsWith("MIB8"u8)).Blocks(4)
@@ -101,7 +129,7 @@ internal static class Documents {
                    let count = int.Abs(rawCount)
                    from bounded in Fault.Unless(count <= MaximumRecords, ImagingReason.Malformed, count)
                    from layers in toSeq(Range(0, count)).TraverseM(_ => held.Data.Header()).As()
-                   select (held.Depth, layers, held.Data)).As()
+                   select new LayerDirectory(held.Depth, layers, held.Data)).As()
                select directory;
 
         private Fin<LayerData> Slice(int length) => Take(length).Map(bytes => new LayerData(bytes, littleEndian));
@@ -280,6 +308,21 @@ internal static class Documents {
 
     private sealed record LayerHeader(
         string Name, uint Section, uint Mode, float Opacity, bool Visible, Rectangle Window, Option<Rectangle> Mask, (short Id, int Length)[] Channels) {
+        public Fin<Seq<Seq<DocumentLayerSource>>> Indexed(Seq<Seq<DocumentLayerSource>> groups, LayerData data, OutputDepth depth,
+            PixelExtent canvas, ColorEncoding encoding)
+            => data.Channels(Channels, Name).Bind(Fin<Seq<Seq<DocumentLayerSource>>> (channels) => (Section, groups) switch {
+                (0, _) when Mask.IsSome != channels.ContainsKey(MaskChannel) => Fault.Of(ImagingReason.Malformed, (Name, MaskChannel)),
+                (3, _) => Seq<DocumentLayerSource>().Cons(groups),
+                (1 or 2, [var children, var parent, ..]) =>
+                    (parent + children.Map(child => child with { Path = Name.Cons(child.Path) })).Cons(groups.Skip(2)),
+                (0, [var siblings, ..]) => siblings.Add(new DocumentLayerSource(Seq(Name),
+                    IO.lift(Fin<PixelFrame> (env) => ReadPixels(Window, new PixelContent.Colors(AlphaConvention.Straight, Some(encoding)),
+                        s_colorChannels, channels, depth, canvas, env.Token)),
+                    Mask.Map(bounds => IO.lift(Fin<PixelFrame> (env) =>
+                        ReadPixels(bounds, new PixelContent.Values(), [(MaskChannel, 3)], channels, depth, canvas, env.Token))))).Cons(groups.Skip(1)),
+                _ => Fault.Of(ImagingReason.Malformed, (Section, Name)),
+            });
+
         public Fin<Seq<Seq<DocumentLayer>>> Appended(Seq<Seq<DocumentLayer>> groups, LayerData data, OutputDepth depth, PixelFrame merged, CancellationToken token)
             => data.Channels(Channels, Name).Bind(Fin<Seq<Seq<DocumentLayer>>> (channels) => {
                 return (Section, groups) switch {
@@ -289,9 +332,10 @@ internal static class Documents {
                         parent.Add(new DocumentLayer.Folder(Name, mode, Opacity, Visible, Section is 1, children)).Cons(groups.Skip(2))),
                     (0, [var siblings, ..]) =>
                         from mode in Blend().Bind(held => held.ToFin(Fault.Of(ImagingReason.Unsupported, Mode)))
-                        from frame in Pixels(Window, new PixelContent.Colors(AlphaConvention.Straight, merged.Content.Encoding), s_colorChannels)
+                        from frame in ReadPixels(Window, new PixelContent.Colors(AlphaConvention.Straight, merged.Content.Encoding), s_colorChannels,
+                            channels, depth, merged.Extent, token)
                         from mask in Mask.Traverse(window =>
-                            Pixels(window, new PixelContent.Values(), [(MaskChannel, 3)])).As()
+                            ReadPixels(window, new PixelContent.Values(), [(MaskChannel, 3)], channels, depth, merged.Extent, token)).As()
                         select siblings.Add(new DocumentLayer.Raster(Name, frame, mode, Opacity, Visible) { Mask = mask }).Cons(groups.Skip(1)),
                     _ => Fault.Of(ImagingReason.Malformed, (Section, Name)),
                 };
@@ -299,17 +343,18 @@ internal static class Documents {
                 Fin<Option<BlendingMode>> Blend()
                     => Mode == s_pass ? Option<BlendingMode>.None : s_modes.TryGetValue(Mode, out BlendingMode? mode)
                         ? Some(mode) : Fault.Of(ImagingReason.Unsupported, (Name, Mode));
+            });
 
-                Fin<PixelFrame> Pixels(Rectangle bounds, PixelContent content, Seq<(short Id, int Component)> lanes)
-                    => PixelExtent.Validated(int.Max(1, bounds.Width), int.Max(1, bounds.Height)).Bind(size => {
-                        Vector4[] pixels = new Vector4[size.Width * size.Height];
-                        Span<Vector4> opaque = bounds.Width > 0 && bounds.Height > 0 && content is PixelContent.Colors && !channels.ContainsKey(-1) ? pixels : [];
-                        opaque.Fill(Vector4.UnitW);
-                        return lanes.Filter(_ => bounds is { Width: > 0, Height: > 0 })
-                            .Choose(lane => channels.Find(lane.Id).Map(plane => (Plane: plane, lane.Component)))
-                            .TraverseM(lane => lane.Plane.CopyTo(depth, lane.Component, size, pixels, token)).As()
-                            .Map(_ => new PixelFrame(bounds.Location, size, merged.Extent, content, pixels));
-                    });
+        private static Fin<PixelFrame> ReadPixels(Rectangle bounds, PixelContent content, Seq<(short Id, int Component)> lanes,
+            Map<short, LayerData> channels, OutputDepth depth, PixelExtent canvas, CancellationToken token)
+            => PixelExtent.Validated(int.Max(1, bounds.Width), int.Max(1, bounds.Height)).Bind(size => {
+                Vector4[] pixels = new Vector4[size.Width * size.Height];
+                Span<Vector4> opaque = bounds.Width > 0 && bounds.Height > 0 && content is PixelContent.Colors && !channels.ContainsKey(-1) ? pixels : [];
+                opaque.Fill(Vector4.UnitW);
+                return lanes.Filter(_ => bounds is { Width: > 0, Height: > 0 })
+                    .Choose(lane => channels.Find(lane.Id).Map(plane => (Plane: plane, lane.Component)))
+                    .TraverseM(lane => lane.Plane.FromStart().CopyTo(depth, lane.Component, size, pixels, token)).As()
+                    .Map(_ => new PixelFrame(bounds.Location, size, canvas, content, pixels));
             });
     }
 

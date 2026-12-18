@@ -18,6 +18,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.PlugIns;
+using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Effects;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Sessions;
@@ -85,6 +86,7 @@ internal static partial class QueueRun {
     private const string ParentVariable = "RENDER_PARENT";
 
     private static readonly Atom<HashMap<WorkId, TaskCompletionSource<Unit>>> s_restarts = Atom(HashMap<WorkId, TaskCompletionSource<Unit>>());
+    private static readonly Atom<HashMap<WorkId, TaskCompletionSource<Unit>>> s_stops = Atom(HashMap<WorkId, TaskCompletionSource<Unit>>());
     private static readonly Ref<HashMap<WorkId, HashSet<Guid>>> s_retries = Ref(HashMap<WorkId, HashSet<Guid>>());
     private static readonly Atom<long> s_beats = Atom(0L);
     private static readonly Ref<Option<ForkIO<Unit>>> s_after = Ref(Option<ForkIO<Unit>>.None);
@@ -95,8 +97,12 @@ internal static partial class QueueRun {
 
     // --- [READS]
 
-    public static ReadModel<RunReading> Reading { get; } = new(RenderQueue.Marks, Read) {
-        AllDocuments = HostEvent.Of(s_beats).Signal()
+    public static ReadModel<RunReading> Reading { get; } = new(RenderQueue.Marks
+        + ContentEvent.Family.Of<ContentEvent>().Marks()
+        + DocumentEvents.BlocksChanged.Marks() + DocumentEvents.MaterialsChanged.Marks()
+        + DocumentEvents.PropertiesChanged.Marks() + DocumentEvents.Saved.Marks(), Read) {
+        AllDocuments = HostEvent.Of(s_beats).Signal() + RenderJob.Changed
+            + RenderingEvent.Events.Of<RenderingEvent.EngineStateChanged>().Signal()
             + HostEvent.Of(new Source<Unit>(SourceT.foreverM(Settings.Bind(static settings => IO.yieldFor(settings.Heartbeat.Interval.ToTimeSpan()))))),
     };
 
@@ -120,12 +126,13 @@ internal static partial class QueueRun {
            from session in RenderJob.Current(doc)
            from state in session.Traverse(static held => held.State).As()
            let busy = alive.Exists(static current => current)
-           from planned in busy || session.IsSome ? IO.pure((Names: Seq<OutputName>(), Findings: new RenderFindings([]), RequiredBytes: 0L))
-               : (from plan in QueuePlan.Of(doc, job, settings)
+           from planned in busy || session.IsSome ? IO.pure((Findings: new RenderFindings([]), RequiredBytes: 0L))
+               : (from plan in QueuePlan.Inspect(doc, job, settings)
                   from checkedPlan in QueueChecks.Measured(plan, job, queue.Target, settings, other.IsSome ? Seq(StandardCheck.RhinoIdle) : [])
-                  select (Names: plan.Names.Bind(static row => row.Names), checkedPlan.Findings, checkedPlan.RequiredBytes))
-                   | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), static error => IO.pure((Names: Seq<OutputName>(),
-                       Findings: new RenderFindings([new RenderFinding(CheckGrade.Refusal, error)]), RequiredBytes: 0L)))
+                  select checkedPlan)
+                   | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), static error => IO.pure((Findings: new RenderFindings([new RenderFinding(CheckGrade.Refusal, error) {
+                           Job = error is Fault<DarkroomReason> fault ? fault.Index : None,
+                       }]), RequiredBytes: 0L)))
            from retries in atomicIO(() => work.Bind(item => s_retries.Value.Find(item.Id)))
            from restarts in s_restarts.ValueIO
            from kept in KeptFrames.Held(queue.Entries.Map(static entry => entry.Id))
@@ -134,7 +141,6 @@ internal static partial class QueueRun {
                Retrying = retries,
                PlannedFrames = job.Entries.Sum(static entry => (long)entry.Frames),
                PlannedBytes = planned.RequiredBytes,
-               Names = planned.Names,
                Kept = kept,
                Settings = settings,
                OtherDocument = other,
@@ -167,7 +173,7 @@ internal static partial class QueueRun {
             RunAct.Now now => Previewed(doc, now.Entry, None),
             RunAct.Patch patch => Previewed(doc, patch.Entry, Some(patch.Region)),
             RunAct.Start start => RenderQueue.Read(doc).Bind(queue => Started(doc, queue, start.Target)),
-            RunAct.Resume => Read(doc).Bind(reading => IO.lift(reading.Work.Filter(_ => reading.Interrupted && !reading.Running)
+            RunAct.Resume => Read(doc).Bind(reading => IO.lift(reading.Work.Filter(_ => reading.CanResume)
                 .ToFin(Fault.Of(DarkroomReason.Missing, act))).Bind(item => Resumed(item, reading.Settings))),
             RunAct.Retry retry => Retried(doc, retry.Entry),
             RunAct.Pause or RunAct.Continue or RunAct.Stop => Controlled(doc, act).OnMainThread,
@@ -189,31 +195,47 @@ internal static partial class QueueRun {
            from action in act is RunAct.Stop
                ? (from cancelled in (active || own.Filter(static item => item.Status is WorkStatus.Ready).Last)
                       .Traverse(item => Release(settings, item.Id, new ReleaseAction.Cancel())).As()
-                  from stopped in session.Traverse(static held => held.Stop).As()
+                  from interrupted in active.Traverse(item => s_stops.ValueIO.Map(gates => gates.Find(item.Id)
+                      .Iter(static stop => ignore(stop.TrySetResult(unit))))).As()
+                  from stopped in session.Filter(_ => active.IsNone).Traverse(static held => held.Stop).As()
                   from cleared in After(None)
                   select unit)
                : (from item in IO.lift(active.ToFin(Fault.Of(DarkroomReason.Missing, act)))
                   from restart in s_restarts.ValueIO.Map(gates => gates.Find(item.Id))
                   from controlled in restart.Match(
                       Some: gate => act is RunAct.Continue ? IO.lift(() => ignore(gate.TrySetResult(unit))) : unitIO,
-                      None: () => Toggled(item.Id, session, act))
+                      None: () => Toggled(item.Id, session, act is RunAct.Pause))
                   select unit)
            from changed in s_beats.SwapIO(static count => count + 1)
            select unit;
 
-    private static IO<Unit> Toggled(WorkId id, Option<RenderSession> session, RunAct act)
-        => from held in IO.lift(session.ToFin(Fault.Of(DarkroomReason.Missing, act)))
-           from state in held.State
-           from toggled in act is RunAct.Continue || state.CanPause ? held.SetPaused(act is RunAct.Pause) : Restarted(id, held)
+    private static IO<Unit> Toggled(WorkId id, Option<RenderSession> session, bool pause)
+        => from current in session.Traverse(held => held.State.Map(state => (Session: held, State: state))).As()
+           from toggled in pause ? current.Match(
+               Some: row => row.State switch {
+                   { Status: RenderStatus.Paused } => unitIO,
+                   { Status: RenderStatus.Rendering, CanPause: true } => row.Session.SetPaused(paused: true),
+                   { Status: RenderStatus.Rendering or RenderStatus.Initializing or RenderStatus.Waiting or RenderStatus.Quiescent } => Hold(id, Some(row.Session.Stop)),
+                   _ => Hold(id, None),
+               },
+               None: () => Hold(id, None))
+               : current.Filter(static row => row.State.Status is RenderStatus.Paused)
+                   .Traverse(static row => row.Session.SetPaused(paused: false)).As().Map(unit)
            select toggled;
 
-    private static IO<Unit> Restarted(WorkId id, RenderSession held)
+    private static IO<Unit> Hold(WorkId id, Option<IO<Unit>> stop)
         => (from gate in IO.lift(static () => new TaskCompletionSource<Unit>(TaskCreationOptions.RunContinuationsAsynchronously))
             from gates in s_restarts.SwapIO(current => current.TryAdd(id, gate))
-            from stopped in when(gates.Find(id) == Some(gate), held.Stop | @catch(error => Withdrawn(id, gate) >> IO.fail<Unit>(error))).As()
+            from stopped in stop.Filter(_ => gates.Find(id) == Some(gate))
+                .Traverse(cancel => cancel | @catch(error => Withdrawn(id, gate) >> IO.fail<Unit>(error))).As()
             select unit).Uninterrupted;
 
     private static IO<Unit> Withdrawn(WorkId id, TaskCompletionSource<Unit> gate) => s_restarts.SwapIO(current => current.Find(id) == Some(gate) ? current.Remove(id) : current).Map(unit);
+
+    private static IO<Unit> HeldAtTurn(WorkId id)
+        => from gate in s_restarts.ValueIO.Map(gates => gates.Find(id))
+           from waited in gate.Traverse(held => Session.Waited(held.Task.WaitAsync).Ensuring(Withdrawn(id, held))).As()
+           select unit;
 
     private static IO<Unit> Released(WorkId id) => s_restarts.SwapIO(gates => gates.Remove(id)).Map(unit);
 
@@ -227,7 +249,12 @@ internal static partial class QueueRun {
                    .Bind(active => IO.lift(Fault.Unless(active.ContainsKey(work.Id), DarkroomReason.Missing, work.Id)))
                    .Bind(_ => s_beats.SwapIO(static count => count + 1)).Map(unit),
                WorkStatus.Completed => RenderQueue.Read(doc).Bind(current => Started(doc, current with { Entries = work.Data.Entries, Starts = None },
-                   new QueueTarget.Here(), continuation: Some(prior with { Batch = Reopened(work.Data, prior.Batch, [id]), Rendering = Some(id) }))),
+                   new QueueTarget.Here(), continuation: Some(prior with {
+                       Batch = Reopened(work.Data, prior.Batch, [id]),
+                       Rendering = Some(id),
+                       Position = None,
+                       DeliveringAt = None,
+                   }))),
                _ => IO.fail<Unit>(Fault.Of(DarkroomReason.Missing, id)),
            }
            select started;
@@ -237,18 +264,21 @@ internal static partial class QueueRun {
             ? take with { SkippedAt = None, Attempts = 0 } : take).Strict());
 
     private static IO<Unit> Started(RhinoDoc doc, RenderQueue queue, QueueTarget target, Option<OtherRunSummary> after = default, Option<QueueProgress> continuation = default)
-        => from settings in Settings
+        => from camera in CameraRows.Stop(doc)
+           from settings in Settings
            from draft in QueueJob.Of(doc, queue)
            let requested = draft with { DeliverOnComplete = target is QueueTarget.JobFile, Continuation = continuation }
-           from plan in QueuePlan.Of(doc, requested, settings)
+           from plan in QueuePlan.Inspect(doc, requested, settings)
            from findings in QueueChecks.Find(plan, requested, target, settings, after.IsSome ? Seq(StandardCheck.RhinoIdle) : [])
            let missing = findings.Found.Filter(static finding => finding.Grade is CheckGrade.Refusal && finding.Asset.IsSome && finding.Job.IsSome)
-           let blocked = toHashSet(missing.Choose(static finding => finding.Job))
+           let omitted = toHashMap(missing.Choose(finding => finding.Job.Bind(index => requested.Entries.At(index))
+                   .Map(entry => (entry.Id, finding.Reason.Message)))
+               .GroupBy(static row => row.Id, static row => row.Message)
+               .Select(static group => (group.Key, string.Join(Environment.NewLine, group.Distinct()))))
            let job = requested with {
-               Entries = requested.Entries.Map(static (entry, index) => (entry, index))
-               .Choose(row => Conversions.Present(!blocked.Contains(row.index), row.entry)),
+               Omitted = omitted,
            }
-           from accepted in IO.lift(continuation.IsSome || job.Entries.IsEmpty
+           from accepted in IO.lift(continuation.IsSome || job.Entries.Count == omitted.Count
                ? findings.Accepted : new RenderFindings(findings.Found.Filter(finding => !missing.Exists(ignored => ignored == finding))).Accepted)
            from nonempty in IO.lift(() => Fault.Unless(!job.Entries.IsEmpty, DarkroomReason.NoActiveEntries, doc.Name)).OnMainThread
            from cautioned in IO.lift(() => Session.Logger.Iter(logger => findings.Found
@@ -264,36 +294,44 @@ internal static partial class QueueRun {
     // --- [PREVIEWS]
 
     private static IO<Unit> Previewed(RhinoDoc doc, QueuedRender draft, Option<Rectangle> requested)
-        => from settings in Settings
+        => from camera in CameraRows.Stop(doc)
+           from settings in Settings
            from queue in RenderQueue.Read(doc)
            let entry = queue.Equivalent(draft).Map(existing => draft with { Id = existing.Id }).IfNone(draft)
-           from findings in RenderFindings.Of(new RenderPlan(doc, [entry.Job], []), Some(RenderCheck.Standard(settings.DiskReserve)))
+           from view in DarkroomState.ViewOf(doc).Read
+           let moves = entry.Series.Exists(static series => series.Moves)
+           let moment = moves ? view.Head.Bind(static held => held.CameraFrame).Filter(held => held.Entry == entry.Id)
+               .Map(held => int.Min(held.Frame, entry.Frames - 1)).IfNone(0) : 0
+           from job in entry.JobFor(doc)
+           from animated in moves ? entry.Camera(doc, moment).Map(Some) : IO.pure(Option<CameraView>.None)
+           let prepared = job with { Camera = animated || job.Camera }
+           from findings in RenderFindings.Of(new RenderPlan(doc, [prepared], []), Some(RenderCheck.Standard(settings.DiskReserve)))
            from accepted in IO.lift(findings.Accepted)
            from added in unless(queue.Entries.Exists(held => held.Id == entry.Id), RenderQueue.Of(doc).Write(new Rasm.UI.Editing.Commit<RenderQueue>(
                DarkroomWords.Write(LocalText.Culture, "Undo.View.Added", ("view", entry.Label)), current => current.Added(entry)))).As()
            let render = from stamp in DocumentEvents.Stamp(doc)
-                        from patch in requested.Match(
+                        from patch in requested.Filter(_ => !moves).Match(
                             Some: area => PatchArea(doc, entry, area, stamp),
                             None: static () => IO.pure(Option<(GradedFrame Prior, Rectangle Window)>.None))
-                        let job = patch.Map(part => entry.Job with {
+                        let job = patch.Map(part => prepared with {
                             Start = new RenderStart.Region(entry.View.Target, new RenderRegion.Pixels(part.Window), RegionOutput.Window),
-                        }).IfNone(() => entry.Job)
+                        }).IfNone(prepared)
                         from kept in job.Run(doc, session =>
                             patch.Match(
                                 Some: part => Patched(entry, part, settings, stamp, session),
-                                None: () => Kept(doc, entry, settings, stamp, session))
-                            .Bind(_ => DarkroomState.Write(doc, view => view with { Entry = Some(entry.Id), Moment = 0 })))
+                                None: () => Kept(doc, entry, moment, settings, stamp, session))
+                            .Bind(_ => DarkroomState.Write(doc, view => view with { Entry = Some(entry.Id), Moment = moment })))
                         select unit
            from started in IO.lift(() => ignore(Session.StartAsync(render.Bracket().OnMainThread.Ensuring(s_beats.SwapIO(static count => count + 1).Map(unit)))))
            select unit;
 
-    private static IO<Unit> Kept(RhinoDoc doc, QueuedRender entry, QueueSettings settings, DocumentStamp stamp, RenderSession session)
+    private static IO<Unit> Kept(RhinoDoc doc, QueuedRender entry, int moment, QueueSettings settings, DocumentStamp stamp, RenderSession session)
         => from stack in EffectList.State<DarkroomEffect, EffectChain>(doc)
            from looks in LookLibrary.Of(doc).Read
            from run in DarkroomEffect.Definition.Run(Some(doc), entry.Stack(looks.Head.IfNone(LookLibrary.Empty), stack))
            from camera in session.Camera
            from graded in use(GradedFrame.Open(run, session, camera))
-           from saved in KeptFrames.Keep(entry.Id, 0, graded, settings.KeptSide, Some(stamp))
+           from saved in KeptFrames.Keep(entry.Id, moment, graded, settings.KeptSide, Some(stamp))
            select saved;
 
     private static IO<Unit> Patched(QueuedRender entry, (GradedFrame Prior, Rectangle Window) part, QueueSettings settings, DocumentStamp stamp, RenderSession session)
@@ -306,7 +344,7 @@ internal static partial class QueueRun {
         => from camera in new CameraSource.Port(entry.View.Target).Read(doc)
            let bounds = new Rectangle(System.Drawing.Point.Empty, camera.Pixels)
            let window = Rectangle.Intersect(bounds, Rectangle.Inflate(region, 32, 32))
-           let possible = entry.Region is RenderRegion.Full && entry.Overscan == 0
+           let possible = entry.Framing.IsNone && entry.Region is RenderRegion.Full && entry.Overscan == 0
                && (entry.Size is not RenderSize.Fixed size || size.Pixels == camera.Pixels)
                && window.Width > 0 && window.Height > 0 && (double)window.Width * window.Height <= 0.6 * bounds.Width * bounds.Height
            from prior in possible ? KeptFrames.Find(doc, entry.Id, 0, KeptSize.Print) : IO.pure(Option<GradedFrame>.None)
@@ -350,14 +388,22 @@ internal static partial class QueueRun {
            from partition in IO.lift(saved.Partition)
            from now in Clock
            from queued in Stored(settings, store => store.Run(Enqueued(saved, partition, settings, now, after)))
-           from started in IO.lift(() => ignore(Session.StartAsync(Worked(doc, partition, settings))))
+           from changed in s_beats.SwapIO(static count => count + 1)
+           from started in queued switch {
+               WriteOutcome<WorkId>.Created => IO.lift(() => ignore(Session.StartAsync(Worked(doc, partition, settings)))),
+               WriteOutcome<WorkId>.Deduplicated => saved.ReleaseSnapshot,
+           }
            select unit;
 
     private static IO<Unit> Worked(RhinoDoc doc, string partition, QueueSettings settings) {
-        IO<Unit> work = Stored(settings, store =>
-            from worker in WorkerId.Current
-            from leased in Monad.recur(unit, _ => Leasing(doc, store, worker, partition, settings)).As()
-            select unit);
+        IO<Unit> work = (from parent in IO.env
+                         from lifetime in use(() => EnvIO.New(token: parent.Token))
+                         from closing in DocumentEvents.Closing.In(doc).Subscribe(_ => ignore(lifetime.Source.CancelAsync()))
+                         from worked in Stored(settings, store =>
+                             from worker in WorkerId.Current
+                             from leased in Monad.recur(unit, _ => Leasing(doc, store, worker, partition, settings)).As()
+                             select unit).Scoped(Some(lifetime))
+                         select worked).Bracket();
         return After(None) >> (settings.KeepAwake ? MachinePower.Awake(nameof(Darkroom), work) : work);
     }
 
@@ -378,13 +424,21 @@ internal static partial class QueueRun {
 
     private static IO<Unit> Leased(RhinoDoc doc, Store store, Lease<QueueJob, QueueProgress> lease, QueueSettings settings)
         => from started in Clock
-           from held in atomIO((lease.Resume || lease.Data.Continuation).IfNone(() => new QueueProgress(started, new BatchProgress([]))))
-           from outcome in (from opened in s_retries.Exchange(active => active.AddOrUpdate(lease.Id, []))
+           from held in atomIO((lease.Resume || lease.Data.Continuation).IfNone(() => new QueueProgress(started,
+               new BatchProgress(lease.Data.Entries.Map(entry => new TakeProgress(None, [], None) {
+                   PriorFailure = lease.Data.Omitted.Find(entry.Id),
+                   SkippedAt = Conversions.Present(lease.Data.Omitted.ContainsKey(entry.Id), started),
+               })))))
+           from stop in IO.lift(static () => new TaskCompletionSource<Unit>(TaskCreationOptions.RunContinuationsAsynchronously))
+           from outcome in (from registered in s_stops.SwapIO(gates => gates.AddOrUpdate(lease.Id, stop))
+                            from opened in s_retries.Exchange(active => active.AddOrUpdate(lease.Id, []))
                             from render in Scopes.Forked(Outcome(Ran(doc, store, lease, settings, held)))
                             from renewal in Scopes.Forked(Outcome(Renewed(store, lease, settings)))
-                            from first in awaitAny(render, renewal)
+                            from cancelled in Scopes.Forked(Session.Waited(stop.Task.WaitAsync).Map(static _ => Some<Error>(Errors.Cancelled)))
+                            from first in awaitAny(render, renewal, cancelled)
                             select first).Bracket()
-               .Ensuring(Released(lease.Id) >> s_retries.Exchange(active => active.Remove(lease.Id)).Map(unit))
+               .Ensuring(Released(lease.Id) >> s_stops.SwapIO(gates => gates.Remove(lease.Id)).Map(unit)
+                   >> s_retries.Exchange(active => active.Remove(lease.Id)).Map(unit))
            from environment in IO.env
            from ended in outcome.Match(
                Some: error => (environment.Token.IsCancellationRequested, error.Is(Errors.Cancelled), DataReason.Fenced.IsCauseOf(error)) switch {
@@ -416,11 +470,14 @@ internal static partial class QueueRun {
     }
 
     private static IO<Unit> Ran(RhinoDoc doc, Store store, Lease<QueueJob, QueueProgress> lease, QueueSettings settings, Atom<QueueProgress> held)
-        => QueuePlan.Of(doc, lease.Data, settings).OnMainThread.Bind(plan =>
-            (from findings in QueueChecks.Find(plan, lease.Data with { Continuation = Some(held.Value) }, new QueueTarget.Here(), settings)
-             from accepted in IO.lift(findings.Accepted)
-             select unit).OnMainThread >>
-            Progresses.Metered<Unit>(new ProgressScope.AllDocuments(), nameof(Darkroom), plan.Batch.Frames, meter => Batched(doc, store, lease, settings, held, plan, meter)));
+        => held.Value.DeliveringAt.IsSome ? lease.Data.Deliver(doc, held.Value.Batch) :
+           from draft in QueuePlan.Inspect(doc, lease.Data, settings).OnMainThread
+           from findings in QueueChecks.Find(draft, lease.Data with { Continuation = Some(held.Value) }, new QueueTarget.Here(), settings).OnMainThread
+           from accepted in IO.lift(findings.Accepted)
+           from plan in draft.Materialized(lease.Data.Entries)
+           from completed in Progresses.Metered<Unit>(new ProgressScope.AllDocuments(), nameof(Darkroom), plan.Batch.Frames,
+               meter => Batched(doc, store, lease, settings, held, plan, meter))
+           select completed;
 
     private static IO<Unit> Batched(
         RhinoDoc doc, Store store, Lease<QueueJob, QueueProgress> lease, QueueSettings settings, Atom<QueueProgress> held, QueuePlan plan, WorkProgress<Unit> meter) {
@@ -430,10 +487,7 @@ internal static partial class QueueRun {
                 .Bind(progress => batch.Run(doc, report, Some(progress.Batch)).OnMainThread)
                 .Map(static progress => Next.Done<Unit, BatchProgress>(progress))
                 | @catch(error => error.Is(Errors.Cancelled) && s_restarts.Value.ContainsKey(lease.Id), _ =>
-                    from gate in s_restarts.ValueIO.Bind(gates => IO.lift(gates.Find(lease.Id).ToFin(Errors.Cancelled)))
-                    from resumed in Session.Waited(gate.Task.WaitAsync)
-                    from released in Released(lease.Id)
-                    select Next.Loop<Unit, BatchProgress>(unit))).As();
+                    HeldAtTurn(lease.Id).Map(static _ => Next.Loop<Unit, BatchProgress>(unit)))).As();
 
         return from announced in when(lease.Attempt is 1 && lease.Resume.IsNone,
                    NoticeSender.Default.Notify(settings.Notices, new QueueNotice.Started(plan.Batch.Takes.Count, plan.Batch.Frames))).As()
@@ -451,7 +505,11 @@ internal static partial class QueueRun {
                    from next in requested.IsEmpty ? IO.pure(Next.Done<Unit, BatchProgress>(batch))
                        : report(new BatchEvent.Progressed(Reopened(lease.Data, batch, requested))).Map(static _ => Next.Loop<Unit, BatchProgress>(unit))
                    select next).As()
-               from delivered in when(lease.Data.DeliverOnComplete, lease.Data.Deliver(doc, completed)).As()
+               from delivered in when(lease.Data.HasSidecars,
+                   from now in Clock
+                   from delivering in Save(store, lease, held, was => was with { Rendering = None, Position = None, DeliveringAt = Some(now) })
+                   from result in lease.Data.Deliver(doc, completed)
+                   select result).As()
                select unit;
     }
 
@@ -459,10 +517,7 @@ internal static partial class QueueRun {
         TakeProgress Complete(TakeProgress take, int index) => take.FinishedAt.IsSome && take.Frames.Count < lease.Data.Entries[index].Frames ? take with { FinishedAt = None, Attempts = 0 } : take;
 
         IO<Unit> Checkpoint(Func<QueueProgress, QueueProgress> change)
-            => from progress in held.SwapIO(change)
-               from outcome in Updated(store, lease.Checkpoint(progress))
-               from accepted in IO.lift(Renewal(outcome))
-               from beat in s_beats.SwapIO(static count => count + 1)
+            => from progress in Save(store, lease, held, change)
                from reported in IO.lift(() => meter.Report((progress.Batch.Completed, progress.Rendering
                    .Bind(id => lease.Data.Entries.Find(entry => entry.Id == id))
                    .Map(entry => DarkroomWords.Write(LocalText.Culture, "Run.StatusBar", ("owner", nameof(Darkroom)), ("view", entry.Label)))
@@ -470,22 +525,33 @@ internal static partial class QueueRun {
                select unit;
 
         return happened => happened switch {
-            BatchEvent.Rendering start => Checkpoint(was => was with { Rendering = Some(lease.Data.Entries[start.Take].Id) }),
+            BatchEvent.Rendering start => HeldAtTurn(lease.Id)
+                >> Checkpoint(was => was with { Rendering = Some(lease.Data.Entries[start.Take].Id), Position = start.Moment.Number }),
             BatchEvent.Deferred => unitIO,
             BatchEvent.Skipped { Take: var take, Reason: var reason } => IO.lift(() => Session.Logger.Iter(logger => Skipped(logger, take, reason.Message))),
             BatchEvent.Saved { Take: var take, Moment: var moment, Timing: var timing } =>
-                from usage in ProcessUsage.Read()
-                from progress in held.SwapIO(was => was with { Peak = long.Max(was.Peak, usage.PeakBytes) })
-                from now in Clock
+                from usage in ProcessUsage.Read().Try()
+                let peak = usage.ToOption().Bind(static sample => sample.Footprint.Map(static memory => memory.PeakBytes) || sample.PeakResidentBytes)
+                from progress in peak.Match(Some: bytes => held.SwapIO(was => was with { Peak = long.Max(was.Peak, bytes) }), None: () => held.ValueIO)
                 from logged in IO.lift(() => Session.Logger.Filter(static logger => logger.IsEnabled(LogLevel.Information)).Iter(logger =>
                     Rendered(logger, take, moment.Number.Map(static number => number.To()).ToNullable(), timing.Setup, timing.Render, timing.Save,
-                        progress.Peak, QueueEstimate.Of(lease.Data, progress, now, sampled: false).Description(DarkroomPlugIn.Zone, LocalText.Culture))))
+                        progress.Peak, progress.Batch.Completed)))
                 select unit,
             BatchEvent.Progressed advanced => Checkpoint(was => was with {
                 Batch = new BatchProgress(advanced.Progress.Takes.Map(Complete).Strict()),
             }),
         };
     }
+
+    private static IO<QueueProgress> Save(Store store, Lease<QueueJob, QueueProgress> lease, Atom<QueueProgress> held,
+        Func<QueueProgress, QueueProgress> change)
+        => (from previous in held.ValueIO
+            let progress = change(previous)
+            from outcome in Updated(store, lease.Checkpoint(progress))
+            from accepted in IO.lift(Renewal(outcome))
+            from stored in held.SwapIO(_ => progress)
+            from beat in s_beats.SwapIO(static count => count + 1)
+            select stored).Uninterrupted;
 
     private static IO<Unit> Renewed(Store store, Lease<QueueJob, QueueProgress> lease, QueueSettings settings)
         => (from waited in IO.yieldFor(settings.Heartbeat.Interval.ToTimeSpan())
@@ -555,32 +621,37 @@ internal static partial class QueueRun {
                .As())
            from job in QueueJob.Read(path)
            from settings in Settings
-           from link in IO.lift(static () => new TraceLink(
-               ProcessEnvironment.Extract(Session.Activities.Map(static activities => activities.Name).ToOption()), ActivityKind.Consumer))
-           from started in IO.lift(() => ignore(Session.StartAsync(
+           let work =
                from exited in parent.Traverse(Exited).As()
                from partition in IO.lift(job.Partition)
                from now in Clock
                from queued in Stored(settings, store => store.Run(Enqueued(job, partition, settings, now)))
                from worked in Opened(job).Use(doc => Worked(doc, partition, settings))
                from quit in when(keyed.IsSome, RhinoProcess.Quit.OnMainThread).As()
-               select unit,
-               nameof(Job),
-               Some(link))))
+               select unit
+           from started in IO.lift(() => ignore(keyed.IsSome
+               ? ProcessEnvironment.WithInherited(Session.Activities.Map(static source => source.Name).ToOption(), inherited => Session.StartAsync(
+                   work, nameof(Job), inherited.TraceId != default ? Some(new TraceLink(inherited, ActivityKind.Consumer)) : None))
+               : Session.StartAsync(work, nameof(Job))))
            select unit;
 
     private static IO<Unit> Offering
         => from settings in Settings
-           from items in Stored(settings, static store => store.Run(Items()))
            from now in Clock
            from worker in WorkerId.Current
-           from reclaimed in items.Filter(item => item.Status is WorkStatus.Leased
-                   && item.Owner.Exists(owner => string.Equals(owner.Host, worker.Host, StringComparison.OrdinalIgnoreCase)))
-               .MapM(item => item.Owner.Traverse(static owner => owner.IsLocalAlive()).As()
-                   .Bind(alive => when(!alive.Exists(static current => current), Release(settings, item.Id, new ReleaseAction.Reclaim(None))).As()))
-           from found in Stored(settings, static store => store.Run(Items()))
-           from posted in found.Filter(static item => item.Status is WorkStatus.Ready || (item.Status is WorkStatus.Cancelled && item.Checkpoint.IsSome))
-               .Filter(item => !found.Exists(later => string.Equals(later.Partition, item.Partition, StringComparison.Ordinal) && later.UpdatedAt > item.UpdatedAt))
+           from found in Stored(settings, store =>
+               from items in store.Run(Items())
+               from reclaimed in items.Filter(item => item.Status is WorkStatus.Leased
+                       && item.Owner.Exists(owner => string.Equals(owner.Host, worker.Host, StringComparison.OrdinalIgnoreCase)))
+                   .MapM(item => item.Owner.Traverse(static owner => owner.IsLocalAlive()).As()
+                       .Bind(alive => when(!alive.Exists(static current => current),
+                           store.Run(Work.Release(Renders, item.Id, new ReleaseAction.Reclaim(None))).Map(unit)).As()))
+               from current in store.Run(Items())
+               select current)
+           let latest = found.AsEnumerable().GroupBy(static item => item.Partition, StringComparer.Ordinal)
+               .ToFrozenDictionary(static partition => partition.Key, static partition => partition.Max(static item => item.UpdatedAt), StringComparer.Ordinal)
+           from posted in found.Filter(static item => item.Status is WorkStatus.Ready or WorkStatus.DeadLettered || (item.Status is WorkStatus.Cancelled && item.Checkpoint.IsSome))
+               .Filter(item => latest[item.Partition] == item.UpdatedAt)
                .MapM(item => NoticeSender.Default.Notify(settings.Notices with { Here = true, Phone = false },
                    Stopped(item.Data, item.Checkpoint.IfNone(() => new QueueProgress(now, new BatchProgress([])))),
                    Some((Caption: DarkroomWords.Write(LocalText.Culture, "Run.Resume"), Run: Resumed(item, settings)))))
@@ -631,7 +702,7 @@ internal static partial class QueueRun {
     [LoggerMessage(Level = LogLevel.Warning, Message = "render queue take {Take} skipped: {Reason}")]
     private static partial void Skipped(ILogger logger, int take, string reason);
 
-    [LoggerMessage(LogLevel.Information, "render queue take {Take} frame {Frame}: setup {Setup}, render {Render}, save {Save}, peak footprint {Peak} bytes, {Estimate}")]
+    [LoggerMessage(LogLevel.Information, "render queue take {Take} frame {Frame}: setup {Setup}, render {Render}, save {Save}, peak process memory {Peak} bytes, {Completed} frames saved")]
     private static partial void Rendered(ILogger logger, int take, int? frame, NodaTime.Duration setup,
-        NodaTime.Duration render, NodaTime.Duration save, long peak, string estimate);
+        NodaTime.Duration render, NodaTime.Duration save, long peak, long completed);
 }

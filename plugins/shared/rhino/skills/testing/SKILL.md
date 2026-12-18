@@ -12,13 +12,14 @@ Tests that call native Rhino through RhinoCommon need an installed, licensed Rhi
 - [02]-[CI](references/ci.md): Runner choice, licensing, Rhino installation, step order, and failures of Rhino test jobs
 
 [TEMPLATES]:
-- [01]-[TESTS_CSPROJ](templates/Tests.csproj.template): Test project saved as `Tests/Tests.csproj`, with references, install gate, checkers, and dumps
+- [01]-[TESTS_CSPROJ](templates/Tests.csproj.template) sets up `Tests/Tests.csproj` with the host references and test extensions
 - [02]-[RHINOTESTHOST](templates/RhinoTestHost.cs): Entry point, Rhino's lifetime, main-thread dispatch, and per-test Rhino checks
 - [03]-[DARWIN](templates/Darwin.cs): Scratch profile, license, run loop, and viewed documents on macOS
 - [04]-[WINDOWS](templates/Windows.cs): Assembly resolution, message loop, and viewed documents on Windows
 - [05]-[RHINOTESTS](templates/RhinoTests.cs): Grid property with its pinned fact, document round trip, and a test of mode `Interface` alone
 - [06]-[GRASSHOPPERTESTS](templates/GrasshopperTests.cs): Grasshopper 2 component solved headless with outputs and messages asserted
 - [07]-[BACKGROUND](templates/background.m): Injected library keeping Rhino unfocused, refusing modal prompts, and redirecting preferences
+- [08]-[TESTCONFIG](templates/testconfig.json) sets the run policy in `Tests/testconfig.json` beside the project
 
 Templates test a placeholder project `Library` (`Slabs.Extrude`, `Slabs.Place`, `SlabVolumeComponent`), rename them to the code under test.
 
@@ -52,14 +53,14 @@ Logic whose calls reach no native Rhino code belongs in a Rhino-free project tes
 ```bash
 dotnet test --project Tests/Tests.csproj
 dotnet test --project Tests/Tests.csproj -- --filter-class 'Tests.SlabTests' --filter-method '*Undo*'
-dotnet test --project Tests/Tests.csproj --configuration Headless --no-build --results-directory <absolute-dir>
-dotnet test --project Tests/Tests.csproj -p:TestingPlatformCommandLineArguments= --list-tests
-dotnet test --project Tests/Tests.csproj --configuration Headless '-p:TestingPlatformCommandLineArguments=--filter-not-trait RhinoMode=Interface' --list-tests
+dotnet test --project Tests/Tests.csproj --configuration Headless --no-build --results-directory <absolute-dir> --results-directory-layout per-module
+dotnet test --project Tests/Tests.csproj --config-file <discovery.json> --list-tests
+dotnet test --project Tests/Tests.csproj --configuration Headless --config-file <discovery.json> --list-tests
 ```
 
-- `TestingPlatformCommandLineArguments` precede every run's arguments, and `-p:` replaces them, as an option given twice fails with exit code 5
+- Microsoft.Testing.Platform.MSBuild copies the project’s `testconfig.json` beside the assembly as `$(AssemblyName).testconfig.json`. The project supplies the `Headless` trait filter separately
 - `--filter-trait`, `--filter-namespace`, `--filter-not-*`, and `--filter-query` select tests
-- `--list-tests` lists selected tests without booting Rhino, and takes empty project arguments, as `--report-trx` conflicts with listing
+- For discovery, point `--config-file` at a JSON file containing `{}`. Listing runs without Rhino and excludes both the TRX reporter and the minimum test count, which conflict with `--list-tests`
 - Runs print one summary line per assembly, failed tests with their captured command window lines, and the TRX path
 
 Exit codes decide what to read next:
@@ -71,6 +72,7 @@ Exit codes decide what to read next:
 |  [03]   |  `5`   | Invalid command line          | Option named in the message                             |
 |  [04]   |  `7`   | Test host exited unexpectedly | Crash sequence log, crash report, macOS `.ips` report   |
 |  [05]   |  `8`   | Zero tests ran                | Filter or test discovery                                |
+|  [06]   |  `9`   | Too few tests ran             | Module selection and `minimum-expected-tests`             |
 
 ### [01.3]-[RHINO_TESTING]
 
@@ -105,7 +107,7 @@ Rhino catches exceptions inside its callbacks and writes command output to its c
 
 ### [01.5]-[DEBUGGING]
 
-With `--hangdump` or `--crashdump` on, Microsoft.Testing.Platform runs tests in a child process, named by `--internal-testhostcontroller-pid`, where debuggers attach:
+TRX recovery and dumps start a child process even in `Debug`. Attach to the child that runs the tests. For a single-process debugging session, pass `--config-file` with a JSON file containing `{}` to leave the run policy off.
 
 | [INDEX] | [ARTEFACT]                           | [WRITER]                               | [HOLDS]                                                 |
 | :-----: | :----------------------------------- | :------------------------------------- | :------------------------------------------------------ |
@@ -178,13 +180,13 @@ Headless Rhino for Mac behaves in ways tests meet:
 ### [02.3]-[PROFILE]
 
 Rhino writes settings, logs, templates, and plug-in registration under its profile, so macOS runs use a scratch home:
-- Scratch homes hold `RegInfo.json`, `License Manager`, and `keypairs` of the licensed profile, with `Library/Application Support` created first
+- Seed the scratch home with McNeel’s `RegInfo.json` and the installed major version’s `License Manager` and `keypairs` directories. When the launcher owns `HOME`, it passes the account’s Application Support directory in `HOST_APPLICATION_SUPPORT`
 - Set `HOME` and `CFFIXED_USER_HOME` for both managed and native code before creating `RhinoCore`
-- Keep a scratch profile and file lease through the runner's completion, then dispose both before terminating the host process
+- Keep the scratch profile through the runner's completion, then dispose it before terminating the host process
 - `cfprefsd` reads the account's real home, so `background.m` redirects Rhino's preference domains to the scratch profile
 - `background.m` prohibits activation and keeps document windows transparent and behind every window, with their display pipelines running
 - Modal prompts are refused and fail the test they appear in, while a license refresh runs its progress session with no window
-- File leases keep test hosts from overlapping, and an interactive Rhino on the same Cloud Zoo license fails the run
+- Leave interactive Rhino open. Each test host owns its profile and waits for Rhino to grant licensed operations
 - Tests launching desktop Rhino run it under `sandbox-exec` denying `cfprefsd` and owner home writes, as LaunchServices writes the real domain
 - Desktop launches drop inherited `XDG_*_HOME` variables, as NuGet inside Rhino caches under `XDG_DATA_HOME` ahead of the scratch home
 
@@ -218,7 +220,7 @@ Test project folders hold a `Directory.Build.props` that imports its parent, the
 </Project>
 ```
 
-Template project holds every other setting:
+The template project selects the host and the adjacent `testconfig.json` sets the run policy.
 
 | [INDEX] | [SETTING]                                       | [VALUE]                          | [EFFECT]                                            |
 | :-----: | :---------------------------------------------- | :------------------------------- | :-------------------------------------------------- |
@@ -231,7 +233,7 @@ Template project holds every other setting:
 |  [07]   | `Optimize`                                      | `true`                           | In `Interface` and `Headless` alone                 |
 |  [08]   | `Microsoft.WindowsDesktop.App.Ref`              | `ExcludeAssets="all"`            | `System.Windows.Forms` RhinoCommon names            |
 |  [09]   | `RuntimeEnvironmentVariable`                    | `DYLD_INSERT_LIBRARIES`          | Background and `libgmalloc` libraries               |
-|  [10]   | `TestingPlatformCommandLineArguments`           | TRX, hang dump, crash dump       | `Debug` keeps TRX and disables dumps                |
+|  [10]   | `testconfig.json` → `commandLineOptions`        | TRX, hang dump, crash dump       | Skips, warnings and empty modules fail the run      |
 |  [11]   | `RunCommand`, `RunArguments`                    | `exec <dll>`                     | Tests run on the runtime Rhino uses                 |
 
 - Target `FilterRhinoRuntimeAssets` drops copy-local assemblies an installed Rhino includes, and SDK-only builds succeed without Rhino
@@ -259,7 +261,7 @@ In workspaces using `RhinoHost.props` and `RhinoHost.targets`, run suites locall
 - `MirrorRhinoRuntimeOptions` imports Rhino's runtime settings from the installed application
 - Give each inserted library, including the background library, a `NativeLibrary` item with `Inserted="true"`. Its native project builds it
 - Set `OutputItemType="RhinoPlugIn"` on the plug-in reference. `ResolveRhinoPlugIn` passes the built path as the `RhinoPlugIn` runtime option
-- Set `RhinoInProcess=false` for installed-app drivers. They share app discovery and the file lease and start desktop Rhino themselves
+- Set `RhinoInProcess=false` for installed-app drivers. They share app discovery and profile seeding and start desktop Rhino themselves
 - Set `RhinoRuntimeAssetsOnly=true` before importing the props for metadata suites. They read Rhino assemblies from the Mac app or SDK packages
 
 ## [03]-[TEST_DESIGN]

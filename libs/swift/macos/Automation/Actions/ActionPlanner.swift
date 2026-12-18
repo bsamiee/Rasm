@@ -327,7 +327,7 @@ extension ActionStep {
             case (let text?, _):
                 let current: AttributeValue.Scalar? =
                     switch (nonAtomicEditable, shown) {
-                    case (true, nil), (true, .text("")): try element.markedText().map(AttributeValue.Scalar.text) ?? shown
+                    case (true, nil), (true, .text("")): try element.textViaMarkers().map(AttributeValue.Scalar.text) ?? shown
                     default: shown
                     }
                 let clear: [Input] = current.map { current in current.states(.text(""), emptyAllowsNewline: emptyAllowsNewline) } == true ? [] : [Input(.key(.character("a")), modifiers: [.command])]
@@ -434,31 +434,44 @@ extension ActionStep {
 
         func select(_ range: TextRange, replacing text: String?) throws(AutomationError) -> Planned {
             let parameterized = try element.readParameterizedAttributes()
-            let value = read.text(.value) ?? ""
+            let value = switch read.text(.value) {
+            case let text?: text
+            case nil where !masked: try element.textViaMarkers() ?? ""
+            case nil: ""
+            }
             let unmatched = { AutomationError(.unmatched(SearchError(subject: "text", query: "\(range)", candidates: []))) }
-            let (criteria, found): ([String: Any?]?, NSRange?) =
+            let found: NSRange? =
                 switch range {
-                case .text(let sought) where parameterized.contains(.selectTextWithCriteria):
-                    ([kAXSelectTextSearchStrings: [sought], kAXSelectTextActivity: text.map { _ in kAXSelectTextActivityFindAndReplace }, kAXSelectTextReplacementString: text], nil)
-                case .text(let sought): (nil, value.range(of: sought).map { match in NSRange(match, in: value) })
+                case .text(let sought): value.range(of: sought).map { match in NSRange(match, in: value) }
                 case .characters(let span)
                 where span.lowerBound >= 0 && span.upperBound <= value.utf16.count
                     && [span.lowerBound, span.upperBound].allSatisfy({ offset in String.Index(utf16Offset: offset, in: value).samePosition(in: value.unicodeScalars) != nil }):
-                    (nil, NSRange(span))
-                case .characters: (nil, nil)
+                    NSRange(span)
+                case .characters: nil
                 }
-            return switch (criteria, found) {
-            case (let criteria?, _):
-                switch try (element.parameterized(.selectTextWithCriteria, criteria.compactMapValues(\.self) as CFDictionary) as CFTypeRef?) as? String {
-                case .none, .some(""): throw unmatched()
-                case let chosen?:
-                    switch try element.value(.selectedText)?.text {
-                    case chosen: planned(.proven(.value))
-                    case let held: throw .init(.readBack(held.map(AttributeValue.Scalar.text)))
+            let explicit = found.map { span in Result { () throws(AutomationError) in try select(span, of: value, replacing: text, offering: parameterized) } }
+            switch (range, explicit) {
+            case (_, .success(let plan)?): return plan
+            case (_, .failure(let failure)?) where failure.reason[case: \.accessibility].map({ [.attributeUnsupported, .parameterizedAttributeUnsupported, .notImplemented].contains($0.code) }) != true:
+                throw failure
+            case (.text(let sought), _) where parameterized.contains(.selectTextWithCriteria):
+                let criteria = [kAXSelectTextSearchStrings: [sought]] as CFDictionary
+                let returned: CFTypeRef? = try element.parameterized(.selectTextWithCriteria, criteria)
+                let selected = try element.value(.selectedText)?.text
+                guard (returned as? String) == sought || selected == sought else { throw unmatched() }
+                guard selected == sought else { throw .init(.readBack(selected.map(AttributeValue.Scalar.text))) }
+                return switch text {
+                case nil: planned(.proven(.value))
+                case let text?:
+                    switch try element.value(.selectedTextRange)?.range {
+                    case let actual? where actual.length == sought.utf16.count && actual.location + actual.length <= value.utf16.count
+                        && (value as NSString).substring(with: NSRange(location: actual.location, length: actual.length)) == sought:
+                        try replaceSelection(with: text, at: NSRange(location: actual.location, length: actual.length), in: value)
+                    case .some, nil: try replaceSelected(text, readBack: .change)
                     }
                 }
-            case (nil, nil): throw unmatched()
-            case (nil, let span?): try select(span, of: value, replacing: text, offering: parameterized)
+            case (_, .failure(let failure)?): throw failure
+            case (_, nil): throw unmatched()
             }
         }
 
@@ -466,7 +479,11 @@ extension ActionStep {
             let marked = try parameterized.contains(.textMarkerRangeForUIElement) ? !element.settable(.selectedTextRange) : false
             let whole: CFTypeRef? = try marked ? element.parameterized(.textMarkerRangeForUIElement, element) : nil
             let origin: Int? = try whole.flatMap(AXTextMarkerRange.decode).map(AXTextMarkerRangeCopyStartMarker).flatMap(element.index(of:))
-            let ends: [AXTextMarker] = try (origin.map { origin in [origin + span.location, origin + NSMaxRange(span)] } ?? []).map { offset throws(AutomationError) -> CFTypeRef? in
+            let offsets = origin.flatMap { origin -> [Int]? in
+                let end = origin.addingReportingOverflow(NSMaxRange(span))
+                return origin >= 0 && !end.overflow ? [origin + span.location, end.partialValue] : nil
+            } ?? []
+            let ends: [AXTextMarker] = try offsets.map { offset throws(AutomationError) -> CFTypeRef? in
                 try element.parameterized(.textMarkerForIndex, offset as NSNumber)
             }.compactMap { raw in raw.flatMap(AXTextMarker.decode) }
             let marking: (range: AXTextMarkerRange, origin: Int)? = origin.flatMap { origin in ends.count == 2 ? (AXTextMarkerRangeCreate(nil, ends[0], ends[1]), origin) : nil }
@@ -505,18 +522,20 @@ extension ActionStep {
 
         private func replaceSelection(with inserted: String, at span: NSRange, in value: String) throws(AutomationError) -> Planned {
             let expected = (value as NSString).replacingCharacters(in: span, with: inserted)
-            let result: ReadBack = .value(attribute: .value, before: .text(value), after: .text(expected), masked: masked)
             return switch expected == value {
             case true: planned(.proven(.unchanged))
-            case false:
-                switch try element.settable(.selectedText) ? element.writeAttribute(.selectedText, value: inserted as CFString) : .attributeUnsupported {
-                case .success: planned(.answered(result))
-                case let refused where refused == .attributeUnsupported || refused == .notImplemented:
-                    Planned(
-                        window: located, plan: .posting(route: try receiving, inputs: [Input(entering: inserted)], readBack: result),
-                        tried: [.accessibility(AutomationError(refused, process: element.process, call: .action))], focusRef: step.action.ref)
-                case let refused: throw .init(refused, process: element.process, call: .action)
-                }
+            case false: try replaceSelected(inserted, readBack: .value(attribute: .value, before: .text(value), after: .text(expected), masked: masked))
+            }
+        }
+
+        private func replaceSelected(_ inserted: String, readBack: ReadBack) throws(AutomationError) -> Planned {
+            switch try element.settable(.selectedText) ? element.writeAttribute(.selectedText, value: inserted as CFString) : .attributeUnsupported {
+            case .success: planned(readBack.is(\.change) ? .proven(.accepted) : .answered(readBack))
+            case let refused where refused == .attributeUnsupported || refused == .notImplemented:
+                Planned(
+                    window: located, plan: .posting(route: try receiving, inputs: [Input(entering: inserted)], readBack: readBack),
+                    tried: [.accessibility(AutomationError(refused, process: element.process, call: .action))], focusRef: step.action.ref)
+            case let refused: throw .init(refused, process: element.process, call: .action)
             }
         }
     }
@@ -677,7 +696,7 @@ extension AXUIElement {
         return direct ?? drawingWindow(using: records) ?? fallback
     }
 
-    func markedText() throws(AutomationError) -> String? {
+    func textViaMarkers() throws(AutomationError) -> String? {
         try (parameterized(.textMarkerRangeForUIElement, self) as CFTypeRef?).flatMap { (whole: CFTypeRef) throws(AutomationError) -> CFTypeRef? in try parameterized(.stringForTextMarkerRange, whole)
         } as? String
     }

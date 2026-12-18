@@ -11,7 +11,8 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef uint32_t rhino_pixel_format;
+// Channel layout and precision. Transfer and alpha association come from the image producer.
+typedef enum rhino_pixel_format : uint32_t { rhino_pixel_format_rgba32f, rhino_pixel_format_rgba16f, rhino_pixel_format_rgba8, rhino_pixel_format_bgra8 } rhino_pixel_format;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

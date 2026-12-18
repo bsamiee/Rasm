@@ -11,6 +11,7 @@ using Rasm.Data.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Effects;
+using Rasm.RhinoCommon.Render.Settings;
 using Rhino.Render;
 using Rhino.Render.PostEffects;
 
@@ -39,33 +40,50 @@ public sealed record FrameFile(FilePath Path, Size Size, Seq<EffectEntry> Effect
 
     public Seq<RenderWindow.StandardChannels> Available
         => RenderChannel.Standards
-            .Filter(channel => channel.Components.ForAll(component => Planes.ContainsKey(RenderWindow.ChannelId(component))))
+            .Filter(channel => !channel.Wireframe && channel.Components.ForAll(component => Planes.ContainsKey(RenderWindow.ChannelId(component))))
             .Map(static channel => channel.Channel)
             .Strict();
 
-    public IO<Memory2D<float>> Read(RenderWindow.StandardChannels channel)
+    public IO<Memory2D<float>> Read(RenderWindow.StandardChannels channel) => Read(channel, new Rectangle(System.Drawing.Point.Empty, Size));
+
+    public IO<Memory2D<float>> Read(RenderWindow.StandardChannels channel, Rectangle region)
         => OnFile(Path, file =>
-            from planes in Calls.Each(new RenderChannel.Standard(channel).Components.Map(RenderWindow.ChannelId), (id, _) =>
+            from inside in Fault.Unless(RenderRegion.Fits(region, Size), RhinoReason.OutOfRange, (region, Size))
+            let row = new RenderChannel.Standard(channel)
+            from supported in Fault.Unless(!row.Wireframe && !row.Components.IsEmpty, RhinoReason.Unsupported, channel)
+            from planes in Calls.Each(row.Components.Map(RenderWindow.ChannelId), (id, _) =>
                 Planes.Find(id).ToFin(Fault.Of(RhinoReason.Missing, id)).Map(at => (Id: id, At: at)))
-            from held in Fault.Unless(!planes.IsEmpty, RhinoReason.Unsupported, channel)
-            from pixels in Samples(file, planes)
+            from pixels in Samples(file, planes, region)
             select pixels);
 
-    private Fin<Memory2D<float>> Samples(FileStream file, Seq<(Guid Id, long At)> planes) {
-        using MemoryOwner<float> samples = MemoryOwner<float>.Allocate(checked(planes.Count * Size.Height * Size.Width));
-        return Calls.Each(planes, (plane, index) => Plane(file, plane, samples.Memory.Slice(index * Size.Height * Size.Width, Size.Height * Size.Width)))
-            .Bind(read => RenderChannel.Interleaved(Size.Width, read));
+    private Fin<Memory2D<float>> Samples(FileStream file, Seq<(Guid Id, long At)> planes, Rectangle region) {
+        int count = checked(region.Width * region.Height);
+        using MemoryOwner<float> samples = MemoryOwner<float>.Allocate(checked(planes.Count * count));
+        return Calls.Each(planes, (plane, index) => Plane(file, plane, region, samples.Memory.Slice(index * count, count)))
+            .Bind(read => RenderChannel.Interleaved(region.Width, read));
     }
 
-    private Fin<Memory2D<float>> Plane(FileStream file, (Guid Id, long At) plane, Memory<float> samples) {
+    private Fin<Memory2D<float>> Plane(FileStream file, (Guid Id, long At) plane, Rectangle region, Memory<float> samples) {
         Span<byte> lead = stackalloc byte[PlaneMark.Length + Unsafe.SizeOf<Guid>()];
         file.Position = plane.At;
         file.ReadExactly(lead);
         return Fault.Unless(Ascii.Equals(lead[..PlaneMark.Length], PlaneMark) && new Guid(lead[PlaneMark.Length..]) == plane.Id, RhinoReason.Mismatched, plane)
-            .Map(_ => {
-                file.ReadExactly(MemoryMarshal.AsBytes(samples.Span));
-                return samples.AsMemory2D(Size.Height, Size.Width);
-            });
+            .Map(_ => Copy(file, file.Position, region, samples));
+    }
+
+    private Memory2D<float> Copy(FileStream file, long start, Rectangle region, Memory<float> samples) {
+        Memory2D<float> view = samples.AsMemory2D(region.Height, region.Width);
+        int first = checked(region.Y * Size.Width + region.X);
+        if (region.Width == Size.Width) {
+            file.Position = checked(start + (long)first * sizeof(float));
+            file.ReadExactly(MemoryMarshal.AsBytes(samples.Span));
+            return view;
+        }
+        for (int row = 0; row < region.Height; ++row) {
+            file.Position = checked(start + (first + (long)row * Size.Width) * sizeof(float));
+            file.ReadExactly(MemoryMarshal.AsBytes(view.Span.GetRowSpan(row)));
+        }
+        return view;
     }
 
     // --- [FILES]

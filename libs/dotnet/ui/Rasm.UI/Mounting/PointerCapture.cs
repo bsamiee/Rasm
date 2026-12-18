@@ -49,7 +49,7 @@ internal closed record PointerCapture {
 
         internal static Reply Began(Gesture.Press press, HitTarget aim, IO<Unit> activate)
             => new([], Some(new Track(_ => Began(press, aim, activate),
-                gesture => gesture is Gesture.Press up && (up.At == press.From || up.Dragged.IsNone) && aim.Owner.Bounds.Contains(up.At) ? [activate] : [],
+                gesture => gesture is Gesture.Press up && (up.At == press.From || up.Dragged.IsNone) && aim.Hits(up.At) ? [activate] : [],
                 static () => [])));
 
         internal static Option<IO<Unit>> Activation(Gesture.Press press, HitTarget aim)
@@ -58,7 +58,8 @@ internal closed record PointerCapture {
                 Parts.Part.Choose choose => from run in choose.Activated
                                             from tile in choose.Tiles(aim.Owner.Layout).Find(tile => aim.Hit.StartsWith(tile.Layout.Path))
                                             select run(tile.Key),
-                Parts.Part.Drag or Parts.Part.Navigate or Parts.Part.Trace or Parts.Part.Select or Parts.Part.Enter or Parts.Part.Chord or Parts.Part.Browse => None,
+                Parts.Part.Drag drag => drag.Activated.Map(run => run(aim.Owner.Bounds)),
+                Parts.Part.Navigate or Parts.Part.Trace or Parts.Part.Select or Parts.Part.Enter or Parts.Part.Chord or Parts.Part.Browse => None,
             };
     }
 
@@ -128,7 +129,7 @@ internal closed record PointerCapture {
             Parts.Part.Browse browse => owner.Path.Head.Map(pane =>
                 focused.Requested(new PaneChange.Browsing(pane, new Key.Path(owner.Path), browse.Rules, browse.Current, owner.Bounds)).Handled),
             Parts.Part.Press or Parts.Part.Choose or Parts.Part.Drag or Parts.Part.Navigate or Parts.Part.Trace or Parts.Part.Select or Parts.Part.Enter or Parts.Part.Chord
-                => from tree in map.Tree(owner.Path)
+                => from tree in owner.Path.Head.Bind(map.Presented)
                    let aim = new HitTarget(tree, owner, over)
                    let held = owner.Part is Parts.Part.Press button ? button.Held : Option<Func<bool, IO<Unit>>>.None
                    from reply in Part.Activation(press, aim).Map(run => Part.Began(press, aim, run)) || aim.Began(press)

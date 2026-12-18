@@ -127,12 +127,12 @@ public sealed class PlugInBody {
     // --- [LIFECYCLE]
 
     public (LoadReturnCode Code, string Message) OnLoad()
-        => Session.Run(
-            from realized in Telemetry.Realized
-            from licensed in _definition.License.Traverse(license => Licensing.Request(_members, license)).As()
-            from applied in _definition.Apply(_registered)
-            select unit,
-            $"{nameof(PlugIn)}.{nameof(OnLoad)}").Match(
+        => Session.Run(Telemetry.Realized, nameof(Telemetry.Realized)).Bind(_ =>
+            ProcessEnvironment.WithInherited(Session.Activities.Map(static source => source.Name).ToOption(), parent => Session.Run(
+                from licensed in _definition.License.Traverse(license => Licensing.Request(_members, license)).As()
+                from applied in _definition.Apply(_registered)
+                select unit,
+                $"{nameof(PlugIn)}.{nameof(OnLoad)}", parent.TraceId != default ? Some(new TraceLink(parent)) : None))).Match(
             Succ: static _ => (LoadReturnCode.Success, ""),
             Fail: static error => Session.Run(Session.Close).Match(
                 Succ: _ => error.IsCancellation ? (LoadReturnCode.ErrorNoDialog, "") : (LoadReturnCode.ErrorShowDialog, error.Messages()),

@@ -37,7 +37,7 @@ public sealed class ProcessEntryTests(Fixtures fixtures) {
         Activity? parent = Activity.Current;
         try {
             Environment.SetEnvironmentVariable(variable, folder.FullName);
-            int status = ProcessEntry.Run(static _ => IO.fail<int>(Error.New(409, "sheet number taken")));
+            int status = ProcessEntry.Run(TimeProvider.System, static _ => IO.fail<int>(Error.New(409, "sheet number taken")));
 
             Assert.Equal(1, status);
             Assert.Same(parent, Activity.Current);
@@ -69,6 +69,7 @@ public sealed class ProcessEntryTests(Fixtures fixtures) {
                 ContentRootPath = folder.FullName,
             });
             builder.Configuration["OUTPUT_DIR"] = fallback;
+            builder.Services.AddSingleton(TimeProvider.System);
             _ = builder.AddTelemetry();
             using (IHost host = builder.Build()) {
                 await host.StartAsync(TestContext.Current.CancellationToken);

@@ -10,8 +10,8 @@ public sealed class ValkeyServers : IAsyncLifetime {
     private readonly RedisContainer _evicting;
 
     public ValkeyServers() {
-        RedisBuilder server = new(ContainerImages.Pinned.Valkey);
-        _durable = server.Build();
+        RedisBuilder server = new(ContainerImages.Pinned("valkey"));
+        _durable = server.WithCommand("valkey-server", "--appendonly", "yes").Build();
         _evicting = server.WithCommand("valkey-server", "--maxmemory-policy", "allkeys-lru").Build();
     }
 

@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url';
 import { Workload } from '@rasm/bench/workload';
 import { Element } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
-import { Array, DateTime, Formatter, identity, Option, Record, Schema, Struct } from 'effect';
+import { Array, DateTime, Formatter, Option, Record, Schema, Struct } from 'effect';
 import { assert, describe, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -80,9 +80,9 @@ describe('@rasm/macos-automation/interface/map.node', () => {
                 return [count, { first, later: scan(count, LATER), updated: scan(count, UPDATED), known: InterfaceMap.empty.observe(first.observation, USER)[1] }] as const;
             }),
             (workload) => [
-                workload('interfaceMap.observe first scan controls', { work: ({ first }) => InterfaceMap.empty.observe(first.observation, USER), verify: (output, { first }) => verify(output, first, 1), cost: identity }),
-                workload('interfaceMap.observe later scan controls', { work: ({ known, later }) => known.observe(later.observation, USER), verify: (output, { later }) => verify(output, later, 2), cost: identity }),
-                workload('interfaceMap.observe scan after application update controls', { work: ({ known, updated }) => known.observe(updated.observation, USER), verify: (output, { updated }) => verify(output, updated, 2), cost: identity }),
+                workload('interfaceMap.observe first scan controls', { work: ({ first }) => InterfaceMap.empty.observe(first.observation, USER), verify: (output, { first }) => verify(output, first, 1) }),
+                workload('interfaceMap.observe later scan controls', { work: ({ known, later }) => known.observe(later.observation, USER), verify: (output, { later }) => verify(output, later, 2) }),
+                workload('interfaceMap.observe scan after application update controls', { work: ({ known, updated }) => known.observe(updated.observation, USER), verify: (output, { updated }) => verify(output, updated, 2) }),
             ],
         ));
 });

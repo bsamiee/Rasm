@@ -16,7 +16,6 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import sysconfig
 from tempfile import TemporaryDirectory
 import tracemalloc
 from typing import Final, Protocol
@@ -410,6 +409,8 @@ def memory_footprint_budget(max_delta_bytes: int, /, *, settle: Callable[[], obj
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
+pytest_plugins = () if sys.platform == "win32" else ("pytest_memray.plugin",)
+
 
 def _tracked(config: pytest.Config, /) -> bool:
     match config.getoption("memray", default=None):
@@ -428,7 +429,7 @@ def _measured(item: pytest.Item, /) -> bool:
         case pytest.Function(fixturenames=names) if "benchmark" in names:
             return _measuring(item.config) and not item.config.getoption("benchmark_skip", default=False)
         case _:
-            return _tracked(item.config) and any(map(item.get_closest_marker, _BUDGETS))
+            return item.config.pluginmanager.has_plugin("memray_manager") and any(map(item.get_closest_marker, _BUDGETS))
 
 
 @pytest.hookimpl(trylast=True)
@@ -490,12 +491,6 @@ def pytest_make_collect_report(collector: pytest.Collector) -> Generator[None, p
         case _:
             pass
     return report
-
-
-@pytest.hookimpl(optionalhook=True)
-def pytest_benchmark_update_machine_info(machine_info: dict[str, object]) -> None:
-    """Adds the interpreter build facts a baseline key needs beside pytest-benchmark's own: free-threaded build, GIL state, and JIT state."""
-    machine_info |= {"free_threaded": bool(sysconfig.get_config_var("Py_GIL_DISABLED")), "gil_enabled": sys._is_gil_enabled(), "jit_enabled": sys.version_info >= (3, 14) and sys._jit.is_enabled()}
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

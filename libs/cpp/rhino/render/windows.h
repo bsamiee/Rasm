@@ -44,11 +44,7 @@ typedef enum rhino_effect_context : uint32_t {
     rhino_effect_context_hdr
 } rhino_effect_context;
 
-typedef enum rhino_post_effect_stage : uint32_t {
-    rhino_post_effect_stage_early,
-    rhino_post_effect_stage_tone_mapping,
-    rhino_post_effect_stage_late
-} rhino_post_effect_stage;
+typedef enum rhino_post_effect_stage : uint32_t { rhino_post_effect_stage_early = 1U, rhino_post_effect_stage_tone_mapping, rhino_post_effect_stage_late } rhino_post_effect_stage;
 
 typedef enum __attribute__((flag_enum)) rhino_effect_histogram_flags : uint32_t {
     rhino_effect_histogram_flags_none = 0U,
@@ -95,6 +91,8 @@ typedef enum rhino_render_session_status : uint32_t {
 } rhino_render_session_status;
 
 typedef enum rhino_render_session_order : uint32_t { rhino_render_session_order_most_recent, rhino_render_session_order_oldest } rhino_render_session_order;
+
+typedef enum rhino_render_outcome : uint32_t { rhino_render_outcome_completed, rhino_render_outcome_canceled, rhino_render_outcome_failed } rhino_render_outcome;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -144,8 +142,14 @@ typedef struct rhino_render_request {
     uint8_t reserved[2];
 } rhino_render_request;
 
+typedef struct rhino_render_launch {
+    rhino_uuid session;
+    uint32_t command_result;
+} rhino_render_launch;
+
 typedef struct rhino_render_session_request {
     rhino_uuid id;
+    uint32_t document;
     rhino_render_session_order order;
     bool by_renderer;
     bool quiescent;
@@ -183,6 +187,10 @@ typedef struct rhino_render_session {
 
 [[gnu::nothrow]] rhino_status rhino_render_window_channel_show(rhino_uuid session, rhino_uuid channel);
 
+[[gnu::nothrow]] rhino_status rhino_render_window_channel_shown(rhino_uuid session, rhino_uuid* channel);
+
+[[gnu::nothrow]] rhino_status rhino_render_window_finish(rhino_uuid session, rhino_render_outcome outcome);
+
 [[gnu::nothrow]] rhino_status rhino_render_window_save(rhino_uuid session, rhino_text filename, rhino_uuid renderer, bool saves_alpha, rhino_render_file_result* result);
 
 [[gnu::nothrow]] rhino_status rhino_render_frame_write(rhino_uuid session, rhino_text filename, rhino_render_file_result* result);
@@ -197,8 +205,7 @@ typedef struct rhino_render_session {
 
 [[gnu::nothrow]] rhino_status rhino_render_effects_run(rhino_uuid session, const rhino_effect_run* run, const rhino_pixels* pixels);
 
-[[gnu::nothrow]] rhino_status rhino_post_effect_parameter_write(
-    void* collection, rhino_post_effect_stage stage, rhino_uuid id, rhino_text name, rhino_text_pair parameter, bool on, bool shown);
+[[gnu::nothrow]] rhino_status rhino_post_effect_parameter_write(void* collection, rhino_post_effect_stage stage, rhino_uuid id, rhino_text name, rhino_text_pair parameter, bool on, bool shown);
 
 [[gnu::nothrow]] rhino_status rhino_post_effect_report(void* pipeline, int32_t rows, bool* proceed);
 
@@ -208,7 +215,7 @@ typedef struct rhino_render_session {
 
 // --- [STARTS]
 
-[[gnu::nothrow]] rhino_status rhino_render_start(uint32_t document, const rhino_render_request* request, uint32_t* command_result);
+[[gnu::nothrow]] rhino_status rhino_render_start(uint32_t document, const rhino_render_request* request, rhino_render_launch* result);
 
 // --- [SESSIONS]
 

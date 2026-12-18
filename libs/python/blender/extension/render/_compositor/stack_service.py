@@ -7,17 +7,18 @@ import itertools
 from typing import Final
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some
+from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import Block, seq
 import msgspec
 import PyOpenColorIO
 
 from rasm.imaging.color import processors
+from rasm.imaging.geometry.frames import Raster
 from rasm.records import accumulated, amended, combined, Fault, joined, Lens, Outcome, paired, Reason, typed
 from rasm.rendering.outputs import Output
 
 from ...commands.operators import called
-from ...data._ids.ownership import retained
+from ...data._ids.ownership import retained, Saved
 from ...data._ids.store import IdName
 from ...data._lifecycle.identity import Identity, Key
 from ...data._rna.descriptors import Value, written
@@ -40,7 +41,7 @@ from .colors import COLOR_INPUT, COLOR_RESULT, with_alpha
 from .coordinates import FrameSpace
 from .effects import CompositorEffect, CompositorRecord, Entry, Mix, Prepared, Stage
 from .entries import added_entry, relocated
-from .inputs import CameraFrame, entered, FRAME, FRAME_ASPECT, FRAME_SCALE, restored
+from .inputs import CameraFrame, defaulted, entered, FRAME, FRAME_ASPECT, FRAME_SCALE, restored, snapshot, valued
 from .layers import Adjustment, AFFINE, COMPOSITE_PART, EFFECTS, LayerRows, LAYERS, LayerStack, NodeSource, OWNERSHIP, RenderPass, stack_file, StackLayer, StackView, StoredLayer, TermFiltering, TITLE
 from .masks import Blend, coverage, KEY, luminance_group, matte, mixed_back, MODE, OPACITY, relayed, TRACK_MATTE
 from .offered import OfferedEffects
@@ -56,6 +57,7 @@ type StageTarget = tuple[
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 _AFFINE: Final[Key] = "affine"
+_FRAME_KEYS: Final = frozenset(socket.key for socket in FRAME)
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -184,32 +186,80 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
         return self.selected(context).bind(move)
 
     def looked(self, scene: bpy.types.Scene, preset: Valued[LayerStack], strength: int, context: bpy.types.Context) -> Outcome[bool]:
-        """Writes a preset's structure and input values over the head stack, every effect mixing at `strength` percent through its blend opacity, creating the stack when absent, answering whether it changed."""
+        """Applies the look's structure and weighted values to the head stack, creating the stack when absent."""
 
         def held() -> Outcome[tuple[bpy.types.SceneCompositorEffect, bpy.types.NodeTree]]:
             return self.head(scene).to_option().map(Ok).default_with(lambda: self.made(scene, context).bind(lambda _: self.head(scene)))
 
-        def placed(entry: bpy.types.SceneCompositorEffect, tree: bpy.types.NodeTree) -> Outcome[bool]:
-            mixes: dict[Key, Value] = {
-                item_key(layer.key, EFFECTS, index, Entry.blend, OPACITY.key): strength / 100
-                for layer in preset.structure.layers
-                for index, held in enumerate(layer.effects, 1)
-                for row in self.rows.offering(type(held.record)).to_option().to_list()
-                if row.mix is not Mix.REPLACE
-            }
+        def placed(weighted: Valued[LayerStack], target: tuple[bpy.types.SceneCompositorEffect, bpy.types.NodeTree]) -> Outcome[bool]:
+            entry, tree = target
+            values = weighted.captured.map(valued).default_value({})
             return self.read(tree).bind(
-                lambda current: (
-                    Ok(False)
-                    if current == preset.structure
-                    else self
-                    .rebuilt(scene, tree, preset.structure, context)
-                    .map(lambda _: True)
-                    .bind(lambda changed: preset.rebased("").map(lambda values: restored(self.identity, entry, values)).default_value(Ok(False)).map(lambda wrote: changed | wrote))
-                    .bind(lambda changed: entered(self.identity, entry, mixes).map(lambda mixed: changed | mixed))
+                lambda current: (Ok(False) if current == weighted.structure else self.rebuilt(scene, tree, weighted.structure, context).map(lambda _: True)).bind(
+                    lambda changed: defaulted(self.identity, entry, values=values, keep=_FRAME_KEYS).map(lambda wrote: changed | wrote)
                 )
             )
 
-        return held().bind(lambda found: placed(*found))
+        return self.weighted(preset, strength).bind(lambda desired: held().bind(lambda target: placed(desired, target)))
+
+    def weighted(self, preset: Valued[LayerStack], strength: int, /) -> Outcome[Valued[LayerStack]]:
+        """Scales the authored mix of each blendable effect by the look's strength in percent."""
+        values = preset.rebased("").map(valued).default_value({})
+
+        def adjusted(place: Key, entry: Entry) -> Outcome[tuple[tuple[Key, Value], ...]]:
+            key = item_key(place, Entry.blend, OPACITY.key)
+            return self.rows.offering(type(entry.record)).bind(
+                lambda row: Ok(()) if row.mix is Mix.REPLACE else typed(float, key, values.get(key, OPACITY.default_value)).map(lambda mix: ((key, mix * strength / 100),))
+            )
+
+        return accumulated(adjusted(place, entry) for layer in preset.structure.layers for place, entry in zip(layer.places, layer.effects)).map(
+            lambda weights: msgspec.structs.replace(preset, prefix="", values=snapshot(dict(values) | dict(itertools.chain.from_iterable(weights))))
+        )
+
+    def previewed(self, scope: ExitStack, source: bpy.types.Scene, target: bpy.types.Scene, preset: Valued[LayerStack], rasters: Option[tuple[Raster, Raster]], /, *, lead: bool) -> Outcome[None]:
+        """Stages an image-driven copy of the full layer stack before the target's effects and scopes its data-blocks."""
+        record = preset.structure
+        missing = tuple(layer.name for layer in record.layers if isinstance(layer.source, RenderPass | Recombined))
+
+        def frame(native: CameraFrame) -> CameraFrame:
+            def framed(raster: tuple[Raster, Raster]) -> CameraFrame:
+                data, camera = raster
+                height, width = data.shape
+                bounds = data.bounds
+                camera_span = camera.bounds.right - camera.bounds.left
+                data_span = bounds.right - bounds.left
+                return msgspec.structs.replace(native, aspect=(data_span / width) / ((bounds.top - bounds.bottom) / height), scale=camera_span / data_span)
+
+            return rasters.map(framed).default_value(native)
+
+        def placed(tree: bpy.types.NodeTree) -> Outcome[None]:
+            config = PyOpenColorIO.GetCurrentConfig()
+            return (
+                self
+                .written(tree, record)
+                .bind(lambda _: self.sources(target, record, tree))
+                .bind(lambda sources: self.planned(config, target, record, sources, tree.session_uid, files=False))
+                .bind(lambda desired: reconciled(desired, tree, self.identity))
+                .bind(lambda _: added_entry(scope, target, tree, at=Some(int(lead))))
+                .bind(
+                    lambda entry: (
+                        preset
+                        .rebased("")
+                        .map(lambda values: restored(self.identity, entry, values))
+                        .default_value(Ok(False))
+                        .bind(lambda _: CameraFrame.of(self.identity, source).map(frame).bind(lambda values: entered(self.identity, entry, values.values)))
+                    )
+                )
+                .map(lambda _: None)
+            )
+
+        return (
+            Error(Fault.of(Reason.ABSENT, source, member=f"preview render passes for {', '.join(missing)}"))
+            if missing
+            else new_group(bpy.types.CompositorNodeTree, TITLE)
+            .bind(lambda tree: msgspec.structs.replace(OWNERSHIP, saved=Saved.NEVER).owned(self.identity, tree, scope=Some(scope), of=Some(target)))
+            .bind(placed)
+        )
 
     def applied(self, context: bpy.types.Context, value: Valued[LayerStack] | Valued[StackLayer] | Valued[Entry]) -> Outcome[bool]:
         """Applies a stack, layer, or effect preset over the selection, then the input values it captured at the keys the applied item takes, answering whether anything changed."""
@@ -333,7 +383,7 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
         desired = record.map(Ok).default_with(lambda: self.read(tree))
         return desired.bind(lambda held: accumulated(map(grouped_lights, held.layers)).bind(lambda layers: built(held, msgspec.structs.replace(held, layers=layers))))
 
-    def planned(self, config: PyOpenColorIO.Config, scene: bpy.types.Scene, record: LayerStack, offered: Mapping[Key, Mapping[str, str]], uid: int) -> Outcome[NodeGroup]:
+    def planned(self, config: PyOpenColorIO.Config, scene: bpy.types.Scene, record: LayerStack, offered: Mapping[Key, Mapping[str, str]], uid: int, *, files: bool = True) -> Outcome[NodeGroup]:
         """Builds every layer and its matte even when its composite is hidden, each layer reading the composite and coverage of the layers beneath, its nodes in its own frame, every layer and composite filed to one multilayer data frame."""
         shown = frozenset(layer.key for layer, _ in record.composited())
         frame = {socket.key: group_input(socket.key) for socket in FRAME}
@@ -422,15 +472,24 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
             return joined(built, entering(), accumulated(map(grouped, layer.places, layer.effects)))
 
         def folded(luminance: NodeGroup, lobe: NodeGroup) -> Outcome[tuple[tuple[_Unit, ...], Expr]]:
+            base = group_input(COLOR_INPUT.key, bpy.types.NodeSocketColor) if not record.layers or isinstance(record.layers[0].source, Adjustment) else canvas
             return reduce(
                 lambda held, layer: held.bind(
                     lambda state: unit(layer, state[0][-1].content if state[0] else canvas, state[1], luminance, lobe).map(lambda made: ((*state[0], made), made.composite.default_value(state[1])))
                 ),
                 record.layers,
-                Ok(((), canvas)),
+                Ok(((), base)),
             )
 
-        def built(units: tuple[_Unit, ...], composite: Expr, output: OutputFormat) -> Outcome[NodeGroup]:
+        def built(units: tuple[_Unit, ...], composite: Expr) -> Outcome[NodeGroup]:
+            interface = Interface(inputs=(COLOR_INPUT, *FRAME), outputs=(COLOR_RESULT,), panels=tuple(held.panel for held in units))
+            kept = tuple((held.content, *held.composite.to_list(), *(term for _, term in held.parts)) for held in units)
+            rooted = tuple(root for held in kept for root in held)
+            if not files:
+                return functions.built(OWNERSHIP.key, interface, {COLOR_RESULT.key: composite.keeping(*rooted)}, bpy.types.CompositorNodeTree, name=Some(TITLE))
+            return OutputFormat.exr(Output.DATA, layered=True).bind(lambda output: exported(units, composite, interface, kept, rooted, output))
+
+        def exported(units: tuple[_Unit, ...], composite: Expr, interface: Interface, roots: tuple[tuple[Expr, ...], ...], rooted: tuple[Expr, ...], output: OutputFormat) -> Outcome[NodeGroup]:
             filed: tuple[tuple[str, Expr], ...] = (
                 (COMPOSITE_PART, composite),
                 *(item for held in units for item in held.parts),
@@ -443,7 +502,6 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
                 members=members,
                 content=Some(FileItems(items={str(index): FileItem(name=label, socket_type=DATA_TYPES[term.socket_type]) for index, (label, term) in enumerate(filed)})),
             )
-            roots = tuple((held.content, *held.composite.to_list(), *(term for _, term in held.parts)) for held in units)
 
             def enframed(group: NodeGroup, claimed: tuple[frozenset[Key], ...]) -> NodeGroup:
                 owner = {node: index for index in reversed(range(len(claimed))) for node in claimed[index]}
@@ -454,18 +512,9 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
 
             backdrop = lowered(bpy.types.CompositorNodeTree, canvas).map(lambda body: frozenset(body.nodes))
             claimed = backdrop.bind(lambda shared: accumulated(lowered(bpy.types.CompositorNodeTree, *held).map(lambda body: frozenset(body.nodes) - shared - {INPUTS}) for held in roots))
-            interface = Interface(inputs=(COLOR_INPUT, *FRAME), outputs=(COLOR_RESULT,), panels=tuple(held.panel for held in units))
-            return combined(
-                enframed,
-                functions.built(
-                    OWNERSHIP.key, interface, {COLOR_RESULT.key: composite.keeping(canvas, files, *(root for held in roots for root in held))}, bpy.types.CompositorNodeTree, name=Some(TITLE)
-                ),
-                claimed,
-            )
+            return combined(enframed, functions.built(OWNERSHIP.key, interface, {COLOR_RESULT.key: composite.keeping(canvas, files, *rooted)}, bpy.types.CompositorNodeTree, name=Some(TITLE)), claimed)
 
-        return joined(
-            lambda luminance, lobe: joined(lambda groups, entries: built(*groups, entries), folded(luminance, lobe), OutputFormat.exr(Output.DATA, layered=True)), luminance_group(config), lobe_group()
-        )
+        return joined(lambda luminance, lobe: folded(luminance, lobe).bind(lambda parts: built(*parts)), luminance_group(config), lobe_group())
 
     def refreshed(self) -> Outcome[Option[str]]:
         """Reconciles each scene stack, naming the undo step when any changed."""

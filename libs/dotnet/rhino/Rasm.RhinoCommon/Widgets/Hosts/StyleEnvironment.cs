@@ -27,6 +27,8 @@ internal sealed class StyleEnvironment(
     double pickboxRadius, string face, CultureInfo culture) {
     private Dictionary<(ColorBinding Binding, Unicolour On, double Floor, bool Opaque), Fin<rhino_color>> _colors = [];
     private Dictionary<(ColorBinding Binding, Unicolour On, double Floor, bool Opaque), Fin<rhino_color>> _earlier = [];
+    private Dictionary<(BoxShadow Shadow, double Scale), DisplayImage.Pixels> _rasters = [];
+    private Dictionary<(BoxShadow Shadow, double Scale), DisplayImage.Pixels> _priorRasters = [];
 
     public LanguageExt.HashSet<DisplayChoice> Choices { get; } = choices;
     public double PickboxRadius { get; } = pickboxRadius;
@@ -58,8 +60,6 @@ internal sealed class StyleEnvironment(
     private static readonly Func<bool, Unicolour> s_grounds =
         memoUnsafe<bool, Unicolour>(static dark => RhinoTheme.ToUnicolour(AppearanceSettings.GetDefaultState(dark).ViewportBackgroundColor));
 
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(BoxShadow Shadow, double Scale), Lazy<DisplayImage.Pixels>> s_shadows = [];
-
     internal static IO<StyleEnvironment> Of(Option<Rasm.UI.Styling.SolvedTheme> theme, Option<StyleEnvironment> prior) {
         LanguageExt.HashSet<DisplayChoice> choices = theme.Map(static held => held.Host.Choices).IfNone(HashSet<DisplayChoice>());
         return IO.lift(() => (Face: WidgetStyle.DefaultFace(theme), Culture: theme.Map(static held => held.Host.Format.Culture)
@@ -73,14 +73,24 @@ internal sealed class StyleEnvironment(
     }
 
     internal static IO<Seq<(BoxShadow Key, DisplayImage Image)>> Rasters(Seq<WidgetStyle> styles, StyleEnvironment environment)
-        => IO.lift(styles.Traverse(environment.Shadowed).As()).Bind(found => (environment.Choices.Contains(DisplayChoice.LessTransparency)
-            ? Seq<BoxShadow>()
-            : toSeq(found.Somes().AsEnumerable().Distinct())) switch {
-                { IsEmpty: true } => IO.pure(Seq<(BoxShadow Key, DisplayImage Image)>()),
-                var shadows => from scale in IO.lift(static () => (double)NSScreen.Screens.Max(static screen => screen.BackingScaleFactor))
-                               select shadows.Map(shadow => (Key: shadow, Image: (DisplayImage)s_shadows
-                                   .GetOrAdd((shadow, scale), static held => new Lazy<DisplayImage.Pixels>(() => Blurred(held.Shadow, held.Scale))).Value)),
-            });
+        => environment.Choices.Contains(DisplayChoice.LessTransparency) ? IO.pure(Seq<(BoxShadow Key, DisplayImage Image)>())
+        : from found in IO.lift(styles.Traverse(environment.Shadowed).As())
+          from drawn in IO.lift(() => environment.Rasterized(toSeq(found.Somes().AsEnumerable().Distinct())))
+          select drawn;
+
+    private Seq<(BoxShadow Key, DisplayImage Image)> Rasterized(Seq<BoxShadow> shadows) {
+        (_rasters, _priorRasters) = (_priorRasters, _rasters);
+        _rasters.Clear();
+        double scale = shadows.IsEmpty ? 0d : (double)NSScreen.Screens.Max(static screen => screen.BackingScaleFactor);
+        Seq<(BoxShadow Key, DisplayImage Image)> drawn = shadows.Map(shadow => {
+            (BoxShadow, double) key = (shadow, scale);
+            DisplayImage.Pixels pixels = _priorRasters.TryGetValue(key, out DisplayImage.Pixels? held) ? held : Blurred(shadow, scale);
+            _rasters.Add(key, pixels);
+            return (Key: shadow, Image: (DisplayImage)pixels);
+        }).Strict();
+        _priorRasters.Clear();
+        return drawn;
+    }
 
     internal Fin<Option<BoxShadow>> Shadowed(WidgetStyle style)
         => style.Shadow.Traverse(cast => cast.Color.Traverse(binding => Color(binding, view, 0d, opaque: false).Map(static color => color.argb)).As()

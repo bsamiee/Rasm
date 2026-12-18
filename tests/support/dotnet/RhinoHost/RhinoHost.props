@@ -30,7 +30,9 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Rhino for Mac" Condition="'$(RhinoApplication)' == '' and $([MSBuild]::IsOSPlatform(`OSX`))">
-        <_UserRhinoApplication>$([System.Environment]::GetFolderPath(SpecialFolder.UserProfile))/Applications/Rhino $(RhinoSdkMajor).app</_UserRhinoApplication>
+        <_RhinoUserProfile Condition="'$(HOST_APPLICATION_SUPPORT)' != ''">$([MSBuild]::NormalizePath('$(HOST_APPLICATION_SUPPORT)', '..', '..'))</_RhinoUserProfile>
+        <_RhinoUserProfile Condition="'$(HOST_APPLICATION_SUPPORT)' == ''">$([System.Environment]::GetFolderPath(SpecialFolder.UserProfile))</_RhinoUserProfile>
+        <_UserRhinoApplication>$(_RhinoUserProfile)/Applications/Rhino $(RhinoSdkMajor).app</_UserRhinoApplication>
         <RhinoApplication Condition="Exists('$(_UserRhinoApplication)')">$(_UserRhinoApplication)</RhinoApplication>
         <RhinoApplication Condition="'$(RhinoApplication)' == ''">/Applications/Rhino $(RhinoSdkMajor).app</RhinoApplication>
     </PropertyGroup>

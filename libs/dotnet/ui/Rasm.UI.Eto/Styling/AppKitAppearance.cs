@@ -75,11 +75,17 @@ internal static class AppKitAppearance {
 
     // --- [WATCHING]
 
+    internal static IO<NSObject> Observing(NSNotificationCenter center, NSString name, Action<NSNotification> observed, NSObject? sender = null)
+        => use(() => center.AddObserver(name, observed, sender), token => {
+            center.RemoveObserver(token);
+            token.Dispose();
+        });
+
     internal static IO<IDisposable> Watch(IO<Unit> changed)
         => EtoAppearance.Observed(Seq(
                 (Center: NSNotificationCenter.DefaultCenter, Name: NSColor.SystemColorsChanged),
                 (Center: NSNotificationCenter.DefaultCenter, Name: NSLocale.CurrentLocaleDidChangeNotification),
                 (Center: NSNotificationCenter.DefaultCenter, Name: NSApplication.DidChangeScreenParametersNotification),
                 (Center: NSWorkspace.SharedWorkspace.NotificationCenter, Name: NSWorkspace.DisplayOptionsDidChangeNotification))
-            .Traverse(row => use(() => row.Center.AddObserver(row.Name, _ => ignore(changed.RunSafe())))).As());
+            .Traverse(row => Observing(row.Center, row.Name, _ => ignore(changed.RunSafe()))).As());
 }

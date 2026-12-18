@@ -20,59 +20,50 @@ public sealed class PassEncoderTests(TestHost host) {
         Vector4[] source = PixelSamples.Create(extent.Width, extent.Height, sample => new Vector4(sample.X * 0.25f, sample.Y * 0.5f, -0.125f, 0.5f));
         Vector4[] expected = PixelSamples.Create(extent.Width, extent.Height, sample => new Vector4(sample.X * 0.5f, sample.Y, -0.25f, 0.5f));
         using IMTLTexture input = TextureSamples.Texture(host.Device, extent, source);
-        using IMTLTexture output = TextureSamples.Texture(host.Device, extent, new Vector4[source.Length]);
+        using IMTLTexture output = TextureSamples.Texture(host.Device, extent, PixelSamples.Create(extent.Width, extent.Height, new Vector4(-11f)));
 
         using MPSCommandBuffer command = PassEncoder.For(host.Device).Run().Encode(new PixelPass.Frame().Exposed(1f), new FrameTextures(input, output, [])).Run();
         command.Commit();
         command.WaitUntilCompleted();
 
         Assert.Equal(MTLCommandBufferStatus.Completed, command.Status);
-        Assert.Equal(expected, TextureSamples.Read(output, extent));
+        Assert.Equal(expected, TextureSamples.Read(output));
     }
 
     [Fact]
     public async Task WritingBgra8SwizzlesAndClampsExposedChannelsWithoutScalingAlpha() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        PixelExtent extent = PixelExtent.Validated(2, 1).ThrowIfFail();
-        Vector4[] source = [new(0.125f, 0.25f, 0f, 0.5f), new(0.75f, -0.5f, 0.375f, 1f)];
+        PixelExtent extent = PixelExtent.Validated(2, 2).ThrowIfFail();
+        Vector4[] source = [new(0.125f, 0.25f, 0f, 0.5f), new(0.75f, -0.5f, 0.375f, 1f),
+            new(0.25f, 0.375f, 0.125f, 0.75f), new(0.625f, 0.125f, -0.25f, 0.5f)];
         using IMTLTexture input = TextureSamples.Texture(host.Device, extent, source);
-        using MTLTextureDescriptor descriptor = MTLTextureDescriptor.CreateTexture2DDescriptor(MTLPixelFormat.BGRA8Unorm, 2, 1, mipmapped: false);
-        descriptor.StorageMode = MTLStorageMode.Shared;
-        descriptor.Usage = MTLTextureUsage.ShaderWrite;
-        using IMTLTexture? output = host.Device.CreateTexture(descriptor);
-        Assert.NotNull(output);
+        using IMTLTexture output = TextureSamples.Allocate(host.Device, extent, MTLPixelFormat.BGRA8Unorm, MTLTextureUsage.ShaderWrite);
         PassEncoder encoder = await PassEncoder.For(host.Device).RunAsync(token);
         using MPSCommandBuffer command = await encoder.Encode(new PixelPass.Frame().Exposed(1f), new FrameTextures(input, output, [])).RunAsync(token);
 
         _ = await PassEncoder.Completed(command).RunAsync(token);
 
-        byte[] bytes = new byte[8];
-        unsafe {
-            fixed (byte* data = bytes)
-                output.GetBytes((nint)data, 8, MTLRegion.Create2D(0, 0, extent.Width, extent.Height), 0);
-        }
-
-        Assert.Equal<byte>([0, 128, 64, 128, 191, 0, 255, 255], bytes);
+        Assert.Equal<byte>([0, 128, 64, 128, 191, 0, 255, 255, 64, 191, 128, 191, 0, 64, 255, 128], TextureSamples.ReadBgra8(output));
     }
 
     [Fact]
     public void WritingHalfFloatPreservesHighlightsAndNegativeChannels() {
-        PixelExtent extent = PixelExtent.Validated(1, 1).ThrowIfFail();
-        using IMTLTexture input = TextureSamples.Texture(host.Device, extent, [new(0.75f, -0.125f, 0.03125f, 0.5f)]);
-        using MTLTextureDescriptor descriptor = MTLTextureDescriptor.CreateTexture2DDescriptor(MTLPixelFormat.RGBA16Float, 1, 1, mipmapped: false);
-        descriptor.StorageMode = MTLStorageMode.Shared;
-        descriptor.Usage = MTLTextureUsage.ShaderWrite;
-        using IMTLTexture? output = host.Device.CreateTexture(descriptor);
-        Assert.NotNull(output);
+        PixelExtent extent = PixelExtent.Validated(2, 2).ThrowIfFail();
+        using IMTLTexture input = TextureSamples.Texture(host.Device, extent, [
+            new(0.75f, -0.125f, 0.03125f, 0.5f), new(2f, 0.125f, -0.5f, 0.25f),
+            new(-2f, 1f, 0.375f, 1f), new(0f, -0.25f, 4f, 0.125f),
+        ]);
+        using IMTLTexture output = TextureSamples.Allocate(host.Device, extent, MTLPixelFormat.RGBA16Float, MTLTextureUsage.ShaderWrite);
         using MPSCommandBuffer command = PassEncoder.For(host.Device).Run().Encode(new PixelPass.Frame().Exposed(1f), new FrameTextures(input, output, [])).Run();
 
         command.Commit();
         command.WaitUntilCompleted();
 
-        Half[] pixel = new Half[4];
-        fixed (Half* result = pixel)
-            output.GetBytes((nint)result, (nuint)(4 * sizeof(Half)), MTLRegion.Create2D(0, 0, extent.Width, extent.Height), 0);
-        Assert.Equal([(Half)1.5f, (Half)(-0.25f), (Half)0.0625f, (Half)0.5f], pixel);
+        Assert.Equal(MTLCommandBufferStatus.Completed, command.Status);
+        Assert.Equal<Half>([
+            (Half)1.5f, (Half)(-0.25f), (Half)0.0625f, (Half)0.5f, (Half)4f, (Half)0.25f, (Half)(-1f), (Half)0.25f,
+            (Half)(-4f), (Half)2f, (Half)0.75f, (Half)1f, (Half)0f, (Half)(-0.5f), (Half)8f, (Half)0.125f,
+        ], TextureSamples.ReadRgba16(output));
     }
 
     [Fact(Timeout = 15000)]
@@ -96,14 +87,14 @@ public sealed class PassEncoderTests(TestHost host) {
                 await pending;
             });
             Assert.True(root.Status is MTLCommandBufferStatus.Committed or MTLCommandBufferStatus.Scheduled);
-            Assert.Equal(Vector4.Zero, Assert.Single(TextureSamples.Read(output, extent)));
+            Assert.Equal(Vector4.Zero, Assert.Single(TextureSamples.Read(output)));
         } finally {
             gate.SignaledValue = 1;
             command.WaitUntilCompleted();
         }
 
         Assert.Equal(MTLCommandBufferStatus.Completed, command.Status);
-        Assert.Equal(new Vector4(1f, 0.5f, 0.25f, 1f), Assert.Single(TextureSamples.Read(output, extent)));
+        Assert.Equal(new Vector4(1f, 0.5f, 0.25f, 1f), Assert.Single(TextureSamples.Read(output)));
     }
 
     [Fact]
@@ -127,7 +118,7 @@ public sealed class PassEncoderTests(TestHost host) {
         using MPSCommandBuffer initial = encoder.Encode(pass, textures).Run();
         initial.Commit();
         initial.WaitUntilCompleted();
-        Assert.Equal(new Vector4(2.5f, 1f, 0.5f, 1f), Assert.Single(TextureSamples.Read(output, extent)));
+        Assert.Equal(new Vector4(2.5f, 1f, 0.5f, 1f), Assert.Single(TextureSamples.Read(output)));
 
         PixelFrame replacement = PixelFrame.Row([nextGuide], colors).ThrowIfFail();
         _ = TexturePool.Written(guide, replacement).ThrowIfFail();
@@ -137,7 +128,7 @@ public sealed class PassEncoderTests(TestHost host) {
         changed.Commit();
         changed.WaitUntilCompleted();
 
-        Assert.Equal(new Vector4(0.5f, 1.5f, 2f, 1f), Assert.Single(TextureSamples.Read(output, extent)));
+        Assert.Equal(new Vector4(0.5f, 1.5f, 2f, 1f), Assert.Single(TextureSamples.Read(output)));
     }
 
     [Fact]
@@ -194,7 +185,7 @@ public sealed class PassEncoderTests(TestHost host) {
 
         PassEncoder.For(host.Device).Run().Encode(pass, new FrameTextures(input, output, [])).Run().Dispose();
 
-        Assert.Equal(sentinel, TextureSamples.Read(output, extent));
+        Assert.Equal(sentinel, TextureSamples.Read(output));
     }
 
     [Fact]
@@ -211,12 +202,12 @@ public sealed class PassEncoderTests(TestHost host) {
         FrameTextures textures = new(input, output, []);
 
         Expect.FailedReason(encoder.Encode(broken, textures).RunSafe(), MetalReason.Oversize);
-        Assert.Equal(sentinel, TextureSamples.Read(output, extent));
+        Assert.Equal(sentinel, TextureSamples.Read(output));
         using MPSCommandBuffer retry = encoder.Encode(new PixelPass.Frame().Exposed(1f), textures).Run();
         retry.Commit();
         retry.WaitUntilCompleted();
 
-        Assert.Equal(source.Select(static pixel => new Vector4(2f * pixel.AsVector3(), pixel.W)), TextureSamples.Read(output, extent));
+        Assert.Equal(source.Select(static pixel => new Vector4(2f * pixel.AsVector3(), pixel.W)), TextureSamples.Read(output));
     }
 
     [Fact]
@@ -230,7 +221,7 @@ public sealed class PassEncoderTests(TestHost host) {
 
         Expect.FailedReason(PassEncoder.For(host.Device).Run().Encode(new PixelPass.Frame().Exposed(1f), new FrameTextures(input, output, [])).RunSafe(), MetalReason.Mismatch);
 
-        Assert.Equal(sentinel, TextureSamples.Read(output, outputSize));
+        Assert.Equal(sentinel, TextureSamples.Read(output));
     }
 
     [Theory]
@@ -306,14 +297,14 @@ public sealed class EncoderQueueTests(TestHost host) {
             Assert.True(root.Status is MTLCommandBufferStatus.Committed or MTLCommandBufferStatus.Scheduled);
             encoder.Dispose();
             Assert.False(completed.IsCompleted);
-            Assert.All(TextureSamples.Read(output, extent), static pixel => Assert.Equal(Vector4.Zero, pixel));
+            Assert.All(TextureSamples.Read(output), static pixel => Assert.Equal(Vector4.Zero, pixel));
         } finally {
             gate.SignaledValue = 1;
             (await completed).ThrowIfFail();
         }
 
         Assert.Equal(MTLCommandBufferStatus.Completed, command.Status);
-        Assert.Equal(expected, TextureSamples.Read(output, extent));
+        Assert.Equal(expected, TextureSamples.Read(output));
     }
 
     [Fact(Timeout = 15000)]
@@ -329,7 +320,7 @@ public sealed class EncoderQueueTests(TestHost host) {
         (await CommandStream.CompletionAsync(command).WaitAsync(token)).ThrowIfFail();
 
         Assert.Equal(MTLCommandBufferStatus.Completed, command.Status);
-        Assert.Equal(PixelSamples.Create(3, 2, static sample => new Vector4(sample.X, 2f * sample.Y, 0.5f, 1f)), TextureSamples.Read(output, extent));
+        Assert.Equal(PixelSamples.Create(3, 2, static sample => new Vector4(sample.X, 2f * sample.Y, 0.5f, 1f)), TextureSamples.Read(output));
     }
 
     [Fact(Timeout = 15000)]
@@ -353,7 +344,7 @@ public sealed class EncoderQueueTests(TestHost host) {
         async Task<Vector4> BlendedAsync(FrameTextures textures) {
             using MPSCommandBuffer command = await encoder.Encode(pass, textures).RunAsync(token);
             _ = await PassEncoder.Completed(command).RunAsync(token);
-            return Assert.Single(TextureSamples.Read(output, extent));
+            return Assert.Single(TextureSamples.Read(output));
         }
 
         Vector4 first = await BlendedAsync(hinted);

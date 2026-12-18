@@ -65,12 +65,14 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     public Option<PixelPass> Subject { get; init; }
     public Option<NodaTime.Duration> Time { get; init; }
     public HashMap<GuideRole, PixelPass> Guides { get; init; }
+    public Option<(PixelPass Pass, ColorEncoding Encoding)> SourceColor { get; init; }
     public HashMap<string, PixelFrame> Images { get; init; }
     public HashMap<string, ColorTransform> Luts { get; init; }
     public int Samples { get; init; } = 32;
     public bool Rendering { get; init; }
 
-    public bool Formed => Signal is not Transfer.Linear;
+    public bool DisplayReferred { get; init; }
+    public bool Formed => DisplayReferred || Signal is not Transfer.Linear;
     public ColorEncoding Encoding => new(Working, Signal);
     public GaussLegendreRule Integration => s_rules(Samples);
 
@@ -145,7 +147,8 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     // --- [DISPLAYS]
 
-    public EffectContext Shown(DisplayDevice display) => this with { Display = display, Working = display.Encoding.Gamut, Signal = display.Encoding.Transfer };
+    public EffectContext Shown(DisplayDevice display)
+        => this with { Display = display, Working = display.Encoding.Gamut, Signal = display.Encoding.Transfer, DisplayReferred = true };
 
     // --- [COLORS]
 

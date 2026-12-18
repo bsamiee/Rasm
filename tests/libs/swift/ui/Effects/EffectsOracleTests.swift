@@ -23,7 +23,9 @@ struct EffectsOracleTests {
     @Test(.metal4) func dispatchCoversTheBoundOptionalOutput() async throws {
         let device = try MetalDevice.current
         let renderer = try Renderer.shared(for: device)
-        let source = try device.makeTexture(width: 5, height: 3, usage: .shaderRead) { x, y in SIMD4<UInt8>(UInt8(x), UInt8(y), 0, 255) }
+        let columns: [UInt8] = [17, 51, 77, 115, 161]
+        let rows: [UInt8] = [23, 94, 191]
+        let source = try device.makeTexture(width: columns.count, height: rows.count, usage: .shaderRead) { x, y in SIMD4(columns[x], rows[y], 101, 255) }
         let target = try device.makeTexture(width: source.width, height: source.height)
         let library = try renderer.pipelineLibrary(bundle: EffectLibrary.bundle)
         let pipeline = try await library.computePipeline(functionName: "field_copy", reflection: PipelineLibrary.bindingReflection)
@@ -31,7 +33,8 @@ struct EffectsOracleTests {
         let key = Pass.Binding.named(input.name)
         let copy = Pass(pipeline: pipeline, bindings: [.texture(0): .textures([target]), key: .texture(source)])
         _ = try await renderer.run([copy])
-        expectNoDifference(try target.texels(), try source.texels())
+        let expected = rows.flatMap { row in columns.map { column in SIMD4(column, row, 101, 255) } }
+        expectNoDifference(try target.texels(), expected)
         let ambiguous = Pass(pipeline: pipeline, bindings: [.texture(0): .texture(target), key: .texture(source), .texture(input.index): .texture(source)])
         await #expect(throws: RenderingError(.unmet(.argument(key)))) { _ = try await renderer.run([ambiguous]) }
     }

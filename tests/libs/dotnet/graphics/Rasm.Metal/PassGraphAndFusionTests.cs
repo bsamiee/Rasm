@@ -93,9 +93,9 @@ public sealed class PassGraphAndFusionTests(TestHost host) {
     public void RewritingTheSameTextureRefreshesItsDenoisedPixelsWithoutAContentHint() {
         PixelExtent extent = PixelExtent.Validated(32, 32).ThrowIfFail();
         PixelContent.Colors colors = new(AlphaConvention.Associated);
-        Vector4[] first = PixelSamples.Create(extent.Width, extent.Height, static _ => new Vector4(0.5f, 0.375f, 0.25f, 1f));
-        Vector4[] changed = PixelSamples.Create(extent.Width, extent.Height, static _ => new Vector4(0.125f, 0.75f, 0.5f, 1f));
-        PixelFrame replacement = new(default, extent, extent, colors, PixelSamples.Fill(changed));
+        Vector4[] first = PixelSamples.Create(extent.Width, extent.Height, new Vector4(0.5f, 0.375f, 0.25f, 1f));
+        PixelFrame replacement = new(default, extent, extent, colors,
+            PixelSamples.Fill(extent.Width, extent.Height, new Vector4(0.125f, 0.75f, 0.5f, 1f)));
         PixelPass pass = new PixelPass.Denoised(new PixelPass.Frame(), new DenoiseFilter.Beauty(None), DenoiseQuality.Fast);
         PixelPass reference = new PixelPass.Denoised(PixelPass.Of(replacement), new DenoiseFilter.Beauty(None), DenoiseQuality.Fast);
         Vector4[] detached = [.. PassEncoder.Rendered(reference, extent).Run().View.Span];
@@ -107,13 +107,13 @@ public sealed class PassGraphAndFusionTests(TestHost host) {
         before.Commit();
         before.WaitUntilCompleted();
         int center = extent.Height / 2 * extent.Width + extent.Width / 2;
-        Assert.True(Vector3.Distance(TextureSamples.Read(output, extent)[center].AsVector3(), detached[center].AsVector3()) > 0.125f);
+        Assert.True(Vector3.Distance(TextureSamples.Read(output)[center].AsVector3(), detached[center].AsVector3()) > 0.125f);
 
         _ = TexturePool.Written(input, replacement).ThrowIfFail();
         using MPSCommandBuffer after = encoder.Encode(pass, supplied).Run();
         after.Commit();
         after.WaitUntilCompleted();
 
-        Expect.Close(detached, TextureSamples.Read(output, extent), 1e-4f);
+        Expect.Close(detached, TextureSamples.Read(output), 1e-4f);
     }
 }

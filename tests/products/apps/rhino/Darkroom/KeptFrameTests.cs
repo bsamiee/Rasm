@@ -152,7 +152,7 @@ public sealed class KeptFrameTests(Studio studio) {
             from canvas in RenderFrame.Create(doc, sized)
             from channels in canvas.Add(original.Channels)
             from colors in Seq(Light * Vector4.UnitX + Vector4.UnitW, Light * Vector4.UnitY + Vector4.UnitW).MapM(color =>
-                canvas.Write(RenderWindow.StandardChannels.RGBA, area, PixelSamples.Create(size.Width, size.Height, _ => color)
+                canvas.Write(RenderWindow.StandardChannels.RGBA, area, PixelSamples.Create(size.Width, size.Height, color)
                     .AsMemory().Cast<Vector4, float>().AsMemory2D(size.Height, size.Width * 4))
                     .Bind(_ => use(original.Patched(canvas, area, feather: 0))))
             let picture = new PictureReading(Some(colors[0])) { Previous = Some(colors[1]) }

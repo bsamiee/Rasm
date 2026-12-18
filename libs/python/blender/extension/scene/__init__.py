@@ -1,5 +1,6 @@
 """Scene content: cameras, collections, materials, objects, worlds, and lights."""
 
+from ..ui._screens.projection import CameraProjection, viewport_camera
 from ._collections import active_editable, cloned, created, deleted, duplicated, grouped, instanced, ungrouped
 from ._lights.emitters import mesh_light_add, MeshLight
 from ._lights.groups import Assignment, Grouping, Kept, light_group_select, light_groups_assign, light_split, light_split_toggle, light_unsplit, PerEmitter, Shared, Split, Ungrouped
@@ -32,6 +33,7 @@ __all__ = [
     "Assignment",
     "Backdrop",
     "Bulk",
+    "CameraProjection",
     "Clay",
     "Emissive",
     "Emissives",
@@ -92,4 +94,5 @@ __all__ = [
     "sun_remove",
     "texture_setup",
     "ungrouped",
+    "viewport_camera",
 ]

@@ -8,6 +8,7 @@
 #include "rhino/values/geometry.h"
 #include "rhino/values/identities.h"
 #include "rhino/values/pixels.h"
+#include "rhino/viewport/frames.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -34,11 +35,20 @@ typedef struct rhino_world_axes_icon {
 
 [[gnu::nothrow]] rhino_status rhino_perspective_match(uint32_t view, const rhino_point* world, const rhino_screen_point* screen, size_t count, void* viewport);
 
+[[gnu::nothrow]] rhino_status rhino_viewport_camera_set(uint32_t document, rhino_uuid viewport, const void* projection, bool record);
+
+// --- [CONSTRUCTION PLANES]
+
+[[gnu::nothrow]] rhino_status rhino_construction_z_axis_set(void* viewport, bool visible);
+
 // --- [CAPTURES]
 
 [[gnu::nothrow]] rhino_status rhino_viewport_capture(uint32_t document, rhino_uuid viewport, const void* projection, rhino_uuid mode, rhino_rows pixels);
 
 [[gnu::nothrow]] rhino_status rhino_viewport_capture_draft(uint32_t document, rhino_uuid viewport, const void* projection, rhino_uuid mode, const void* draft, rhino_rows pixels);
+
+[[gnu::nothrow]] rhino_status rhino_viewport_capture_image(
+    uint32_t document, rhino_uuid viewport, const void* projection, rhino_uuid mode, const void* _Nullable draft, const rhino_frame_mask* _Nullable mask, rhino_rows pixels);
 
 // --- [TILES]
 

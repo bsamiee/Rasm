@@ -27,12 +27,17 @@ const bdnReport = ({
                 Statistics: { Mean: ns },
                 Measurements: [
                     { IterationMode: 'Overhead', IterationStage: 'Actual', LaunchIndex: 1, IterationIndex: 1, Operations: 100, Nanoseconds: 5 },
-                    ...Array.makeBy(10, (index) => ({ IterationMode: 'Workload', IterationStage: 'Actual', LaunchIndex: (index % launchCount) + 1, IterationIndex: Math.floor(index / launchCount) + 1, Operations: 10, Nanoseconds: (ns + (index % 3)) * 10 })),
+                    { IterationMode: 'Workload', IterationStage: 'Warmup', LaunchIndex: 1, IterationIndex: 1, Operations: 100, Nanoseconds: 19 },
+                    ...Array.makeBy(10, (index) => {
+                        const operations = index + 1;
+                        return { IterationMode: 'Workload', IterationStage: 'Actual', LaunchIndex: (index % launchCount) + 1, IterationIndex: Math.floor(index / launchCount) + 1, Operations: operations, Nanoseconds: (ns + (index % 3)) * operations };
+                    }),
                 ],
                 Memory: { BytesAllocatedPerOperation: alloc, Gen0Collections: 0, Gen1Collections: 0, Gen2Collections: 0, TotalOperations: 100 },
                 Metrics: [
                     { Value: alloc, Descriptor: { Id: 'Allocated Memory', Unit: 'B', TheGreaterTheBetter: false } },
                     { Value: exceptions, Descriptor: { Id: 'ExceptionFrequency', Unit: 'Count', TheGreaterTheBetter: false } },
+                    { Value: -64, Descriptor: { Id: 'footprint_growth_bytes', Unit: 'B', TheGreaterTheBetter: false } },
                 ],
             },
         ],
@@ -51,11 +56,22 @@ describe('BDN full JSON decoder', () => {
             wallCount: suite.benchmarks[0]?.metrics['wall_ns']?.samples.length,
             wallFirst: suite.benchmarks[0]?.metrics['wall_ns']?.samples[0],
             alloc: suite.benchmarks[0]?.metrics['alloc_bytes'],
+            footprintGrowth: suite.benchmarks[0]?.metrics['footprint_growth_bytes'],
             duplicateAllocation: suite.benchmarks[0]?.metrics['Allocated Memory'],
             excBudget: suite.benchmarks[0]?.metrics['exceptions']?.budget,
             debugTag: debugErr.reason._tag,
             debuggerTag: debuggerErr.reason._tag,
-        }).toStrictEqual({ identity: KERNEL, wallCount: 10, wallFirst: 1000, alloc: { samples: [0], unit: 'bytes', budget: 'ceiling', polarity: 'lower', sampling: 'sampled' }, duplicateAllocation: undefined, excBudget: 'zero-tolerance', debugTag: 'Refused', debuggerTag: 'Refused' });
+        }).toStrictEqual({
+            identity: KERNEL,
+            wallCount: 10,
+            wallFirst: 1000,
+            alloc: { samples: [0], unit: 'bytes', budget: 'ceiling', polarity: 'lower', sampling: 'sampled' },
+            footprintGrowth: { samples: [-64], unit: 'bytes', budget: 'ceiling', polarity: 'lower', sampling: 'sampled' },
+            duplicateAllocation: undefined,
+            excBudget: 'zero-tolerance',
+            debugTag: 'Refused',
+            debuggerTag: 'Refused',
+        });
     });
 
     it('joins iteration files and keeps companions aligned across interleaved launches', async () => {

@@ -95,10 +95,10 @@ static inline auto radial_menu_morph(const overlay_radial_menu_uniforms uniforms
 
     const half base_alpha = overlay_effective_alpha(body_color.a, reduce_transparency);
     const half dither = dither_8bit_offset(in.pixel);
-    const half4 ring_body_premul = premultiply(half4(metal::max(body_color.rgb * hdr_scale + dither, half3(0.0H)), base_alpha), ring_alpha);
-    const half4 glow_premul = premultiply(half4(half3(uniforms.glow_color.rgb) * hdr_scale, half(uniforms.glow_color.a)), glow_strength * ring_alpha);
-    const half4 rim_premul = premultiply(half4(uniforms.border_color), rim_factor * ring_alpha);
-    const half4 ring_premul = blend_normal_premul(blend_normal_premul(ring_body_premul, glow_premul), rim_premul);
+    const half4 ring_body_premul = premultiply(half4(metal::max(body_color.rgb * hdr_scale + dither, half3(0.0H)), base_alpha));
+    const half4 glow_premul = premultiply(half4(half3(uniforms.glow_color.rgb) * hdr_scale, half(uniforms.glow_color.a)), glow_strength);
+    const half4 rim_premul = premultiply(half4(uniforms.border_color), rim_factor);
+    const half4 ring_premul = ring_alpha * blend_normal_premul(blend_normal_premul(ring_body_premul, glow_premul), rim_premul);
 
     const half4 center_fill_premul = premultiply(half4(half3(uniforms.primary_color.rgb), overlay_effective_alpha(half(uniforms.primary_color.a), reduce_transparency)), center_fill);
     const half4 center_ring_premul = premultiply(half4(uniforms.border_color), center_ring);

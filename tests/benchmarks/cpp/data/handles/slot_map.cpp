@@ -165,6 +165,7 @@ auto find_measured(benchmark::State& state, Locality locality) -> Find_outcome {
         },
         [&pool] { pool.emplace(pool_serial); });
     verify_oracle(state, (std::uint64_t{count} * (count + 1U)) / 2U, actual);
+    verify_oracle(state, pool->size() == count, "the final insertion batch did not leave a populated pool");
     processed(state, state.range(0), state.range(0) * static_cast<std::int64_t>(sizeof(data::handles::Handle<>) + sizeof(std::uint64_t)));
 }
 

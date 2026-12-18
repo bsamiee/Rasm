@@ -186,10 +186,15 @@ public sealed record CameraPose(Plane Frame, Point3d Target, CameraLens Lens) {
             from posed in pose(viewport)
             from camera in use(() => new ViewportInfo(viewport))
             from written in IO.lift(posed.Write(camera))
-            from pushed in IO.lift(viewport.PushViewProjection)
-            from applied in IO.lift(() => Applied(viewport, camera)) | @catch(error => Calls.Accepted(viewport.PopViewProjection)
-                .MapFail(failure => Error.Many(Seq(error, failure))) >> IO.fail<Unit>(error))
+            from applied in Record(viewport, camera)
             select unit, redraw);
+
+    internal static IO<Unit> Record(RhinoViewport viewport, ViewportInfo camera)
+        => from unlocked in IO.lift(Fault.Unless(!viewport.LockedProjection, RhinoReason.Declined, viewport.Name))
+           from pushed in IO.lift(viewport.PushViewProjection)
+           from applied in IO.lift(() => Applied(viewport, camera)) | @catch(error => Calls.Accepted(viewport.PopViewProjection)
+               .MapFail(failure => Error.Many(Seq(error, failure))) >> IO.fail<Unit>(error))
+           select applied;
 
     internal static Fin<Unit> Edit(RhinoViewport viewport, Func<ViewportInfo, Fin<Unit>> edit) {
         using ViewportInfo camera = new(viewport);

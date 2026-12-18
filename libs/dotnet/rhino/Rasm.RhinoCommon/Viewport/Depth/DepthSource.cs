@@ -1,5 +1,7 @@
 using System.Drawing;
+using System.Drawing.Imaging;
 using CommunityToolkit.HighPerformance;
+using Rasm.RhinoCommon.Display.Conduits;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -20,7 +22,8 @@ public closed record DepthSource {
     public sealed record Captured(ViewportTarget Viewport, Seq<Step<ZBufferCapture>> Steps) : DepthSource;
 
     public sealed record Computed(ViewportInfo Projection, Seq<DepthObject> Objects, Size Size) : DepthSource {
-        public Seq<Plane> InwardClippingPlanes { get; init; }
+        /// <summary>Convex regions, each bounded by inward-facing planes. Geometry can fall inside any region.</summary>
+        public Seq<Seq<Plane>> InwardClippingRegions { get; init; }
 
         public Option<int> Workers { get; init; }
 
@@ -34,21 +37,9 @@ public closed record DepthSource {
             Drawn { Viewport: var target, Size: var size, Region: var region } => (
                 from valid in IO.lift(Fault.Unless(size.ForAll(Fits), RhinoReason.OutOfRange, size))
                 from row in Viewports.Resolve(doc, target)
-                from color in size.Traverse(pixels => Scopes.Acquired(Calls.Of(() => row.View.CaptureToBitmap(pixels, grid: false, worldAxes: false, cplaneAxes: false)))).As()
-                from pipeline in IO.lift(Conversions.Required(row.View.DisplayPipeline, subject: row.View.ActiveViewportID))
-                let extent = color.Map(static bitmap => bitmap.Size).IfNone(() => pipeline.FrameSize)
-                let area = region.IfNone(new Rectangle(System.Drawing.Point.Empty, extent))
-                from inside in IO.lift(Fault.Unless(
-                    area is { X: >= 0, Y: >= 0 } && Fits(area.Size)
-                        && (long)area.X + area.Width <= extent.Width && (long)area.Y + area.Height <= extent.Height,
-                    RhinoReason.OutOfRange, (extent, area)))
-                from projection in use(() => new ViewportInfo(row.Viewport) { FrustumAspect = (double)extent.Width / extent.Height })
-                from placed in Calls.Accepted(() => projection.SetScreenPort(new Rectangle(System.Drawing.Point.Empty, extent), 0, 1))
-                let world = projection.GetXform(CoordinateSystem.Screen, CoordinateSystem.World)
-                from mapped in IO.lift(Fault.Unless(world.IsValid, RhinoReason.Invalid, extent))
-                from read in IO.lift(() => Read(row.Viewport.Id, pipeline, extent, area))
-                select new DepthReading(area, read.Depths, static depth => depth is >= 0d and < 1d,
-                    (pixel, depth) => world * new Point3d(pixel.X + 0.5d, pixel.Y + 0.5d, depth), color: color, limits: Some(read.Limits)))
+                from read in Scopes.Acquired(IO.lift(() => Read(doc.RuntimeSerialNumber, row.Viewport.Id, region, size)),
+                    static reading => reading.Picture.Bind(static color => color.Match(Some: bitmap => IO.lift(bitmap.Dispose), None: () => unitIO)))
+                select read)
                 .OnMainThread,
             Captured { Viewport: var target, Steps: var steps } => (
                 from row in Viewports.Resolve(doc, target)
@@ -63,40 +54,99 @@ public closed record DepthSource {
                     RhinoReason.OutOfRange, (computed.Size, computed.Workers, computed.BandsPerWorker)))
                 from projection in use(IO.lift(() => new ViewportInfo(computed.Projection)).OnMainThread)
                 let area = new Rectangle(System.Drawing.Point.Empty, computed.Size)
-                from placed in Calls.Accepted(() => projection.SetScreenPort(area, 0, 1))
-                let distances = new Interval(projection.FrustumNear, projection.FrustumFar)
+                from unproject in IO.lift(() => Unproject(projection, area)).OnMainThread
                 from rendered in Rendered(computed, projection)
-                select new DepthReading(area, rendered.Depths, double.IsFinite,
-                    (pixel, depth) => projection.GetFrustumLine(pixel.X + 0.5d, pixel.Y + 0.5d).PointAt(distances.NormalizedParameterAt(depth)),
+                select new DepthReading(area, rendered.Depths, double.IsFinite, unproject,
                     ids: Some(new ReadOnlyMemory2D<uint>(rendered.Ids, area.Height, area.Width))),
         };
 
+    private static Fin<Func<System.Drawing.Point, double, Point3d>> Unproject(ViewportInfo projection, Rectangle area)
+        => from placed in Fault.Unless(projection.SetScreenPort(area, 0, 1), RhinoReason.Invalid, area)
+           let world = projection.GetXform(CoordinateSystem.Screen, CoordinateSystem.World)
+           let near = projection.FrustumNear
+           from valid in Fault.Unless(world.IsValid && near is > 0d and < double.PositiveInfinity, RhinoReason.Invalid, area)
+           let eye = projection.CameraLocation
+           let forward = -projection.CameraZ
+           let perspective = projection.IsPerspectiveProjection
+           select (Func<System.Drawing.Point, double, Point3d>)((pixel, depth) => {
+               Point3d point = world * new Point3d(pixel.X + 0.5d, pixel.Y + 0.5d, 0d);
+               return perspective ? eye + (point - eye) * (depth / near) : point + forward * (depth - near);
+           });
+
     private static bool Fits(Size size) => size is { Width: > 0, Height: > 0 } && (long)size.Width * size.Height <= System.Array.MaxLength;
 
-    private static unsafe Fin<(double[] Depths, (double Near, double Far) Limits)> Read(Guid viewport, DisplayPipeline pipeline, Size extent, Rectangle area) {
-        float[] buffer = GC.AllocateUninitializedArray<float>(area.Width * area.Height);
-        return Native.Value<(float Near, float Far)>(viewport, extremes => {
-            fixed (float* pixels = buffer)
-                return HostNative.rhino_depth_read((void*)Interop.NativeNonConstPointer(pipeline), extent.Height, area, pixels,
-                    (nuint)buffer.Length, &extremes->Near, &extremes->Far);
-        }, pipeline).Map(extremes => (System.Array.ConvertAll(buffer, static depth => (double)depth), ((double)extremes.Near, (double)extremes.Far)));
+    private static unsafe Fin<DepthReading> Read(uint document, Guid viewport, Option<Rectangle> region, Option<Size> color)
+        => Native.Sent(region, area => Native.Rows<rhino_depth_frame, Fin<DepthReading>>(
+            viewport, frame => Decoded(frame, color), sink => HostNative.rhino_depth_view_read(document, viewport, area, color.IsSome, *sink)))
+            .Bind(rows => rows.Head.ToFin(Fault.Of(RhinoReason.Missing, viewport)))
+            .Bind(static sample => sample);
+
+    private static unsafe Fin<DepthReading> Decoded(rhino_depth_frame frame, Option<Size> color) {
+        Rectangle area = frame.area;
+        Transform world = frame.pixel_to_world;
+        Size extent = new(frame.frame_width, frame.frame_height);
+        return from valid in Fault.Unless(Fits(area.Size) && world.IsValid && frame.bottom_up != null, RhinoReason.Invalid, area)
+               from matched in Fault.Unless(color.ForAll(size => size == extent) && color.IsSome == (frame.color != null), RhinoReason.Mismatched, extent)
+               let depths = Copied(frame.bottom_up, area.Width, area.Height)
+               from bitmap in frame.color == null ? Option<Bitmap>.None : PixelView.Read(*frame.color, ColorBitmap).Map(Some)
+               select new DepthReading(area, depths, DepthReading.DrawnHit,
+                   (pixel, depth) => world * new Point3d(pixel.X + 0.5d, pixel.Y + 0.5d, depth), color: bitmap);
+    }
+
+    private static unsafe Bitmap ColorBitmap(PixelView source) {
+        Bitmap bitmap = new(source.Size.Width, source.Size.Height, PixelFormat.Format32bppArgb);
+        try {
+            BitmapData locked = bitmap.LockBits(new Rectangle(System.Drawing.Point.Empty, source.Size), ImageLockMode.WriteOnly, bitmap.PixelFormat);
+            try {
+                foreach (int y in Enumerable.Range(0, source.Size.Height)) {
+                    ReadOnlySpan<byte> row = source.Row(y);
+                    row.CopyTo(new Span<byte>((void*)(locked.Scan0 + (nint)y * locked.Stride), row.Length));
+                }
+            } finally {
+                bitmap.UnlockBits(locked);
+            }
+            return bitmap;
+        } catch {
+            bitmap.Dispose();
+            throw;
+        }
+    }
+
+    private static unsafe double[] Copied(float* source, int width, int height) {
+        double[] depths = GC.AllocateUninitializedArray<double>(width * height);
+        for (int row = 0; row < height; row++) {
+            ReadOnlySpan<float> input = new(source + (height - 1 - row) * width, width);
+            Span<double> output = depths.AsSpan(row * width, width);
+            for (int column = 0; column < width; column++)
+                output[column] = input[column];
+        }
+        return depths;
     }
 
     // --- [SCENES]
 
     private static unsafe Fin<nint> Created(Computed computed, ViewportInfo projection)
         => Native.Value<nint>(typeof(Computed), scene => {
+            Seq<Seq<Plane>> regions = computed.InwardClippingRegions;
+            Plane[] sides = [.. regions.Bind(static region => region)];
+            fixed (Plane* planes = sides)
             fixed (rhino_mesh_parameters* meshing = computed.Objects.Map(static entry => entry.Mesh.Map(Native.Meshing).IfNone(default(rhino_mesh_parameters))).ToArray()) {
                 nint fields = (nint)meshing;
+                Seq<nint> offsets = regions.Scan((nint)planes, static (start, region) => start + (nint)region.Count * sizeof(Plane));
+                rhino_depth_region[] clipping = regions.Zip(offsets, static (region, start) => new rhino_depth_region {
+                    planes = (Plane*)start,
+                    plane_count = (nuint)region.Count,
+                }).ToArray();
                 fixed (rhino_depth_object* objects = computed.Objects.Select((entry, index) => new rhino_depth_object {
                     geometry = (void*)Interop.NativeGeometryConstPointer(entry.Geometry),
                     mesh_parameters = entry.Mesh.IsSome ? (rhino_mesh_parameters*)fields + index : null,
                     id = entry.Id,
                 }).ToArray())
-                fixed (Plane* planes = computed.InwardClippingPlanes.AsSpan())
+                fixed (rhino_depth_region* clips = clipping) {
                     return HostNative.rhino_depth_scene_create(
                         (void*)Interop.NativeNonConstPointer(projection), (uint)computed.Size.Width, (uint)computed.Size.Height,
-                        objects, (nuint)computed.Objects.Count, planes, (nuint)computed.InwardClippingPlanes.Count, (rhino_depth_scene**)scene);
+                        objects, (nuint)computed.Objects.Count, clips, (nuint)clipping.Length, (rhino_depth_scene**)scene);
+                }
             }
         }, computed, projection);
 
@@ -118,16 +168,17 @@ public closed record DepthSource {
                 token.ThrowIfCancellationRequested();
                 int top = (int)((long)size.Height * band / bands);
                 int bottom = (int)((long)size.Height * (band + 1) / bands);
-                outcomes[band] = Band(scene, size, top, bottom - top, depths, ids);
+                outcomes[band] = Band(scene, size, top, bottom - top, depths, ids, token);
+                token.ThrowIfCancellationRequested();
                 return ValueTask.CompletedTask;
             }).ConfigureAwait(false);
             return toSeq(outcomes).Traverse(identity).As().Map(_ => (Depths: depths, Ids: ids));
         }).Bind(static result => IO.lift(result));
 
-    private static unsafe Fin<Unit> Band(nint scene, Size size, int top, int rows, double[] depths, uint[] ids)
-        => Native.Value<Unit>((size, top, rows), _ => {
+    private static unsafe Fin<Unit> Band(nint scene, Size size, int top, int rows, double[] depths, uint[] ids, CancellationToken token)
+        => Native.Cancelable(cancellation => Native.Value<Unit>((size, top, rows), _ => {
             fixed (double* depth = depths.AsSpan(size.Width * top, size.Width * rows))
             fixed (uint* hits = ids.AsSpan(size.Width * top, size.Width * rows))
-                return HostNative.rhino_depth_scene_render((rhino_depth_scene*)scene, (uint)top, (uint)rows, depth, hits, (nuint)size.Width * (nuint)rows);
-        });
+                return HostNative.rhino_depth_scene_render_interruptible((rhino_depth_scene*)scene, (uint)top, (uint)rows, depth, hits, (nuint)size.Width * (nuint)rows, cancellation);
+        }), token);
 }

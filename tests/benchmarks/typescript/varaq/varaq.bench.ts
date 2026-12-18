@@ -1,6 +1,6 @@
 import { Workload } from '@rasm/bench/workload';
 import { Rank } from '@rasm/varaq/rank';
-import { Array, identity, Struct } from 'effect';
+import { Array, Struct } from 'effect';
 import { assert, describe, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -57,9 +57,9 @@ describe('@rasm/varaq', () => {
                 return [count, { count, source, unordered: random.fork(`tabs ${count}`).shuffle(listed), index: Rank.index(source) }] as const;
             }),
             (workload) => [
-                workload('Rank.recent tabs', { work: ({ unordered }) => Rank.recent(unordered, VISITS, HOST_TAB).map(Struct.get('id')), verify: (ids, { count }) => assert.deepStrictEqual(ids, [...RECENT, ...Array.range(RECENT.length + 1, count)]), cost: (count) => count * Math.log2(count) }),
-                workload('Rank.index tabs', { work: ({ source }) => Rank.index(source), verify: (index) => verifyLookups(lookUp(index)), digest: lookUp, cost: identity }),
-                workload('Rank.query tabs', { work: ({ index }) => lookUp(index), verify: verifyLookups, cost: identity }),
+                workload('Rank.recent tabs', { work: ({ unordered }) => Rank.recent(unordered, VISITS, HOST_TAB).map(Struct.get('id')), verify: (ids, { count }) => assert.deepStrictEqual(ids, [...RECENT, ...Array.range(RECENT.length + 1, count)]) }),
+                workload('Rank.index tabs', { work: ({ source }) => Rank.index(source), verify: (index) => verifyLookups(lookUp(index)), digest: lookUp }),
+                workload('Rank.query tabs', { work: ({ index }) => lookUp(index), verify: verifyLookups }),
             ],
         );
     });

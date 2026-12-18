@@ -1,4 +1,8 @@
 {
+    "Value.Decrease": "تقليل {field}",
+    "Value.Increase": "زيادة {field}",
+    "Value.Edit": "تحرير {field}",
+    "Value.Component": "{field}، القيمة {index}",
     "Back": "رجوع",
     "Next": "التالي",
     "Done": "تم",

@@ -9,6 +9,7 @@ import { AutomationClient } from '@rasm/macos-automation/client.node';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { Element } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
+import { InterfaceQuery } from '@rasm/macos-automation/interface/query';
 import { omitDefault } from '@rasm/macos-automation/omit-default';
 import { Server } from '@rasm/mcp/server';
 import { Array, Context, Effect, Match, Predicate, Record, Schema, SchemaGetter, SchemaTransformation, String, Struct } from 'effect';
@@ -28,6 +29,9 @@ const HIDDEN = { container: ['locator'], control: ['locator', 'positional'], opt
 // --- [MODELS] --------------------------------------------------------------------------
 
 const At = Schema.Union([Element.Ref, Schema.NonEmptyString]).annotate({ description: 'Reference number or label path (File > Export)' });
+const ActionTarget = Schema.Union([Action.Target, Schema.NonEmptyString]).annotate({ description: 'Reference number, label path (File > Export), or session reference from an Accessibility hit test' });
+const Image = Schema.String.check(Schema.isUUID());
+const Space = Schema.optionalKey(Schema.Union([Schema.Literal('screen'), Image])).annotate({ description: 'Image ID from view or act, or screen for absolute screen points. Omit to use the latest image of the selected window when available.' });
 const Sample = Schema.Array(Schema.Finite)
     .check(Schema.isMinLength(2), Schema.isMaxLength(5))
     .pipe(Schema.refine(Schema.is(Action.PointerInput.fields.pointer), { expected: '[x, y], [x, y, pressure], or [x, y, pressure, tiltX, tiltY]' }));
@@ -35,7 +39,7 @@ const Key = Schema.Union([Schema.String, Element.KeyCode])
     .annotate({ description: 'Character, key name (return, tab, escape, left, f1-f19, ...), or virtual key code' })
     .pipe(Schema.decodeTo(Element.Shortcut.fields.key, { decode: SchemaGetter.passthrough(), encode: SchemaGetter.passthrough() }));
 const HoldModifiers = Schema.Array(Element.Modifier).check(Schema.isMinLength(1)).pipe(Schema.refine(Array.isReadonlyArrayNonEmpty));
-const Position = Schema.Union([At, Sample]);
+const Position = Schema.Union([ActionTarget, Sample]);
 const Wait = Schema.Finite.check(Schema.isGreaterThan(0)).pipe(Schema.decodeTo(Schema.Duration, SchemaTransformation.durationFromMillis));
 const timing = {
     hold: Schema.optionalKey(Action.Timing.hold.schema.pipe(Schema.annotateEncoded({ description: 'Milliseconds from down to up' }))),
@@ -60,7 +64,7 @@ const Step = Schema.Union([
             _tag: Schema.tagDefaultOmit(fields._tag.schema.literal),
             key: Schema.optionalKey(Key),
             text: fields.text.annotate({ description: 'Text to insert. Use key for navigation or a shortcut.' }),
-            at: Schema.optionalKey(At.annotate({ description: 'Element to receive the input. Omit to use the target application’s focused control.' })),
+            at: Schema.optionalKey(ActionTarget.annotate({ description: 'Reference number, label path, or session reference from inspect. Omit to use the target application’s focused control.' })),
             from: fields.from.annotate({ description: 'First macOS route allowed. Choose window to send input directly to the target window.' }),
             ...timing,
         }),
@@ -70,13 +74,14 @@ const Step = Schema.Union([
         (fields) => ({
             ...Struct.omit(fields, ['windows']),
             _tag: Schema.tagDefaultOmit(fields._tag.schema.literal),
-            pointer: Position.annotate({ description: 'Element or [x, y] point, with optional pen pressure and tilt. Coordinates use the last view image in pixels, or screen points when there is no view image.' }),
+            pointer: Position.annotate({ description: 'Element or [x, y] point, with optional pen pressure and tilt' }),
             path: Position.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Positions moved through after pointer' }),
             button: fields.button.annotate({ description: 'left when absent, none hovers' }),
             by: fields.by.annotate({ description: 'Scroll distance [horizontal, vertical]' }),
             unit: fields.unit.annotate({ description: 'pixel when absent' }),
             ...timing,
             in: Schema.optionalKey(At.annotate({ description: 'Window number or reference for coordinate input. Identifies the window when several are visible.' })),
+            space: Space,
             from: fields.from.annotate({ description: 'First macOS route allowed. Choose window for a position inside a custom drawing or canvas.' }),
         }),
         { unsafePreserveChecks: true },
@@ -85,7 +90,7 @@ const Step = Schema.Union([
         (fields) => ({
             ...fields,
             _tag: Schema.tagDefaultOmit(fields._tag.schema.literal),
-            at: At,
+            at: ActionTarget,
             action: fields.action.annotate({ description: 'Accessibility action inspect prints, press when absent' }),
             to: fields.to.annotate({ description: 'Value set, dates in ISO 8601, choices by option label, window frames as [[x, y], [width, height]]; text on the clipboard reference copies it' }),
             range: fields.range.annotate({ description: 'Text selected, or replaced by to, as { location, length } or itself' }),
@@ -98,8 +103,10 @@ const Step = Schema.Union([
 const Shown = Schema.Literals(['front', 'all', 'document', 'object']);
 const isIdentified = Schema.is(Shown.pick(['document', 'object']));
 const isObject = Schema.is(Shown.pick(['object']));
+const Rectangle = Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]).check(Schema.makeFilter(({ 2: wide, 3: high }: readonly [number, number, number, number]) => wide > 0 && high > 0, { expected: 'rectangle [x, y, width, height] with positive size' }));
+const isRectangle = Schema.is(Rectangle);
 const IDENTIFIED_BY = { document: 'Document URL a result prints', object: 'object specifier' } as const;
-const Frame = Capture.Frame.mapFields(Struct.omit(['png']));
+const Frame = Capture.Frame.mapFields((fields) => ({ ...Struct.omit(fields, ['png']), image: Schema.optionalKey(Image).annotate({ description: 'Pixel coordinates in this image can be passed to space' }) }));
 const isInt = Schema.is(Schema.Int);
 const Label = Schema.Union([Schema.String, Element.cases.control.fields.label.schema]).pipe(
     Schema.decodeTo(Schema.toType(Element.cases.control.fields.label.schema), SchemaTransformation.transform({ decode: (given) => (Predicate.isString(given) ? { text: given } : given), encode: (label) => (label.source === undefined ? label.text : label) })),
@@ -136,12 +143,9 @@ const parameters = <Shown extends Schema.Literals<readonly string[]>>(shown: Sho
     const named = shown.literals.filter(isIdentified);
     const objects = named.some(isObject);
     return Schema.Struct({
-        of: Schema.optionalKey(
-            Schema.Union([shown, At, Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]).check(Schema.makeFilter(({ 2: wide, 3: high }: readonly [number, number, number, number]) => wide > 0 && high > 0, { expected: 'rectangle [x, y, width, height] with positive size' }))]).annotate({
-                description: `front when absent, all for every target window or the whole screen without a target, ${EITHER.format(named)} by id, window number a result printed, reference number or label path, or rectangle [x, y, width, height] in pixels of the last view image of a window, or in screen points when none is held`,
-            }),
-        ),
+        of: Schema.optionalKey(Schema.Union([shown, At, Rectangle]).annotate({ description: `front when absent, all for every target window or the whole screen without a target, ${EITHER.format(named)} by id, window number, reference number, label path, or rectangle [x, y, width, height]` })),
         in: Schema.optionalKey(At.annotate({ description: 'Window number, reference, or label path of the window holding the rectangle, among several viewed' })),
+        space: Space,
         id: Schema.optionalKey(Schema.String.annotate({ description: named.map((each) => IDENTIFIED_BY[each]).join(', or ') })),
         annotations: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Draws the frame and reference of each control' })),
         text: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Reads on-screen text with clickable coordinates' })),
@@ -149,10 +153,11 @@ const parameters = <Shown extends Schema.Literals<readonly string[]>>(shown: Sho
         frames: Capture.fields.mode.cases.recording.fields.keyFrameLimit.annotate({ description: 'Maximum key frames, 1 the last state' }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(frames))),
         into: Schema.optionalKey(ApplicationCatalog.Location.check(Schema.makeFilter((url: URL) => url.protocol === 'file:', { expected: 'absolute file path or file URL' })).pipe(Schema.annotateEncoded({ description: 'Path the recording is also written to, .mov or .mp4' }))),
     }).check(
-        Schema.makeFilter(({ of, id, annotations = false, text = false, duration, into }: { readonly of?: unknown; readonly id?: string; readonly annotations?: boolean; readonly text?: boolean; readonly duration?: unknown; readonly into?: URL }) => [
+        Schema.makeFilter(({ of, id, space, annotations = false, text = false, duration, into }) => [
             ...(duration !== undefined && (annotations || text || isObject(of)) ? [{ path: ['duration'], issue: `not taken with ${EITHER.format(['annotations', 'text', ...(objects ? ['of:"object"'] : [])])}` }] : []),
             ...(into !== undefined && duration === undefined ? [{ path: ['into'], issue: 'takes duration' }] : []),
             ...(id === undefined && isIdentified(of) ? [{ path: ['id'], issue: `required with ${EITHER.format(named.map((each) => `of:"${each}"`))}` }] : []),
+            ...(space !== undefined && !isRectangle(of) ? [{ path: ['space'], issue: 'takes a rectangle in of' }] : []),
         ]),
     );
 };
@@ -192,7 +197,7 @@ const applications = Tool.make('applications', {
     .annotateMerge(Context.make(Tool.Destructive, true).pipe(Context.add(Tool.Idempotent, false), Context.add(Tool.OpenWorld, false)))
     .annotate(Server.Instructions, ['Start with applications, open sets the target of later calls.', 'Results open with events, dialogs, hangs, and exits of attached applications since the last call.']);
 const view = Tool.make('view', {
-    description: 'Shows windows, elements, documents, or rectangles as images or key frames; rectangles and act points count pixels of the last whole window image, or screen points when none is held',
+    description: 'Shows windows, elements, documents, or rectangles as images or key frames. Use the returned image ID for pixel coordinates.',
     parameters: parameters(Shown.pick(['front', 'all', 'document'])),
     success: Schema.Struct({
         captures: omitDefault.list(Capture.Outcome.mapFields(Struct.assign({ instance: Schema.optionalKey(Instance.fields.instance), frames: Schema.Array(AutomationError.Result(Frame)), movie: Schema.optionalKey(Schema.URL) }))),
@@ -204,17 +209,24 @@ const view = Tool.make('view', {
     dependencies: [Server.Handle],
 }).annotate(Tool.Destructive, false);
 const inspect = Tool.make('inspect', {
-    description: 'Reads the target interface tree with references act and view take, or searches its shown and remembered items',
+    description: 'Reads or searches the target interface, or asks macOS which accessible element is at a point',
     parameters: Schema.Struct({
-        in: Schema.optionalKey(At.annotate({ description: `Container or control read in full: menu items, ${rows} rows of a collection, text runs, control actions` })),
+        in: Schema.optionalKey(At.annotate({ description: `Window for a point hit test. For an interface read, container or control read in full: menu items, ${rows} rows of a collection, text runs, control actions.` })),
+        at: Schema.optionalKey(Element.Point.annotate({ description: 'Point [x, y] to hit test. Access depends on what the application exposes through macOS Accessibility.' })),
+        space: Space,
         find: Schema.optionalKey(Schema.String.annotate({ description: 'Text of labels, values, and help' })),
         kind: Schema.optionalKey(Element.cases.control.fields.kind.annotate({ description: 'Works with or without find' })),
         unopened: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Lists openers of menus, dialogs, or options never seen open' })),
         from: Schema.optionalKey(Element.ReadScope.cases.rows.fields.from.annotate({ description: 'First row of a collection read, 0 when absent' })),
         wait: Schema.optionalKey(Wait.pipe(Schema.annotateEncoded({ description: 'Maximum milliseconds to wait for a change since the last read' }))),
-    }),
+    }).check(
+        Schema.makeFilter(({ at, space, find, kind, unopened, from, wait }) => (at === undefined ? space === undefined : find === undefined && kind === undefined && unopened !== true && from === undefined && wait === undefined), {
+            expected: 'point with optional image space and window, or interface search and wait parameters',
+        }),
+    ),
     success: Schema.Struct({
         tree,
+        hit: Schema.optionalKey(InterfaceQuery.Results.mapFields((fields) => ({ ...fields, at: Element.Point, window: Schema.optionalKey(Element.WindowNumber), matches: Schema.Array(fields.matches.value.mapFields(Struct.assign({ actions: AutomationError.Result(Schema.Array(InterfaceQuery.Action)) }))) }))),
         items: item.pipe(Schema.Array, Schema.optionalKey),
         remembered: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Recalled)).annotate({ description: 'Items no read shows, under the path of their container; act and view take each ref' })),
         next: Schema.optionalKey(Schema.Struct({ in: Element.Ref, from: Element.ReadScope.cases.rows.fields.from })),

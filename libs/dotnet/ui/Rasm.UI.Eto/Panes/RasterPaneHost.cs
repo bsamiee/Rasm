@@ -6,6 +6,7 @@ using Eto.Forms;
 using Rasm.Traversals;
 using Rasm.UI.Accessibility;
 using Rasm.UI.Editing;
+using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Eto.Input;
 using Rasm.UI.Eto.Styling;
@@ -195,7 +196,10 @@ public sealed partial class RasterPaneHost : IPaneHost {
         return new Stage(
             _covered.Map(static held => SKRect.Create(held.Bounds.Size)).IfNone(SKRect.Create(docked.Size)),
             owner.Map(static window => window.LogicalPixelSize).IfNone(static () => Screen.PrimaryScreen.LogicalPixelSize)) {
-            Panel = _covered.Bind(held => PaneHost.Edged(held.Bounds, docked)),
+            Panel = Some(docked).Filter(frame => Docked.Loaded && Docked.Visible && !frame.IsEmpty)
+                .Bind(frame => _covered.Match(
+                    Some: held => PaneHost.Edged(held.Bounds, frame),
+                    None: () => Some((UnitPoint.Center, SKRect.Create(frame.Size))))),
             Regions = _covered.ToSeq().Bind(held => toSeq(held.Regions.AsIterable()).Map(region =>
                 new StageRegion(region.Key, Spanned([region.Value.Frame], held.Bounds.Location)) {
                     Window = bounds.Find(region.Value.Owner.NativeHandle),
@@ -316,11 +320,7 @@ public sealed partial class RasterPaneHost : IPaneHost {
                 _copied = (id, copied.Transfer);
             }),
             PaneChange.Pasting pasting => Requested(pasting.Pane, () => Read(Clipboard.Instance).Map(static InputEvent (transfer) => new InputEvent.Pasted(transfer))),
-            PaneChange.Browsing browsing => Requested(browsing.Pane, () => new InputEvent.Picked(browsing.Field, browsing.Rules.Choice.Switch(
-                (Host: this, Asked: browsing),
-                open: static state => state.Host.Filed(new OpenFileDialog(), state.Asked),
-                save: static state => state.Host.Filed(new SaveFileDialog(), state.Asked),
-                folder: static state => state.Host.Foldered(state.Asked)))),
+            PaneChange.Browsing browsing => Requested(browsing.Pane, () => new InputEvent.Picked(browsing.Field, Browse(Docked, browsing.Rules, browsing.Current))),
         };
 
     private IO<Unit> Requested(Key key, Func<Option<InputEvent>> read)
@@ -495,13 +495,16 @@ public sealed partial class RasterPaneHost : IPaneHost {
 
     private Unit Written(IDataObject target, string id, Transfer transfer) {
         target.SetString(id, _kind);
-        return transfer switch {
+        return WriteTransfer(target, transfer);
+    }
+
+    public static Unit WriteTransfer(IDataObject target, Transfer transfer)
+        => transfer switch {
             Transfer.Text text => ignore(target.Text = text.Value),
             Transfer.Files files => ignore(target.Uris = [.. files.Entries.Map(static entry => new Uri(entry.FullName))]),
             Transfer.Color color => ignore(target.Text = color.Value.Hex),
             Transfer.Keys => unit,
         };
-    }
 
     private Option<Transfer> Read(IDataObject source) {
         Option<Transfer> local = source.Contains(_kind) switch {
@@ -509,13 +512,15 @@ public sealed partial class RasterPaneHost : IPaneHost {
                 || _copied.Filter(held => string.Equals(held.Id, id, StringComparison.Ordinal)).Map(static held => held.Value)),
             false => None,
         };
-        return local
-            || Some(source).Filter(static held => held.ContainsUris)
+        return local || ReadTransfer(source);
+    }
+
+    public static Option<Transfer> ReadTransfer(IDataObject source)
+        => Some(source).Filter(static held => held.ContainsUris)
                 .Map(static held => toSeq(held.Uris).Filter(static uri => uri.IsFile)
                     .Map(static FileSystemInfo (uri) => Directory.Exists(uri.LocalPath) ? new DirectoryInfo(uri.LocalPath) : new FileInfo(uri.LocalPath)).Strict())
                 .Filter(static files => !files.IsEmpty).Map(static Transfer (files) => new Transfer.Files(files))
             || Some(source).Filter(static held => held.ContainsText).Map(static Transfer (held) => new Transfer.Text(held.Text));
-    }
 
     private Fin<Unit> Lifted(Pane pane, PaneChange.Lifted lifted) {
         Drawable surface = Seated(pane).Surface;
@@ -547,20 +552,26 @@ public sealed partial class RasterPaneHost : IPaneHost {
         _dragged = None;
     }
 
-    private Option<string> Filed(FileDialog dialog, PaneChange.Browsing asked) {
+    public static Option<string> Browse(Control owner, FileRules rules, Option<string> current)
+        => rules.Choice.Switch((Owner: owner, Rules: rules, Current: current),
+            open: static state => Filed(state.Owner, new OpenFileDialog(), state.Rules, state.Current),
+            save: static state => Filed(state.Owner, new SaveFileDialog(), state.Rules, state.Current),
+            folder: static state => Foldered(state.Owner, state.Current));
+
+    private static Option<string> Filed(Control owner, FileDialog dialog, FileRules rules, Option<string> current) {
         using FileDialog shown = dialog;
-        asked.Rules.Kinds.Iter(kind => shown.Filters.Add(new FileFilter(kind.Name, [.. kind.Extensions.Map(static extension => $".{extension}")])));
-        asked.Current.Iter(current => shown.FileName = current);
-        return shown.ShowDialog(Docked) switch {
+        rules.Kinds.Iter(kind => shown.Filters.Add(new FileFilter(kind.Name, [.. kind.Extensions.Map(static extension => $".{extension}")])));
+        current.Iter(path => shown.FileName = path);
+        return shown.ShowDialog(owner) switch {
             DialogResult.Ok => Some(shown.FileName),
             _ => None,
         };
     }
 
-    private Option<string> Foldered(PaneChange.Browsing asked) {
+    private static Option<string> Foldered(Control owner, Option<string> current) {
         using SelectFolderDialog shown = new();
-        asked.Current.Iter(current => shown.Directory = current);
-        return shown.ShowDialog(Docked) switch {
+        current.Iter(path => shown.Directory = path);
+        return shown.ShowDialog(owner) switch {
             DialogResult.Ok => Some(shown.Directory),
             _ => None,
         };
@@ -626,7 +637,7 @@ public sealed partial class RasterPaneHost : IPaneHost {
 
     public static Option<PointerButton> Button(MouseButtons buttons) => s_buttons.Find(row => buttons.HasFlag(row.Held)).Map(static row => row.Button);
 
-    internal static Cursor Pointer(CursorShape shape)
+    public static Cursor Pointer(CursorShape shape)
         => Cursors.Cached(shape.Map(
             @default: CursorType.Default, pointer: CursorType.Pointer, text: CursorType.IBeam, crosshair: CursorType.Crosshair, move: CursorType.SizeAll,
             grab: CursorType.Move, grabbing: CursorType.Move, columnResize: CursorType.VerticalSplit, rowResize: CursorType.HorizontalSplit, notAllowed: CursorType.NotAllowed));

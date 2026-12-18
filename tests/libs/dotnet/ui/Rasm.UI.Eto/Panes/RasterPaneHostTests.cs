@@ -37,14 +37,13 @@ public sealed class RasterPaneHostTests {
             Mount mount = Mount.Over(stage, UI.Styling.Theme.Of(appearance).Solved(appearance).ThrowIfFail(), page.Host.Shaping);
             Drawable.ICallback callbacks = Assert.IsType<Drawable.ICallback>(((ICallbackSource)surface).Callback, exactMatch: false);
             using Bitmap destination = new(surface.Size, PixelFormat.Format32bppRgba);
-            using SKSurface source = SKSurface.Create(new SKImageInfo(surface.Width, surface.Height));
-            Assert.NotNull(source);
-            using SKPaint blue = new() { Color = SKColors.Blue };
-            source.Canvas.Clear(SKColors.Red);
-            source.Canvas.DrawRect(SKRect.Create(0f, frame.MidY, frame.Width, frame.Height / 2f), blue);
-            using ImageSource.Still bands = new(source.Captured());
-            source.Canvas.Clear(SKColors.Lime);
-            using ImageSource.Still replacement = new(source.Captured());
+            using SKSurface source = Snapshots.Raster(new SKImageInfo(surface.Width, surface.Height));
+            using ImageSource.Still bands = new(source.Captured(canvas => {
+                using SKPaint blue = new() { Color = SKColors.Blue };
+                canvas.Clear(SKColors.Red);
+                canvas.DrawRect(SKRect.Create(0f, frame.MidY, frame.Width, frame.Height / 2f), blue);
+            }));
+            using ImageSource.Still replacement = new(source.Captured(static canvas => canvas.Clear(SKColors.Lime)));
             page.Host.Apply([new PaneChange.Opened(pane, PanePlane.Docked), new PaneChange.Moved(pane, None, frame, frame, 1f)]).Run();
 
             void Paint(ImageSource image, SKRect damage) {
@@ -187,9 +186,9 @@ public sealed class RasterPaneHostTests {
     public async Task AVisibleFrameKeepsItsPixelsUntilItsReplacementIsPainted() {
         CancellationToken token = TestContext.Current.CancellationToken;
         TaskCompletionSource originalPainted = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        TaskCompletionSource<SKSizeI> replacing = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource replacing = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource replaced = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        TaskCompletionSource<SKImage> pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource<SKColor> pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
         static bool Shows(InterfaceSession<Sequence> session, SKColor color) {
             using SKImage drawn = session.Picture(None, 1f).Run();
             using SKPixmap pixels = drawn.PeekPixels();
@@ -198,16 +197,12 @@ public sealed class RasterPaneHostTests {
                 .Any(sample => Math.Abs(sample.Red - color.Red) < 15 && Math.Abs(sample.Green - color.Green) < 15 && Math.Abs(sample.Blue - color.Blue) < 15));
         }
 
-        Interface<Sequence> declared = Film((frame, size) => frame.Revision is 0
-            ? IO.lift(() => {
-                using SKSurface surface = SKSurface.Create(new SKImageInfo(size.Width, size.Height));
-                surface.Canvas.Clear(SKColors.Magenta);
-                return surface.Snapshot();
-            })
+        Interface<Sequence> declared = Film((frame, size) => (frame.Revision is 0
+            ? IO.pure(SKColors.Magenta)
             : IO.liftAsync(env => {
-                replacing.TrySetResult(size);
+                replacing.TrySetResult();
                 return pending.Task.WaitAsync(env.Token);
-            }));
+            })).Map(color => Snapshots.Draw(new SKImageInfo(size.Width, size.Height), canvas => canvas.Clear(color))));
         await using RasterPage page = await RasterPage.ShownAsync(s_client);
         StateSource<Sequence> source = StateSource.Held(new Sequence([new(1)]));
         InterfaceSession<Sequence> film = await Application.Instance.InvokeAsync(() => {
@@ -222,13 +217,10 @@ public sealed class RasterPaneHostTests {
         try {
             await originalPainted.Task.WaitAsync(token);
             await Application.Instance.InvokeAsync(() => source.Write(new Commit<Sequence>(nameof(Sequence.Frames), static _ => new Sequence([new(1, 1)]))).Run());
-            SKSizeI size = await replacing.Task.WaitAsync(token);
+            await replacing.Task.WaitAsync(token);
             Assert.True(await Application.Instance.InvokeAsync(() => Shows(film, SKColors.Magenta)));
 
-            using SKSurface replacement = SKSurface.Create(new SKImageInfo(size.Width, size.Height));
-            Assert.NotNull(replacement);
-            replacement.Canvas.Clear(SKColors.Lime);
-            pending.SetResult(replacement.Captured());
+            pending.SetResult(SKColors.Lime);
             await replaced.Task.WaitAsync(token);
             Assert.False(await Application.Instance.InvokeAsync(() => Shows(film, SKColors.Magenta)));
         } finally {

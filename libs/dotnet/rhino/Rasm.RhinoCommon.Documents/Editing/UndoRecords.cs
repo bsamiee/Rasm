@@ -36,10 +36,11 @@ public static class UndoRecords {
 
     private static IO<Unit> Stepped(
         RhinoDoc doc, Func<bool> step, Func<UndoRecordEntry[]> pending, Option<uint> through, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
-        => IO.lift(() => through.Match(
+        => (IO.lift(() => Fault.Unless(doc.CurrentUndoRecordSerialNumber is 0, RhinoReason.Taken, doc.CurrentUndoRecordSerialNumber))
+            >> IO.lift(() => through.Match(
                 Some: serial => Conversions.Present(System.Array.FindIndex(pending(), entry => entry.SerialNumber == serial))
                     .ToFin(Fault.Of(RhinoReason.Missing, serial)),
-                None: static () => 0))
+                None: static () => 0)))
             .Bind(IO<Unit> (int last) => toSeq(Enumerable.Range(0, last + 1)).FoldM(unit, IO<Unit> (Unit _, int index) =>
                 from moved in IO.lift(Fin<Unit> () => Fault.Unless(step(), RhinoReason.Declined, (member, line), index))
                 let open = Conversions.Present(doc.CurrentUndoRecordSerialNumber)
@@ -73,9 +74,10 @@ public static class UndoRecords {
         => Calls.Accepted(() => doc.AddCustomUndoEvent(description, (_, args) => ignore(Session.Run(undo >> Register(args.Document, description, redo, undo))))).OnMainThread;
 
     public static IO<Unit> Write<T>(RhinoDoc doc, string description, IO<T> read, Func<T, IO<Unit>> write, T next)
-        => from prior in read
-           let forward = write(next)
-           from registered in Register(doc, description, write(prior), forward)
-           from written in forward
-           select written;
+        => Commits.Commit(doc, description,
+            from prior in read
+            let forward = write(next)
+            from registered in when(IO.lift(() => doc.UndoRecordingEnabled), Register(doc, description, write(prior), forward)).As()
+            from written in forward
+            select written, new Redraw.Silent()).Map(static committed => committed.Value);
 }

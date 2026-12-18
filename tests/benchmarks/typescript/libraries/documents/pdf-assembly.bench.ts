@@ -7,7 +7,7 @@ import { Document } from '@rasm/pdf/document';
 import { Imposition } from '@rasm/pdf/prepress/imposition';
 import { Signatures } from '@rasm/pdf/protection/signatures';
 import { Integer, Utf8String } from 'asn1js';
-import { Array, DateTime, Effect, identity, Option, Order } from 'effect';
+import { Array, DateTime, Effect, Option, Order } from 'effect';
 import { AttributeTypeAndValue, Certificate, RelativeDistinguishedNames, Time } from 'pkijs';
 import { assert, describe, it } from 'vitest';
 import { specSheets } from '#/spec-sheets';
@@ -46,7 +46,6 @@ describe('@rasm/pdf', () => {
                                 Array.makeBy(pages / 2, (side) => [side + 1, pages - side]),
                             ),
                         digest: (output) => sourcePages(engine, output),
-                        cost: identity,
                     }),
                     workload('Assembly.merge linearized pages', {
                         work: ({ bytes }) => run(Assembly.merge([Assembly.Source.make({ bytes }), Assembly.Source.make({ bytes })], Document.WriteOptions.cases.Full.make({ linearize: true }))),
@@ -55,7 +54,6 @@ describe('@rasm/pdf', () => {
                             assert.match(LATIN1.decode(output.subarray(0, 1024)), /\/Linearized\s+1\b/v);
                         },
                         digest: (output) => sourcePages(engine, output),
-                        cost: identity,
                     }),
                 ]),
             );
@@ -92,7 +90,6 @@ describe('@rasm/pdf', () => {
                             assert.deepStrictEqual(sourcePages(engine, signed), unchanged(pages));
                         },
                         digest: (signed) => sourcePages(engine, signed),
-                        cost: identity,
                     }),
                     workload('Signatures.verify pages', {
                         work: ({ signed }) => run(Signatures.verify(signed, { anchors: [anchor] })),
@@ -104,7 +101,6 @@ describe('@rasm/pdf', () => {
                             );
                         },
                         digest: ({ signatures }) => signatures.map(({ intact, chain }) => [intact, chain]),
-                        cost: identity,
                     }),
                 ]),
             );
@@ -127,9 +123,8 @@ describe('@rasm/pdf', () => {
                             assert.match(engine.PDFDocument.openDocument(archived).asPDF()?.getTrailer().get('Root', 'Metadata').readStream().asString() ?? '', /pdfaid:part(?:>|=["'])2/v);
                         },
                         digest: (archived) => sourcePages(engine, archived),
-                        cost: identity,
                     }),
-                    workload('Validation.validate pages', { work: ({ archived }) => run(Validation.validate(archived, '2b')), verify: ({ compliant }) => assert.isTrue(compliant), digest: ({ findings }) => findings.length, cost: identity }),
+                    workload('Validation.validate pages', { work: ({ archived }) => run(Validation.validate(archived, '2b')), verify: ({ compliant }) => assert.isTrue(compliant), digest: ({ findings }) => findings.length }),
                 ]),
             );
         }).pipe(Effect.scoped, Effect.runPromise),

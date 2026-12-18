@@ -93,7 +93,12 @@ public closed record ObjectChange {
 
         DocumentMethods methods = document.Methods;
         return this switch {
-            Removed => Fault.Unless(methods.DeleteObjects([.. objects], wires: null, actions) == objects.Count, RhinoReason.Declined, objects),
+            Removed =>
+                from primary in Fault.Unless(objects.ForAll(member => ReferenceEquals(member.FoundingObject, member)
+                    && document.Objects.Contains(member.InstanceId, ObjectLevel.Primary)), RhinoReason.Invalid, objects)
+                from deleted in Fault.Unless(methods.DeleteObjects([.. objects], wires: null, actions) == objects.Count
+                    && objects.ForAll(member => !document.Objects.Contains(member.InstanceId, ObjectLevel.Primary)), RhinoReason.Declined, objects)
+                select unit,
             Cleared => ignore(methods.DeleteObjectData([.. objects], actions)),
             Activity { Value: var activity } => activity switch {
                 ObjectActivity.Enabled => ignore(methods.EnableObjects([.. objects], actions)),
@@ -114,11 +119,22 @@ public closed record ObjectChange {
             Chained => methods.CanCreateChain(objects, out string whyNot)
                 ? Conversions.Required(methods.ChainObjects([.. objects], actions), subject: objects).Map(static _ => unit)
                 : Fault.Of(RhinoReason.Declined, whyNot),
-            Named { Name: var name } => Each(member => Record(() => member.UserName = name, new RenameAction(member))),
+            Named { Name: var name } => Each(member => string.Equals(member.UserName, name, StringComparison.Ordinal)
+                ? unit
+                : Record(() => member.UserName = name, new RenameAction(member))),
             Iconed { Icon: var icon } => Each(member => Record(() => member.ModifyIcon(icon), new ModifyIconAction(member))),
-            Moved { By: var by } => Each(member => Record(() => member.Attributes.Move(by.Width, by.Height), new PivotAction(member))),
-            Resized { To: var size } => Each(member => Conversions.Cast<IResizableAttributes>(member.Attributes, member.InstanceId)
-                .Bind(resizable => Record(() => resizable.Size = size, new ResizeAction(member)))),
+            Moved { By: var by } =>
+                from valid in Fault.Unless(float.IsFinite(by.Width) && float.IsFinite(by.Height), RhinoReason.Invalid, by)
+                from moved in by.Width == 0f && by.Height == 0f ? Fin.Succ(unit) :
+                    Each(member => Conversions.Required(member.Attributes, subject: member.InstanceId)
+                        .Bind(attributes => Record(() => attributes.Move(by.Width, by.Height), new PivotAction(member))))
+                select unit,
+            Resized { To: var size } =>
+                from valid in Fault.Unless(float.IsFinite(size.Width) && float.IsFinite(size.Height) && size.Width >= 0f && size.Height >= 0f,
+                    RhinoReason.Invalid, size)
+                from resized in Each(member => Conversions.Cast<IResizableAttributes>(member.Attributes, member.InstanceId)
+                    .Bind(resizable => resizable.Size.Equals(size) ? unit : Record(() => resizable.Size = size, new ResizeAction(member))))
+                select unit,
             Modified { Change: var modified } => Each(member => Conversions.Cast<IParameter>(member, member.InstanceId)
                 .Bind(parameter => Record(() => parameter.Modifiers = modified(parameter.Modifiers), new ParameterModifierAction(parameter)))),
             Expressed { Expression: var expression } => Each(member => Conversions.Cast<AbstractParameter>(member, member.InstanceId)
@@ -144,8 +160,7 @@ public closed record ObjectChange {
     }
 
     private static Unit Isolate(Seq<IDocumentObject> objects, IsolatedWires links, ActionList actions) {
-        Seq<IDocumentObject> members = toSeq((objects + Reachability.From(objects, static current => current.Bind(static member => toSeq(member.ChildrenObjects))))
-            .DistinctBy(static member => member.InstanceId)).Strict();
+        Seq<IDocumentObject> members = objects + Reachability.From(objects, static current => current.Bind(static member => toSeq(member.ChildrenObjects))).Strict();
         System.Collections.Generic.HashSet<Guid> omit = [.. members.Map(static member => member.InstanceId)];
         Seq<IPin> pins = links.HasFlag(IsolatedWires.Pins)
             ? toSeq((members.Choose(static member => Optional(member as IPinCushion)).Bind(static cushion => toSeq(cushion.Pins.AboveAndBelow))

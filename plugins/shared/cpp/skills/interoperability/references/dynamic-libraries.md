@@ -4,27 +4,16 @@ Covers Mach-O dynamic libraries loaded by an application or plug-in.
 
 ## [01]-[LINKING]
 
-For a C-only export surface, generate exact symbol names from the public header and check what the linker actually exports. `image.o` is compiled with default visibility for its public definitions.
-
-```bash
-xcrun -sdk macosx clang -extract-api -x c-header -std=c23 --product-name=Image \
-    -isysroot "${ xcrun --sdk macosx --show-sdk-path;}" "${PWD}/image.h" -o image-api.json
-jq -r '.symbols[] | select(.kind.identifier == "c.func") | "_" + .names.title' image-api.json | sort -u > image.exports
-xcrun -sdk macosx clang++ -dynamiclib image.o -Wl,-install_name,@rpath/libimage.dylib \
-    -Wl,-exported_symbols_list,image.exports -o libimage.dylib
-nm -gjU libimage.dylib | sort -u | diff -u image.exports -
-```
-
-- Use exact names to diagnose missing definitions. An unmatched wildcard can link successfully, and an export list cannot promote a hidden definition
+- Derive an exact export list from external definitions declared in the package's public headers. Filter symbol graphs by declaration origin and linkage so included SDK functions and inline helpers stay private
+- Give intended exports linkable visibility on their definitions. Export lists narrow the eligible symbol set and cannot promote hidden definitions. Mach-O C symbol names in the linker list carry a leading underscore
 - Use `-Wl,-ObjC` when Objective-C categories must load from archives, or `-Wl,-force_load,<archive>` for unreferenced registrations
 
 ## [02]-[LOADING]
 
-- Set the install name to `@rpath/...` and add a runpath relative to `@loader_path` when a client locates its dependency relative to itself
-- Inspect install names with `otool -L` and compare the paths actually loaded. A shared install name can resolve to one image
-- Balance `dlopen` with `dlclose`. Opening an already loaded file adds a reference to the image
-- Give incompatible libraries distinct install names. Hide private symbols since weak definitions can coalesce across images
-- Inspect a linked dependency's current version against the recorded compatibility requirement. A `dlopen` client negotiates compatibility itself
+- Set the install name to `@rpath/...` and give the loading image an appropriate runpath. `@loader_path` is relative to the Mach-O image containing the reference, including a plug-in or nested dylib
+- Resolve a plug-in's bundled entry image by absolute path. Inspect its dependencies with `otool -L` and identify the runtime image separately because an install name records a dependency request
+- Keep the `dlopen` handle live through the last call, callback, destructor and object release whose code resides in the image. Balance each successful open with a close after quiescence. Design reload around an explicit session lifecycle because dyld can retain an image after close
+- Give incompatible libraries distinct install names. Hide private symbols since weak definitions can coalesce across images. A `dlopen` client negotiates the ABI before casting or calling other symbols
 
 ## [03]-[SIGNING]
 

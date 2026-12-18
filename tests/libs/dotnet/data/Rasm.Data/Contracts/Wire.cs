@@ -21,7 +21,7 @@ public static class Wire {
     public static async ValueTask<RemoteAddress> ListenAsync(Fixtures fixtures, RequestDelegate respond, RemoteCatalog catalog) {
         WebApplicationBuilder builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.ConfigureKestrel(static options => options.Listen(IPAddress.Loopback, 0, static endpoint => endpoint.Protocols = HttpProtocols.Http2));
-        WebApplication app = await fixtures.OwnAsync(IO.lift(builder.Build)).ConfigureAwait(false);
+        WebApplication app = await fixtures.OwnAsync(_ => ValueTask.FromResult(builder.Build())).ConfigureAwait(false);
         app.Run(respond);
         await app.StartAsync(Xunit.TestContext.Current.CancellationToken).ConfigureAwait(false);
         return new RemoteAddress(new Uri(app.Urls.Single()), catalog, Authenticate: Some<Func<HttpRequestMessage, IO<Unit>>>(static request => IO.lift(() => {

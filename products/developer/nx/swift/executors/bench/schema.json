@@ -4,16 +4,13 @@
     "type": "object",
     "properties": {
         "packagePath": { "type": "string", "minLength": 1, "description": "Swift package directory relative to the workspace root" },
-        "mode": { "type": "string", "enum": ["bench", "paired", "smoke", "stacks", "executable"], "description": "Count gate, paired timing, one smoke iteration per case, allocation stacks, or a companion executable", "default": "bench" },
-        "target": { "type": "string", "minLength": 1, "description": "Regular expression selecting benchmark targets, each target a complete gated suite" },
+        "mode": { "type": "string", "enum": ["bench", "smoke", "stacks", "executable"], "description": "Merge-base comparison, one smoke iteration per case, allocation stacks, or a companion executable", "default": "bench" },
+        "target": { "type": "string", "minLength": 1, "description": "Regular expression selecting benchmark targets" },
         "executable": { "type": "string", "minLength": 1, "description": "Companion executable target run in release mode when mode is executable" },
         "buildCachePath": { "type": "string", "minLength": 1, "description": "Workspace-relative SwiftPM CAS compilation cache directory shared across benchmark builds" },
-        "outputDir": { "type": "string", "minLength": 1, "description": "Directory relative to the workspace root receiving one histogram sample folder per run and measured Suite JSON, a scoped temporary folder without it" },
-        "rounds": { "type": "integer", "maximum": 9007199254740991, "exclusiveMinimum": 0, "description": "Timing rounds when running without a baseline directory", "default": 5 },
-        "baseRef": { "type": "string", "minLength": 1, "description": "Ref whose merge base with HEAD a paired run measures", "default": "origin/main" },
+        "outputDir": { "type": "string", "minLength": 1, "description": "Directory relative to the workspace root where the suite report is written" },
+        "base": { "type": "string", "minLength": 1, "description": "Ref whose merge base with HEAD the run measures against, defaulting to the nx.json base" },
         "dryRun": { "type": "boolean", "description": "Default from NX_DRY_RUN" },
-        "updateBaseline": { "type": "boolean", "description": "Writes candidate baseline through git show HEAD: ratchet validation when no regression is detected", "default": false },
-        "forceBaselineReset": { "type": "boolean", "description": "Overrides ratchet validation during baseline updates", "default": false },
         "allocToleranceBytes": { "type": "number", "minimum": 0, "description": "Additional absolute tolerance for sampled byte counts" },
         "alpha": { "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1, "description": "Two-sided significance level after Benjamini-Hochberg adjustment", "default": 0.01 },
         "minDeltaRatio": { "type": "number", "minimum": 0, "description": "Minimum relative regression in paired timing", "default": 0.05 },
@@ -25,5 +22,5 @@
     },
     "required": ["packagePath"],
     "additionalProperties": true,
-    "description": "Measures Swift Release benchmarks in isolated process rounds and gates count and paired timing regressions"
+    "description": "Measures Swift Release benchmarks in interleaved merge-base and head rounds of instruction, allocation, and timing phases and compares the two sides with @rasm/benchmark statistics"
 }

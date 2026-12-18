@@ -51,21 +51,19 @@ const storageCases = (it: Vitest.MethodsNonLive<ObjectStorage>, { metadata = tru
         }),
     );
 
-    it.effect.skipIf(!metadata)(
-        'keeps metadata through a copy, or replaces it with what the copy states',
+    it.effect(
+        'reports the metadata the provider stores on the original, copy and replacement',
         Effect.fnUntraced(function* () {
             const storage = yield* ObjectStorage;
-            yield* storage.put('tagged/source', 'clip', { contentType: 'video/mp4', metadata: { title: 'first' } });
+            const original = { contentType: 'video/mp4', metadata: { title: 'first' } };
+            const replacement = { contentType: 'video/webm', metadata: { title: 'second' } };
+            yield* storage.put('tagged/source', 'clip', original);
             const held = yield* Effect.fromOption(yield* storage.head('tagged/source'));
             const copied = yield* storage.copy('tagged/source', 'tagged/copy');
-            const replaced = yield* storage.copy('tagged/source', 'tagged/replaced', { contentType: 'video/webm', metadata: { title: 'second' } });
+            const replaced = yield* storage.copy('tagged/source', 'tagged/replaced', replacement);
             assert.deepStrictEqual(
-                [held, copied, replaced].map((entry) => described(Struct.pick(entry, ['contentType', 'metadata']))),
-                [
-                    { contentType: 'video/mp4', metadata: { title: 'first' } },
-                    { contentType: 'video/mp4', metadata: { title: 'first' } },
-                    { contentType: 'video/webm', metadata: { title: 'second' } },
-                ].map(described),
+                [held, copied, replaced].map((entry) => described({ contentType: entry.contentType, metadata: entry.metadata })),
+                [original, original, replacement].map((entry) => (metadata ? described(entry) : { contentType: undefined, metadata: undefined })),
             );
         }),
     );
@@ -187,15 +185,19 @@ const storageCases = (it: Vitest.MethodsNonLive<ObjectStorage>, { metadata = tru
         }),
     );
 
-    it.effect.skipIf(!conditionalCopy)(
-        'refuses a create-only copy over an existing object',
+    it.effect(
+        conditionalCopy ? 'refuses a create-only copy over an existing object' : 'replaces an existing object on an unconditional copy',
         Effect.fnUntraced(function* () {
             const storage = yield* ObjectStorage;
             yield* storage.put('occupied/source', 'source');
             yield* storage.put('occupied/target', 'target');
-            const error = yield* Effect.flip(storage.copy('occupied/source', 'occupied/target', { ifNoneMatch: '*' }));
-            assert.strictEqual(error.reason._tag, 'PreconditionFailed');
-            assert.strictEqual(yield* read('occupied/target'), 'target');
+            yield* conditionalCopy
+                ? storage.copy('occupied/source', 'occupied/target', { ifNoneMatch: '*' }).pipe(
+                      Effect.flip,
+                      Effect.map((error) => assert.strictEqual(error.reason._tag, 'PreconditionFailed')),
+                  )
+                : storage.copy('occupied/source', 'occupied/target');
+            assert.strictEqual(yield* read('occupied/target'), conditionalCopy ? 'target' : 'source');
         }),
     );
 

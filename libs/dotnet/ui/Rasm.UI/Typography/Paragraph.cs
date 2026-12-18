@@ -21,6 +21,7 @@ internal sealed record Passage(Shaping Shaping, CultureInfo Culture, TextStyle S
 
 internal sealed class Typeset(Paragraph paragraph, float width, Seq<Typeset.Line> lines, bool truncated) {
     private readonly Lazy<SKRect> _bounds = new(() => Typesetting.Bounds(paragraph, lines));
+    private readonly Lazy<Seq<(Run Run, SKPoint Origin)>> _glyphs = new(() => Typesetting.GlyphRuns(paragraph, lines).Strict());
     private readonly Lazy<Seq<(Run Run, float Start, float[] Advances, SKPoint[] Offsets, float Outset)>> _pathRuns
         = new(() => Typesetting.PathRuns(paragraph, lines));
 
@@ -28,10 +29,12 @@ internal sealed class Typeset(Paragraph paragraph, float width, Seq<Typeset.Line
     internal TextBlock Source => paragraph.Source;
     internal float Width => width;
     internal Seq<Line> Lines => lines;
+    internal Seq<(Run Run, SKPoint Origin)> Glyphs => _glyphs.Value;
     internal Seq<(Run Run, float Start, float[] Advances, SKPoint[] Offsets, float Outset)> PathRuns => _pathRuns.Value;
     internal float PathOutset => PathRuns.Map(static held => held.Outset).Max(0f);
     internal bool Truncated => truncated;
     internal SKSize Size { get; } = new(lines.Map(static line => line.Width).Max(0f), lines.Last.Map(static line => line.Y + line.Metrics.Height).IfNone(0f));
+    internal SKRect InkBounds => _bounds.Value;
     internal Map<int, Seq<(Slice<int> Text, SKRect Bounds)>> Parts { get; } = toMap(
         (from line in lines.AsEnumerable()
          from held in line.Runs.AsEnumerable()
@@ -42,8 +45,8 @@ internal sealed class Typeset(Paragraph paragraph, float width, Seq<Typeset.Line
         .Select(static part => (part.Key, toSeq(part).Strict())));
 
     internal SKRect Overhang
-        => new(float.Max(0f, -_bounds.Value.Left), float.Max(0f, -_bounds.Value.Top),
-            float.Max(0f, _bounds.Value.Right - Size.Width), float.Max(0f, _bounds.Value.Bottom - Size.Height));
+        => new(float.Max(0f, -InkBounds.Left), float.Max(0f, -InkBounds.Top),
+            float.Max(0f, InkBounds.Right - Size.Width), float.Max(0f, InkBounds.Bottom - Size.Height));
 
     internal Option<float> At(Baseline baseline)
         => Lines.At(baseline.Line.GetOffset(Lines.Count)).Map(line => line.Y + line.Metrics.Baseline
@@ -167,7 +170,8 @@ internal sealed class Paragraph {
     // --- [STATE]
 
     private readonly Slice<int> _context;
-    private readonly Seq<Typeset.Run> _runs;
+    private readonly Typeset.Run[] _runs;
+    private readonly int[] _ends;
     private readonly Lazy<(int[] Ends, int[] Measures, int[] Limits, float[] Reaches)> _breaks;
     private readonly Lazy<float[]> _reach;
     private readonly Lazy<Typeset.Run> _mark;
@@ -177,13 +181,19 @@ internal sealed class Paragraph {
 
     internal Paragraph(Passage passage) {
         (Passage, Shaping shaping) = (passage, passage.Shaping);
-        Source = new TextBlock { FontMapper = shaping.Mapper, BaseDirection = passage.Culture.TextInfo.IsRightToLeft ? TextDirection.RTL : TextDirection.LTR };
+        Source = new TextBlock {
+            FontMapper = shaping.Mapper,
+            BaseDirection = passage.Style.TextDirection is TextDirection.Auto
+                ? passage.Culture.TextInfo.IsRightToLeft ? TextDirection.RTL : TextDirection.LTR
+                : passage.Style.TextDirection,
+        };
         passage.Faces.Bind(run => Typesetting.FaceRuns(shaping, run.Text, run.Style, passage.Culture)).Iter(run => Source.AddText(run.Text, run.Style));
         _context = Source.CodePoints.AsSlice();
-        _runs = Typesetting.Itemized(shaping, Source)
-            .Map(run => Typesetting.Shaped(shaping, run.Text, _context, run.Text.Start - _context.Start, run.Style,
-                shaping.Instance(run.Typeface, run.Style), run.Direction, run.Visual, passage.Culture)).Strict();
-        _reach = new(() => [.. _runs.Offsets(0f, static (reach, run) => reach + run.Width, static (run, reach) =>
+        _runs = [.. Typesetting.Itemized(shaping, Source).OrderBy(static run => run.Text.Start)
+            .Select(run => Typesetting.Shaped(shaping, run.Text, _context, run.Text.Start - _context.Start, run.Style,
+                shaping.Instance(run.Typeface, run.Style), run.Direction, run.Visual, passage.Culture))];
+        _ends = System.Array.ConvertAll(_runs, static run => run.End);
+        _reach = new(() => [.. toSeq(_runs).Offsets(0f, static (reach, run) => reach + run.Width, static (run, reach) =>
             Enumerable.Range(run.Text.Start, run.Text.Length).Select(point => reach + run.Advance(run.Text.Start, point))).SelectMany(identity),
             _runs.Sum(static run => run.Width)]);
         _breaks = new(Breaks);
@@ -231,7 +241,7 @@ internal sealed class Paragraph {
         float space = _reach.Value[first] + available + Passage.Style.FontSize;
         int nearest = Past(ends, first);
         int farthest = int.Clamp(Past(reaches, space) - 1, nearest, limits[nearest]);
-        IEnumerable<int> stops = _runs.AsEnumerable().Where(run => run.End > first && run.Text.Start < ends[nearest])
+        IEnumerable<int> stops = Runs(first, ends[nearest])
             .SelectMany(static run => run.Stops).Where(stop => stop > first && stop <= ends[nearest]).Distinct().Order();
         return (toSeq(Enumerable.Range(nearest, farthest - nearest + 1).Reverse()).Map(index => Ranged(first, ends[index], measures[index])).Find(chunk => chunk.Width <= available)
                 || toSeq(stops.Where(stop => _reach.Value[stop] <= space).Reverse()).Map(stop => Ranged(first, stop, stop)).Find(chunk => chunk.Width <= available)
@@ -268,30 +278,34 @@ internal sealed class Paragraph {
     private static int Past<T>(T[] sorted, T sought) where T : IComparisonOperators<T, T, bool>
         => ~System.Array.BinarySearch(sorted, sought, Comparer<T>.Create(static (held, bound) => held <= bound ? -1 : 1));
 
+    private IEnumerable<Typeset.Run> Runs(int first, int last)
+        => _runs.Skip(Past(_ends, first)).TakeWhile(run => run.Text.Start < last);
+
     private int Measured(int end, int floor) => Enumerable.Range(floor + 1, end - floor).Reverse().FirstOrDefault(measure => _context[measure - 1] is not ' ' && !Hard(_context[measure - 1]), floor);
 
     private Chunk Ranged(int first, int last, int measure) {
         Slice<int> line = _context.SubSlice(first, last - first);
-        return new Chunk(first, last, (from run in _runs
-                                       where run.End > first && run.Text.Start < last
-                                       let start = int.Max(first, run.Text.Start)
-                                       let stop = int.Min(last, run.End)
-                                       let cut = int.Clamp(measure, start, stop)
-                                       from piece in Seq((Begin: start, End: cut, Kind: FontRunKind.Normal), (Begin: cut, End: stop, Kind: FontRunKind.TrailingWhitespace))
-                                       where piece.Begin < piece.End
-                                       let direction = piece.Kind is FontRunKind.TrailingWhitespace ? Source.BaseDirection : run.Direction
-                                       select direction == run.Direction && run.Cuts(piece.Begin) && run.Cuts(piece.End)
-                                           ? run.Slice(piece.Begin, piece.End, piece.Kind)
-                                           : Typesetting.Shaped(Passage.Shaping, _context.SubSlice(piece.Begin, piece.End - piece.Begin), line,
-                                               piece.Begin - first, run.Style, run.Typeface, direction, run.Visual, Passage.Culture, piece.Kind)).Strict());
+        return new Chunk(first, last, toSeq(from run in Runs(first, last)
+                                            let start = int.Max(first, run.Text.Start)
+                                            let stop = int.Min(last, run.End)
+                                            let cut = int.Clamp(measure, start, stop)
+                                            from piece in Seq((Begin: start, End: cut, Kind: FontRunKind.Normal), (Begin: cut, End: stop, Kind: FontRunKind.TrailingWhitespace))
+                                            where piece.Begin < piece.End
+                                            let direction = piece.Kind is FontRunKind.TrailingWhitespace ? Source.BaseDirection : run.Direction
+                                            select direction == run.Direction && run.Cuts(piece.Begin) && run.Cuts(piece.End)
+                                                ? run.Slice(piece.Begin, piece.End, piece.Kind)
+                                                : Typesetting.Shaped(Passage.Shaping, _context.SubSlice(piece.Begin, piece.End - piece.Begin), line,
+                                                    piece.Begin - first, run.Style, run.Typeface, direction, run.Visual, Passage.Culture, piece.Kind)).Strict());
     }
 
     // --- [ELISION]
 
     private Typeset.Run Mark() {
-        Slice<int> points = new(Utf32Utils.ToUtf32("…"));
+        const string Ellipsis = "…";
+        Slice<int> points = new(Utf32Utils.ToUtf32(Ellipsis));
         TextStyle plain = Passage.Style with { Variant = None };
-        SKTypeface face = FontFallback.GetFontRuns(points, Passage.Shaping.Mapper.TypefaceFromStyle(plain, ignoreFontVariants: true)).First().Typeface;
+        TextStyle style = Typesetting.FaceRuns(Passage.Shaping, Ellipsis, plain, Passage.Culture).Head.Map(static run => run.Style).IfNone(plain);
+        SKTypeface face = Passage.Shaping.Typeface(style);
         return Typesetting.Shaped(Passage.Shaping, points, points, 0, plain,
             Passage.Shaping.Instance(face, plain), Source.BaseDirection, 0f, Passage.Culture, FontRunKind.Ellipsis);
     }

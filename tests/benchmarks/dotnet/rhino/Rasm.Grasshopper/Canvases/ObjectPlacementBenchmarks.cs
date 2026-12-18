@@ -57,7 +57,7 @@ public class ObjectPlacementBenchmarks {
             PlacementRegime.Tidy => [new ObjectPlacement.Tidy()],
             PlacementRegime.Layered => [new ObjectPlacement.Layered()],
         };
-        ((_arrange, _initial, _edges), _scope) = RhinoBenchHost.OpenSession(
+        _scope = RhinoBenchHost.OpenSession(
             from document in GrasshopperHost.Inert
             let head = new ModularHost<AffineStage>()
             let tail = new ModularHost<SumStage>()
@@ -84,26 +84,19 @@ public class ObjectPlacementBenchmarks {
             let objects = toSeq(document.Objects.Forwards).Strict()
             let initial = toHashMap(objects.Map(static item => (item.InstanceId, (item.Attributes.Pivot, item.Attributes.AggregateBounds))))
             let edges = links.Map(static link => (link.Source.InstanceId, link.Target.InstanceId)).Strict()
-            select (IO.lift(() => ObjectPlacement.Arranged(document, objects, placements, SnappingSettings.Default)).OnMainThread, initial, edges));
-        try {
-            _expected = Digest();
-        } catch {
-            _ = Optional(Interlocked.Exchange(ref _scope, value: null)).Map(static scope => RhinoBenchHost.OnMainThread(scope.Dispose));
-            throw;
-        }
+            select (IO.lift(() => ObjectPlacement.Arranged(document, objects, placements, SnappingSettings.Default)).OnMainThread, initial, edges),
+            (prepared, _) => {
+                (_arrange, _initial, _edges) = prepared;
+                _expected = Digest();
+            }).Scope;
     }
 
     [Benchmark]
     public Seq<(IDocumentObject Object, PointF Pivot)> Arranged() => RhinoBenchHost.Run(DigestValidator.Required(_arrange));
 
     [GlobalCleanup]
-    public void Verify() {
-        try {
-            DigestValidator.RequireEqual(nameof(Arranged), _expected, Digest());
-        } finally {
-            _ = Optional(Interlocked.Exchange(ref _scope, value: null)).Map(static scope => RhinoBenchHost.OnMainThread(scope.Dispose));
-        }
-    }
+    public void Verify()
+        => RhinoBenchHost.CloseSession(ref _scope, IO.lift(() => DigestValidator.RequireEqual(nameof(Arranged), _expected, Digest())));
 
     private static (Component Source, Component Target, int Input) Link(Component source, Component target, int input) => (source, target, input);
 

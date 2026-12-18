@@ -47,7 +47,9 @@ public sealed record EffectRun(Rectangle Region, Guid Showing, RenderChannel Out
     public bool Rendering { get; init; }
 }
 
-public sealed record FrameAdjustment(float Gamma, Dithering.Methods Dither);
+public sealed record FrameAdjustment(float Gamma, Dithering.Methods Dither) {
+    public bool GammaEnabled { get; init; } = true;
+}
 
 public closed record FrameSave {
     public sealed record Image(FileExtension Extension, bool Alpha = false, Option<Guid> Renderer = default) : FrameSave;
@@ -112,11 +114,19 @@ public sealed class RenderFrame : IRenderedFrame {
 
     public IO<Size> Size => Use(static (window, _) => Fin.Succ(window.Size()));
 
+    internal IO<HashSet<Guid>> RequestedChannels => Use(static (window, _) => Fin.Succ(toHashSet(window.GetRequestedRenderChannels())));
+
     public IO<FrameChannels> Channels
         => Use(static (window, _) =>
             from requested in Fin.Succ(toSeq(window.GetRequestedRenderChannels()).Strict())
-            let known = (RenderChannel.Standards.Map(static channel => channel.Id) + requested).Distinct()
-            select new FrameChannels(requested, toHashSet(known.Filter(window.IsChannelAvailable)), known.Find(window.IsChannelShown)));
+            let known = (RenderChannel.Standards.Map(static channel => channel.Id) + requested).Distinct().Strict()
+            from shown in Showing(window, known)
+            select new FrameChannels(requested, toHashSet((known + shown.ToSeq()).Filter(window.IsChannelAvailable)), shown));
+
+    private static unsafe Fin<Option<Guid>> Showing(RenderWindow window, Seq<Guid> known)
+        => Native.Available && window.SessionId != Guid.Empty
+            ? Native.Value<Guid>(window.SessionId, channel => HostNative.rhino_render_window_channel_shown(window.SessionId, channel), window).Map(Conversions.Present)
+            : Fin.Succ(known.Find(window.IsChannelShown));
 
     private IO<RhinoDoc> Document
         => Use(static (window, owner) => Fin.Succ((window.SessionId, Document: owner.Map(static held => held.Document))))
@@ -137,14 +147,25 @@ public sealed class RenderFrame : IRenderedFrame {
             from dithering in use(() => settings.Dithering)
             from next in EditStage.InPlace<FrameAdjustment>().Apply(Current(workflow, dithering), steps)
             from valid in IO.lift(Fault.Unless(next.Gamma is > 0f and < float.PositiveInfinity && Enum.IsDefined(next.Dither), RhinoReason.OutOfRange, next))
-            from gamma in when(workflow.PostProcessGamma != next.Gamma, IO.lift(() => ignore((workflow.PostProcessGamma, workflow.PostProcessGammaOn) = (next.Gamma, true)))).As()
+            from gamma in IO.lift(() => ignore((workflow.PostProcessGamma, workflow.PostProcessGammaOn) = (next.Gamma, next.GammaEnabled)))
             from dithered in IO.lift(() => dithering.Enabled = next.Dither is not Dithering.Methods.None)
             from method in when(dithered, IO.lift(() => ignore(dithering.Method = next.Dither))).As()
             select unit).Bracket();
 
-    private static FrameAdjustment Current(LinearWorkflow workflow, Dithering dithering) => new(workflow.PostProcessGamma, dithering.Enabled ? dithering.Method : Dithering.Methods.None);
+    private static FrameAdjustment Current(LinearWorkflow workflow, Dithering dithering)
+        => new(workflow.PostProcessGamma, dithering.Enabled ? dithering.Method : Dithering.Methods.None) { GammaEnabled = workflow.PostProcessGammaOn };
 
     public IO<Unit> Rendering(bool on) => Use((window, _) => Try.lift(() => window.SetIsRendering(on)).Run());
+
+    public IO<Unit> Progress(string text, float fraction)
+        => Use((window, _) => Fault.Unless(fraction is >= 0f and <= 1f, RhinoReason.OutOfRange, fraction)
+            .Bind(_ => Try.lift(() => window.SetProgress(text, fraction)).Run()));
+
+    public IO<Unit> Invalidate(Option<Rectangle> region = default)
+        => Use((window, _) => region.Match(
+            Some: area => Fault.Unless(RenderRegion.Fits(area, window.Size()), RhinoReason.OutOfRange, area)
+                .Bind(_ => Try.lift(() => window.InvalidateArea(area)).Run()),
+            None: () => Try.lift(window.Invalidate).Run()));
 
     public IO<Unit> Output(Rectangle region)
         => Use((window, _) => Fault.Unless(RenderRegion.Fits(region, window.Size()), RhinoReason.OutOfRange, region)
@@ -169,15 +190,26 @@ public sealed class RenderFrame : IRenderedFrame {
     // --- [PIXELS]
 
     public IO<Memory2D<float>> Read(RenderWindow.StandardChannels channel, Option<Rectangle> region = default)
-        => Use((window, _) => Opened(window, channel, opened => RenderChannel.Samples(opened, region.IfNone(() => new Rectangle(0, 0, opened.Width, opened.Height)))));
+        => Use((window, _) =>
+            from area in Fin.Succ(region.IfNone(() => new Rectangle(System.Drawing.Point.Empty, window.Size())))
+            from exact in Samples(window, channel, area)
+            from rgba in RenderChannel.Interleaved(area.Width, [exact])
+            select rgba);
+
+    public IO<Memory2D<float>> ReadSamples(RenderWindow.StandardChannels channel, Option<Rectangle> region = default)
+        => Use((window, _) => Samples(window, channel, region.IfNone(() => new Rectangle(System.Drawing.Point.Empty, window.Size()))));
+
+    public IO<bool> Has(RenderChannel channel) => Use((window, _) => Fin.Succ(window.IsChannelAvailable(channel.Id)));
 
     public IO<Memory2D<byte>> Read(RenderChannel.Custom channel, Option<Rectangle> region = default)
-        => Use((window, _) => RenderChannel.Pixels(channel, Source(window, channel), region.IfNone(() => new Rectangle(System.Drawing.Point.Empty, window.Size()))));
+        => Use((window, _) => RenderChannel.Pixels(channel, Source(window, channel.Id), region.IfNone(() => new Rectangle(System.Drawing.Point.Empty, window.Size()))));
 
     public IO<Unit> Write(RenderWindow.StandardChannels channel, Rectangle region, ReadOnlyMemory2D<float> pixels)
-        => Use((window, _) => Opened(window, channel, opened => RenderChannel.Written(opened, region, pixels)));
+        => Use((window, _) => Native.Available && window.SessionId != Guid.Empty
+            ? RenderChannel.Pixels(new RenderChannel.Standard(channel), Source(window, RenderWindow.ChannelId(channel)), region, pixels)
+            : Opened(window, channel, opened => RenderChannel.Written(opened, region, pixels)));
 
-    public IO<Unit> Write(RenderChannel.Custom channel, Rectangle region, ReadOnlyMemory2D<byte> pixels) => Use((window, _) => RenderChannel.Pixels(channel, Source(window, channel), region, pixels));
+    public IO<Unit> Write(RenderChannel.Custom channel, Rectangle region, ReadOnlyMemory2D<byte> pixels) => Use((window, _) => RenderChannel.Pixels(channel, Source(window, channel.Id), region, pixels));
 
     public unsafe IO<Memory2D<byte>> Run(EffectRun run)
         => Use((window, _) => RenderChannel.Block(run, run.Region, run.Output.PixelBytes, None, pixels => Ran(window, run, pixels), window)).OnMainThread;
@@ -266,8 +298,13 @@ public sealed class RenderFrame : IRenderedFrame {
         return (least, most);
     }
 
-    private static rhino_channel_source Source(RenderWindow window, RenderChannel.Custom channel)
-        => new() { session = window.SessionId, channel = channel.Id, kind = rhino_channel_source_kind.window };
+    private static Fin<Memory2D<float>> Samples(RenderWindow window, RenderWindow.StandardChannels channel, Rectangle region)
+        => Native.Available && window.SessionId != Guid.Empty
+            ? RenderChannel.Exact(new RenderChannel.Standard(channel), Source(window, RenderWindow.ChannelId(channel)), region)
+            : Opened(window, channel, opened => RenderChannel.Exact(opened, region));
+
+    private static rhino_channel_source Source(RenderWindow window, Guid channel)
+        => new() { session = window.SessionId, channel = channel, kind = rhino_channel_source_kind.window };
 
     private static IO<Unit> Destroy(Guid session) => unitIO.Bind(_ => Native.Available ? IO.lift(() => HostNative.rhino_render_window_destroy(session)) : IO.fail<Unit>(Native.Unavailable));
 

@@ -13,6 +13,7 @@ using Grasshopper2.UI.Flex;
 using Rasm.Grasshopper.Canvases;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using SuperLinq;
 
 namespace Rasm.Grasshopper.Documents;
 
@@ -21,7 +22,9 @@ namespace Rasm.Grasshopper.Documents;
 public closed record ObjectQuery {
     public sealed record Everything : ObjectQuery;
 
-    public sealed record Selected : ObjectQuery;
+    public sealed record Selected(bool IncludeSecondary = false) : ObjectQuery;
+
+    public sealed record Picked(SelectionResult Hit) : ObjectQuery;
 
     public sealed record Ids(params Seq<Guid> Values) : ObjectQuery;
 
@@ -48,7 +51,16 @@ public closed record ObjectQuery {
     public Seq<IDocumentObject> Find(Document document)
         => this switch {
             Everything => toSeq(document.Objects.Forwards).Strict(),
+            Selected { IncludeSecondary: true } => toSeq(document.Objects.PrimaryAndSecondary.Where(static member => member.Selected)).Strict(),
             Selected => toSeq(document.Objects.SelectedObjects).Strict(),
+            Picked { Hit: var hit } when ReferenceEquals(hit.Document, document) => new Ids(hit.Kind switch {
+                Pick.ForegroundObject or Pick.BackgroundObject => [hit.ObjectUnderPick],
+                Pick.Inlet => [hit.InletUnderPick],
+                Pick.Outlet => [hit.OutletUnderPick],
+                Pick.Wire => [hit.WireUnderPick.Source, hit.WireUnderPick.Target],
+                _ => [],
+            }).Find(document),
+            Picked => [],
             Ids { Values: var ids } => Conversions.Rows(ids.Distinct().Map(document.Objects.Find)),
             Matching { Pattern: var pattern } => toSeq(document.Objects.Forwards)
                 .Filter(Matches(pattern.AsSpan().ContainsAny('*', '?') ? pattern : $"*{pattern}*")).Strict(),
@@ -64,30 +76,30 @@ public closed record ObjectQuery {
             Except { A: var a, B: var b } => toSeq(a.Find(document).ExceptBy(b.Find(document).Map(static member => member.InstanceId), static member => member.InstanceId)).Strict(),
         };
 
-    private static Func<IDocumentObject, bool> Matches(string wildcard)
-        => member => Seq(member.Nomen.Name, member.UserName, member.DisplayName, member.GetType().Name)
-            .Exists(name => !string.IsNullOrEmpty(name) && name.WildcardMatch(wildcard, StringComparison.OrdinalIgnoreCase));
+    private static Func<IDocumentObject, bool> Matches(string wildcard) {
+        bool MatchesName(string? name) => !string.IsNullOrEmpty(name) && name.WildcardMatch(wildcard, StringComparison.OrdinalIgnoreCase);
+        return member => MatchesName(member.Nomen.Name) || MatchesName(member.UserName) || MatchesName(member.DisplayName) || MatchesName(member.GetType().Name);
+    }
 
     // --- [SELECTION]
 
-    public IO<int> Select(Document document, SelectionMode mode) => IO.lift(() => Select(document, mode, Find(document)));
+    public IO<int> Select(Document document, SelectionMode mode) => IO.lift(() => Select(document, mode, Find(document))).OnMainThread;
 
     private static int Select(Document document, SelectionMode mode, Seq<IDocumentObject> found) {
-        HashSet<Guid> reached = toHashSet(found.Map(static member => member.InstanceId));
-        Seq<(IDocumentObject Object, ObjectSelection Selection)> changes = toSeq(
-            from member in document.Objects.PrimaryAndSecondary
+        HashSet<Guid> reached = mode is SelectionMode.Promote ? toHashSet(found.Map(static member => member.InstanceId)) : [];
+        (IDocumentObject Object, ObjectSelection Selection)[] changes = [..
+            from member in mode is SelectionMode.Promote ? document.Objects.PrimaryAndSecondary : found.AsEnumerable()
             let selected = member.Selected
-            let hit = reached.Contains(member.InstanceId)
             let wanted = mode switch {
-                SelectionMode.Promote => hit,
-                SelectionMode.Include => selected || hit,
-                SelectionMode.Exclude => selected && !hit,
-                SelectionMode.Inverse => selected != hit,
+                SelectionMode.Promote => reached.Contains(member.InstanceId),
+                SelectionMode.Include => true,
+                SelectionMode.Exclude => false,
+                SelectionMode.Inverse => !selected,
             }
             where selected != wanted
-            select (member, wanted ? ObjectSelection.Selected : ObjectSelection.Unselected)).Strict();
-        changes.Iter(static change => change.Object.Selection = change.Selection);
-        return changes.Count;
+            select (member, wanted ? ObjectSelection.Selected : ObjectSelection.Unselected)];
+        Array.ForEach(changes, static change => change.Object.Selection = change.Selection);
+        return changes.Length;
     }
 
     // --- [COMMANDS]
@@ -97,17 +109,21 @@ public closed record ObjectQuery {
             static IO<Unit> Search(Canvas canvas)
                 => IO.lift(() => {
                     Document document = canvas.Document;
-                    Seq<IDocumentObject> prior = toSeq(document.Objects.PrimaryAndSecondary.Where(static member => member.Selected)).Strict();
+                    Ids prior = new(new Selected(IncludeSecondary: true).Find(document).Map(static member => member.InstanceId));
                     RectangleF frame = canvas.VisibleFrame;
-                    SizeF size = new(StandardLayout.LargeObjectWidth, StandardLayout.ParameterMinHeight);
+                    float screenScale = 1f / canvas.Projection.Zoom;
+                    SizeF size = new(StandardLayout.LargeObjectWidth * screenScale, StandardLayout.ParameterMinHeight * screenScale);
                     canvas.ShowInlineEditor(
                         new RectangleF(new PointF(frame.MiddleX - size.Width / 2f, frame.Top + size.Height), size),
                         "",
-                        text => Session.Run(IO.lift(Fin<int> () => (text.Length is 0 ? prior : new Matching(text).Find(document)) switch {
-                            { IsEmpty: true } when text.Length > 0 => Fault.Of(RhinoReason.Missing, text),
-                            var found => Select(document, SelectionMode.Promote, found),
-                        })).Match(count => (IResult)Result<int>.Succeed(count, text), error => Result<int>.Fail(error.Message, text)),
-                        () => ignore(Session.Run(IO.lift(() => Select(document, SelectionMode.Promote, prior)))));
+                        text => Session.Run(IO.lift(Fin<int> () =>
+                            from active in Fault.Unless(ReferenceEquals(document, canvas.Document), RhinoReason.Mismatched, document.Identity)
+                            let pattern = text.Trim()
+                            let found = pattern.Length is 0 ? prior.Find(document) : new Matching(pattern).Find(document)
+                            from any in Fault.Unless(pattern.Length is 0 || !found.IsEmpty, RhinoReason.Missing, pattern)
+                            select Select(document, SelectionMode.Promote, found)))
+                            .Match(count => (IResult)Result<int>.Succeed(count, text), error => Result<int>.Fail(error.Message, text)),
+                        () => ignore(Session.Run(when(ReferenceEquals(document, canvas.Document), prior.Select(document, SelectionMode.Promote).Map(unit)).As())));
                 });
 
             return (from mode in toSeq(Enum.GetValues<SelectionMode>())
@@ -117,17 +133,26 @@ public closed record ObjectQuery {
                         SelectionMode.Exclude => (Verb: "Remove", Info: "Removes from the selection"),
                         SelectionMode.Inverse => (Verb: "Toggle", Info: "Toggles in the selection"),
                     }
-                    from relation in toSeq(Relationship.Items)
-                    select new CanvasCommand(
-                        new Nomen($"{phrase.Verb} {relation.Noun}", $"{phrase.Info} the {relation.Noun} of the selected objects"),
-                        new CanvasAction.Run(canvas => new Related(new Selected(), relation, 1).Select(canvas.Document, mode).Map(unit))) {
+                    let direct = toSeq(Relationship.Items).Map(relation => (Name: relation.Noun, Relation: relation, Depth: 1))
+                    let connected = Seq(("All Upstream Objects", Relationship.Inputs, int.MaxValue), ("All Downstream Objects", Relationship.Outputs, int.MaxValue))
+                    let commands = (direct + connected).Map(item => new CanvasCommand(
+                        new Nomen($"{phrase.Verb} {item.Name}", $"{phrase.Info} the {item.Name} of the selected objects"),
+                        new CanvasAction.Run(canvas => new Related(new Selected(), item.Relation, item.Depth).Select(canvas.Document, mode).Map(unit))))
+                    select new CanvasCommand(new Nomen($"{phrase.Verb} Related Objects", $"{phrase.Info} objects related to the selection"), new CanvasAction.Group(commands)) {
                         Places = [new CommandPlace.Menu()],
+                        Enabled = static canvas => canvas.AllowedActions.AllowObjectSelect && canvas.Document is { Objects.SelectedCount: > 0 },
                     })
+                .Add(new CanvasCommand(new Nomen("Select Connected Objects", "Selects both objects connected by this wire"), new CanvasAction.Picked(static (canvas, hit) =>
+                    new Ids(new Picked(hit).Find(canvas.Document).Map(Connectivity.GetConnectiveId)).Select(canvas.Document, SelectionMode.Include).Map(unit))) {
+                    Places = [new CommandPlace.Context(Pick.Wire)],
+                    Enabled = static canvas => canvas.AllowedActions.AllowObjectSelect,
+                })
                 .Add(new CanvasCommand(
                     new Nomen("Find Objects", "Selects the objects whose name, nickname or type matches a wildcard pattern"),
                     new CanvasAction.Run(Search)) {
                     Shortcut = Application.Instance.CommonModifier | Keys.F,
                     Places = [new CommandPlace.Menu()],
+                    Enabled = static canvas => canvas.AllowedActions.AllowObjectSelect && canvas.Document is not null,
                 });
         }
     }
@@ -189,8 +214,8 @@ public sealed partial class Relationship {
 
 internal static class Reachability {
     public static Seq<T> From<T>(Seq<T> roots, Func<Seq<T>, Seq<T>> next, int depth = int.MaxValue) where T : notnull
-        => toSeq(LanguageExt.List.unfold((roots, toHashSet(roots)), (frontier, seen) => {
-            Seq<T> found = next(frontier).Filter(node => !seen.Contains(node)).Distinct().Strict();
-            return Conversions.Present(!found.IsEmpty, (found, found, seen.AddRange(found)));
-        }).Take(depth)).Flatten();
+        => depth <= 0 || roots.IsEmpty ? [] : toSeq(SuperEnumerable.Generate((Frontier: roots, Seen: toHashSet(roots)), stage => {
+            Seq<T> found = next(stage.Frontier).Filter(node => !stage.Seen.Contains(node)).Distinct().Strict();
+            return (found, stage.Seen.AddRange(found));
+        }).Skip(1).Take(depth).TakeWhile(static stage => !stage.Frontier.IsEmpty).SelectMany(static stage => stage.Frontier));
 }

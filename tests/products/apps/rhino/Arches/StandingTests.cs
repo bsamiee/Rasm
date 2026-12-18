@@ -113,7 +113,7 @@ public sealed class StandingTests {
         Arch less = ArchGuides.Ring.Written(loaded, walled.At * 0.99).ThrowIfFail().Arch;
         Arch more = ArchGuides.Ring.Written(loaded, walled.At * 1.01).ThrowIfFail().Arch;
         Assert.False(Standing.Of(less).Exists(static solution => solution.Stands));
-        Assert.Equal("Held by its wall", Standing.Sentence(less, Standing.Of(less)));
+        Assert.Equal("No compression line in the loaded ring", Standing.Sentence(less, Standing.Of(less)));
         Assert.Equal("Barely stands, line at its edge", Standing.Sentence(more, Standing.Of(more)));
     }
 

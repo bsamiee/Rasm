@@ -146,7 +146,7 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
             _ = Interlocked.Increment(ref commands) is 2 && bothEncoded.TrySetResult();
             await bothEncoded.Task.WaitAsync(cancellation);
             _ = await PassEncoder.Completed(command).RunAsync(cancellation);
-            return TextureSamples.Read(output, extent);
+            return TextureSamples.Read(output);
         }
     }
 

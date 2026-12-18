@@ -62,7 +62,8 @@ typedef enum rhino_event_kind : uint32_t {
     rhino_event_kind_render_window_post_effect_progress,
     rhino_event_kind_render_window_histogram,
     rhino_event_kind_render_window_post_effect_on_off,
-    rhino_event_kind_render_window_cloned
+    rhino_event_kind_render_window_cloned,
+    rhino_event_kind_clear_object_selection
 } rhino_event_kind;
 
 typedef enum __attribute__((flag_enum)) rhino_headless_flags : uint32_t {

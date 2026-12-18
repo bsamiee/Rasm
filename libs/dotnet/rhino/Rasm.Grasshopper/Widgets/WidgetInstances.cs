@@ -2,300 +2,384 @@ using Eto.Drawing;
 using Grasshopper2.Components;
 using Grasshopper2.Data;
 using Grasshopper2.Data.Meta;
-using Grasshopper2.Display;
 using Grasshopper2.Doc;
 using Grasshopper2.Parameters;
 using Grasshopper2.Undo;
+using NodaTime;
+using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Documents;
+using Rasm.Grasshopper.Parameters;
+using Rasm.Grasshopper.Ports;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Settings;
+using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.Traversals;
 using Rasm.UI.Editing;
-using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
-using Rasm.UI.Eto.Styling;
+using Rhino;
 
 namespace Rasm.Grasshopper.Widgets;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal readonly record struct WidgetAddress(int Twig, int Item);
+internal readonly record struct WidgetAddress(Site Site) {
+    internal string Branch => Site.Path.ToString();
+    internal int Item => Site.Item;
+}
+
+internal readonly record struct WidgetBinding(AbstractParameter Parameter, Option<Site> Site, ITree Persistent, bool Driven, Option<MetaData> Meta);
 
 internal sealed record Instance<TState>(WidgetInstances<TState> Source, WidgetAddress At, TState State, Option<MetaData> Meta) where TState : notnull {
-    public Option<DisplayRules> Rules { get; init; }
+    internal required Site SourceSite { get; init; }
+    internal required IParameter Origin { get; init; }
+    internal required ITree OriginData { get; init; }
+    internal required Coverage Ordinal { get; init; }
+    internal required SolutionId Revision { get; init; }
+    internal HashMap<Key, WidgetBinding> Bindings { get; init; }
+    public Option<Duration> Playback { get; init; }
+    public Option<(WidgetPreview Preview, WidgetMarks Default, HashMap<Key, WidgetMarks> Links)> Drawing { get; init; }
     public WidgetPresence Presence { get; init; } = WidgetPresence.Shown;
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal abstract class WidgetInstances {
-    internal static bool Driven(AbstractParameter parameter) => parameter.Inputs.Count > 0 || !parameter.Modifiers.IsEmpty || parameter.ExpressionEnabled;
-
     public abstract BoundingBox Bounds { get; }
+
+    public abstract IO<BoundingBox> BoundsIn(RhinoDoc model, Guid viewport);
 
     public abstract bool Animates { get; }
 
-    public abstract IO<Seq<Knob>> Knobs { get; }
+    public abstract bool Held { get; }
 
-    public abstract IO<Unit> Attached { get; }
+    public abstract Fin<Seq<Knob>> Knobs(Option<PoseFrame> frame);
 
-    public abstract Unit Published(SolutionData result, Option<DisplayRules> rules);
+    public abstract bool IsPresented(SolutionData? result, uint model, WidgetPreview preview);
 
-    public abstract IO<Unit> Posed(HashMap<KnobAt, (double Start, double End)> values, double fraction);
+    public abstract IO<Unit> Published(SolutionData? result, WidgetPreview preview);
+
+    public abstract IO<Unit> Detached { get; }
+
+    public abstract IO<Unit> Closing(uint model);
 }
 
 internal sealed class WidgetInstances<TState>(
-    Component owner, int display, ViewportWidget<TState> widget, Seq<(WidgetLink<TState> Link, AbstractParameter Parameter, int Position)> links)
+    Component owner, Port port, int display, Atom<Option<PoseFrame>> frame, ViewportWidget<TState> widget)
     : WidgetInstances where TState : notnull {
 
     // --- [STATE]
 
-    private sealed record Gesture(Guid Id, Ref<Instance<TState>> Cell, TState Pressed) {
-        public HashMap<Guid, (AbstractParameter Parameter, ITree Data)> Prior { get; init; }
-    }
+    private sealed record Gesture(Ref<Instance<TState>> Cell, Instance<TState> Pressed);
 
-    private readonly Ref<HashMap<WidgetAddress, Owned<(Ref<Instance<TState>> Cell, ShownWidget Widget)>>> _shown =
-        Ref(HashMap<WidgetAddress, Owned<(Ref<Instance<TState>> Cell, ShownWidget Widget)>>());
+    private readonly WidgetDefinition<TState> _definition = widget.Widget with { Clock = widget.Clock };
+    private readonly Ref<HashMap<WidgetAddress, Ref<Instance<TState>>>> _cells = Ref(HashMap<WidgetAddress, Ref<Instance<TState>>>());
+    private readonly Ref<HashMap<WidgetAddress, Owned<ShownWidget>>> _shown = Ref(HashMap<WidgetAddress, Owned<ShownWidget>>());
     private readonly Ref<Option<Gesture>> _gesture = Ref(Option<Gesture>.None);
-    private readonly Ref<Option<EnvIO>> _scope = Ref(Option<EnvIO>.None);
+    private readonly Ref<Option<uint>> _model = Ref(Option<uint>.None);
+    private readonly Atom<(SolutionData? Result, WidgetPreview? Preview, BoundingBox Bounds)> _presented =
+        Atom<(SolutionData?, WidgetPreview?, BoundingBox)>((null, null, BoundingBox.Empty));
     private readonly Atom<uint> _version = Atom(0u);
+    private readonly string _portKey = port.Key.ToString();
+    private readonly Seq<(WidgetLink<TState> Link, Port Port, int Position)> _links =
+        widget.Links.Map((link, index) => (Link: link, Port: link.Port(port), Position: index)).Strict();
 
-    private Seq<Ref<Instance<TState>>> Cells => toSeq(_shown.Value.AsIterable().OrderBy(static slot => (slot.Key.Twig, slot.Key.Item)).Select(static slot => slot.Value.Value.Cell)).Strict();
-
-    private Seq<(WidgetLink<TState> Link, AbstractParameter Parameter, int Position)> Editable => links.Filter(static link => !Driven(link.Parameter)).Strict();
+    private Seq<Ref<Instance<TState>>> Cells
+        => toSeq(_cells.Value.AsIterable().OrderBy(static slot => slot.Key.Site).Select(static slot => slot.Value)).Strict();
 
     private IO<Unit> Bumped => _version.SwapIO(static version => unchecked(version + 1u)).Map(unit);
 
     // --- [DISPLAY]
 
-    public override BoundingBox Bounds
-        => toSeq(_shown.Value.Values).Fold(BoundingBox.Empty, static (box, slot) => BoundingBox.Union(box, Session.Run(slot.Value.Widget.Bounds).IfFail(BoundingBox.Empty)));
+    public override BoundingBox Bounds => _presented.Value.Bounds;
 
-    public override bool Animates {
-        get {
-            Seq<(WidgetLink<TState> Link, AbstractParameter Parameter, int Position)> editable = Editable;
-            return toSeq(_shown.Value.Values).Exists(slot => slot.Value.Cell.Value is { Presence.Enabled: true } row &&
-                editable.Exists(link => !link.Link.Split(row.State).IsEmpty));
-        }
-    }
+    public override IO<BoundingBox> BoundsIn(RhinoDoc model, Guid viewport)
+        => _model.Value != Some(model.RuntimeSerialNumber) ? IO.pure(BoundingBox.Empty)
+            : widget.View switch {
+                ViewScope.Every => IO.pure(Bounds),
+                ViewScope.Active => IO.pure(model.Views.ActiveView?.ActiveViewportID == viewport ? Bounds : BoundingBox.Empty),
+                ViewScope.One { Target: var target } => Viewports.With(model, target,
+                    held => IO.pure(held.Viewport.Id == viewport ? Bounds : BoundingBox.Empty)).IfFail(static _ => IO.pure(BoundingBox.Empty)),
+            };
+
+    public override bool IsPresented(SolutionData? result, uint model, WidgetPreview preview)
+        => _presented.Value is var presented && ReferenceEquals(presented.Result, result) && presented.Preview == preview
+            && (_model.Value == Some(model) || _cells.Value.Values.All(static row => !row.Value.Presence.Visible))
+            && toSeq(_shown.Value.Values).ForAll(static slot => slot.Value.IsPresented);
+
+    public override bool Animates => MotionRows.Exists(row => _links.Exists(link =>
+        row.Bindings.Find(link.Link.Key).Exists(Writable) && !link.Link.Split(row.State).IsEmpty));
 
     public StateSource<TState> State
-        => new(IO.lift(() => Cells.Map(static cell => cell.Value.State).Strict()), HostEvent.Of(_version).Signal().Feed, commit => Committed(Cells, commit)) { Locked = Locked };
+        => new(IO.lift(() => Cells.Map(static cell => cell.Value.State).Strict()), HostEvent.Of(_version).Signal().Feed,
+            commit => Committed(Cells, commit, Ready)) { Locked = Locked };
 
-    private IO<HashSet<Key>> Locked => IO.lift(() => toHashSet(links.Filter(static link => Driven(link.Parameter)).Map(static link => link.Link.Key)));
+    public override bool Held => _gesture.Value.IsSome;
+
+    private bool Playing => frame.Value.Exists(sample => sample.Holds(owner.Document));
+
+    private IO<HashSet<Key>> Locked => LockedIn(() => Cells);
+
+    private IO<HashSet<Key>> LockedIn(Func<Seq<Ref<Instance<TState>>>> cells)
+        => IO.lift(() => {
+            Seq<Ref<Instance<TState>>> current = cells();
+            return toHashSet(widget.Links.Filter(link => Playing || current.IsEmpty || current.Exists(cell =>
+                !Current(cell.Value) || !cell.Value.Bindings.Find(link.Key).Exists(Writable))).Map(static link => link.Key));
+        });
 
     // --- [SOLUTION]
 
-    public Fin<TState> Read(IDataAccess access, Pear<TState> state) {
-        WidgetAddress at = access.CountOut > 0 && access.AccessOut(0) is Access.Item && access.CoverageOut(0) is var coverage
-            ? new WidgetAddress(coverage.TwigIndex, coverage.ItemIndex)
-            : new WidgetAddress(0, access.Index);
-        return links.FoldM(state.Item, (current, link) => link.Link.Read(access, owner.Parameters.IndexOfInput(link.Parameter), at, current)).As().Map(read => {
-            access.CustomData.Add(new Instance<TState>(this, at, read, Optional(state.Meta)));
-            return read;
-        });
+    public Fin<TState> Read(Solving solving, Pear<TState> state) {
+        IDataAccess access = solving.Access;
+        Coverage ordinal = access.CountOut > 0 && access.AccessOut(0) is Access.Item
+            ? access.CoverageOut(0)
+            : Coverage.CreateItemCoverage(0, access.Index);
+        return from origin in Located(solving)
+               from site in Conversions.Required(widget.Address(state.Item, origin.Site), subject: port.Key)
+               from read in _links.FoldM((State: state.Item, Bindings: HashMap<Key, WidgetBinding>()), (current, link) =>
+                   from index in solving.Located(link.Port, Side.Input)
+                   from parameter in Conversions.Cast<AbstractParameter>(owner.Parameters.Input(index), link.Link.Key)
+                   from result in link.Link.Read(access, index, parameter, site, current.State)
+                   select (result.State, Bindings: current.Bindings.Add(link.Link.Key, result.Binding))).As()
+               let row = new Instance<TState>(this, new WidgetAddress(site), read.State, Optional(state.Meta)) {
+                   SourceSite = origin.Site, Origin = origin.Parameter, OriginData = origin.Parameter.PersistentDataWeak,
+                   Ordinal = ordinal, Revision = access.Solution.Id, Playback = solving.Playback, Bindings = read.Bindings,
+               }
+               from positioned in solving.Frame.Map(sample => Moved(row, sample)).IfNone(() => Fin.Succ(row.State))
+               select solving.Publish(Equals(positioned, row.State) ? row : row with { State = positioned }).Return(positioned);
     }
+
+    private Fin<(IParameter Parameter, Site Site)> Located(Solving solving)
+        => from index in solving.Located(port, Side.Input)
+           let coverage = solving.Access.CoverageIn(index)
+           let parameter = owner.Parameters.Input(index)
+           let tree = parameter.State.Data?.Tree()
+           let site = tree is not null && Coverage.IsValidCoverage(coverage, tree)
+               ? new Site(tree.Paths[coverage.TwigIndex], coverage.ItemIndex)
+               : new Site(Paths.Zero[0], 0)
+           select (parameter, site);
 
     // --- [PUBLICATION]
 
-    public override Unit Published(SolutionData result, Option<DisplayRules> rules) => ignore(Session.StartAsync(Reconciled(result, rules).OnMainThread));
-
-    private IO<Unit> Reconciled(SolutionData result, Option<DisplayRules> rules)
-        => from open in IO.lift(() => _scope.Value.Filter(_ => owner.State.CurrentId == result.Id))
-           from placed in open.Traverse(entered => Presented
-               .Map(present => toSeq(result.CustomData.BagContents.OfType<Instance<TState>>())
-                   .Filter(row => ReferenceEquals(row.Source, this))
-                   .Map(row => present(row with { Rules = rules }))
-                   .Strict())
-               .Bind(Placed)
-               .Bind(_ => IO.lift(() => {
-                   owner.Attributes?.InvalidateLayout();
-                   owner.OnLayoutChanged();
-               }))
-               .Scoped(Some(entered))).As()
+    public override IO<Unit> Published(SolutionData? result, WidgetPreview preview)
+        => from model in IO.lift(() => result is not null && result.CustomData.Get(nameof(ComponentRun), out uint serial)
+               && RhinoDoc.FromRuntimeSerialNumber(serial) is { IsHeadless: false } ? Some(serial) : None)
+           let rows = Presented(result, preview)
+           from active in IO.lift(() => _gesture.Value)
+           let retired = active.Filter(gesture => !Current(gesture.Pressed) || !rows.Find(gesture.Cell.Value.At).Exists(row =>
+               gesture.Pressed.Revision == row.Revision && CanInteract(row)) || model != _model.Value)
+           from cancelled in retired.Traverse(gesture => Drafted(gesture.Cell, None).Ensuring(
+               _cells.Exchange(cells => cells.Remove(gesture.Cell.Value.At)).Map(unit)
+               >> Scopes.Clear(_shown, gesture.Cell.Value.At))).As()
+           from modelChange in when(model != _model.Value, Cleared >> _model.Exchange(_ => model).Map(unit)).As()
+           from adopted in Adopted(rows)
+           from positioned in Positioned(adopted)
+           from bounds in toSeq(_shown.Value.Values).FoldM(BoundingBox.Empty, static (box, slot) =>
+               slot.Value.Bounds.Map(bounds => BoundingBox.Union(box, bounds))).As()
+           from held in _presented.SwapIO(_ => (result, preview, bounds))
+           from notified in when(!adopted.IsEmpty, Bumped >> IO.lift(() => {
+               owner.Attributes?.InvalidateLayout();
+               owner.OnLayoutChanged();
+           })).As()
            select unit;
 
-    private IO<Unit> Placed(Seq<Instance<TState>> rows)
-        => from shown in IO.lift(() => _shown.Value)
-           let addresses = toHashSet(rows.Map(static row => row.At))
-           from cleared in toSeq(shown.Keys).Filter(at => !addresses.Contains(at)).MapM(at => Scopes.Clear(_shown, at))
-           from placed in rows.MapM(row => shown.Find(row.At).Match(
-               Some: slot => when(slot.Value.Cell.Value != row, IO.lift(() => atomic(() => slot.Value.Cell.Value = row)).Map(static _ => unit)).As(),
-               None: () => Scopes.Replace(_shown, row.At, Shown(row)).Map(static _ => unit)))
-           from bumped in Bumped
+    private IO<HashSet<WidgetAddress>> Adopted(HashMap<WidgetAddress, Instance<TState>> rows)
+        => IO.lift(() => atomic(() => {
+            HashMap<WidgetAddress, Ref<Instance<TState>>> prior = _cells.Value;
+            HashSet<WidgetAddress> changed = toHashSet(rows.AsIterable()
+                .Where(slot => !prior.Find(slot.Key).Exists(cell => Equals(cell.Value, slot.Value))).Select(static slot => slot.Key)
+                .Concat(prior.Keys.Where(key => !rows.ContainsKey(key))));
+            _cells.Value = rows.Map(row => prior.Find(row.At).Match(
+                Some: cell => changed.Contains(row.At) ? ignore(cell.Value = row).Return(cell) : cell,
+                None: () => Ref(row)));
+            return changed;
+        }));
+
+    private IO<Unit> Positioned(HashSet<WidgetAddress> changed)
+        => from available in IO.lift(() => _model.Value.Bind(serial => Optional(RhinoDoc.FromRuntimeSerialNumber(serial))))
+           from shown in IO.lift(() => _shown.Value)
+           let cells = available.IsSome ? _cells.Value.Filter(static cell => cell.Value.Presence.Visible) : HashMap<WidgetAddress, Ref<Instance<TState>>>()
+           from cleared in Calls.Each(toSeq(shown.Keys).Filter(at => !cells.ContainsKey(at)).Map(at => Scopes.Clear(_shown, at)))
+           from placed in Calls.Each(available.ToSeq().Bind(model => toSeq(cells.AsIterable()).Choose(slot =>
+               shown.Find(slot.Key).Match(
+                   Some: held => Conversions.Present(changed.Contains(slot.Key), held.Value.Refresh()),
+                   None: () => Some(Scopes.Replace(_shown, slot.Key, Shown(slot.Value, model)).Map(unit))))))
            select unit;
 
-    private IO<(Ref<Instance<TState>> Cell, ShownWidget Widget)> Shown(Instance<TState> row)
-        => from cell in IO.lift(() => Ref(row))
-           from shown in widget.Widget.Show(new WidgetSource<TState>.State(
-               new StateSource<TState>(IO.lift(() => Seq(cell.Value.State)), HostEvent.Of(cell).Signal().Feed, commit => Committed(Seq(cell), commit)) { Locked = Locked },
-               new WidgetHost.Overlay { Owner = Some(owner.InstanceId) }) {
-               Presence = IO.lift(() => cell.Value.Presence),
-               Follows = true,
-               Drafted = Some<Func<Option<TState>, IO<Unit>>>(draft => Drafted(cell, draft)),
-           })
-           select (cell, shown);
+    private IO<ShownWidget> Shown(Ref<Instance<TState>> cell, RhinoDoc model)
+        => _definition.Show(new WidgetSource<TState>.State(
+            new StateSource<TState>(IO.lift(() => Seq(cell.Value.State)), HostEvent.Of(cell).Signal().Feed,
+                commit => Committed(Seq(cell), commit, Interactive)) { Locked = LockedIn(() => Seq(cell)) },
+            new WidgetHost.Overlay { Document = Some(model), Owner = Some(owner.InstanceId), View = widget.View }) {
+            Presence = IO.lift(() => cell.Value.Presence),
+            Playback = IO.lift(() => cell.Value.Playback),
+            Project = drawing => cell.Value.Drawing.Match(
+                Some: view => view.Preview.Project(drawing, part => LinkOf(part).Bind(view.Links.Find).IfNone(view.Default)),
+                None: static () => Widget.Empty),
+            Follows = true,
+            Drafted = Some<Func<Option<TState>, IO<Unit>>>(draft => Drafted(cell, draft)),
+        });
+
+    private Fin<Unit> Interactive(Ref<Instance<TState>> cell)
+        => Ready(cell).Bind(_ => Fault.Unless(CanInteract(cell.Value)
+            && _model.Value.Exists(static serial => RhinoDoc.FromRuntimeSerialNumber(serial) is { IsHeadless: false })
+            && owner is { Activity: ObjectActivity.Enabled, Document: { State: DocumentState.Active, Display: { Enabled: true, DrawWires: true } } document }
+            && (!document.Display.OnlySelected || owner.Selected), RhinoReason.Declined, cell.Value.At));
+
+    private static bool CanInteract(Instance<TState> row)
+        => row.Presence is { Visible: true, Enabled: true } && row.Drawing.Exists(static held => held.Preview.Wires);
 
     // --- [PRESENCE]
 
-    private IO<Func<Instance<TState>, Instance<TState>>> Presented
-        => IO.lift(() => {
-            Guises guises = owner.Document?.Display.Guises ?? Defaults.UserDefault;
-            Color standard = links.Choose(static link => Optional(link.Parameter.ColourOverride)).Head.Map(static colour => colour.ToEto()).IfNone(guises.Standard.Curves.Colour);
-            WidgetStyleSheet normal = Tinted(standard);
-            WidgetStyleSheet selected = owner.Selected && owner.Document?.Display.OnlySelected is false && guises.Selected.Curves.HasColour
-                ? Tinted(guises.Selected.Curves.Colour)
-                : WidgetStyleSheet.Empty;
-            bool visible = owner is { Activity: ObjectActivity.Enabled, Document: { State: DocumentState.Active, Display: { Enabled: true } shown } }
-                && (shown.DrawWires || shown.DrawMeshes)
-                && (shown.OnlySelected ? owner.Selected : owner.Display is ObjectDisplay.Visible);
-            return fun((Instance<TState> row) => {
-                WidgetPresence stated = widget.Presence(row.State);
-                Option<(DisplayRules Rules, MetaData Meta)> declared =
-                    from rules in row.Rules
-                    from meta in row.Meta
-                    select (rules, meta);
-                bool hidden = declared.Exists(rule => rule.Rules.DoesHide(rule.Meta));
-                WidgetStyleSheet ink = declared.Bind(rule => Conversions.Present(rule.Rules.DoesTint(rule.Meta, out Color tint), tint))
-                    .Map(Tinted).IfNone(normal);
-                return row with {
-                    Presence = stated with {
-                        Visible = stated.Visible && visible && !hidden,
-                        Enabled = stated.Enabled && !hidden,
-                        StyleSheet = ink.Combine(stated.StyleSheet).Combine(selected),
-                    },
-                };
-            });
+    private HashMap<WidgetAddress, Instance<TState>> Presented(SolutionData? result, WidgetPreview preview)
+        => toHashMap(SolvedRows(result).Map(row => (row.At, Presented(row, preview))));
+
+    private Seq<Instance<TState>> SolvedRows(SolutionData? result)
+        => toSeq((result?.CustomData.BagContents.OfType<Instance<TState>>() ?? [])
+            .Where(row => ReferenceEquals(row.Source, this)).GroupBy(static row => row.At))
+            .Choose(static rows => Optional(rows.MinBy(static row => (row.Ordinal.TwigIndex, row.Ordinal.ItemIndex)))
+                .Filter(first => rows.All(row => row.SourceSite == first.SourceSite)));
+
+    private Instance<TState> Presented(Instance<TState> row, WidgetPreview preview) {
+        MetaData meta = row.Meta.IfNone(MetaData.Empty);
+        WidgetMarks marks = preview.Marks(meta, Colour(row.Origin));
+        HashMap<Key, WidgetMarks> linked = row.Bindings.Map(binding =>
+            preview.Marks(binding.Meta.IfNone(MetaData.Empty), Colour(binding.Parameter)));
+        WidgetPresence baseline = WidgetPresence.Shown with { Visible = preview.Visible && !marks.Hidden, Enabled = !marks.Hidden };
+        WidgetPresence stated = widget.Present(new WidgetPresentation<TState>(row.State, row.Meta, baseline) {
+            Selected = preview.Selected,
+            DrawWires = preview.Wires,
+            DrawMeshes = preview.Meshes,
+            DisplayStyle = preview.Style,
         });
+        return row with {
+            Drawing = Some((preview, marks, linked)),
+            Presence = stated with { Visible = stated.Visible && baseline.Visible, Enabled = stated.Enabled && baseline.Enabled },
+        };
+    }
 
-    private static WidgetStyleSheet Tinted(Color colour) => WidgetStyleSheet.Empty.Tinted(new ColorBinding.Set(EtoAppearance.Tone(colour)));
+    private static Option<Color> Colour(IParameter parameter) => Optional(parameter.ColourOverride).Map(static colour => colour.ToEto());
 
-    private IO<Unit> Dressed
-        => from present in Presented
-           let changes = Cells.Map(cell => (Cell: cell, Next: present(cell.Value)))
-               .Filter(static held => held.Next.Presence != held.Cell.Value.Presence).Strict()
-           from dressed in unless(changes.IsEmpty, IO.lift(() => atomic(() => changes.Iter(static held => held.Cell.Value = held.Next))) >> Bumped).As()
-           select unit;
+    private static Option<Key> LinkOf(WidgetPart part)
+        => part.Input switch {
+            PartInput.Choose { Of.Key: var key } => Some(key),
+            PartInput.Hold { Drag.Motions: [var motion] } => Some(motion.By.Key),
+            _ => part.Step.Map(static held => held.Key) || part.Scroll.Map(static held => held.Key),
+        };
 
     // --- [ANIMATION]
 
-    public override IO<Seq<Knob>> Knobs
-        => IO.lift(() => {
-            Seq<(WidgetLink<TState> Link, AbstractParameter Parameter, int Position)> editable = Editable;
-            return Cells.Map(static cell => cell.Value).Filter(static row => row.Presence.Enabled).Bind(row => editable
-                .Bind(link => link.Link.Split(row.State).Map((part, component) =>
-                    new Knob(new KnobAt(display, row.At, link.Position, component), link.Link.Caption, part.Value, part.Scale)))).Strict();
-        });
+    private Seq<Instance<TState>> MotionRows {
+        get {
+            HashMap<WidgetAddress, Ref<Instance<TState>>> cells = _cells.Value;
+            return SolvedRows(owner.State.Data).Filter(Current)
+                .Filter(row => cells.Find(row.At).Map(static cell => cell.Value.Presence.Enabled)
+                    .IfNone(() => widget.Present(new WidgetPresentation<TState>(row.State, row.Meta, WidgetPresence.Shown)).Enabled))
+                .OrderBy(static row => row.At.Site).ToSeq();
+        }
+    }
 
-    public override IO<Unit> Posed(HashMap<KnobAt, (double Start, double End)> values, double fraction)
-        => from available in IO.lift(() => Fault.Unless(_gesture.Value.IsNone, RhinoReason.Taken, owner.InstanceId))
-           from moved in IO.lift(() => {
-               double eased = widget.Easing.At(Fraction.Clamped((float)fraction)).Map(static at => at.Progress).IfNone(fraction);
-               Seq<(WidgetLink<TState> Link, AbstractParameter Parameter, int Position)> editable = Editable;
-               Fin<TState> Pose(Instance<TState> row)
-                   => editable.FoldM(row.State, (state, link) => {
-                       Seq<(double Value, Option<Scale> Scale)> parts = link.Link.Split(state);
-                       Seq<double> next = parts.Map((part, component) => values.Find(new KnobAt(display, row.At, link.Position, component))
-                           .Map(ends => double.Lerp(ends.Start, ends.End, eased)).IfNone(part.Value)).Strict();
-                       return next == parts.Map(static part => part.Value) ? state : link.Link.Joined(state, next);
-                   }).As();
-               return Cells.Filter(static cell => cell.Value.Presence.Enabled)
-                   .TraverseM(cell => Pose(cell.Value).Map(next => (Cell: cell, Next: next))).As();
-           })
-           from stored in Assigned(moved, None)
-           select unit;
+    public override Fin<Seq<Knob>> Knobs(Option<PoseFrame> frame)
+        => MotionRows.TraverseM(row => frame.Map(sample => Moved(row, sample)).IfNone(() => Fin.Succ(row.State))
+                .Map(state => _links.Filter(link => row.Bindings.Find(link.Link.Key).Exists(Writable))
+                    .Bind(link => link.Link.Split(state).Map((part, component) => new Knob(Keyed(row.At, link.Link, component),
+                        Indexed(row.Ordinal, link.Position, component), link.Link.Caption, part.Value, part.Scale)))))
+            .As().Map(static values => values.Flatten().Strict());
+
+    private Fin<TState> Moved(Instance<TState> row, PoseFrame sample) {
+        double progress = sample.Progress is 0d or 1d || widget.Easing == Rasm.UI.Styling.Easing.Linear ? sample.Progress
+            : widget.Easing.At(Fraction.Clamped((float)sample.Progress)).Map(static eased => eased.Progress).Filter(double.IsFinite).IfNone(sample.Progress);
+        return _links.Filter(link => row.Bindings.Find(link.Link.Key).Exists(Writable)).FoldM(row.State, (current, link) =>
+            link.Link.Posed(current, progress, component => sample.Values(Keyed(row.At, link.Link, component),
+                Indexed(row.Ordinal, link.Position, component)))).As();
+    }
+
+    private KnobAt Keyed(WidgetAddress at, WidgetLink<TState> link, int component)
+        => new(_portKey, link.Key.Identifier, at.Branch, at.Item, component);
+
+    private KnobOrdinal Indexed(Coverage at, int position, int component) => new(display, position, at.TwigIndex, at.ItemIndex, component);
 
     // --- [GESTURES]
 
-    private IO<Unit> Committed(Seq<Ref<Instance<TState>>> cells, Commit<TState> commit)
-        => from open in IO.lift(() => _gesture.Value)
-           from available in IO.lift(Fault.Unless(open.ForAll(gesture => cells.Count is 1 && ReferenceEquals(cells[0], gesture.Cell)), RhinoReason.Taken, owner.InstanceId))
-           from moves in IO.lift(() => cells.Traverse(cell => commit.Change(open.Map(static gesture => gesture.Pressed).IfNone(cell.Value.State))
-               .Map(next => (Cell: cell, Next: next))).As())
-           from written in Assigned(moves, Some((new VerbNoun(commit.Name, owner.Nomen.Name), open.Map(static gesture => gesture.Id).IfNone(Guid.NewGuid))))
-           from closed in _gesture.Exchange(static _ => None)
-           select unit;
+    private IO<Unit> Committed(Seq<Ref<Instance<TState>>> cells, Commit<TState> commit, Func<Ref<Instance<TState>>, Fin<Unit>> ready)
+        => IO.lift(() => Conversions.Required(owner.Document, subject: owner.InstanceId))
+            .Bind(document => DocumentEdit.Apply(document, new VerbNoun(commit.Name, owner.Nomen.Name),
+                new DocumentEdit.Effect(actions => IO.lift(() => Planned(cells, commit, ready).Bind(edits =>
+                    edits.FoldM(unit, (_, edit) => edit.Apply(document, actions)).As())))).Map(unit))
+            .Ensuring(_gesture.Exchange(open => open.Filter(gesture => !cells.Contains(gesture.Cell))).Map(unit));
 
-    private IO<Unit> Drafted(Ref<Instance<TState>> cell, Option<TState> draft) {
-        IO<Unit> Restored(VerbNoun name, Gesture gesture) {
-            IO<Unit> reset = atomicIO(() => {
-                cell.Value = cell.Value with { State = gesture.Pressed };
-                _gesture.Value = None;
-            });
-            return Applied(name, gesture.Id, toSeq(gesture.Prior.Values)) >> reset >> Bumped;
-        }
-
-        return from open in IO.lift(() => _gesture.Value)
-               from available in IO.lift(Fault.Unless(open.ForAll(gesture => ReferenceEquals(gesture.Cell, cell)), RhinoReason.Taken, owner.InstanceId))
-               let name = new VerbNoun("Edit", owner.Nomen.Name)
-               from changed in draft.Match(
-                   Some: state => {
-                       Gesture gesture = open.IfNone(() => new Gesture(Guid.NewGuid(), cell, cell.Value.State));
-                       return from prior in Assigned(Seq((Cell: cell, Next: state)), Some((name, gesture.Id)))
-                              from kept in _gesture.Exchange(_ => Some(gesture with { Prior = gesture.Prior.TryAddRange(prior) }))
-                              select unit;
-                   },
-                   None: () => open.Map(gesture => Restored(name, gesture)).IfNone(unitIO))
-               select unit;
-    }
+    private IO<Unit> Drafted(Ref<Instance<TState>> cell, Option<TState> draft)
+        => draft.IsNone
+            ? _gesture.Exchange(open => open.Filter(gesture => !ReferenceEquals(gesture.Cell, cell))).Map(unit)
+            : (from allowed in IO.lift(() =>
+                       from valid in Interactive(cell)
+                       from free in Fault.Unless(!Playing && _gesture.Value.ForAll(gesture => ReferenceEquals(gesture.Cell, cell)
+                           && gesture.Pressed.Revision == cell.Value.Revision), RhinoReason.Taken, owner.InstanceId)
+                       select unit)
+                   from kept in _gesture.Exchange(open => open.IfNone(() => new Gesture(cell, cell.Value)))
+                   select unit).OnMainThread;
 
     // --- [WRITES]
 
-    private IO<Seq<(Guid, (AbstractParameter Parameter, ITree Data))>> Assigned(
-        Seq<(Ref<Instance<TState>> Cell, TState Next)> moves, Option<(VerbNoun Name, Guid Gesture)> record)
-        => from changed in IO.lift(() => moves.Map(static move => (move.Cell, Before: move.Cell.Value, move.Next))
-               .Filter(static move => !Equals(move.Before.State, move.Next)).Strict())
-           let moved = links.Filter(link => changed.Exists(move => !link.Link.Same(move.Before.State, move.Next))).Strict()
-           let states = moved.IsEmpty ? HashMap<WidgetAddress, TState>() : _shown.Value.Map(static slot => slot.Value.Cell.Value.State)
-               .SetItems(changed.Map(static move => (move.Before.At, move.Next)))
-           from edits in IO.lift(moved.TraverseM(link =>
-               from writable in Fault.Unless(!Driven(link.Parameter), RhinoReason.Unwritable, link.Link.Key)
-               let prior = link.Parameter.PersistentDataWeak
-               from next in link.Link.Stored(prior, states)
-               select (link.Parameter, Prior: prior, Next: next)).As())
-           let prior = edits.Map(static edit => (edit.Parameter.InstanceId, (edit.Parameter, Data: edit.Prior))).Strict()
-           let writes = edits.Map(static edit => (edit.Parameter, Data: edit.Next)).Strict()
-           from applied in record.Match(
-               Some: edit => Applied(edit.Name, edit.Gesture, writes),
-               None: () => Persisted(writes, prior.Map(static row => row.Item2)))
-           from swapped in unless(changed.IsEmpty, IO.lift(() => atomic(() => changed.Iter(static move => move.Cell.Value = move.Cell.Value with { State = move.Next }))) >> Bumped).As()
-           select prior;
+    private bool Current(Instance<TState> row)
+        => owner.State is { Phase: Phase.Completed } state && state.CurrentId == row.Revision
+            && owner.Parameters.IndexOfInput(row.Origin) >= 0 && ReferenceEquals(row.Origin.PersistentDataWeak, row.OriginData);
 
-    private static IO<Unit> Persisted(Seq<(AbstractParameter Parameter, ITree Data)> writes, Seq<(AbstractParameter Parameter, ITree Data)> prior) {
-        static IO<Unit> Write(Seq<(AbstractParameter Parameter, ITree Data)> rows)
-            => IO.lift(() => rows.Iter(static write => {
-                write.Parameter.PersistentDataWeak = write.Data;
-                write.Parameter.Expire();
-            }));
+    private Fin<Unit> Ready(Ref<Instance<TState>> cell)
+        => Fault.Unless(Current(cell.Value) && _cells.Value.Find(cell.Value.At).Exists(current => ReferenceEquals(current, cell)),
+            RhinoReason.Declined, cell.Value.At);
 
-        return Write(writes) | @catch(error => Write(prior).MapFail(failed => Error.Many(error, failed)) >> IO.fail<Unit>(error));
+    private bool Writable(WidgetBinding binding)
+        => binding.Site.IsSome && !binding.Driven && !binding.Parameter.IsDriven() && owner.Parameters.IndexOfInput(binding.Parameter) >= 0
+            && ReferenceEquals(binding.Parameter.PersistentDataWeak, binding.Persistent);
+
+    private Fin<Seq<DocumentEdit.Assign>> Planned(Seq<Ref<Instance<TState>>> cells, Commit<TState> commit, Func<Ref<Instance<TState>>, Fin<Unit>> ready) {
+        Option<Gesture> open = _gesture.Value;
+        Guid id = Guid.NewGuid();
+        return from available in Fault.Unless(!Playing && !cells.IsEmpty && open.ForAll(gesture =>
+                   cells.Count is 1 && ReferenceEquals(cells[0], gesture.Cell) && gesture.Pressed.Revision == cells[0].Value.Revision),
+                   RhinoReason.Taken, owner.InstanceId)
+               from states in cells.Traverse(cell =>
+                   from valid in ready(cell)
+                   let before = open.Map(static gesture => gesture.Pressed).IfNone(cell.Value)
+                   from after in commit.Change(before.State)
+                   select (Before: before, After: after)).As()
+               let changes = states.Filter(static row => !Equals(row.Before.State, row.After)).Strict()
+               let moved = _links.Choose(link => {
+                   Seq<(Instance<TState> Before, TState After)> changed = changes.Filter(row => !link.Link.Same(row.Before.State, row.After)).Strict();
+                   return Conversions.Present(!changed.IsEmpty, (link.Link, Rows: changed));
+               }).Strict()
+               from linked in Fault.Unless(changes.IsEmpty || !moved.IsEmpty, RhinoReason.Unwritable, port.Key)
+               from edits in moved.Traverse(link =>
+                   from bindings in link.Rows.Traverse(row =>
+                       from binding in row.Before.Bindings.Find(link.Link.Key).Filter(Writable)
+                           .ToFin(Fault.Of(RhinoReason.Unwritable, (link.Link.Key, row.Before.At)))
+                       from site in binding.Site.ToFin(Fault.Of(RhinoReason.Missing, (link.Link.Key, row.Before.At)))
+                       select (Binding: binding, Site: site, row.After)).As()
+                   let first = bindings[0].Binding
+                   from shared in Fault.Unless(bindings.ForAll(row => ReferenceEquals(first.Parameter, row.Binding.Parameter)
+                       && ReferenceEquals(first.Persistent, row.Binding.Persistent)), RhinoReason.Mismatched, link.Link.Key)
+                   from after in link.Link.Stored(first.Persistent, bindings.Map(static row => (row.Site, row.After)))
+                   select new DocumentEdit.Assign(first.Parameter, after) { Gesture = id }).As()
+               select edits;
     }
-
-    private IO<Unit> Applied(VerbNoun name, Guid gesture, Seq<(AbstractParameter Parameter, ITree Data)> writes)
-        => when(!writes.IsEmpty, IO.lift(() => Conversions.Required(owner.Document, subject: owner.Nomen.Name))
-            .Bind(document => DocumentEdit.Apply(document, name,
-                writes.Map(write => (DocumentEdit)new DocumentEdit.Assign(write.Parameter, write.Data) { Gesture = gesture }))).Map(unit)).As();
 
     // --- [LIFECYCLE]
 
-    public override IO<Unit> Attached
-        => from open in IO.env
-           from document in IO.lift(() => Conversions.Required(owner.Document, subject: owner.Nomen.Name))
-           from kept in Scopes.Changed(() => _scope.Value, value => atomic(() => _scope.Value = value), Some(open))
-           from cleared in Scopes.Released(_shown.Exchange(static _ => HashMap<WidgetAddress, Owned<(Ref<Instance<TState>> Cell, ShownWidget Widget)>>()).Map(static _ => unit))
-           from reset in Scopes.Released(_gesture.Exchange(static _ => None).Map(unit))
-           let display = document.Display
-           let changes = MainLoop.Idle.Choose(_ => Some((display.Enabled, display.OnlySelected, display.DrawWires, display.DrawMeshes, display.Guises, Defaults.UserDefault)))
-               .Distinct(static _ => unit, static settings => settings).Signal()
-           from dressed in (HostEvent.Of<ObjectEventArgs>(handler => owner.SelectedChanged += handler, handler => owner.SelectedChanged -= handler).Signal()
-                   + HostEvent.Of<ObjectEventArgs>(handler => owner.ActivityChanged += handler, handler => owner.ActivityChanged -= handler).Signal()
-                   + HostEvent.Of<ObjectEventArgs>(handler => owner.DisplayChanged += handler, handler => owner.DisplayChanged -= handler).Signal()
-                   + HostEvent.Of<DocumentStateEventArgs>(handler => document.StateChanged += handler, handler => document.StateChanged -= handler).Signal()
-                   + changes)
-               .Within(_ => Dressed)
-           select unit;
+    private IO<Unit> Cancelled
+        => IO.lift(() => _gesture.Value).Bind(active => active.Traverse(gesture => Drafted(gesture.Cell, None)).As()).Map(unit);
+
+    private IO<Unit> Cleared
+        => _shown.Exchange(static _ => HashMap<WidgetAddress, Owned<ShownWidget>>())
+            .Bind(static shown => Calls.Each(toSeq(shown.Values).Map(static slot => slot.Release))).Map(unit)
+            >> _presented.SwapIO(static _ => (null, null, BoundingBox.Empty)).Map(unit);
+
+    public override IO<Unit> Closing(uint model)
+        => when(IO.lift(() => _model.Value == Some(model)),
+            Cancelled.Ensuring(_model.Exchange(static _ => None).Map(unit) >> Cleared)).As();
+
+    public override IO<Unit> Detached
+        => Cancelled.Ensuring(_model.Exchange(static _ => None).Map(unit)
+            >> _cells.Exchange(static _ => HashMap<WidgetAddress, Ref<Instance<TState>>>()).Map(unit) >> Cleared);
 }

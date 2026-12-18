@@ -81,11 +81,22 @@ public sealed class Samples(ReadOnlyMemory<float> values) : IInterpolated<Sample
     internal Option<(int Index, Vector2 Value)> Nearest(AxisRange domain, float across)
         => DatumAt(domain, int.Clamp(int.CreateSaturating(Math.Round(Position(domain, across), MidpointRounding.ToEven)), 0, int.Max(0, Values.Length - 1)));
 
-    internal Option<(int Index, Vector2 Value)> Settled(AxisRange domain, int start, int sign) {
-        Option<(int Index, Vector2 Value)> After() => DatumAt(domain, System.Array.IndexOf(_finite.Value, value: true, start));
-        Option<(int Index, Vector2 Value)> Before() => DatumAt(domain, System.Array.LastIndexOf(_finite.Value, value: true, start));
-        return Values.IsEmpty ? None : sign > 0 ? After() || Before() : Before() || After();
+    internal Option<(int Index, Vector2 Value)> Settled(AxisRange domain, int start, int sign, int low, int high) {
+        return high < low ? None : Seek(sign) || Seek(-sign);
+
+        Option<(int Index, Vector2 Value)> Seek(int toward)
+            => DatumAt(domain, toward > 0
+                ? System.Array.IndexOf(_finite.Value, value: true, start, high - start + 1)
+                : System.Array.LastIndexOf(_finite.Value, value: true, start, start - low + 1));
     }
+
+    internal (int Low, int High) Covered(AxisRange domain, Option<AxisRange> visible)
+        => visible.Map(window => {
+            double first = Position(domain, float.BitDecrement(window.Low));
+            double last = Position(domain, float.BitIncrement(window.High));
+            return (int.Clamp(int.CreateSaturating(double.Ceiling(double.Min(first, last))), 0, Values.Length),
+                int.Clamp(int.CreateSaturating(double.Floor(double.Max(first, last))), -1, Values.Length - 1));
+        }).IfNone((0, Values.Length - 1));
 
     internal (int Start, int End) Visible(PlotPlane plane, AxisRange domain) {
         (double first, double last) = (Position(domain, plane.Value(PhysicalAxis.Horizontal, 0f)), Position(domain, plane.Value(PhysicalAxis.Horizontal, 1f)));
@@ -140,6 +151,8 @@ public sealed class Samples(ReadOnlyMemory<float> values) : IInterpolated<Sample
             return opening.Y <= closing.Y ? [opening, new(middle, low), new(middle, high), closing] : [opening, new(middle, high), new(middle, low), closing];
         }
     }
+
+    internal float Peak(int start, int end) => Spread(start, end, end - start > Block ? _levels.Value.Count - 1 : -1).High;
 
     private (float Low, float High) Spread(int start, int end, int level) {
         long size = 1L << (Shift * (level + 1));

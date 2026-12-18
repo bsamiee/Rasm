@@ -71,6 +71,7 @@ class _Frames(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     encoding: Outcome[Option[PyOpenColorIO.Processor]]
     view: DisplayView
     codes: Outcome[Option[NDArray[numpy.uint8 | numpy.uint16]]]
+    slot: int | None
 
     @cached_property
     def chart(self) -> Callable[[Metrics, str, Callable[[Metrics, PyOpenColorIO.Config, NDArray[numpy.float32], DisplayView], Outcome[Chart]]], Outcome[Chart]]:
@@ -96,6 +97,15 @@ _FRAMES: Final = Resource[dict[Handle[bpy.types.Scene], _Frames]](made=lambda _i
 _SIGNAL: Final = Resource[Signal](made=lambda _identity: nullcontext(Signal()))
 
 
+def shown_slot(scene: bpy.types.Scene, image: bpy.types.Image | None) -> int | None:
+    """Identity of the selected slot when the editor shows this scene's native result."""
+    match image:
+        case bpy.types.Image(type="RENDER_RESULT") as result if result == scene.render_image:
+            return option.of_optional(result.render_slots.active).map(bpy.types.RenderSlot.as_pointer).to_optional()
+        case _:
+            return None
+
+
 class FrameCharts(msgspec.Struct, frozen=True, kw_only=True):
     """Each scene's last render charted and tinted where its written file clips over Render Result, switched per screen, low codes tinted `under` under the `low` toggle and high codes `over` under `high`."""
 
@@ -116,13 +126,12 @@ class FrameCharts(msgspec.Struct, frozen=True, kw_only=True):
         handle = Handle.of(scene)
 
         def kept(view: DisplayView, completed: CompletedRender) -> Outcome[Option[str]]:
-            return (
-                completed
-                .read()
-                .map(lambda file: _FRAMES[identity].update({handle: _Frames(source=file, encoding=completed.encoding, view=view, codes=completed.codes)}))
-                .bind(lambda _: _SIGNAL[identity].fired())
-                .map(lambda _: NOTHING)
-            )
+            def published(file: ImageFile) -> None:
+                frames = _FRAMES[identity]
+                retained(frames, bpy.data.scenes)
+                frames[handle] = _Frames(source=file, encoding=completed.encoding, view=view, codes=completed.codes, slot=completed.slot)
+
+            return completed.read().map(published).bind(lambda _: _SIGNAL[identity].fired()).map(lambda _: NOTHING)
 
         return current_view(identity, scene).map(lambda view: partial(kept, view))
 
@@ -130,11 +139,15 @@ class FrameCharts(msgspec.Struct, frozen=True, kw_only=True):
     def read[S](identity: Identity, on: Callable[[Charted], bool], drawn: Callable[[Charted, _Frames], Outcome[Option[S]]]) -> Outcome[Option[S]]:
         """Reads the context scene's last render through `drawn` while the context screen's switches hold `on`, `Nothing` before its first render."""
         frames = _FRAMES[identity]
-        retained(frames, bpy.data.scenes)
-        match bpy.context.screen, bpy.context.scene:
-            case bpy.types.Screen() as screen, bpy.types.Scene() as scene:
+        match bpy.context.screen, bpy.context.scene, bpy.context.space_data:
+            case bpy.types.Screen() as screen, bpy.types.Scene() as scene, bpy.types.SpaceImageEditor(image=image) if (slot := shown_slot(scene, image)) is not None:
                 return FrameCharts.switches.read(identity, screen).bind(
-                    lambda switches: Some(switches).filter(on).bind(lambda held: option.of_optional(frames.get(Handle.of(scene))).map(partial(drawn, held))).default_value(Ok(NOTHING))
+                    lambda switches: (
+                        Some(switches)
+                        .filter(on)
+                        .bind(lambda held: option.of_optional(frames.get(Handle.of(scene))).filter(lambda frame: frame.slot == slot).map(partial(drawn, held)))
+                        .default_value(Ok(NOTHING))
+                    )
                 )
             case _:
                 return Ok(NOTHING)
@@ -196,11 +209,12 @@ class FrameCharts(msgspec.Struct, frozen=True, kw_only=True):
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 _charts: Final = FrameCharts()
+scopes: Final = _charts.section
 history: Final = HistoryBrowser(icon="SPLIT_VERTICAL", view=lambda identity, scene: combined(DisplayView.exposed, current_view(identity, scene), gain(identity, scene)))
 rows: Final = (
     _charts,
     Append(target=IMAGE_PT_view_histogram, rows=(_charts.clips,)),
-    Panel(section=_charts.section, at=Beside(IMAGE_PT_view_histogram)),
+    Panel(section=scopes, at=Beside(IMAGE_PT_view_histogram)),
     history,
     RenderView(at=Beside(IMAGE_PT_render_slots)),
     Keymap(
@@ -221,4 +235,4 @@ rows: Final = (
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["history", "rows"]
+__all__ = ["history", "rows", "scopes", "shown_slot"]

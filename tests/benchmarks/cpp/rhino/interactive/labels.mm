@@ -229,7 +229,6 @@ auto reference_resolve(std::span<const rhino::interactive::scene::Candidate> ini
     const auto covers = covers_of(count, clusters, lcg);
     auto working = initial;
     std::vector<std::reference_wrapper<rhino::interactive::scene::Candidate>> board{working.begin(), working.end()};
-    std::vector<Decision> last_decisions(count);
     const auto last = measure(
         state,
         [&] {
@@ -237,9 +236,6 @@ auto reference_resolve(std::span<const rhino::interactive::scene::Candidate> ini
             return working.front().verdict;
         },
         [&] {
-            std::ranges::transform(working, last_decisions.begin(), [](const rhino::interactive::scene::Candidate& held) static noexcept {
-                return Decision{.verdict = std::to_underlying(held.verdict), .chosen = held.chosen.value_or(no_option)};
-            });
             std::ranges::for_each(std::views::indices(static_cast<std::size_t>(count)), [&](std::size_t index) {
                 working[index].anchor = initial[index].anchor;
                 working[index].chosen = initial[index].chosen;
@@ -248,8 +244,11 @@ auto reference_resolve(std::span<const rhino::interactive::scene::Candidate> ini
             });
         });
     const std::vector<Decision> expected = reference_resolve(initial, covers, view);
+    const auto actual = working | std::views::transform([](const rhino::interactive::scene::Candidate& held) static noexcept {
+        return Decision{.verdict = std::to_underlying(held.verdict), .chosen = held.chosen.value_or(no_option)};
+    }) | std::ranges::to<std::vector>();
     verify_oracle(state, last == static_cast<rhino::interactive::scene::Verdict>(expected.front().verdict), "resolve_candidates disagreed with brute-force declutter");
-    verify_oracle(state, digest(expected), digest(last_decisions));
+    verify_oracle(state, digest(expected), digest(actual));
     processed(state, count, (count * sizeof(rhino::interactive::scene::Candidate)) + (covers.size() * sizeof(rhino::interactive::scene::Cover)));
 }
 

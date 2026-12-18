@@ -7,6 +7,7 @@ import { executor } from '@rasm/nx/executor';
 import { Reach } from '@rasm/nx/reach';
 import { run } from '@rasm/process/child/run';
 import { Array, Cause, Effect, Equal, Exit, FileSystem, Option, Record, Result, Schema, Stream } from 'effect';
+import { ChildProcessSpawner } from 'effect/process';
 import { CMakeTree } from '#/cmake-tree';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -49,10 +50,10 @@ const runCmake = executor.batch(
         const follows = ({ task: { options } }: (typeof steps)[number]) => options.installDirectory !== undefined || (options.commands ?? []).length > 0;
         const shared = (unit: (typeof steps)[number]) => {
             const {
-                task: { options },
+                task: { options, launch },
                 step,
             } = unit;
-            return [options.tree, step.configure, step.build, options.__unparsed__, follows(unit) && (step.build === undefined || options.__unparsed__.length > 0)];
+            return [options.tree, step.configure, step.build, options.__unparsed__, launch.channels, follows(unit) && (step.build === undefined || options.__unparsed__.length > 0)];
         };
         const groups = Array.reduce(steps, Array.empty<Array.NonEmptyArray<(typeof steps)[number]>>(), (grouped, unit) => {
             const after = grouped.findLastIndex((group) => group.some(({ task }) => required(unit.task).includes(task)));
@@ -75,7 +76,7 @@ const runCmake = executor.batch(
             const members = group.map(({ task }) => ({ task, ...configured.member(task.project.data.root) }));
             const named = Array.dedupe(members.flatMap(({ targets }) => Result.getOrElse(targets, Array.empty<string>)));
             const built = yield* build === undefined || !Array.isReadonlyArrayNonEmpty(named) ? Effect.succeed(Exit.void) : Effect.exit(configured.build(build, named, owed(group.some(follows) || members.some(({ fixesDirs }) => fixesDirs.length > 0))));
-            return yield* Effect.forEach(members, ({ task: { id, options, project }, targets, fixesDirs, buildless }) => {
+            return yield* Effect.forEach(members, ({ task: { id, options, project, launch }, targets, fixesDirs, buildless }) => {
                 const commands = options.commands ?? [];
                 const compile =
                     build === undefined || (buildless && commands.length > 0)
@@ -86,9 +87,11 @@ const runCmake = executor.batch(
                               Effect.flatMap((dirs) => Effect.forEach(dirs, (dir) => run(['clang-apply-replacements', '--format', '--style=file', dir, ...owed(commands.length > 0)], { cwd: join(root, project.data.root), ...STDIO }), { discard: true })),
                           );
                 const installing = options.installDirectory === undefined ? Effect.void : installMember(options.installDirectory, cwd, configured.installPrefix, owed(commands.length > 0));
+                const invoke = (argv: readonly string[], index: number) => Array.match(argv, { onEmpty: () => Effect.void, onNonEmpty: ([program, ...args]) => run([program, ...args, ...owed(index < commands.length - 1)], { cwd, ...STDIO }) });
                 return compile.pipe(
                     Effect.andThen(installing),
-                    Effect.andThen(Effect.forEach(commands, (argv, index) => Array.match(argv, { onEmpty: () => Effect.void, onNonEmpty: ([program, ...args]) => run([program, ...args, ...owed(index < commands.length - 1)], { cwd, ...STDIO }) }), { discard: true })),
+                    Effect.andThen(launch.channels === undefined ? Effect.forEach(commands, invoke, { discard: true }) : Effect.validate(commands, invoke, { discard: true })),
+                    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, launch.spawner),
                     Effect.exit,
                     Effect.map((exit) => [id, exit] as const),
                 );
@@ -99,7 +102,12 @@ const runCmake = executor.batch(
             () => Record.empty<string, { readonly causes: readonly Cause.Cause<unknown>[]; readonly skipped: boolean }>(),
             Effect.fnUntraced(function* (settled, [index, group]) {
                 const [runnable, blocked] = Array.partition(group, (unit) => (required(unit.task).some(({ id }) => Option.exists(Record.get(settled, id), ({ causes, skipped }) => skipped || causes.length > 0)) ? Result.fail(unit) : Result.succeed(unit)));
-                const ran = Array.isReadonlyArrayNonEmpty(runnable) ? yield* perform(runnable).pipe(Effect.catch((error) => Effect.succeed(runnable.map(({ task }) => [task.id, Exit.fail(error)] as const)))) : [];
+                const ran = Array.isReadonlyArrayNonEmpty(runnable)
+                    ? yield* perform(runnable).pipe(
+                          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, Array.headNonEmpty(runnable).task.launch.spawner),
+                          Effect.catch((error) => Effect.succeed(runnable.map(({ task }) => [task.id, Exit.fail(error)] as const))),
+                      )
+                    : [];
                 const merged = Array.reduce([...ran.map(([id, exit]) => ({ id, causes: Exit.match(exit, { onSuccess: () => [], onFailure: (cause) => [cause] }), skipped: false })), ...blocked.map(({ task }) => ({ id: task.id, causes: [], skipped: true }))], settled, (state, { id, causes, skipped }) =>
                     Record.set(state, id, { causes: [...(state[id]?.causes ?? []), ...causes], skipped: skipped || state[id]?.skipped === true }),
                 );

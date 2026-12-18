@@ -87,9 +87,13 @@ internal sealed record Track(Func<Gesture, Reply> Moved, Func<Gesture, Seq<IO<Un
 internal sealed record HitTarget(PaneTree Tree, PartOwner Owner, Seq<Key> Hit) {
     internal Option<PlotFrame> Frame => Owner.Layout.Plotted(Owner.Bounds.Location) || (Owner.Part is Part.Drag ? Some(PlotPlane.Cartesian.Unit.In(Owner.Bounds)) : None);
 
+    internal bool Hits(SKPoint at)
+        => Owner.Layout.View.Traced.IsNone ? Owner.Bounds.Contains(at) : Tree.At(Owner.Path)
+            .Exists(placed => placed.Place.Local(at).Exists(local => HitMap.HitAt(Tree, placed.Layout, placed.Place, local).IsSome));
+
     internal Option<Reply> Began(Gesture gesture)
         => (Owner.Part, gesture) switch {
-            (Part.Press press, Gesture.Press) => press.Holding(Owner.Bounds),
+            (Part.Press press, Gesture.Press) => press.Holding(Owner.Bounds, Hits),
             (Part.Choose choose, Gesture.Press press) => choose.Grasped(press, this),
             (Part.Trace trace, Gesture.Press press) => trace.Traced(press, this),
             (Part.Select select, Gesture.Press press) => select.Spanned(press, this),

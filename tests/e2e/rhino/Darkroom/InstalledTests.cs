@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
+using Rasm.RhinoCommon.Host;
 using Xunit;
 
 namespace Darkroom.Installed.Tests;
@@ -9,6 +10,41 @@ namespace Darkroom.Installed.Tests;
 
 [Trait("Category", "E2E")]
 public sealed class InstalledTests(ITestOutputHelper output) {
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ScratchProfileCopiesOnlyLicenseFilesForTheSelectedRelease(bool registered) {
+        DirectoryInfo root = Directory.CreateTempSubdirectory("rhino-profile-");
+        try {
+            DirectoryInfo source = root.CreateSubdirectory("owner");
+            DirectoryInfo scratch = root.CreateSubdirectory("scratch");
+            const string Registration = "McNeel/RegInfo.json";
+            const string License = "McNeel/Rhinoceros/9.0/License Manager/Licenses/.lease";
+            (string Path, string Contents)[] expected = registered ? [(Registration, "registered"), (License, "lease")] : [(License, "lease")];
+            LanguageExt.List.iter(expected, entry => Write(entry.Path, entry.Contents));
+            _ = registered ? null : Write(Registration + "/unexpected", "unrelated");
+            _ = Write("McNeel/Rhinoceros/8.0/License Manager/Licenses/stale", "previous release");
+            string outside = Write("other/private", "outside Rhino");
+            _ = File.CreateSymbolicLink(Path.Join(source.FullName, "McNeel/Rhinoceros/9.0/License Manager/linked-file"), outside);
+            _ = Directory.CreateSymbolicLink(Path.Join(source.FullName, "McNeel/Rhinoceros/9.0/keypairs"), Path.GetDirectoryName(outside)!);
+
+            RhinoProfile.Seed(scratch, 9, source);
+
+            Assert.Equal(expected, scratch.EnumerateFiles("*", SearchOption.AllDirectories)
+                .Select(file => (Path: Path.GetRelativePath(scratch.FullName, file.FullName), Contents: File.ReadAllText(file.FullName)))
+                .OrderBy(static entry => entry.Path, StringComparer.Ordinal));
+
+            string Write(string relative, string contents) {
+                string path = Path.Join(source.FullName, relative);
+                _ = Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllText(path, contents);
+                return path;
+            }
+        } finally {
+            root.Delete(recursive: true);
+        }
+    }
 
     // --- [QUEUE_AND_REPLAY]
 

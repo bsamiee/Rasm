@@ -30,7 +30,7 @@ Library kind follows what a package compiles on the building platform, so a pack
 Packages declare one primary target named for the package, and a second target only where part of the same concern reaches its readers apart:
 - Second targets enter for declarations building under a narrower gate than their code (C ABI headers without the SDK), or another library kind
 - Consumers take every target of a package through one `find_package` as `<project>::<target>`, so a second target adds no package
-- Links take `PUBLIC` where a public header includes the dependency's header, and `PRIVATE` otherwise
+- Use `PUBLIC` when consumers need a dependency's compile or link requirements to use the public interface, even if public headers have no direct include. Use `PRIVATE` for implementation dependencies and `INTERFACE` when only consumers need them
 - `package_dependencies` lists each package an installed target names, as `STATIC` exports keep `PRIVATE` links as link-only items
 
 | [INDEX] | [SMELL]                                                         | [REBUILD]                                                           |
@@ -40,7 +40,7 @@ Packages declare one primary target named for the package, and a second target o
 |  [03]   | Manifest globbing sibling folders (`file(GLOB ../*/*.h)`)       | Components list C headers in `HEADERS`, composer reads `HEADER_SET` |
 |  [04]   | Package split by file kind (headers in one, units in another)   | One package per concern, file sets separating roles                 |
 |  [05]   | Second target per file role no reader links apart (`-headers`)  | One target, file sets separating roles                              |
-|  [06]   | `PUBLIC` link no public header needs                            | `PRIVATE`                                                           |
+|  [06]   | `PUBLIC` link that only the implementation uses                | `PRIVATE`                                                           |
 |  [07]   | Hand-written `<Package>Config.cmake` or `Find` module           | Config `install(EXPORT)` or `install(PACKAGE_INFO)` writes          |
 
 ## [03]-[ENTRY_FILES]
@@ -50,7 +50,7 @@ C++ reads no file as a package root, so `CMakeLists.txt` roots each package and 
 - Manifests glob their own folder with `CONFIGURE_DEPENDS` where extension decides role, and list files where one extension takes 2 roles
 - `module.modulemap` and `<Module>.apinotes` sit beside `CMakeLists.txt` in a `clang_module` file set so header verification skips them
 - `module.cppm` exists where a package is a named module, holding `export module <category>.<package>;` and `export import :<concept>;` per partition
-- Packages whose operations refuse declare one refusal enumeration in `errors.hpp`, and the C status of a published C ABI in `errors.h` beside it
+- Packages whose operations refuse declare their refusal types in `errors.hpp`. A published C ABI owns its status and error declarations in its public headers
 - Components of one shared library read both files from the component every other one links, declaring none of their own
 - Template packages refusing in their caller's terms take the caller's enumeration through a concept, declaring no `errors.hpp`
 - Executables hold `int main` alone in a `main` unit, decoding arguments, running the composed program once, and returning its outcome as exit status
@@ -69,7 +69,7 @@ C++ reads no file as a package root, so `CMakeLists.txt` roots each package and 
 Each package presents one form, headers or a named module, decided by its readers and the compilers building them:
 - Packages an MSL, Swift, C#, C, or Objective-C++ reader touches stay headers, as those readers parse headers and Clang module maps
 - Packages built in the `unreal` family stay headers, as CMake scans no engine-built source for modules
-- Packages C++ alone reads, built and consumed outside the `unreal` family, are named modules with interface units in a `CXX_MODULES` file set
+- Use named modules for C++-only interfaces once every producer and consumer toolchain can scan and import them. The workspace presets disable automatic scanning, and the shared packaging rules install public header sets. A module package must declare its `CXX_MODULES` file set and include it in its installed export
 - One header-reading consumer keeps a package on headers, and a package turning into a module rebuilds every consumer in the same change
 - Partitions take one concept each, `<concept>.cppm` exporting it, and out-of-line definitions sit in `<concept>.cpp` as implementation units
 - Module units import `std` and other named modules, and include headers in the global module fragment alone
@@ -169,7 +169,7 @@ Objective-C, Objective-C++, and MSL files sit in the package of their domain bes
 C headers are the boundary every non-C++ reader crosses, and a package publishing one keeps C and C++ apart:
 - Public C headers hold C23 declarations alone and include C headers alone, so C, Swift, and ClangSharp read them
 - C entries decode C input into C++ values, run a C++ core returning `std::expected`, and encode its outcome as a status, so C types reach no core
-- Shared libraries hold one C status enumeration and one C++ refusal enumeration taking its values, converted by one cast at each entry
+- Give each shared ABI stable status values and use the boundary to map domain refusals into those values. Carry structured diagnostics through an explicitly owned or caller-provided result when a status alone is insufficient
 - Use `cpp:interoperability` for C header design, ownership, callbacks, and ABI versions
 
 | [INDEX] | [SMELL]                                                         | [REBUILD]                                |
@@ -196,7 +196,7 @@ Names derive from the path, `<library>` being an installed package's name after 
 |  [09]   | Namespace                         | `<category>::<package>`                                                               |
 |  [10]   | Named module, partition           | `<category>.<package>`, `:<concept>`                                                  |
 |  [11]   | Clang module, API notes           | `<Library>Layout` for shader layouts, `<Library>` otherwise, `<Module>.apinotes`      |
-|  [12]   | Refusal enumeration               | `<Library>_error` in `errors.hpp`, an enumerator per cause a caller handles apart     |
+|  [12]   | Refusal type                      | Domain name in `errors.hpp`, a case per cause the caller handles separately          |
 |  [13]   | C status enumeration              | `<prefix>_<library>_status` in `errors.h`                                             |
 |  [14]   | C type, enumerator, function      | `<prefix>_<library>_<name>`                                                           |
 |  [15]   | MSL function a host finds by name | `<package>_<name>`                                                                    |

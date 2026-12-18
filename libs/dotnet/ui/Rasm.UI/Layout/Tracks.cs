@@ -23,10 +23,21 @@ public sealed record TrackPartition : IInterpolated<TrackPartition> {
 
     public Seq<(float Start, float End)> Spans => _edges.Zip(_edges.Tail);
 
+    public static TrackPartition Equal(int count)
+        => new(Fraction.Partition(int.Max(count, 0) + 1).Map(static edge => (float)edge).Strict());
+
+    public static TrackPartition Focused(int count, int index, Fraction share) {
+        ArgumentOutOfRangeException.ThrowIfNegative(index);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, count);
+        double focus = double.Max((float)share, 1d / count);
+        double other = (1d - focus) / int.Max(count - 1, 1);
+        return new(toSeq(Range(0, count + 1)).Map(edge => (float)(edge <= index ? edge * other : 1d - (count - edge) * other)).Strict());
+    }
+
     public static TrackPartition Weighted(Seq<Fraction> weights) {
         Seq<double> offsets = weights.Scan(0d, static (total, weight) => total + (float)weight).Strict();
         double sum = offsets[^1];
-        return new((sum > 0d ? offsets.Map(edge => (float)(edge / sum)) : Fraction.Partition(weights.Count + 1).Map(static edge => (float)edge)).Strict());
+        return sum > 0d ? new(offsets.Map(edge => (float)(edge / sum)).Strict()) : Equal(weights.Count);
     }
 
     public Option<TrackPartition> Toward(TrackPartition to, float progress)

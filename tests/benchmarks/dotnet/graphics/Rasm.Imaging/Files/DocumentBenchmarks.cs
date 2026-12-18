@@ -39,7 +39,7 @@ public class DocumentBenchmarks : CodecBenchmarks<ImageFile.Document, ImageFile.
                 DocumentDepth.Float32 => (OutputDepth.Float32, new ColorEncoding(Gamut.Acescg, new Transfer.Linear())),
             };
             PixelContent.Colors content = new(AlphaConvention.Straight, encoding);
-            Seq<PixelFrame> plates = toSeq(Range(0, Layers)).Map(index => Plates.Frame(extent, content, DeterministicLcg.DefaultSeed + (uint)index)).Strict();
+            Seq<PixelFrame> plates = toSeq(Range(0, Layers)).Map(index => Plates.Hdr(extent, content, DeterministicLcg.DefaultSeed + (uint)index)).Strict();
             Seq<DocumentLayer> layers = plates.Map(DocumentLayer (plate, index) => new DocumentLayer.Raster(
                 string.Create(CultureInfo.InvariantCulture, $"layer-{index:D2}"), plate, BlendingMode.Normal, Opacity: 1f, Visible: index is 0) {
                 Mask = index > 0 ? Some(plates[index - 1]) : None,

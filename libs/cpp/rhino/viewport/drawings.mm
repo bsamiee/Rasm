@@ -6,6 +6,7 @@
 #include <array>
 #include <bit>
 #include <climits>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -200,17 +201,26 @@ auto outline_of(std::span<const rhino_path_segment> segments) -> std::expected<s
 // --- [FILLS]
 
 auto gradient_of(const rhino_path_gradient& gradient) -> std::expected<Path::Fill, values::Rhino_error> {
-    return values::require(std::in_range<int>(gradient.count), values::Rhino_error::invalid).and_then([&gradient] {
+    return values::require(gradient.count > 0U && std::in_range<int>(gradient.count), values::Rhino_error::invalid).and_then([&gradient] {
         return values::build_from(
-            [&gradient](std::span<const rhino_color> colors, std::span<const float> stops) {
-                return Path::Fill{Path::Gradient{
-                    .colors = colors | std::views::transform([](rhino_color color) static { return std::bit_cast<std::int32_t>(color.argb); }) | std::ranges::to<std::vector>(),
-                    .stops = stops | std::views::transform([](float stop) static { return static_cast<double>(stop); }) | std::ranges::to<std::vector>(),
-                    .from = ON_3dPoint{gradient.from.x, gradient.from.y, 0.0},
-                    .to = ON_3dPoint{gradient.to.x, gradient.to.y, 0.0},
-                    .repeat = gradient.repeat,
-                    .linear = !gradient.radial
-                }};
+            [&gradient](std::span<const rhino_color> colors, std::span<const float> stops) -> std::expected<Path::Fill, values::Rhino_error> {
+                if (colors.size() == 1U) {
+                    return Path::Fill{colors.front()};
+                }
+                const ON_3dPoint from{gradient.from.x, gradient.from.y, 0.0};
+                const ON_3dPoint to{gradient.to.x, gradient.to.y, 0.0};
+                const bool valid = from.IsValid() && to.IsValid() && from != to && std::isfinite(gradient.repeat)
+                                   && std::ranges::all_of(stops, [](float stop) static { return std::isfinite(stop); }) && std::ranges::is_sorted(stops);
+                return values::require(valid, values::Rhino_error::invalid).transform([&] {
+                    return Path::Fill{Path::Gradient{
+                        .colors = colors | std::views::transform([](rhino_color color) static { return std::bit_cast<std::int32_t>(color.argb); }) | std::ranges::to<std::vector>(),
+                        .stops = stops | std::views::transform([](float stop) static { return static_cast<double>(stop); }) | std::ranges::to<std::vector>(),
+                        .from = from,
+                        .to = to,
+                        .repeat = gradient.repeat,
+                        .linear = !gradient.radial
+                    }};
+                });
             },
             values::elements_of(gradient.colors, gradient.count),
             values::elements_of(gradient.stops, gradient.count));
@@ -223,17 +233,31 @@ auto image_of(Bitmap& bitmap) -> std::expected<std::unique_ptr<CRhinoDib>, value
         .length = bitmap.pixels.size(),
         .stride = static_cast<std::size_t>(bitmap.row_stride),
         .region = {.x = 0, .y = 0, .width = bitmap.width, .height = bitmap.height},
-        .format = std::to_underlying(bitmap.format),
+        .format = static_cast<rhino_pixel_format>(bitmap.format),
         .pixel_size = sizeof(std::uint32_t),
         .bottom_up = bitmap.bottom_up,
         .reserved = {}
     };
-    return values::require(bitmap.format == CRhinoDisplayEngine::PixelFormat::BGRA8, values::Rhino_error::unsupported).and_then([&] {
+    const bool bgra = bitmap.format == CRhinoDisplayEngine::PixelFormat::BGRA8;
+    return values::require(bgra || bitmap.format == CRhinoDisplayEngine::PixelFormat::RGBA8, values::Rhino_error::unsupported).and_then([&] {
         auto image = std::make_unique<CRhinoDib>(bitmap.width, bitmap.height, static_cast<int>(source.pixel_size * CHAR_BIT));
-        return values::pixels_of(*image)
-            .and_then([&source](const rhino_pixels& target) {
+        return values::writable_dib_pixels(*image)
+            .and_then([&source, bgra](const rhino_pixels& target) {
                 return values::build_from(
-                    [](auto to, auto from) { std::ranges::for_each(std::views::zip(from, to), [](const auto& rows) static { std::ranges::copy(std::get<0>(rows), std::get<1>(rows).begin()); }); },
+                    [bgra, pixel = static_cast<std::size_t>(source.pixel_size)](auto to, auto from) {
+                        std::ranges::for_each(std::views::zip(from, to), [bgra, pixel](const auto& rows) {
+                            const auto& [input, output] = rows;
+                            if (bgra) {
+                                std::ranges::copy(input, output.begin());
+                            } else {
+                                std::ranges::for_each(std::views::indices(input.size() / pixel), [&](std::size_t index) {
+                                    const std::size_t start = index * pixel;
+                                    const auto rgba = input.subspan(start, pixel);
+                                    std::ranges::copy(std::array{rgba[2], rgba[1], rgba[0], rgba[3]}, output.subspan(start, pixel).begin());
+                                });
+                            }
+                        });
+                    },
                     values::rows_of(target),
                     values::rows_of(source));
             })
@@ -242,7 +266,7 @@ auto image_of(Bitmap& bitmap) -> std::expected<std::unique_ptr<CRhinoDib>, value
 }
 
 auto texture_of(decltype(Displays::drawings)& drawings, const rhino_path_texture& texture) -> std::expected<Path::Fill, values::Rhino_error> {
-    return values::build_from(
+    return values::require(texture.opacity >= 0.0F && texture.opacity <= 1.0F, values::Rhino_error::out_of_range).and_then([&] { return values::build_from(
         [&texture](std::unique_ptr<CRhinoDib> image, const ON_Xform& placement) { return Path::Fill{Path::Texture{.image = std::move(image), .placement = placement, .opacity = texture.opacity}}; },
         drawings.find(texture.bitmap)
             .and_then([](Drawing& found) static {
@@ -252,7 +276,7 @@ auto texture_of(decltype(Displays::drawings)& drawings, const rhino_path_texture
                 });
             })
             .and_then(image_of),
-        values::check(std::bit_cast<ON_Xform>(texture.placement)));
+        values::check(std::bit_cast<ON_Xform>(texture.placement))); });
 }
 
 auto fill_of(decltype(Displays::drawings)& drawings, const rhino_path_fill& fill) -> std::expected<Path::Fill, values::Rhino_error> {

@@ -181,9 +181,16 @@ extern "C" rhino_status rhino_snapshot_read(uint32_t document, const rhino_snaps
                                 .and_then([&](const CRhinoDocProperties& properties) {
                                     return values::require(properties.SnapshotGetThumbnail(name, ON_2iSize{asked.width, asked.height}, image), values::Rhino_error::missing);
                                 })
-                                .and_then([&image] { return values::require(valid_size(image.Width(), image.Height()), values::Rhino_error::out_of_range); })
-                                .and_then([&image] { return values::pixels_of(image); })
-                                .transform([&receiver](const rhino_pixels& pixels) { values::deliver(receiver, std::views::single(pixels)); });
+                                .and_then([&] {
+                                    return values::read_dib_pixels(
+                                        image,
+                                        [&](const rhino_pixels& pixels) {
+                                            return values::require(valid_size(pixels.region.width, pixels.region.height), values::Rhino_error::out_of_range).transform([&] {
+                                                values::deliver(receiver, std::views::single(pixels));
+                                            });
+                                        },
+                                        rhino_pixel_format_bgra8);
+                                });
                         }
                     });
             });

@@ -3,13 +3,13 @@ using System.Runtime.InteropServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
+using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Input.Custom;
-using SuperLinq;
 
 namespace Rasm.RhinoCommon.Input;
 
@@ -158,27 +158,37 @@ public static class Picks {
             select captured);
 
     public static IO<Option<FaceHit>> Face(RhinoViewport viewport, System.Drawing.Point client)
+        => Face(viewport, client, static hit => Some(hit));
+
+    public static IO<Option<FaceHit>> Face(RhinoViewport viewport, System.Drawing.Point client, Func<FaceHit, bool> accept)
+        => Face(viewport, client, hit => Conversions.Present(accept(hit), hit));
+
+    internal static IO<Option<FaceHit>> Face(RhinoViewport viewport, System.Drawing.Point client, Func<FaceHit, Option<FaceHit>> accept)
         => IO.lift(() => new System.Drawing.Rectangle(System.Drawing.Point.Empty, viewport.Size).Contains(client))
             .Bind(inside => inside
-                ? Within(viewport, new PickRequest(new PickRegion.At(client)) { PickGroupsEnabled = false, SubObjectSelectionEnabled = true }, Faces)
+                ? Within(viewport, new PickRequest(new PickRegion.At(client)) { PickGroupsEnabled = false, SubObjectSelectionEnabled = true }, context => Faces(viewport, context, accept))
                 : IO.pure(Option<FaceHit>.None)).OnMainThread;
 
-    private static IO<Option<FaceHit>> Faces(PickContext context)
-        => from doc in Calls.Of(() => context.View?.Document)
-           from references in Scopes.Acquired(Calls.Many(() => doc.Objects.PickObjects(context), minimum: 0))
-           select Nearest(context.PickLine, references).Bind(nearest => FaceHit.Of(nearest.Reference, nearest.At, doc.ModelAbsoluteTolerance));
+    private static IO<Option<FaceHit>> Faces(RhinoViewport viewport, PickContext context, Func<FaceHit, Option<FaceHit>> accept)
+        => (from doc in Calls.Of(() => context.View?.Document)
+            from references in Scopes.Acquired(Calls.Many(() => doc.Objects.PickObjects(context), minimum: 0))
+            let tolerance = Viewports.SpaceIn(Some(viewport)) == Space.Page ? doc.PageAbsoluteTolerance : doc.ModelAbsoluteTolerance
+            select Nearest(context.PickLine, references, tolerance, accept)).Bracket();
 
     private const ObjectType Faced = ObjectType.Brep | ObjectType.Extrusion | ObjectType.Surface | ObjectType.Mesh | ObjectType.SubD;
 
-    private static Option<(ObjRef Reference, Point3d At)> Nearest(Line line, Seq<ObjRef> references)
-        => toSeq(references
-                .Filter(static reference => reference.GeometryComponentIndex.ComponentIndexType
-                        is ComponentIndexType.InvalidType or ComponentIndexType.BrepFace or ComponentIndexType.MeshFace or ComponentIndexType.SubdFace
-                        or ComponentIndexType.ExtrusionWallSurface or ComponentIndexType.ExtrusionCapSurface
-                    && Optional(reference.Object()).Exists(static found => (found.ObjectType & Faced) is not ObjectType.None))
-                .Choose(static reference => Conversions.Present(reference.SelectionPoint()).Map(at => (Reference: reference, At: at)))
-                .MinByWithTies(row => line.ClosestParameter(row.At)))
-            .Head;
+    private static Option<FaceHit> Nearest(Line line, Seq<ObjRef> references, double tolerance, Func<FaceHit, Option<FaceHit>> accept)
+        => references
+            .Filter(static reference => reference.GeometryComponentIndex.ComponentIndexType
+                    is ComponentIndexType.InvalidType or ComponentIndexType.BrepFace or ComponentIndexType.MeshFace or ComponentIndexType.SubdFace
+                    or ComponentIndexType.ExtrusionWallSurface or ComponentIndexType.ExtrusionCapSurface)
+            .Choose(static reference => Conversions.Present(reference.SelectionPoint()).Map(at => (Reference: reference, At: at)))
+            .Fold((Hit: Option<FaceHit>.None, Depth: double.PositiveInfinity), (best, candidate) => {
+                double depth = line.ClosestParameter(candidate.At);
+                return depth < best.Depth && Optional(candidate.Reference.Object()).Exists(static found => (found.ObjectType & Faced) is not ObjectType.None)
+                    ? FaceHit.Of(candidate.Reference, candidate.At, tolerance).Bind(accept).Map(hit => (Hit: Some(hit), Depth: depth)).IfNone(best)
+                    : best;
+            }).Hit;
 
     private static IO<Seq<ObjRef>> Matching(Seq<ObjRef> references, GeometryAttributeFilter attributes)
         => use(() => new GetObject { GeometryAttributeFilter = attributes })

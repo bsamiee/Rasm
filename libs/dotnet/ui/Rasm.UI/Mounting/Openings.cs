@@ -77,12 +77,15 @@ internal sealed record Openings {
             closing.Filter(held => Open.ContainsKey(held.Anchor)).Choose(static held => held.Opening.Dismissed));
 
     internal static Option<OpenedView> Numbered(HitMap map, Option<Seq<Key>> focused, Option<Seq<Key>> hovered) {
-        Seq<OpenedView> entries = map.Triggers.Filter(static view => view.Opening.Trigger is Trigger.Typed
-            && !view.Owner.Style.Phase.Has(StyleState.Disabled)).Strict();
+        Seq<(OpenedView View, Option<Key> Scope)> entries = map.Triggers.Choose(static view =>
+            view.Opening.Trigger is Trigger.Typed typed && !view.Owner.Style.Phase.Has(StyleState.Disabled)
+                ? Some((view, typed.Scope)) : None).Strict();
         return Seq(focused, hovered).Somes().Choose(path => path.Inits.Rev().Choose(map.Node)
-            .Filter(static node => !node.Style.Phase.Has(StyleState.Disabled)
-                && (node.View.Spoken.Role == Some(Accessibility.AccessRole.Slider) || node.View is View.Opening { Trigger: Trigger.Typed }))
-            .Choose(node => entries.Find(view => view.Anchor.StartsWith(node.Path))).Head).Head;
+            .Filter(static node => !node.Style.Phase.Has(StyleState.Disabled))
+            .Choose(node => entries.Find(entry => entry.View.Anchor == node.Path || (entry.View.Anchor.StartsWith(node.Path)
+                && entry.Scope.Match(Some: scope => node.View.Key == Some(scope),
+                    None: () => node.View.Spoken.Role == Some(Accessibility.AccessRole.Slider))))
+                .Map(static entry => entry.View)).Head).Head;
     }
 
     internal Openings Typed(HitMap map, Seq<Key> focus)

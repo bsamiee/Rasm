@@ -33,12 +33,13 @@ internal sealed class CacheTiers : System.IAsyncDisposable {
     private CacheTiers(TieredCacheAddress address, Option<ValkeyConnection> valkey) {
         ILoggerFactory loggers = address.Telemetry.Map(static held => held.Loggers).IfNone(NullLoggerFactory.Instance);
         Option<string> prefix = address.Distributed.Bind(static held => Optional(held.KeyPrefix)).Filter(static key => key.Length > 0);
+        Option<string> backplane = address.Invalidation;
         string scope = Scoped(prefix, Scoped(address.Name, valkey.IsSome ? CodecKind.MsgPack.Key : CodecKind.Json.Key));
         FusionCacheOptions options = new() {
             CacheName = address.Name,
             CacheKeyPrefix = $"{scope}:",
             BackplaneChannelPrefix = scope,
-            WaitForInitialBackplaneSubscribe = address.Backplane.IsSome,
+            WaitForInitialBackplaneSubscribe = backplane.IsSome,
             DistributedCacheKeyModifierMode = CacheKeyModifierMode.Suffix,
             ReThrowOriginalExceptions = valkey.IsSome,
         };
@@ -51,7 +52,7 @@ internal sealed class CacheTiers : System.IAsyncDisposable {
         Cache = new FusionCache(options, logger: loggers.CreateLogger<FusionCache>());
         _connections = valkey.IsSome
             ? HashMap<string, AsyncLazy<ValkeyConnection>>()
-            : toHashMap((address.Distributed.Map(static held => held.Configuration).ToSeq() + address.Backplane.ToSeq()).Distinct().Map(configuration => (
+            : toHashMap((address.Distributed.Map(static held => held.Configuration).ToSeq() + backplane.ToSeq()).Distinct().Map(configuration => (
                 configuration,
                 new AsyncLazy<ValkeyConnection>(
                     () => ValkeyConnection.Open(
@@ -63,16 +64,15 @@ internal sealed class CacheTiers : System.IAsyncDisposable {
                     joinableTaskFactory: null))));
         _ = address.Distributed.Iter(held => {
             AsyncLazy<ValkeyConnection> connection = Connection(held.Configuration);
-            IFusionCacheSerializer serializer = valkey.IsSome
-                ? new FusionCacheMsgPackSerializer()
-                : new FusionCacheSystemTextJsonSerializer(new JsonSerializerOptions(address.JsonOptions.IfNone(static () => StoreCodec.JsonOptions())) {
+            IFusionCacheSerializer serializer = new FusionCacheSerializer(
+                new FusionCacheSystemTextJsonSerializer(new JsonSerializerOptions(address.JsonOptions.IfNone(static () => StoreCodec.JsonOptions())) {
                     TypeInfoResolverChain = { new DefaultJsonTypeInfoResolver() },
-                });
+                }));
             _ = Cache
                 .SetupDistributedCache(new RedisCache(new RedisCacheOptions { ConnectionMultiplexerFactory = () => ConnectedAsync(connection) }), serializer)
                 .SetupDistributedLocker(new CacheLocker(connection));
         });
-        _ = address.Backplane.Iter(configuration => Cache.SetupBackplane(new RedisBackplane(
+        _ = backplane.Iter(configuration => Cache.SetupBackplane(new RedisBackplane(
             new RedisBackplaneOptions { ConnectionMultiplexerFactory = () => ConnectedAsync(Connection(configuration)) },
             loggers.CreateLogger<RedisBackplane>())));
     }
@@ -150,14 +150,18 @@ internal sealed class MetadataMarshaler : IMarshaler<FusionCacheEntryMetadata, (
 
 [GenerateShapeFor<FusionCacheDistributedEntry<EncodedBytes>>]
 [GenerateShapeFor<FusionCacheDistributedEntry<long>>]
-internal sealed partial class FusionCacheMsgPackSerializer : IFusionCacheSerializer {
+internal sealed partial class FusionCacheSerializer(FusionCacheSystemTextJsonSerializer fallback) : IFusionCacheSerializer {
     private static readonly MessagePackSerializer s_serializer = new() { SerializeDefaultValues = SerializeDefaultValuesPolicy.Required };
 
-    public byte[] Serialize<T>(T? obj) => s_serializer.Serialize(in obj, GeneratedTypeShapeProvider.GetTypeShapeOrThrow<T>(), s_serializer.StartingContext.CancellationToken);
+    private static ITypeShape<T>? Shape<T>() => (ITypeShape<T>?)GeneratedTypeShapeProvider.GetTypeShape(typeof(T));
 
-    public T? Deserialize<T>(byte[] data) => s_serializer.Deserialize(data, GeneratedTypeShapeProvider.GetTypeShapeOrThrow<T>(), s_serializer.StartingContext.CancellationToken);
+    public byte[] Serialize<T>(T? obj) => Shape<T>() is { } shape ? s_serializer.Serialize(in obj, shape, CancellationToken.None) : fallback.Serialize(obj);
 
-    public ValueTask<byte[]> SerializeAsync<T>(T? obj, CancellationToken token = default) => new(s_serializer.Serialize(in obj, GeneratedTypeShapeProvider.GetTypeShapeOrThrow<T>(), token));
+    public T? Deserialize<T>(byte[] data) => Shape<T>() is { } shape ? s_serializer.Deserialize(data, shape, CancellationToken.None) : fallback.Deserialize<T>(data);
 
-    public ValueTask<T?> DeserializeAsync<T>(byte[] data, CancellationToken token = default) => new(s_serializer.Deserialize(data, GeneratedTypeShapeProvider.GetTypeShapeOrThrow<T>(), token));
+    public ValueTask<byte[]> SerializeAsync<T>(T? obj, CancellationToken token = default)
+        => Shape<T>() is { } shape ? new(s_serializer.Serialize(in obj, shape, token)) : fallback.SerializeAsync(obj, token);
+
+    public ValueTask<T?> DeserializeAsync<T>(byte[] data, CancellationToken token = default)
+        => Shape<T>() is { } shape ? new(s_serializer.Deserialize(data, shape, token)) : fallback.DeserializeAsync<T>(data, token);
 }

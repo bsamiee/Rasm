@@ -28,13 +28,14 @@ public closed record PaneHost {
     public IPaneHost Hosted => this switch { AppKit appKit => appKit.Host, Raster raster => raster.Host };
 
     internal static Option<(UnitPoint Edge, SKRect Frame)> Edged(SKRect union, SKRect docked)
-        => ((docked.Left >= union.Right, docked.Right <= union.Left, docked.Top >= union.Bottom, docked.Bottom <= union.Top) switch {
-            (true, _, _, _) => Some(UnitPoint.Trailing),
-            (_, true, _, _) => Some(UnitPoint.Leading),
-            (_, _, true, _) => Some(UnitPoint.Bottom),
-            (_, _, _, true) => Some(UnitPoint.Top),
-            _ => Option<UnitPoint>.None,
-        }).Map(side => (side, SKRect.Create(docked.Left - union.Left, docked.Top - union.Top, docked.Width, docked.Height)));
+        => docked.IsEmpty || union.IsEmpty ? None : Some(Seq(
+                (Edge: UnitPoint.Trailing, Exposed: (docked.Right - union.Right) / docked.Width),
+                (Edge: UnitPoint.Leading, Exposed: (union.Left - docked.Left) / docked.Width),
+                (Edge: UnitPoint.Bottom, Exposed: (docked.Bottom - union.Bottom) / docked.Height),
+                (Edge: UnitPoint.Top, Exposed: (union.Top - docked.Top) / docked.Height))
+            .MaxBy(static side => float.Min(side.Exposed, 1f)))
+            .Filter(static side => side.Exposed > 0f)
+            .Map(side => (side.Edge, SKRect.Create(docked.Left - union.Left, docked.Top - union.Top, docked.Width, docked.Height)));
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------

@@ -146,6 +146,15 @@ internal sealed class S3Interpreter(IO<Instant> now, Bucket objects, S3StageBack
     protected override Fin<IO<IO<Option<(BlobMeta Meta, Stream Content)>>>> ReadBlob(string key, BlobRead read)
         => Plan(Key(key).Map(valid => Objects.Read(valid, read).Map(static found => found.Map(static opened => (Meta: opened.Metadata.Blob, opened.Content)))));
 
+    internal Fin<IO<IO<Option<T>>>> Read<T>(string key, Revision revision, BlobRead read, Func<BlobMeta, Stream, IO<T>> consume)
+        => Plan((Key(key), Fault.Unless(read is not BlobRead.Range range || (range.Offset >= 0 && range.Length.ForAll(static count => count > 0)),
+                DataReason.RangeNotSatisfiable, (key, read)))
+            .Apply((valid, _) => Objects.Read(valid, read, Some(revision)).Bind(found => found.Traverse(opened => IO.pure(opened.Content).Using(content =>
+                from value in consume(opened.Metadata.Blob, content)
+                from verified in when(read is BlobRead.Verified, IO.liftAsync(env => content.CopyToAsync(Stream.Null, env.Token).ToUnit()))
+                select value)).As()))
+            .As());
+
     protected override Fin<IO<IO<WriteOutcome<FileReceipt>>>> WriteBlob(BlobTarget target, BlobSource source, BlobHeaders headers, Option<Precondition> when)
         => Plan(S3Upload.Write(Objects, target, source, headers, when));
 
@@ -158,27 +167,24 @@ internal sealed class S3Interpreter(IO<Instant> now, Bucket objects, S3StageBack
 
     protected override Fin<IO<IO<Seq<BlobMeta>>>> ListBlobs(Page page) => Objects.Listed(page).Map(IO.pure);
 
-    protected override Fin<IO<IO<Uri>>> PresignBlob(string key, PresignMethod method, NodaTime.Duration expiry)
-        => Plan((Key(key), Fault.Unless(expiry <= NodaTime.Duration.FromDays(7), DataReason.Invalid, (Key: key, Expiry: expiry)))
-            .Apply((valid, _) =>
-                from at in Now
-                from signed in Objects.Send(valid, (s3, _) => s3.GetPreSignedURLAsync(new GetPreSignedUrlRequest {
-                    BucketName = Objects.Name,
-                    Key = valid,
-                    Verb = method switch {
-                        PresignMethod.Get => HttpVerb.GET,
-                        PresignMethod.Put => HttpVerb.PUT,
-                    },
-                    Expires = (at + expiry).ToDateTimeUtc(),
-                    Protocol = Objects.Protocol,
-                }))
-                select new Uri(signed, new UriCreationOptions { DangerousDisablePathAndQueryCanonicalization = true }))
-            .As());
+    internal Fin<IO<IO<long>>> Scan(Page page, Func<BlobMeta, IO<bool>> visit)
+        => Plan(Fault.Unless(page.Limit.ForAll(static count => count > 0), DataReason.Invalid, page).Map(_ => Objects.Scan(page, visit)));
 
+    protected override Fin<IO<IO<Uri>>> PresignBlob(string key, PresignMethod method, NodaTime.Duration expiry)
+        => Presign(key, method switch {
+            PresignMethod.Get => HttpVerb.GET,
+            PresignMethod.Put => HttpVerb.PUT,
+        }, expiry);
+
+    internal Fin<IO<IO<Uri>>> Presign(string key, HttpVerb verb, NodaTime.Duration expiry, Option<Action<GetPreSignedUrlRequest>> configure = default)
+        => Plan((Key(key), Fault.Unless(Enum.IsDefined(verb) && expiry > NodaTime.Duration.Zero && expiry <= NodaTime.Duration.FromDays(7),
+                DataReason.Invalid, (key, verb, expiry)))
+            .Apply((valid, _) => Now.Bind(at => Objects.Sign(valid, verb, at + expiry, configure)))
+            .As());
 }
 
 internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtilityConfig config, AmazonS3Client client) : IDisposable {
-    private readonly TransferUtility _transfers = new(client, config);
+    private readonly TransferUtility? _downloads = address.ParallelDownloads ? new(client, config) : null;
     internal (Fin<Unit> Create, Fin<Unit> Replace, Fin<Unit> Delete) Conditions { get; private set; }
 
     internal Fin<Unit> StageConditions => (Conditions.Create, Conditions.Replace, Conditions.Delete).Apply(static (_, _, _) => unit).As();
@@ -200,7 +206,7 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
         };
 
     public void Dispose() {
-        _transfers.Dispose();
+        _downloads?.Dispose();
         client.Dispose();
     }
 
@@ -211,6 +217,16 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
 
     internal IO<Seq<T>> Pages<T>(string subject, Func<IS3PaginatorFactory, IAsyncEnumerable<T>> list)
         => Send(subject, (s3, token) => list(s3.Paginators).ToArrayAsync(token).AsTask()).Map(static rows => toSeq(rows));
+
+    internal IO<Uri> Sign(string key, HttpVerb verb, Instant expires, Option<Action<GetPreSignedUrlRequest>> configure)
+        => Send(key, (s3, token) => {
+            token.ThrowIfCancellationRequested();
+            GetPreSignedUrlRequest request = new() {
+                BucketName = Name, Key = key, Verb = verb, Expires = expires.ToDateTimeUtc(), Protocol = Protocol,
+            };
+            configure.Iter(customize => customize(request));
+            return s3.GetPreSignedURLAsync(request);
+        }).Map(static url => new Uri(url, new UriCreationOptions { DangerousDisablePathAndQueryCanonicalization = true }));
 
     internal IO<Seq<TResult>> Bounded<TItem, TResult>(Seq<TItem> items, Func<TItem, IO<TResult>> step)
         => items.Count switch {
@@ -284,31 +300,40 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
         => Found(Send(key, (s3, token) => s3.GetObjectMetadataAsync(new GetObjectMetadataRequest { BucketName = Name, Key = key }, token))
             .Bind(response => IO.lift(read(response))));
 
-    internal IO<Option<(ObjectMetadata Metadata, Stream Content)>> Read(string key, BlobRead read)
-        => Found((read switch {
-            BlobRead.Full or BlobRead.Verified =>
-                from response in use(Send(key, (_, token) => _transfers.OpenStreamWithResponseAsync(new TransferUtilityOpenStreamRequest {
+    internal IO<Option<(ObjectMetadata Metadata, Stream Content)>> Read(string key, BlobRead read, Option<Revision> revision = default)
+        => Found(((read, _downloads) switch {
+            (BlobRead.Full or BlobRead.Verified, { } downloads) =>
+                from response in use(Send(key, (_, token) => downloads.OpenStreamWithResponseAsync(new TransferUtilityOpenStreamRequest {
                     BucketName = Name,
                     Key = key,
+                    IfMatch = revision.Map(static tag => tag.To()).ValueUnsafe(),
                     MultipartDownloadType = MultipartDownloadType.RANGE,
                     PartSize = PartSize,
                     MaxInMemoryParts = config.ConcurrentServiceRequests,
-                }, token)))
+                }, token), DataReason.Conflict))
                 from metadata in IO.lift(ObjectMetadata.From(key, response.ETag, response.LastModified, response.Headers.ContentLength, response.Headers, response.Metadata))
-                select (Metadata: metadata, Content: (Stream)new ObjectStream(response.ResponseStream, key)),
-            BlobRead.Range { Offset: var offset, Length: var length } =>
+                select (Metadata: metadata, Content: (Stream)new ObjectStream(response, response.ResponseStream, key, metadata.Blob.ByteCount)),
+            (BlobRead.Full or BlobRead.Verified, null) or (BlobRead.Range, _) =>
                 from response in use(Send(key, (s3, token) => s3.GetObjectAsync(new GetObjectRequest {
                     BucketName = Name,
                     Key = key,
-                    ByteRange = length
-                        .Filter(count => count - 1 <= long.MaxValue - offset)
-                        .Map(count => new ByteRange(offset, offset + (count - 1)))
-                        .IfNone(() => new ByteRange(string.Create(CultureInfo.InvariantCulture, $"bytes={offset}-"))),
-                }, token)))
-                from total in IO.lift(RangeLength(key, response, offset, length))
+                    EtagToMatch = revision.Map(static tag => tag.To()).ValueUnsafe(),
+                    ByteRange = read is BlobRead.Range { Offset: var offset, Length: var length }
+                        ? length.Filter(count => count - 1 <= long.MaxValue - offset)
+                            .Map(count => new ByteRange(offset, offset + (count - 1)))
+                            .IfNone(() => new ByteRange(string.Create(CultureInfo.InvariantCulture, $"bytes={offset}-")))
+                        : null,
+                }, token), DataReason.Conflict))
+                from total in IO.lift(read switch {
+                    BlobRead.Range range => RangeLength(key, response, range.Offset, range.Length),
+                    BlobRead.Full or BlobRead.Verified => Fault.Unless(response.HttpStatusCode is HttpStatusCode.OK, DataReason.Unreadable, (key, response.HttpStatusCode))
+                        .Map(_ => response.Headers.ContentLength),
+                })
                 from metadata in IO.lift(ObjectMetadata.From(key, response.ETag, response.LastModified, total, response.Headers, response.Metadata))
-                select (Metadata: metadata, Content: (Stream)new ObjectStream(response.ResponseStream, key)),
+                select (Metadata: metadata, Content: (Stream)new ObjectStream(response, response.ResponseStream, key, response.Headers.ContentLength)),
         })
+            .Bind(opened => IO.lift(Fault.Unless(revision.ForAll(expected => opened.Metadata.Blob.Revision == expected), DataReason.Conflict, (key, revision)))
+                .Map(_ => opened))
             .Bind(opened => Verified(key, read, opened.Metadata, opened.Content))
             .BracketFail());
 
@@ -317,8 +342,9 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
             && ContentRangeHeaderValue.TryParse(response.ContentRange, out ContentRangeHeaderValue? range)
             && range is { From: long first, To: long last, Length: long total }
             && string.Equals(range.Unit, "bytes", StringComparison.OrdinalIgnoreCase)
-            && first == offset && total > first
-            && last - first + 1 == length.Fold(total - first, static (available, requested) => long.Min(available, requested))
+            && first == offset && last >= first && total > last
+            && response.Headers.ContentLength == last - first + 1
+            && response.Headers.ContentLength == length.Fold(total - first, static (available, requested) => long.Min(available, requested))
             ? total
             : Fault.Of(DataReason.Unreadable, (Key: key, response.ContentRange));
 
@@ -331,17 +357,36 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
         });
 
     internal IO<Seq<BlobMeta>> Listed(Page page)
-        => Pages(page.Prefix.IfNone(Name), pages => page.Limit.Fold<IAsyncEnumerable<S3Object>>(
-                pages
-                    .ListObjectsV2(new ListObjectsV2Request {
-                        BucketName = Name,
-                        Prefix = page.Prefix.ValueUnsafe(),
-                        StartAfter = page.After.ValueUnsafe(),
-                        MaxKeys = page.Limit.Map(static count => int.Min(count, 1_000)).ToNullable(),
-                    })
-                    .S3Objects,
-                static (objects, count) => objects.Take(count)))
-            .Bind(static found => IO.lift(found.Traverse(Describe).As()));
+        => Answered(page.Prefix.IfNone(Name), IO.liftAsync(env => EntriesAsync(page).Select(static found => Describe(found).ThrowIfFail())
+                .ToArrayAsync(env.Token).AsTask()))
+            .Map(static found => toSeq(found));
+
+    internal IO<long> Scan(Page page, Func<BlobMeta, IO<bool>> visit)
+        => IO.liftVAsync(async env => {
+            IAsyncEnumerator<S3Object> rows = EntriesAsync(page).GetAsyncEnumerator(env.Token);
+            await using (rows.ConfigureAwait(false)) {
+                IO<bool> next = Answered(page.Prefix.IfNone(Name), IO.liftVAsync(rows.MoveNextAsync));
+                long visited = 0;
+                while (await next.RunAsync(env.Token).ConfigureAwait(false)) {
+                    BlobMeta found = Describe(rows.Current).ThrowIfFail();
+                    visited++;
+                    if (!await visit(found).RunAsync(env.Token).ConfigureAwait(false))
+                        break;
+                }
+
+                return visited;
+            }
+        });
+
+    private IAsyncEnumerable<S3Object> EntriesAsync(Page page)
+        => page.Limit.Fold<IAsyncEnumerable<S3Object>>(
+            client.Paginators.ListObjectsV2(new ListObjectsV2Request {
+                BucketName = Name,
+                Prefix = page.Prefix.ValueUnsafe(),
+                StartAfter = page.After.ValueUnsafe(),
+                MaxKeys = page.Limit.Map(static count => int.Min(count, 1_000)).ToNullable(),
+            }).S3Objects,
+            static (objects, count) => objects.Take(count));
 
     private static Fin<BlobMeta> Describe(S3Object held) => ObjectMetadata.Listed(held.Key, held.ETag, held.LastModified, held.Size);
 
@@ -361,11 +406,12 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
             .Map(static found => found.IsSome);
 
     internal IO<Unit> RemoveAll(Seq<string> keys)
-        => toSeq(keys.Distinct().Chunk(1_000))
-            .Map<K<IO, Unit>>(Removed)
-            .PartitionFallible()
-            .As()
-            .Bind(static result => result.Fails.IsEmpty ? IO.pure(unit) : IO.fail<Unit>(Error.Many(result.Fails)));
+        => Bounded(toSeq(keys.Distinct(StringComparer.Ordinal).Chunk(1_000)).Strict(), batch => Removed(batch)
+                .Map(static _ => Option<Error>.None).IfFail(static error => IO.pure(Some(error))))
+            .Bind(static result => result.Somes().Strict() switch {
+                { IsEmpty: true } => IO.pure(unit),
+                var failures => IO.fail<Unit>(Error.Many(failures)),
+            });
 
     private IO<Unit> Removed(string[] batch)
         => Answered(Name, IO.liftAsync(env => client.DeleteObjectsAsync(new DeleteObjectsRequest {
@@ -398,11 +444,11 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
     internal IO<ObjectMetadata> Digested(ObjectMetadata held, DigestKind kind)
         => held.Digests.ContainsKey(kind)
             ? IO.pure(held)
-            : Read(held.Blob.Key, new BlobRead.Full())
+            : Read(held.Blob.Key, new BlobRead.Full(), Some(held.Blob.Revision))
                 .Bind(found => IO.lift(found.ToFin(Fault.Of(DataReason.NotFound, held.Blob.Key))))
-                .Using(opened => IO.lift(Fault.Unless(opened.Metadata.Blob.Revision == held.Blob.Revision, DataReason.Corrupt, held.Blob.Key))
-                        .Bind(_ => Digest(opened.Content, kind, held.Blob.ByteCount)),
+                .Using(opened => Digest(opened.Content, kind, held.Blob.ByteCount),
                     static opened => IO.liftVAsync(() => opened.Content.DisposeAsync().ToUnit()))
+                .MapFail(error => DataReason.Conflict.IsCauseOf(error) ? Fault.Of(DataReason.Corrupt, held.Blob.Key, inner: error) : error)
                 .Map(digest => held with { Digests = held.Digests.Add(kind, digest) });
 
     internal static IO<ContentDigest> Digest(Stream content, DigestKind kind, long length)
@@ -452,7 +498,8 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
             | @catch(DataReason.Unsupported.IsCauseOf, static _ => IO.pure(value: false));
 }
 
-file sealed class ObjectStream(Stream content, string key) : Stream {
+file sealed class ObjectStream(IDisposable response, Stream content, string key, long length) : Stream {
+    private long _remaining = length;
     private int _disposed;
 
     public override bool CanRead => content.CanRead;
@@ -461,13 +508,13 @@ file sealed class ObjectStream(Stream content, string key) : Stream {
 
     public override bool CanWrite => false;
 
-    public override long Length => throw new NotSupportedException();
+    public override long Length { get; } = length;
 
-    public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+    public override long Position { get => Length - _remaining; set => throw new NotSupportedException(); }
 
     public override int Read(Span<byte> buffer) {
         try {
-            return content.Read(buffer);
+            return buffer.IsEmpty ? 0 : Consumed(content.Read(buffer));
         } catch (Exception thrown) when (Bucket.Translate(key, thrown) is { } fault) {
             throw fault;
         }
@@ -477,7 +524,7 @@ file sealed class ObjectStream(Stream content, string key) : Stream {
 
     public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) {
         try {
-            return await content.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+            return buffer.IsEmpty ? 0 : Consumed(await content.ReadAsync(buffer, cancellationToken).ConfigureAwait(false));
         } catch (Exception thrown) when (Bucket.Translate(key, thrown) is { } fault) {
             throw fault;
         }
@@ -493,15 +540,18 @@ file sealed class ObjectStream(Stream content, string key) : Stream {
 
     public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 
-    public override async ValueTask DisposeAsync() {
-        await (Interlocked.Exchange(ref _disposed, 1) is 0 ? content.DisposeAsync().ConfigureAwait(false) : ValueTask.CompletedTask.ConfigureAwait(false));
-        await base.DisposeAsync().ConfigureAwait(false);
-    }
-
     protected override void Dispose(bool disposing) {
         if (disposing && Interlocked.Exchange(ref _disposed, 1) is 0)
-            content.Dispose();
+            response.Dispose();
 
         base.Dispose(disposing);
+    }
+
+    private int Consumed(int count) {
+        if (count > _remaining || (count is 0 && _remaining is not 0))
+            throw Fault.Of(DataReason.Corrupt, (key, Expected: Length, Actual: Position + count)).ToErrorException();
+
+        _remaining -= count;
+        return count;
     }
 }

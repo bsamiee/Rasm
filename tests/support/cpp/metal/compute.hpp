@@ -33,7 +33,7 @@ namespace test::metal {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 template <typename T>
-concept Readback = std::is_trivially_copyable_v<T> && std::default_initializable<T> && std::same_as<T, std::remove_cv_t<T>> && (!std::same_as<T, bool>);
+concept Readback = std::is_trivially_copyable_v<T> && std::default_initializable<T> && std::same_as<T, std::remove_cv_t<T>> && (!std::same_as<T, bool>) && (!std::is_array_v<T>);
 
 enum class Commit_mode : std::uint8_t { unmeasured, pass_timestamps, stage_timestamps_precise };
 
@@ -97,6 +97,13 @@ struct Render_attachment {
     MTLStoreAction store{MTLStoreActionStore};
 };
 
+struct Depth_attachment {
+    id<MTLTexture> _Nonnull texture;
+    double clear{1.0};
+    MTLLoadAction load{MTLLoadActionClear};
+    MTLStoreAction store{MTLStoreActionStore};
+};
+
 struct Blend_equation {
     MTLBlendFactor source{MTLBlendFactorOne};
     MTLBlendFactor destination{MTLBlendFactorZero};
@@ -123,12 +130,15 @@ struct Render_draw {
     MTLPrimitiveType primitive{MTLPrimitiveTypeTriangle};
     NSUInteger vertex_count{3U};
     NSUInteger instance_count{1U};
+    std::vector<Texture_binding> vertex_textures{};
+    id<MTLDepthStencilState> _Nullable depth_stencil_state{};
 };
 
 struct Render_pass {
     std::string label{};
     std::vector<Render_attachment> colors{};
     std::vector<Render_draw> draws{};
+    std::optional<Depth_attachment> depth{};
 };
 
 struct Kernel {
@@ -147,6 +157,7 @@ struct Compiled_render {
     std::string label;
     std::vector<Render_attachment> colors;
     std::vector<Compiled_draw> draws;
+    std::optional<Depth_attachment> depth{};
 };
 
 struct Fill {
@@ -317,12 +328,17 @@ public:
 
     template <typename Values>
         requires std::ranges::contiguous_range<const Values> && std::ranges::sized_range<const Values> && std::is_trivially_copyable_v<std::ranges::range_value_t<const Values>>
+                 && (!std::is_volatile_v<std::remove_reference_t<std::ranges::range_reference_t<const Values>>>)
     auto upload(const Values& values) const -> std::expected<id<MTLBuffer>, Compute_error> {
         @autoreleasepool {
-            const auto bytes = std::as_bytes(std::span{values});
-            return require(!bytes.empty() && bytes.size() <= device().maxBufferLength, Compute_failure::buffer, "Shared buffer size is outside device limits").and_then([&] {
-                return present([device() newBufferWithBytes:bytes.data() length:bytes.size() options:MTLResourceStorageModeShared], Compute_failure::buffer, "Cannot allocate shared buffer");
-            });
+            const auto owner = device();
+            const auto count = std::ranges::size(values);
+            constexpr auto element_bytes = sizeof(std::ranges::range_value_t<const Values>);
+            return count > 0 && count <= owner.maxBufferLength / element_bytes
+                       ? present([owner newBufferWithBytes:std::ranges::data(values) length:count * element_bytes options:MTLResourceStorageModeShared],
+                             Compute_failure::buffer,
+                             "Cannot allocate shared buffer")
+                       : failure(Compute_failure::buffer, "Shared buffer size is outside device limits");
         }
     }
 
@@ -358,18 +374,19 @@ public:
     }
 
     template <Readback T>
-    auto read_texture(id<MTLTexture> _Nullable texture) const -> std::expected<std::vector<T>, Compute_error> {
-        const auto layout = footprint(MTLSizeMake(texture.width, texture.height, 1), texture.pixelFormat);
-        const bool valid = texture != nil && texture.device == device() && texture.storageMode == MTLStorageModeShared && texture.textureType == MTLTextureType2D && !texture.framebufferOnly && layout
-                           && (std::same_as<T, std::byte> || pixel_matches(std::type_identity<T>{}, *layout));
-        return valid ? [&] -> std::expected<std::vector<T>, Compute_error> {
+    auto read_texture(id<MTLTexture> _Nullable texture, std::optional<NSUInteger> slice = {}) const -> std::expected<std::vector<T>, Compute_error> {
+        const bool accessible = texture != nil && texture.device == device() && texture.storageMode == MTLStorageModeShared && !texture.framebufferOnly;
+        const bool valid_slice = slice ? texture.textureType == MTLTextureType2DArray && *slice < texture.arrayLength : texture.textureType == MTLTextureType2D;
+        const auto layout = accessible && valid_slice ? footprint(MTLSizeMake(texture.width, texture.height, 1), texture.pixelFormat) : std::nullopt;
+        const bool matches = layout && (std::same_as<T, std::byte> || pixel_matches(std::type_identity<T>{}, *layout));
+        return matches ? [&] -> std::expected<std::vector<T>, Compute_error> {
             @autoreleasepool {
                 std::vector<T> output(layout->required_bytes / sizeof(T));
-                [texture getBytes:output.data() bytesPerRow:layout->row_bytes fromRegion:MTLRegionMake2D(0, 0, texture.width, texture.height) mipmapLevel:0];
+                [texture getBytes:output.data() bytesPerRow:layout->row_bytes bytesPerImage:0U fromRegion:MTLRegionMake2D(0, 0, texture.width, texture.height) mipmapLevel:0 slice:slice.value_or(0U)];
                 return output;
             }
         }()
-                     : std::unexpected{Compute_error{.kind = Compute_failure::readback, .detail = "Expected a shared 2D texture of the requested format and element layout"}};
+                       : failure(Compute_failure::readback, "Expected a shared 2D texture or valid array slice matching the requested element layout");
     }
 
 private:

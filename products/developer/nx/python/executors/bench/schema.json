@@ -10,12 +10,10 @@
         "timeoutPlugin": { "type": "boolean", "description": "Keep registered pytest-timeout ini options and set the native timeout to zero when the project config declares a deadline", "default": false },
         "dryRun": { "type": "boolean", "description": "Default from NX_DRY_RUN" },
         "env": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Environment variables supplied to the commands" },
-        "outputDir": { "type": "string", "minLength": 1, "description": "Directory relative to the workspace root where pytest-benchmark JSON output is written" },
-        "suite": { "type": "string", "minLength": 1, "description": "Baseline suite name, defaulting to the Nx project name" },
-        "mode": { "type": "string", "enum": ["bench", "paired", "smoke", "memory"], "description": "Execution mode: canonical timed bench, ABBA paired comparison, smoke dry-run, or pytest-memray memory gate", "default": "bench" },
-        "baseRef": { "type": "string", "minLength": 1, "description": "Ref whose merge base with HEAD a paired run measures as its base", "default": "origin/main" },
-        "updateBaseline": { "type": "boolean", "description": "Writes candidate baseline through git show HEAD: ratchet validation when no regression is detected", "default": false },
-        "forceBaselineReset": { "type": "boolean", "description": "Overrides ratchet validation during baseline updates", "default": false },
+        "outputDir": { "type": "string", "minLength": 1, "description": "Directory relative to the workspace root where the report of the run is written" },
+        "suite": { "type": "string", "minLength": 1, "description": "Suite name of the report, defaulting to the Nx project name" },
+        "smoke": { "type": "boolean", "description": "Runs every benchmark of the workspace once and reports it with no comparison" },
+        "base": { "type": "string", "minLength": 1, "description": "Ref whose merge base with HEAD the comparison measures as its base, defaulting to the nx.json base" },
         "instructionMinDeltaRatio": { "type": "number", "minimum": 0, "description": "Maximum tolerated relative rise in retired instructions" },
         "allocToleranceBytes": { "type": "number", "minimum": 0, "description": "Additional absolute tolerance for sampled byte counts" },
         "alpha": { "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1, "description": "Two-sided significance level after Benjamini-Hochberg adjustment", "default": 0.002 },
@@ -27,5 +25,5 @@
     },
     "required": ["uvArgs", "targets", "outputDir"],
     "additionalProperties": true,
-    "description": "Runs pytest-benchmark with raw sample export, deterministic thread pinning, paired, memory, and smoke modes, and statistical regression gating"
+    "description": "Runs pytest-benchmark suites of the workspace and of its merge base in interleaved rounds under deterministic thread pinning and judges every metric statistically, or runs the workspace once alone"
 }

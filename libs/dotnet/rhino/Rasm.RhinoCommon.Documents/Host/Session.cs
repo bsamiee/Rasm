@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.Tracing;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Eto.Forms;
@@ -22,7 +23,7 @@ public static class Session {
     // --- [STATE]
 
     private sealed record Bound(Option<Either<Skin, PlugIn>> Host, Assembly Assembly, ActivitySource Activities, ILogger Logger,
-        EnvIO Scope, JoinableTaskCollection Pending, Fin<Guid> Product, Fin<NativeSession> Native) {
+        EnvIO Scope, JoinableTaskCollection Pending, IDisposable HangNotifications, Fin<Guid> Product, Fin<NativeSession> Native) {
         public JoinableTaskFactory Starting { get; } = Pending.Context.CreateFactory(Pending);
     }
 
@@ -86,7 +87,8 @@ public static class Session {
                     ? Fault.Of(RhinoReason.Taken, assembly)
                     : Conversions.Required(identity.Name).Map(name => {
                         Bound created = new(host, assembly, new ActivitySource(name, identity.Version?.ToString()), log,
-                            EnvIO.New(token: CancellationToken.None), threading.CreateCollection(), product, product.Bind(NativeSession.Open));
+                            EnvIO.New(token: CancellationToken.None), threading.CreateCollection(), new MainThreadWaits(threading).Register(),
+                            product, product.Bind(NativeSession.Open));
                         return ignore(s_state.Swap(_ => new State.Live(created)));
                     });
         }).OnMainThread);
@@ -113,6 +115,7 @@ public static class Session {
                 IO.lift(bound.Scope.DisposeResources),
                 bound.Native.Traverse(static native => IO.lift(native.Dispose).OnMainThread).As().Map(unit),
                 IO.lift(bound.Scope.DisposeNonResources),
+                IO.lift(bound.HangNotifications.Dispose),
                 IO.lift(bound.Activities.Dispose))).Map(unit)
             | @catch(error => IO.lift(() => bound.Logger.Failed(error, nameof(Close))) >> IO.fail<Unit>(error)))
         .Ensuring(when(bound.Host.IsSome, IO.lift(() => Optional(bound.Logger as IDisposable).Iter(static held => held.Dispose()))).As())
@@ -156,7 +159,8 @@ public static class Session {
         => link.Map(traced => bound.Activities.Span(operation, work, traced.Kind, traced.Parent)).IfNone(() => bound.Activities.Span(operation, work));
 
     private static IO<T> Reported<T>(Bound bound, string operation, IO<T> work)
-        => work | @catch(error => unless(bound.Scope.Token.IsCancellationRequested, IO.lift(() => bound.Logger.Failed(error, operation))).As() >> IO.fail<T>(error));
+        => work | @catch(error => unless(bound.Scope.Token.IsCancellationRequested,
+            IO.lift(() => bound.Logger.Failed(error, operation, annotateActivity: false))).As() >> IO.fail<T>(error));
 
     // --- [THREADS]
 
@@ -180,4 +184,29 @@ public static class Session {
         await threading.Factory.SwitchToMainThreadAsync(environment.Token);
         return await work.RunAsync(environment).ConfigureAwait(false);
     }
+}
+
+file sealed class MainThreadWaits(JoinableTaskContext context) : JoinableTaskContextNode(context) {
+    internal IDisposable Register() => RegisterOnHangDetected();
+
+    protected override void OnHangDetected(JoinableTaskContext.HangDetails details) {
+        if (IsOnMainThread && HostResponsiveness.Events.IsEnabled(EventLevel.Warning, EventKeywords.None))
+            HostResponsiveness.Events.MainThreadWaiting(details.HangId.ToString(), details.HangDuration.TotalMilliseconds, details.NotificationCount);
+    }
+
+    protected override void OnFalseHangDetected(TimeSpan hangDuration, Guid hangId) {
+        if (IsOnMainThread && HostResponsiveness.Events.IsEnabled(EventLevel.Informational, EventKeywords.None))
+            HostResponsiveness.Events.MainThreadResumed(hangId.ToString(), hangDuration.TotalMilliseconds);
+    }
+}
+
+[EventSource(Name = "Managed-Host-Responsiveness")]
+file sealed class HostResponsiveness : EventSource {
+    internal static HostResponsiveness Events { get; } = new();
+
+    [Event(1, Level = EventLevel.Warning)]
+    public void MainThreadWaiting(string waitId, double elapsedMilliseconds, int notificationCount) => WriteEvent(1, waitId, elapsedMilliseconds, notificationCount);
+
+    [Event(2, Level = EventLevel.Informational)]
+    public void MainThreadResumed(string waitId, double elapsedMilliseconds) => WriteEvent(2, waitId, elapsedMilliseconds);
 }

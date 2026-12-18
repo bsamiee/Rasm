@@ -6,10 +6,11 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <ranges>
-#include <span>
+#include <vector>
 
 #include "../image.hpp"
 #include "catch2/tolerance.hpp"
@@ -22,24 +23,43 @@ namespace imaging {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("Ghost copies span the narrow to wide sources from the first copy to the last", "[gpu][optics]") {
-    const auto count = GENERATE(1, 2);
+TEST_CASE("Ghost copies average the narrow and wide sources within the image ellipse and carry no alpha", "[gpu][optics]") {
+    const auto count = GENERATE(0, 1, 2, 5);
     CAPTURE(count);
-    const Image image{.extent = MTLSizeMake(3, 1, 1)};
-    constexpr std::array narrow{std::array{0.25F, 0.5F, 0.75F, 1.0F}, std::array{0.5F, 0.25F, 1.0F, 1.0F}, std::array{0.75F, 1.0F, 0.25F, 1.0F}};
-    constexpr std::array wide{std::array{1.0F, 0.0F, 0.5F, 1.0F}, std::array{0.0F, 0.75F, 0.5F, 1.0F}, std::array{0.5F, 0.5F, 0.0F, 1.0F}};
-    const Ghost_copies settings{.count = count, .first = 1, .last = 1, .modulation = 0, .shift = 0};
-    const auto actual = test::metal::rgba32f_pass(image.gpu,
-        {.entry = "ghost_copies",
-            .grid = image.extent,
-            .buffers = {{.index = 0, .buffer = checked(image.gpu.upload(std::array{settings}))}},
-            .textures = {{.index = 1, .texture = image.plane(narrow, 3)}, {.index = 2, .texture = image.plane(wide, 3)}}});
-    const auto expected = std::views::indices(3) | std::views::transform([&](int channel) {
-        const auto at = static_cast<std::size_t>(channel);
-        return count == 1 ? narrow[1][at] : (narrow[1][at] + wide[1][at]) / 2;
-    });
-    CHECK_THAT(std::span{actual[1]}.first<3>(), Catch::Matchers::RangeEquals(expected, test::Tolerance{1e-6}));
-    CHECK(actual[1][3] == 0.0F);
+    @autoreleasepool {
+        constexpr auto width = 5UZ;
+        constexpr auto height = 3UZ;
+        const auto coordinates = std::views::indices(width * height);
+        const auto narrow = coordinates | std::views::transform([](std::size_t at) static {
+            return std::array{0.125F * static_cast<float>(1UZ + at % width), 0.25F * static_cast<float>(at / width), 0.875F, 1.0F};
+        }) | std::ranges::to<std::vector>();
+        const auto wide = coordinates | std::views::transform([](std::size_t at) static {
+            return std::array{0.75F, 0.125F * static_cast<float>(height - at / width), 0.25F * static_cast<float>(at % width), 0.25F};
+        }) | std::ranges::to<std::vector>();
+        const Image image{.extent = MTLSizeMake(width, height, 1)};
+        const Ghost_copies settings{.count = count, .first = 1, .last = 1, .modulation = 0, .shift = 0};
+        const auto actual = test::metal::rgba32f_pass(image.gpu,
+            {.entry = "ghost_copies",
+                .grid = image.extent,
+                .buffers = {{.index = 0, .buffer = checked(image.gpu.upload(std::array{settings}))}},
+                .textures = {{.index = 1, .texture = image.plane(narrow, width)}, {.index = 2, .texture = image.plane(wide, width)}}});
+        REQUIRE(actual.size() == narrow.size());
+        std::ranges::for_each(coordinates, [&](std::size_t at) {
+            const auto x = at % width;
+            const auto y = at / width;
+            CAPTURE(x, y);
+            const auto dx = static_cast<double>(2 * x + 1) / static_cast<double>(width) - 1;
+            const auto dy = static_cast<double>(2 * y + 1) / static_cast<double>(height) - 1;
+            const auto fade = std::max(0.0, 1 - dx * dx - dy * dy);
+            const auto light = [&](std::size_t lane) {
+                const auto near = static_cast<double>(narrow[at][lane]);
+                const auto far = static_cast<double>(wide[at][lane]);
+                return count == 0 ? 0.0 : fade * (count == 1 ? near : (near + far) / 2);
+            };
+            const std::array expected{light(0), light(1), light(2), 0.0};
+            CHECK_THAT(actual[at], Catch::Matchers::RangeEquals(expected, test::Tolerance{1e-6}));
+        });
+    }
 }
 
 }

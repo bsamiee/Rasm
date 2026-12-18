@@ -1,4 +1,5 @@
 using System.Numerics;
+using Rasm.Drafting;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Settings;
@@ -12,6 +13,7 @@ using Rasm.UI.Plotting;
 using Rasm.UI.Styling;
 using Rasm.UI.Typography;
 using Rhino.Display;
+using Rhino.DocObjects;
 using Rhino.Geometry.Intersect;
 using SkiaSharp;
 using Wacton.Unicolour;
@@ -21,10 +23,17 @@ namespace Rasm.RhinoCommon.Widgets;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public closed record DetailMark {
+    private static readonly TerminatorShape.Path s_tick = new([(0d, -0.5d), (0d, 0.5d)], Filled: false);
+
     public sealed record Path(Seq<Point2d> Through, ColorBinding Stroke, double Width) : DetailMark {
         public Option<ColorBinding> Fill { get; init; }
         public Option<(double On, double Off)> Dash { get; init; }
         public Option<(double Pitch, double Width, ColorBinding Ink)> Hatch { get; init; }
+        public Seq<Seq<Point2d>> Holes { get; init; }
+        public bool Closed { get; init; }
+        public SKStrokeCap Cap { get; init; } = SKStrokeCap.Butt;
+        public SKStrokeJoin Join { get; init; } = SKStrokeJoin.Round;
+        public double HatchAngle { get; init; } = -double.Pi / 4d;
     }
 
     public sealed record Dot(Point2d Center, double Radius, ColorBinding Color) : DetailMark;
@@ -41,31 +50,83 @@ public closed record DetailMark {
         public (double Gap, double Overrun, double Weight, Option<ColorBinding> Ink) Witness { get; init; } = (0d, 4d, 0.65d, None);
         public (double Length, double Weight, Option<ColorBinding> Ink) Start { get; init; } = (10d, 1d, None);
         public (double Length, double Weight, Option<ColorBinding> Ink) End { get; init; } = (10d, 1.5d, None);
+        public Option<Terminator> StartTerminator { get; init; }
+        public Option<Terminator> EndTerminator { get; init; }
         public TextFace CaptionFace { get; init; } = TextFace.Empty;
         public Option<double> CaptionGap { get; init; }
         public Option<double> CaptionAngle { get; init; }
         public Option<ColorBinding> CaptionInk { get; init; }
 
-        internal Seq<DetailMark> Lines {
-            get {
-                Vector2d span = To - From;
-                Vector2d normal = new Vector2d(-span.Y, span.X) / span.Length;
-                (Point2d start, Point2d end) = (From + normal * Offset, To + normal * Offset);
-                double side = double.CopySign(1d, Offset);
-                return Seq<DetailMark>(new Path([start, end], Ink, Width) { Dash = Dash })
-                    + (Offset is not 0d && Witness.Weight > 0d && double.Abs(Offset) + Witness.Overrun > Witness.Gap ? Seq(From, To) : [])
-                        .Map(at => (DetailMark)new Path([at + normal * (side * Witness.Gap), at + normal * (Offset + side * Witness.Overrun)],
-                            Witness.Ink.IfNone(Ink), Witness.Weight * Width))
-                    + Seq((At: start, Mark: Start, Color: Ink), (At: end, Mark: End, Color: Accent))
-                        .Filter(static terminal => terminal.Mark.Length > 0d && terminal.Mark.Weight > 0d)
-                        .Map(terminal => (DetailMark)new Path([terminal.At - normal * (terminal.Mark.Length / 2d), terminal.At + normal * (terminal.Mark.Length / 2d)],
-                            terminal.Mark.Ink.IfNone(terminal.Color), terminal.Mark.Weight * Width))
-                    + Caption.Map(caption => (DetailMark)new Label(start + span / 2d + normal * (side * CaptionGap.IfNone(caption.Size)), caption.Text,
-                        CaptionInk.IfNone(Ink), caption.Size) {
-                        Angle = CaptionAngle.IfNone(() => double.Atan2(span.Y, span.X)),
-                        Face = CaptionFace,
-                    }).ToSeq();
+        internal Seq<DetailMark> Lines(Option<DetailDimensionStyle> drafting) {
+            Vector2d span = To - From;
+            Vector2d tangent = span / span.Length;
+            Vector2d normal = Normal(tangent);
+            (Point2d start, Point2d end) = (From + normal * Offset, To + normal * Offset);
+            double side = double.CopySign(1d, Offset);
+            double size = Caption.Map(static label => label.Size).IfNone(0d);
+            Option<DetailDimensionStyle> style = drafting.Filter(_ => size is > 0d and < double.PositiveInfinity);
+            double gap = style.Map(held => double.Min(double.Abs(Offset), held.ExtensionOffset * size)).IfNone(Witness.Gap);
+            double overrun = style.Map(held => held.ExtensionOverrun * size).IfNone(Witness.Overrun);
+            double arrowLength = style.Map(held => double.Min(span.Length / 3d, held.ArrowLength * size)).IfNone(0d);
+            return Seq<DetailMark>(new Path([start, end], Ink, Width) { Dash = Dash })
+                + (Offset is not 0d && Witness.Weight > 0d && double.Abs(Offset) + overrun > gap ? Seq(From, To) : [])
+                    .Map(at => (DetailMark)new Path([at + normal * (side * gap), at + normal * (Offset + side * overrun)],
+                        Witness.Ink.IfNone(Ink), Witness.Weight * Width))
+                + Terminal(start, tangent, Start.Length, Start.Weight, Start.Ink.IfNone(Ink), StartTerminator, style.Bind(static held => held.Start))
+                + Terminal(end, -tangent, End.Length, End.Weight, End.Ink.IfNone(Accent), EndTerminator, style.Bind(static held => held.End))
+                + Caption.Map(caption => (DetailMark)new Label(start + span / 2d + normal * (side * CaptionGap.IfNone(
+                    () => style.Map(held => (0.5d + held.TextGap) * size).IfNone(size))), caption.Text,
+                    CaptionInk.IfNone(Ink), caption.Size) {
+                    Angle = CaptionAngle.IfNone(() => double.Atan2(span.Y, span.X)),
+                    Face = CaptionFace,
+                }).ToSeq();
+
+            Seq<DetailMark> Terminal(Point2d tip, Vector2d direction, double length, double weight, ColorBinding color,
+                Option<Terminator> form, Option<TerminatorShape> inherited)
+                => form.Match(
+                    Some: terminal => Terminated(tip, direction, length, weight * Width, color, terminal.Shape),
+                    None: () => inherited.Match(
+                        Some: terminal => Terminated(tip, direction, arrowLength, weight * Width, color, terminal),
+                        None: () => Terminated(tip, direction, length, weight * Width, color, s_tick)));
+        }
+    }
+
+    public sealed record Angular(Point2d Center, double From, double Sweep, double Radius, ColorBinding Ink) : DetailMark {
+        public double Width { get; init; } = 1.3d;
+        public Option<(double On, double Off)> Dash { get; init; }
+        public Option<Interval> Witness { get; init; }
+        public Option<(Terminator Form, double Length)> Start { get; init; }
+        public Option<(Terminator Form, double Length)> End { get; init; }
+        public Option<(Readout Text, double Size)> Caption { get; init; }
+        public TextFace CaptionFace { get; init; } = TextFace.Empty;
+        public Option<double> CaptionGap { get; init; }
+
+        internal Seq<DetailMark> Lines(double resolution) {
+            double angle = double.Abs(Sweep);
+            return Center.IsValid && double.IsFinite(From) && Radius is > 0d and < double.PositiveInfinity && angle is > 0d and <= double.Tau
+                ? Drawn()
+                : [];
+
+            Seq<DetailMark> Drawn() {
+                double first = double.Ieee754Remainder(From, double.Tau);
+                double last = first + Sweep;
+                double middle = first + Sweep / 2d;
+                double sign = double.Sign(Sweep);
+                double step = 4d * double.Asin(double.Sqrt(double.Min(0.5d, resolution / (2d * Radius))));
+                int segments = (int)double.Clamp(double.Ceiling(angle / step), 1d, 4096d);
+                Point2d At(double radians, double distance) => Center + Direction(radians) * distance;
+                return Seq<DetailMark>(new Path(toSeq(Range(0, segments + 1)).Map(index => At(double.Lerp(first, last, (double)index / segments), Radius)), Ink, Width) { Dash = Dash })
+                    + Witness.Filter(static reach => reach.IsIncreasing && reach.T0 >= 0d && double.IsFinite(reach.T1)).Map(reach =>
+                        Seq(first, last).Map<DetailMark>(radians => new Path([At(radians, reach.T0), At(radians, reach.T1)], Ink, Width))).IfNone([])
+                    + Start.Map(terminal => Terminated(At(first, Radius), Normal(Direction(first)) * sign, terminal.Length, Width, Ink, terminal.Form.Shape)).IfNone([])
+                    + End.Map(terminal => Terminated(At(last, Radius), Normal(Direction(last)) * -sign, terminal.Length, Width, Ink, terminal.Form.Shape)).IfNone([])
+                    + Caption.Map(caption => (DetailMark)new Label(At(middle, Radius + CaptionGap.IfNone(caption.Size)), caption.Text, Ink, caption.Size) { Face = CaptionFace }).ToSeq();
             }
+        }
+
+        private static Vector2d Direction(double angle) {
+            (double sine, double cosine) = double.SinCos(angle);
+            return new(cosine, sine);
         }
     }
 
@@ -95,61 +156,133 @@ public closed record DetailMark {
 
     public sealed record Grid(double Step, ColorBinding Ink, double Width) : DetailMark {
         public double MinimumSpacing { get; init; } = 1d;
+        public Point2d Origin { get; init; } = Point2d.Origin;
 
         internal Seq<DetailMark> Ruled(double radius) {
             double step = Step * double.Max(1d, double.Ceiling(MinimumSpacing / Step));
-            return (Step, MinimumSpacing, step, double.Floor(radius / step)) switch {
-                ( > 0d, > 0d, < double.PositiveInfinity, >= 0d and < int.MaxValue / 2 and var count) =>
-                    toSeq(Range(-(int)count, 2 * (int)count + 1)).Map(index => index * step).Bind(at =>
-                        Seq<DetailMark>(new Path([new(at, -radius), new(at, radius)], Ink, Width), new Path([new(-radius, at), new(radius, at)], Ink, Width))),
+            return (Step, MinimumSpacing, step, 2d * radius / step) switch {
+                ( > 0d, > 0d, < double.PositiveInfinity, >= 0d and < int.MaxValue - 1) when Origin.IsValid =>
+                    Lines(Origin.X).Map<DetailMark>(at => new Path([new(at, -radius), new(at, radius)], Ink, Width))
+                    + Lines(Origin.Y).Map<DetailMark>(at => new Path([new(-radius, at), new(radius, at)], Ink, Width)),
                 _ => [],
             };
+
+            Seq<double> Lines(double origin) {
+                double phase = double.Ieee754Remainder(origin, step);
+                int first = (int)double.Ceiling((-radius - phase) / step);
+                int last = (int)double.Floor((radius - phase) / step);
+                return toSeq(Range(first, last - first + 1)).Map(index => double.FusedMultiplyAdd(index, step, phase));
+            }
         }
     }
 
-    internal Seq<DetailMark> Drafted(double radius)
+    private static Vector2d Normal(Vector2d direction) => new(-direction.Y, direction.X);
+
+    private static Seq<DetailMark> Terminated(Point2d tip, Vector2d tangent, double length, double width, ColorBinding ink, TerminatorShape form) {
+        Vector2d normal = Normal(tangent);
+        return length is > 0d and < double.PositiveInfinity && width is > 0d and < double.PositiveInfinity
+            ? form switch {
+                TerminatorShape.Blank => [],
+                TerminatorShape.Circle circle => [new Dot(tip, length * circle.Radius, ink)],
+                TerminatorShape.Path path => [new Path(path.Vertices.Map(at => tip + (tangent * at.Along + normal * at.Across) * length), ink, width) {
+                    Fill = path.Filled ? Some(ink) : None,
+                }],
+            }
+            : [];
+    }
+
+    internal Seq<DetailMark> Drafted(double radius, double dpi, Option<DetailDimensionStyle> drafting)
         => this switch {
-            Dimension { From: var from, To: var to } when (to - from).IsTiny() => [],
-            Dimension dimension => dimension.Lines,
+            Dimension { From: var from, To: var to, Offset: var offset }
+                when !from.IsValid || !to.IsValid || (to - from).Length is not (> 0d and < double.PositiveInfinity) || !double.IsFinite(offset) => [],
+            Dimension dimension => dimension.Lines(drafting),
+            Angular angular => angular.Lines(0.25d / dpi),
             Graduated scale => scale.Ticks(radius),
             Grid grid => grid.Ruled(radius),
             Path or Dot or Label => [this],
         };
 }
 
-public sealed class DetailProjection {
-    private readonly Transform _screen;
-    private readonly Point3d _center;
-    private readonly Point2d _focus;
-    private readonly double _logicalZoom;
+public sealed record DetailDimensionStyle(
+    double ArrowLength, double TextGap, double ExtensionOffset, double ExtensionOverrun, Option<TerminatorShape> Start, Option<TerminatorShape> End) {
+    private static readonly TerminatorShape.Blank s_blank = new();
 
-    private DetailProjection(Transform screen, Point3d center, Point2d focus, double dpi, double zoom, double calibration)
-        => (_screen, _center, _focus, _logicalZoom, Zoom, PointsPerUnit) = (screen, center, focus, zoom / dpi, zoom, calibration * zoom / dpi);
+    public static Option<DetailDimensionStyle> From(DimensionStyle style) {
+        double height = style.TextHeight;
+        double arrow = style.ArrowLength / height;
+        double textGap = style.TextGap / height;
+        double offset = style.ExtensionLineOffset / height;
+        double overrun = style.ExtensionLineExtension / height;
+        return height is > 0d and < double.PositiveInfinity
+            && arrow is >= 0d and < double.PositiveInfinity && textGap is >= 0d and < double.PositiveInfinity
+            && offset is >= 0d and < double.PositiveInfinity && overrun is >= 0d and < double.PositiveInfinity
+            ? new DetailDimensionStyle(arrow, textGap, offset, overrun, Shape(style.ArrowType1), Shape(style.ArrowType2))
+            : None;
+    }
+
+    private static Option<TerminatorShape> Shape(DimensionStyle.ArrowType type)
+        => type switch {
+            DimensionStyle.ArrowType.None => s_blank,
+            DimensionStyle.ArrowType.SolidTriangle => Terminator.ClosedArrow.Shape,
+            DimensionStyle.ArrowType.OpenArrow => Terminator.OpenArrow.Shape,
+            DimensionStyle.ArrowType.Tick => Terminator.Oblique.Shape,
+            DimensionStyle.ArrowType.Dot => Terminator.Dot.Shape,
+            _ => None,
+        };
+}
+
+public sealed class DetailProjection {
+    private readonly Point3d _center;
+    private readonly Func<Point3d, Point2d> _project;
+    private readonly Option<Plane> _plane;
+
+    private DetailProjection(Point3d center, Func<Point3d, Point2d> project, double zoom, double pointsPerUnit, Option<Plane> plane = default)
+        => (_center, _project, Zoom, PointsPerUnit, _plane) = (center, project, zoom, pointsPerUnit, plane);
 
     public double Zoom { get; }
     public double PointsPerUnit { get; }
 
-    public Primitive.Inset.Model Model(double radius) => new(_center, Zoom, radius);
+    public Primitive.Inset.Model Model(double radius) => new(_center, _plane.IsSome ? PointsPerUnit : Zoom, radius) { CameraPlane = _plane };
 
-    public Point2d Project(Point3d point) {
-        Vector2d delta = (new Point2d(_screen * point) - _focus) * _logicalZoom;
-        return new Point2d(delta.X, -delta.Y);
+    public Point2d Project(Point3d point) => _project(point);
+
+    public static Option<DetailProjection> At(Plane plane, Point3d focus, double pointsPerUnit)
+        => plane.IsValid && focus.IsValid && pointsPerUnit is > 0d and < double.PositiveInfinity
+            ? Planar(plane, focus, pointsPerUnit)
+            : None;
+
+    public static Option<DetailProjection> Fit(Plane plane, Point3d focus, Seq<Point3d> subject, double radius, Option<Curve> clip = default)
+        => plane.IsValid && focus.IsValid
+            ? Fitted(subject.Map(point => InPlane(plane, point - focus)), radius, clip).Filter(double.IsFinite)
+                .Map(scale => Planar(plane, focus, scale))
+            : None;
+
+    private static Vector2d InPlane(Plane plane, Vector3d offset) => new(offset * plane.XAxis, offset * plane.YAxis);
+
+    private static DetailProjection Planar(Plane plane, Point3d focus, double scale)
+        => new(focus, point => new Point2d(InPlane(plane, point - focus) * scale), 1d, scale, Some(plane));
+
+    private static DetailProjection Magnified((Transform Matrix, Point2d Center, double Dpi, double Pixels) screen, Point3d focus, double zoom) {
+        double scale = zoom / screen.Dpi;
+        return new(focus, point => new Point2d(ScreenOffset(screen.Matrix, screen.Center, point) * scale), zoom, screen.Pixels * scale);
+    }
+
+    private static Vector2d ScreenOffset(Transform matrix, Point2d focus, Point3d point) {
+        Vector2d offset = new Point2d(matrix * point) - focus;
+        return new(offset.X, -offset.Y);
     }
 
     public static Option<DetailProjection> At(RhinoViewport viewport, Point3d focus, double zoom, Option<Point3d> calibration = default)
         => zoom is > 0d and < double.PositiveInfinity
-            ? Screen(viewport, focus, calibration).Map(held => new DetailProjection(held.Matrix, focus, held.Center, held.Dpi, zoom, held.Pixels))
+            ? Screen(viewport, focus, calibration).Map(held => Magnified(held, focus, zoom))
             : None;
 
     public static Option<DetailProjection> Fit(RhinoViewport viewport, Point3d focus, Seq<Point3d> subject, double radius, Interval zoom,
         Option<Point3d> calibration = default, Option<Curve> clip = default)
         => zoom is { T0: > 0d, T1: < double.PositiveInfinity } && zoom.T0 <= zoom.T1
-            ? Screen(viewport, focus, calibration).Bind(held =>
-                subject.ForAll(point => InFront(viewport, point))
-                    ? Fitted(subject.Map(point => new Point2d(held.Matrix * point)).Map(point => new Vector2d(point.X - held.Center.X, held.Center.Y - point.Y)),
-                        radius * held.Dpi, clip).Map(scale => new DetailProjection(held.Matrix, focus, held.Center, held.Dpi, double.Clamp(scale, zoom.T0, zoom.T1),
-                        held.Pixels))
-                    : None)
+            ? Screen(viewport, focus, calibration).Bind(held => Fitted(subject.Map(point =>
+                    InFront(viewport, point) ? ScreenOffset(held.Matrix, held.Center, point) : Vector2d.Unset), radius * held.Dpi, clip)
+                .Map(scale => Magnified(held, focus, double.Clamp(scale, zoom.T0, zoom.T1))))
             : None;
 
     public static Option<(Func<Point2d, Point2d> Project, double Scale)> Fit(Seq<Point2d> subject, double radius, Option<Point2d> focus = default, Option<Curve> clip = default) {
@@ -180,7 +313,7 @@ public sealed class DetailProjection {
             ? Some(pixels)
             : None;
 
-    private static bool InFront(RhinoViewport viewport, Point3d point)
+    internal static bool InFront(RhinoViewport viewport, Point3d point)
         => point.IsValid && (!viewport.IsPerspectiveProjection || (point - viewport.CameraLocation) * viewport.CameraDirection > 0d);
 
     internal static bool ValidClip(Curve clip)
@@ -198,7 +331,7 @@ public sealed class DetailProjection {
             : None;
     }
 
-    private static double BoundaryDistance(Curve curve, Point3d center, Vector2d point) {
+    internal static double BoundaryDistance(Curve curve, Point3d center, Vector2d point) {
         Vector3d ray = new Vector3d(point.X, -point.Y, 0d) / point.Length;
         using CurveIntersections? crossings = Intersection.CurveLine(curve, new Line(center, ray), Rhino.RhinoMath.ZeroTolerance, Rhino.RhinoMath.ZeroTolerance);
         return crossings is null ? 0d : crossings.SelectMany(static crossing => crossing.IsOverlap ? Seq(crossing.PointA, crossing.PointA2) : [crossing.PointA])
@@ -218,7 +351,9 @@ public sealed record DetailScale(double PointsPerUnit) {
 
 public sealed record Detail(Point3d Source, double Radius, Readout Title, params Seq<DetailMark> Marks) {
     public Option<DetailScale> Scale { get; init; }
+    public Option<DetailDimensionStyle> Dimensions { get; init; }
     public Seq<Point3d> Avoid { get; init; }
+    public Seq<Seq<Point3d>> AvoidOutlines { get; init; }
     public Seq<Vector2d> Sites { get; init; } = [Vector2d.Zero];
     public Option<Vector2d> PreferredDirection { get; init; }
     public ColorBinding Paper { get; init; } = WidgetStyleSheet.Ground;
@@ -239,7 +374,7 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
     public Fin<Widget> In(RhinoViewport viewport, SolvedTheme theme)
         => from view in Optional(viewport.ParentView).ToFin(Fault.Of(RhinoReason.Missing, viewport.Id))
            let dpi = view.DisplayPipeline.DpiScale
-           from valid in Fault.Unless(Radius is > 0d and < double.PositiveInfinity && CaptionGap is >= 0d and < double.PositiveInfinity
+           from valid in Fault.Unless(dpi is > 0d and < double.PositiveInfinity && Radius is > 0d and < double.PositiveInfinity && CaptionGap is >= 0d and < double.PositiveInfinity
                && Mask.ForAll(DetailProjection.ValidClip)
                && (!Sites.IsEmpty || PreferredDirection.Exists(static direction => direction.IsValid && direction.Length > 0d)),
                RhinoReason.OutOfRange, (Radius, CaptionGap, Sites.Count))
@@ -258,7 +393,7 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
            let read = (Func<ThemeKey, Fin<Unicolour>>)(key => palette.Find(key).ToFin(Fault.Of(RhinoReason.Missing, key)))
            from ground in read(RhinoTheme.ViewportBackground)
            let sheet = new Sheet(Radius, Mask, theme, Face, binding => RhinoTheme.Resolved(binding, read, ground, 0d), written)
-           from drawn in sheet.Drawn(Paper, Marks.Bind(mark => mark.Drafted(Radius)), Model.IsNone)
+           from drawn in sheet.Drawn(Paper, Marks.Bind(mark => mark.Drafted(Radius, dpi, Dimensions)), Model.IsNone)
            from pixels in ModelStyles.Picture(theme, theme.Host.Shaping, drawn, new SKSize((float)(2d * Radius), (float)(2d * Radius)), Some((float)dpi)).RunSafe()
            select (new Widget(Framed(pixels, site, viewport, dpi)) + caption.At(site)).In(viewport);
 
@@ -328,7 +463,10 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
             : None;
 
         Option<Vector2d> Clearest() {
-            Seq<Vector2d> avoided = Avoid.Map(viewport.WorldToClient).Filter(static point => point.IsValid).Map(Offset).Strict();
+            Seq<Vector2d> Project(Seq<Point3d> points) => points.Map(viewport.WorldToClient).Filter(static point => point.IsValid).Map(Offset).Strict();
+            Seq<Seq<Vector2d>> outlines = AvoidOutlines.Map(Project).Strict();
+            Seq<Vector2d> avoided = Project(Avoid) + outlines.Flatten();
+            Seq<(Vector2d From, Vector2d To)> segments = outlines.Bind(static outline => outline.IsEmpty ? [] : outline.Zip(outline.Tail)).Strict();
             Option<Vector2d> preferred = PreferredDirection.Filter(static direction => direction.IsValid && direction.Length > 0d)
                 .Map(static direction => direction / direction.Length);
             Seq<Vector2d> clear = KeepClear.Filter(static point => point.IsValid).Map(Offset).Strict() + preferred.Map(static _ => Vector2d.Zero).ToSeq();
@@ -350,16 +488,29 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
             double Overlap(Vector2d point)
                 => double.Max(masked ? Radius - double.Max(double.Abs(point.X), double.Abs(point.Y)) : Radius - point.Length,
                     double.Min(caption.HalfWidth - double.Abs(point.X), double.Min(point.Y - caption.Low, caption.High - point.Y)));
+
+            double Obstruction(Vector2d shift) {
+                double Penetration(Vector2d from, Vector2d to) {
+                    Vector2d along = to - from;
+                    double length = along.SquareLength;
+                    Vector2d Closest(Vector2d point) => length > 0d ? from + along * double.Clamp(((point - from) * along) / length, 0d, 1d) : from;
+                    return double.Max(Overlap(Closest(shift) - shift), Overlap(Closest(shift + new Vector2d(0d, (caption.High + caption.Low) / 2d)) - shift));
+                }
+                return double.Max(avoided.Map(point => Overlap(point - shift)).Max(0d), segments.Map(row => Penetration(row.From, row.To)).Max(0d));
+            }
+
             Seq<Vector2d> targets = Sites.Filter(static site => site.IsValid) + preferred.Map(axis => {
                 Vector2d side = new(-axis.Y, axis.X);
                 return Seq(axis, side, -side, -axis).Bind(Along);
             }).IfNone([]);
             return targets.IsEmpty ? None
                 : Some(targets.Map(site => new Vector2d(double.Clamp(site.X, left, right), double.Clamp(site.Y, bottom, top)))
-                .MinBy(shift => (clear.Map(point => double.Max(0d, gap + Overlap(point - shift))).Max(0d),
-                    preferred.Exists(axis => axis * shift < Reach(-axis)),
-                    avoided.Map(point => double.Max(0d, Overlap(point - shift))).Max(0d),
-                    preferred.Map(axis => shift.Length > 0d ? 1d - axis * shift / shift.Length : 1d).IfNone(0d), shift.Length)));
+                .Distinct().Map(shift => (Shift: shift, Crossing: Obstruction(shift)))
+                .MinBy(candidate => (clear.Map(point => double.Max(0d, gap + Overlap(point - candidate.Shift))).Max(0d),
+                    candidate.Crossing > 0d,
+                    preferred.Exists(axis => axis * candidate.Shift < Reach(-axis)), candidate.Crossing,
+                    preferred.Map(axis => candidate.Shift.Length > 0d ? 1d - axis * candidate.Shift / candidate.Shift.Length : 1d).IfNone(0d),
+                    candidate.Shift.Length)).Shift);
         }
     }
 
@@ -388,16 +539,20 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
                                         from dash in path.Dash.Filter(_ => path.Width > 0d)
                                             .Traverse(held => PathEffect.Dash.Validated([(float)(held.On / path.Width), (float)(held.Off / path.Width)])).As()
                                         from width in Metric.Points.Validated((float)path.Width)
-                                        select Seq(Traced(new Figure.Path(path.Through.Map(At)) { Closed = fill.IsSome || hatch.IsSome }, ViewStyle.Unpainted with {
+                                        select Seq(Traced(new Figure.Path(path.Through.Map(At)) {
+                                            Closed = path.Closed || fill.IsSome || hatch.IsSome || !path.Holes.IsEmpty,
+                                            Holes = path.Holes.Map(static hole => hole.Map(At)),
+                                        }, ViewStyle.Unpainted with {
                                             Strokes = path.Width > 0d
                                                 ? Seq(new Stroke(new ColorValue.Fixed(stroke)) {
-                                                    Cap = SKStrokeCap.Butt,
+                                                    Cap = path.Cap,
+                                                    Join = path.Join,
                                                     Patterns = dash.Map(static held => Seq<PathEffect>(held)).ToSeq(),
                                                 })
                                                 : Seq<Stroke>(),
                                             Fills = fill.Map(static color => (Material)new Material.Solid(new ColorValue.Fixed(color))).ToSeq()
                                                 + hatch.Filter(static held => held.Pitch > 0d).Map(static held => (Material)new Material.Hatch(
-                                                    new ColorValue.Fixed(held.Ink), -45f, (float)(held.Pitch / double.Sqrt(2d)), (float)held.Width)).ToSeq(),
+                                                    new ColorValue.Fixed(held.Ink), (float)double.RadiansToDegrees(path.HatchAngle), (float)(held.Pitch / double.Sqrt(2d)), (float)held.Width)).ToSeq(),
                                             Lengths = [(StyleLength.Stroke, width)],
                                         })),
                 DetailMark.Dot dot => from color in Color(dot.Color)
@@ -407,7 +562,7 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
                                           Lengths = [(StyleLength.Stroke, diameter)],
                                       })),
                 DetailMark.Label label => Color(label.Ink).Map(ink => Seq(Lettered(label, ink, paper))),
-                DetailMark.Dimension or DetailMark.Graduated or DetailMark.Grid => Seq<Pinned>(),
+                DetailMark.Dimension or DetailMark.Angular or DetailMark.Graduated or DetailMark.Grid => Seq<Pinned>(),
             };
 
         private Pinned Lettered(DetailMark.Label mark, Unicolour ink, Unicolour paper) {

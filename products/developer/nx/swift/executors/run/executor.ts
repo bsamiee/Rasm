@@ -8,15 +8,15 @@ import { runSanitized } from '#/run-sanitized';
 
 const run = executor(
     Schema.Struct({
-        runs: Schema.String.pipe(Schema.NonEmptyArray, Schema.Array).annotate({ description: 'Invocations as argument lists, run in order up to the first failure' }),
-        checks: executor.defaulted(Schema.String.pipe(Schema.NonEmptyArray, Schema.Array), [], 'Invocations as argument lists run in order once every run succeeds, each past a failure, failing with each failure once all finish'),
+        runs: Schema.String.pipe(Schema.NonEmptyArray, Schema.Array).annotate({ description: 'Invocations as argument lists, run in order, continuing past failures in test and benchmark suites' }),
+        checks: executor.defaulted(Schema.String.pipe(Schema.NonEmptyArray, Schema.Array), [], 'Invocations run in order after successful prerequisites, collecting all failures'),
         results: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Result bundle path of each invocation by index over runs then checks, replaced by each run' }),
         sdk: Schema.NonEmptyString.pipe(Schema.optionalKey).annotate({ description: 'Apple SDK name used to resolve the compiler sysroot and resource directory via xcrun for clang-tidy invocations' }),
         log: Schema.NonEmptyString.pipe(Schema.optionalKey).annotate({ description: 'Workspace-relative file receiving the standard output of every xcodebuild invocation beside the terminal, emptied before the first run' }),
         outputs: executor.outputs,
         dryRun: executor.dryRun,
-    }).annotate({ description: 'Runs invocations in order without NX_ variables and with git status.branch off, stopping at the first failed run, then every check, failing with each failed check' }),
-    function* ({ runs, checks, results = [], sdk, log, dryRun, __unparsed__: unparsed }, { root }) {
+    }).annotate({ description: 'Runs prerequisites in order without NX_ variables and with git status.branch off, collecting all failures across independent tests and checks' }),
+    function* ({ runs, checks, results = [], sdk, log, dryRun, __unparsed__: unparsed }, { root, launch }) {
         const fs = yield* FileSystem.FileSystem;
         const terminal = (yield* Stdio.Stdio).stdout({ endOnDone: false });
         const logged = Array.fromNullishOr(log).map((at) => resolve(root, at));
@@ -50,7 +50,9 @@ const run = executor(
             const command = [program, ...args, ...compilerFlags, ...unparsed, ...resultFlags] as const;
             yield* dryRun ? Console.log(`would run: ${CommandLine.display(command)}`) : runSanitized(command, { cwd: root, stdin: 'inherit', stdout: output, stderr: 'inherit' });
         });
-        const execute = Effect.forEach(runs, invocation, { discard: true }).pipe(Effect.andThen(Effect.validate(checks, (argv, at) => invocation(argv, runs.length + at), { discard: true })));
+        const execute = launch?.channels === undefined
+            ? Effect.forEach(runs, invocation, { discard: true }).pipe(Effect.andThen(Effect.validate(checks, (argv, at) => invocation(argv, runs.length + at), { discard: true })))
+            : Effect.validate([...runs, ...checks], invocation, { discard: true });
         yield* dryRun
             ? execute
             : Effect.all([Effect.forEach(bundles, ({ kept }) => fs.remove(kept, { recursive: true, force: true }), { concurrency: 'unbounded', discard: true }), Effect.forEach(logged, (at) => fs.makeDirectory(dirname(at), { recursive: true }).pipe(Effect.andThen(fs.writeFileString(at, ''))), { discard: true })], {

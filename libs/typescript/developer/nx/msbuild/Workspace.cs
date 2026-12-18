@@ -23,7 +23,7 @@ internal sealed record Package(string Id, string Version, string Hash, bool Dire
 
 internal sealed record Tracking(string Shipped, string Unshipped);
 
-internal sealed record Mode(string Configuration, ImmutableArray<string> Outputs, ImmutableArray<string> Published, ImmutableArray<string> Documents, string Packed, ImmutableArray<string> TestFrameworks);
+internal sealed record Mode(string Configuration, ImmutableArray<string> Outputs, ImmutableArray<string> Published, ImmutableArray<string> Documents, string Packed);
 
 internal sealed record Benchmark(string Configuration, string Framework, string Platform, ImmutableArray<string> Arguments, string Suite);
 
@@ -348,8 +348,7 @@ internal static partial class Workspace {
                 .Map(Placed)
                 .Distinct()
                 .Order(StringComparer.Ordinal)],
-            Placed(held.Head.IfNone(outer).GetPropertyValue("PackageOutputPath")),
-            [.. held.Filter(IsTest).Map(static instance => instance.GetPropertyValue("TargetFramework")).Distinct(StringComparer.OrdinalIgnoreCase)]);
+            Placed(held.Head.IfNone(outer).GetPropertyValue("PackageOutputPath")));
         Seq<string> imports =
             from instance in instances
             from import in toSeq(instance.ImportPaths)

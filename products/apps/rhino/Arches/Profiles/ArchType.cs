@@ -294,9 +294,9 @@ internal sealed partial class ArchType {
         static (crown, _, _) => Strokes.Foils(crown, 5, centers => crown == ArchCrown.Pointed ? -Complex.Conjugate(centers[^2]) : centers[^1])) {
         Crowns = s_eitherCrown, Construction = static profile => SettingOut.Wheel(profile),
     };
-    public static readonly ArchType Multifoil = new(nameof(Multifoil), ArchFamily.Multifoil, "Any number of lobes, a cusp at the crown when even",
+    public static readonly ArchType Multifoil = new(nameof(Multifoil), ArchFamily.Multifoil, "Variable count of lobes with a cusp at the crown when even",
         static (crown, lobes, _) => Strokes.Foils(crown, lobes, static centers => centers[^1])) {
-        Form = "any number of lobes",
+        Form = "variable number of lobes",
         Crowns = s_eitherCrown, Lobes = 7, Construction = static profile => SettingOut.Wheel(profile),
     };
 
@@ -365,13 +365,19 @@ internal sealed partial class ArchType {
 }
 
 internal sealed record ArchShape {
+    public const int MaximumLobes = 4096;
+
     private static readonly ICache<(ArchType Type, ArchCrown Crown, int Lobes, double Rise), ArchProfile> s_profiles =
         new ConcurrentLruBuilder<(ArchType Type, ArchCrown Crown, int Lobes, double Rise), ArchProfile>().WithCapacity(128).WithAtomicGetOrAdd().Build();
 
     public ArchShape(ArchType type, ArchCrown crown, int lobes, double rise) {
         Type = type;
         Crown = type.Crowns.Find(crown.Equals).IfNone(type.Crowns[0]);
-        Lobes = type.Lobes.IsSome ? int.Max(lobes, 2) : 1;
+        Lobes = type.Lobes.IsNone ? 1 : lobes switch {
+            < 2 => throw new ArgumentOutOfRangeException(nameof(lobes), lobes, ArchReason.LobesFew.Message),
+            > MaximumLobes => throw new ArgumentOutOfRangeException(nameof(lobes), lobes, ArchReason.LobesMany.Message),
+            _ => lobes,
+        };
         Rise = double.CopySign(type.Rises.Map(scale => scale.Nearest(double.Abs(rise)).At).IfNone(() => Profile.Rise), rise);
     }
 

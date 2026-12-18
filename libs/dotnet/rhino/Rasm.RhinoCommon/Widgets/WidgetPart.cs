@@ -120,4 +120,11 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
             return (Keyed | Group.Bind(static group => group.Keyed)).Map(key => instance.Map(part => part.Under(key)).IfNone(key)) | instance;
         }
     }
+
+    internal bool SharesTarget(WidgetPart next)
+        => HoverKey == next.HoverKey && ((Input, next.Input) switch {
+            (PartInput.Choose first, PartInput.Choose second) => first.Of.Key == second.Of.Key && first.Value.Equals(second.Value),
+            (PartInput.Press first, PartInput.Press second) => first.Key.IsSome || second.Key.IsSome ? first.Key == second.Key : first.Run == second.Run,
+            _ => ReferenceEquals(Identity, next.Identity) || Input == next.Input && Secondary == next.Secondary && Click == next.Click,
+        });
 }

@@ -60,14 +60,20 @@ public sealed record StyleSpec {
 
     public Option<Prune> Prune { get; init; }
 
-    public static StyleSpec From(RhinoDoc doc, SheetSize size, DraftingConvention convention, LineGroup lines, Seq<DrawingScale> scales)
-        => new() {
+    public static StyleSpec From(RhinoDoc doc, SheetSize size, DraftingConvention convention, LineGroup lines, Seq<DrawingScale> scales,
+        Seq<StrokeStyle> additionalStrokes = default)
+        => From(doc, lines, scales.Distinct().Map(scale => new StyleMetrics(size, convention, scale)), additionalStrokes);
+
+    public static StyleSpec From(RhinoDoc doc, LineGroup lines, Seq<StyleMetrics> lettering, Seq<StrokeStyle> additionalStrokes = default) {
+        Seq<StyleMetrics> styles = lettering.Strict();
+        return new() {
             HatchPatterns = [Styles.HatchPatterns.Standard(lines)],
-            Linetypes = toSeq(LineType.Items).Map(type => Styles.Linetypes.Standard(type, lines.Width(LineWeight.Narrow), LineCap.Butt)),
+            Linetypes = (lines.StandardStrokes() + additionalStrokes).Distinct().Map(Styles.Linetypes.Standard).Strict(),
             SectionStyles = [Styles.SectionStyles.Standard(doc, lines)],
-            DimensionStyles = scales.Map(scale => Styles.DimensionStyles.Standard(doc, new StyleMetrics(size, convention, scale))),
-            CurrentDimensionStyle = scales.Head.Map<ComponentRef<DimensionStyle>>(scale => new ComponentRef<DimensionStyle>.ByName(Styles.DimensionStyles.Name(size, scale))),
+            DimensionStyles = styles.Map(metrics => Styles.DimensionStyles.Standard(doc, metrics)).Strict(),
+            CurrentDimensionStyle = styles.Head.Map<ComponentRef<DimensionStyle>>(metrics => new ComponentRef<DimensionStyle>.ByName(Styles.DimensionStyles.Name(metrics.Size, metrics.Scale))),
         };
+    }
 
     public static IO<StyleSpec> From(RhinoDoc doc, FilePath file)
         => IO.lift(file.Extension.Bind(static extension => s_readers.Find(extension.To())).ToFin(Fault.Of(RhinoReason.Unsupported, file)))

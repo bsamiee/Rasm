@@ -41,7 +41,6 @@ describe('@rasm/web-media', () => {
                     assert.isTrue(Array.zipWith(channels, mean, (channel, expected) => Math.abs(channel - expected) <= THUMBHASH_COLOR_ERROR).every(Boolean));
                 },
                 digest: Struct.get('asset'),
-                cost: Math.sqrt,
             }),
         ]);
     });

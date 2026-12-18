@@ -47,18 +47,18 @@ describe('sources', () => {
     });
 });
 
-describe.skipIf(platform === 'win32')('Dylint libraries', () => {
+describe('Dylint libraries', () => {
     it.for([
         { library: 'a member of the workspace', folder: 'crates/lints', files: {} },
         { library: 'a workspace of its own', folder: 'dylint/lints', files: { 'dylint/lints/Cargo.toml': '[workspace]\n\n[package]\nname = "lints"\nedition = "2024"\npublish = false\n\n[lib]\ncrate-type = ["cdylib"]\n' } },
-    ])('hashes the sources of a Dylint library that is $library into the check of a crate it lints, and not its rule notes', async ({ folder, files }, { crates, hashed }) => {
+    ])('hashes sources of a Dylint library that is $library only on platforms running Dylint', async ({ folder, files }, { crates, hashed }) => {
         crates({ ...PACKAGES, lints: { manifest: 'publish = false\n\n[lib]\ncrate-type = ["cdylib"]\n', files: { 'src/lib.rs': '' } } });
         const before = await hashed('kit', 'check', { ...files, 'Cargo.toml': `${WORKSPACE}\n[workspace.metadata.dylint]\nlibraries = [{ path = "${folder}" }]\n`, [`${folder}/src/lib.rs`]: '' });
 
         const unread = await hashed('kit', 'check', { [`${folder}/rules/rule.md`]: '# Rule\n' });
         const edited = await hashed('kit', 'check', { [`${folder}/src/lib.rs`]: 'pub fn register() {}\n' });
 
-        expect([unread === before, edited === before]).toStrictEqual([true, false]);
+        expect([unread === before, edited === before]).toStrictEqual([true, platform === 'win32']);
     });
 });
 

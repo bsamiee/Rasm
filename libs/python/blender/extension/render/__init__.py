@@ -146,7 +146,7 @@ from ._previews.nodes import mark_node_previews, NodePreview, ThumbnailExport
 from ._previews.queue import Job, Latest, PreviewFeed, Rank
 from ._previews.scenes import Ambient, CameraPose, PreviewLighting, PreviewMesh, PreviewScene, PreviewStack, Readback, Restoring, RoutedEntry, Staging, Studio, SURFACES, White
 from ._previews.targets import Editor, NodePreviews, NodeSetting, Position, PreviewScope, PreviewTarget, RenderKind
-from ._previews.tiles import EffectTiles, EntryTile, Tiled
+from ._previews.tiles import EffectPreview, EffectTiles, EntryTile, Tiled
 from ._review.browsing import Baseline, Browsing, HistoryBrowser, Noting
 from ._review.calibration import Aim, Calibrated, Calibrating, ChartCalibration
 from ._review.charts import ChartImage, Charting, PlacedChart
@@ -291,6 +291,7 @@ __all__ = [
     "Editor",
     "EffectAt",
     "EffectMaskAt",
+    "EffectPreview",
     "EffectSetup",
     "EffectSetups",
     "EffectTiles",

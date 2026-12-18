@@ -145,7 +145,6 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Ok(digest(polynomial.coefficients.iter().map(|value| value.to_le_bytes())))
         },
     )
-    .map(Case::concurrent)
     .chain(
         Case::new(
             iproduct!(Fitting::VARIANTS, SAMPLES),
@@ -241,7 +240,6 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 iter::zip(covariance.iter(), expected.iter()).try_for_each(|(&actual, &exact)| Refused::near(actual, exact, 1.0e-6 * scale, "covariance matches the closed-form sandwich"))?;
                 Ok(digest(covariance.iter().map(|value| value.to_le_bytes())))
             },
-        )
-        .map(Case::concurrent),
+        ),
     )
 }

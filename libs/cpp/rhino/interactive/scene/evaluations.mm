@@ -80,7 +80,8 @@ struct Motion_frame {
     auto carried() const -> ON_Xform {
         std::array<ON_3dPoint, 1> points{};
         std::array<ON_3dVector, 1> tangents{};
-        sample(reader, motion.get().rail, std::span{values}.first(1U), points, tangents);
+        const std::array travelled{motion_value_of(reader, motion, 0U, values[0])};
+        sample(reader, motion.get().rail, travelled, points, tangents);
         const auto turned = [&] {
             ON_Xform rotation;
             rotation.Rotation(plane.xaxis, tangents[0], plane.origin);
@@ -367,7 +368,7 @@ auto revealed_of(const Reader& reader, const rhino_style& row) -> double {
 
 auto entry_of(const Reader& reader, const rhino_style& row, rhino_style_state state, Clock::time_point now) -> std::optional<double> {
     const Change& change = reader.list().changes[reader.part()];
-    return !reader.evaluation().complete && change.to == state ? progress(std::span{row.states}[state].transition, change.at, now) : std::nullopt;
+    return !reader.evaluation().complete && change.to == state ? progress(std::span{row.states}[state].transition, spans_of(reader.rows(), row).states[state], change.at, now) : std::nullopt;
 }
 
 auto inactive_of(const Reader& reader, const rhino_style& row, Clock::time_point now) -> double {
@@ -377,7 +378,8 @@ auto inactive_of(const Reader& reader, const rhino_style& row, Clock::time_point
             const Rows& rows = reader.rows();
             const bool spared = rows.parts[held].group == reader.row().group
                                 || std::ranges::any_of(rows.facts[reader.part()].reads, [&](std::uint32_t component) { return std::ranges::binary_search(rows.facts[held].writes, component); });
-            return spared ? 0.0 : reader.evaluation().complete ? 1.0 : progress(std::span{row.states}[rhino_style_state_pressed].transition, reader.list().changes[held].at, now).value_or(1.0);
+            return spared ? 0.0 : reader.evaluation().complete ? 1.0
+                            : progress(std::span{row.states}[rhino_style_state_pressed].transition, spans_of(rows, row).states[rhino_style_state_pressed], reader.list().changes[held].at, now).value_or(1.0);
         })
         .value_or(0.0);
 }
@@ -385,7 +387,7 @@ auto inactive_of(const Reader& reader, const rhino_style& row, Clock::time_point
 auto presence_of(const Reader& reader, const rhino_style& row, double inactive) -> double { return reader.placement().shown * facing(reader, row) * std::lerp(1.0, row.inactive_opacity, inactive); }
 
 auto leaving_of(const Reader& reader, const rhino_style& row, Clock::time_point now) -> double {
-    return reader.list().left.transform([&](Clock::time_point left) { return progress(row.leave, left, now).transform([](double time) static { return 1.0 - time; }).value_or(0.0); }).value_or(1.0);
+    return reader.list().left.transform([&](Clock::time_point left) { return progress(row.leave, spans_of(reader.rows(), row).leave, left, now).transform([](double time) static { return 1.0 - time; }).value_or(0.0); }).value_or(1.0);
 }
 
 auto opacity_of(const Reader& reader, Clock::time_point now) -> double {
@@ -450,7 +452,7 @@ auto show(const Reader& reader, const View& view, Clock::time_point now) -> void
     const bool authored = belongs_to(part, view.id);
     const double revealed = !authored || evaluation.placements[part.group].crowded ? 0.0 : revealed_of(reader, style_of(reader, part.style));
     const double target = revealed > 0.0 ? revealed * std::fmin(std::fmax(evaluate(reader, part.shown), 0.0), 1.0) : 0.0;
-    const double seconds = span_of(std::span{style_of(reader, part.style).states}[placement.state].transition);
+    const double seconds = spans_of(reader.rows(), style_of(reader, part.style)).states[placement.state];
     const double step =
         seconds > 0.0 && !evaluation.complete ? Clock::elapsed(std::max({evaluation.at, list.changes[reader.part()].at, latest_of(reader)}), now) / seconds : std::numeric_limits<double>::infinity();
     const double copies = std::round(evaluate(reader, part.repeat));
@@ -494,13 +496,14 @@ auto crowd(const List& list, Evaluation& evaluation, const View& view) -> void {
 // --- [REFRESHING]
 
 auto sample_values(List& list, Evaluation& evaluation, Clock::time_point now) -> void {
-    const auto timed_alike = [](const Value& left, const Value& right) static { return left.changed == right.changed && identical(left.transition, right.transition); };
+    const auto timed_alike = [](const Value& left, const Value& right) static {
+        return (left.duration == 0.0 && right.duration == 0.0) || (identical(left.duration, right.duration) && left.changed == right.changed && identical(left.transition, right.transition));
+    };
     const auto sampled = [&](std::span<const Value> alike) {
-        const rhino_transition& transition = alike.front().transition;
-        const auto time = evaluation.complete ? std::nullopt : progress(transition, alike.front().changed, now);
-        evaluation.components.append_range(alike | std::views::transform([&transition, time](const Value& value) {
-            const double end = transition.seconds > 0.0 ? value.requested : value.current;
-            return time ? std::lerp(value.from, end, *time) : end;
+        const Value& first = alike.front();
+        const auto time = evaluation.complete ? std::nullopt : progress(first.transition, first.duration, first.changed, now);
+        evaluation.components.append_range(alike | std::views::transform([time](const Value& value) {
+            return time ? std::lerp(value.from, value.requested, *time) : value.duration > 0.0 ? value.requested : value.current;
         }));
     };
     evaluation.components.clear();
@@ -543,7 +546,7 @@ auto engaged(const Reader& reader) -> bool {
 }
 
 auto approached(const List_snapshot& list, Evaluation& evaluation, const ON_2dPoint& pointer) -> bool {
-    return list.rows->tracks_pointer || std::ranges::any_of(indices_of(list.rows->parts), [&](std::uint32_t part) {
+    return list.rows->tracks_pointer || std::ranges::any_of(list.rows->nearby, [&](std::uint32_t part) {
         const Reader reader{list, evaluation, part};
         const rhino_style& row = style_of(reader, reader.row().style);
         return row.reveal == rhino_reveal_near && distance_to(reader, pointer) < row.approach.t1;
@@ -902,7 +905,7 @@ auto look_with(const Reader& reader, std::uint32_t style, rhino_style_state stat
     const rhino_transition& transition = std::span{row.states}[state].transition;
     Look look = resolve_look(reader, row, state, entry_of(reader, row, state, now));
     const double inactive = inactive_of(reader, row, now);
-    const auto previewed = reader.evaluation().complete ? std::nullopt : progress(transition, latest_of(reader), now);
+    const auto previewed = reader.evaluation().complete ? std::nullopt : progress(transition, spans_of(reader.rows(), row).states[state], latest_of(reader), now);
     const auto tinted = [&tint = reader.list().marked[reader.part()].tint](const ON_Color& color) { return visible(color) ? tint.value_or(color) : color; };
     look.stroke = tinted(look.stroke);
     look.ink = tinted(look.ink);

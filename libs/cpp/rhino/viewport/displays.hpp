@@ -27,6 +27,7 @@
 #include "rhino/values/pixels.h"
 #include "rhino/values/registrations.hpp"
 #include "rhino/viewport/drawings.h"
+#include "rhino/viewport/frames.h"
 #include "rhino/viewport/pipelines.h"
 #include "rhino/viewport/realtime.h"
 
@@ -216,6 +217,9 @@ struct Displays {
 // --- [DEPTH]
 
 auto seen(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& place) -> bool;
+
+auto draw_mask(CRhinoDisplayPipeline& pipeline, CRhinoDib& drawn, const CDisplayPipelineAttributes& attributes, ON_2iSize size, const rhino_frame_mask& mask)
+    -> std::expected<void, values::Rhino_error>;
 
 // --- [DRAWINGS]
 

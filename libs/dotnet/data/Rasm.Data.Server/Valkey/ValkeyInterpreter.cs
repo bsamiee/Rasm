@@ -17,6 +17,45 @@ internal closed record Keyspace {
     internal static readonly StoreCodec<(EncodedBytes Value, Revision Revision)> s_value =
         new StoreCodec<(EncodedBytes Value, Revision Revision)>.MsgPack(Shapes: Some<ITypeShapeProvider>(ValkeyValueShapes.GeneratedTypeShapeProvider));
 
+    private const string Mutation = """
+        local stored, index = KEYS[1], KEYS[2]
+        local member, channel, notice, condition, form, expiry = unpack(ARGV, 1, 6)
+        if condition ~= '' then
+            local present = redis.call('EXISTS', stored) == 1
+            if present ~= (condition == 'XX') then return 0 end
+        end
+
+        local indexType = redis.call('TYPE', index).ok
+        if indexType ~= 'none' and indexType ~= 'zset' then
+            return redis.error_reply('WRONGTYPE storage index must be a sorted set')
+        end
+        if not redis.acl_check_cmd('PUBLISH', channel, notice) then
+            return redis.error_reply('NOPERM storage notification channel')
+        end
+
+        if form == 'DEL' then
+            if not redis.acl_check_cmd('ZREM', index, member) then
+                return redis.error_reply('NOPERM storage index removal')
+            end
+            if redis.call('DEL', stored) == 0 then return 0 end
+            redis.call('ZREM', index, member)
+        else
+            if not redis.acl_check_cmd('ZADD', index, 0, member) then
+                return redis.error_reply('NOPERM storage index insertion')
+            end
+            if form == 'HSET' then
+                redis.call('HSET', stored, unpack(ARGV, 7))
+            elseif expiry == '' then
+                redis.call('SET', stored, ARGV[7])
+            else
+                redis.call('SET', stored, ARGV[7], 'PX', expiry)
+            end
+            redis.call('ZADD', index, 0, member)
+        end
+        redis.call('PUBLISH', channel, notice)
+        return 1
+        """;
+
     private Keyspace(string name, string family) {
         Name = name;
         Prefix = $"{family}:{{{(name.Length is 0 ? ":" : Uri.EscapeDataString(name))}}}";
@@ -39,24 +78,29 @@ internal closed record Keyspace {
         internal Documents(string name) : base(name, "doc") { }
     }
 
-    internal Task<bool> WriteAsync(IBatch target, string key, Option<(RedisValue[] Fields, Expiration Expiry)> content, When when = When.Always) {
-        string stored = Stored(key);
-        return content.Match(
+    internal Task WriteAsync(ITransaction target, string key, Option<(RedisValue[] Fields, TimeSpan? Lifetime)> content)
+        => content.Match(
             Some: put => this switch {
-                Values => target.Strings.SetAsync(stored, put.Fields[0], put.Expiry, when, cancellationToken: CancellationToken.None),
-                Documents => HashAsync(put.Fields, put.Expiry),
+                Values => target.Strings.SetAsync(Stored(key), put.Fields[0], put.Lifetime is { } expiry ? new Expiration(expiry) : Expiration.Default,
+                    cancellationToken: CancellationToken.None).AsTask(),
+                Documents => target.Hashes.SetAsync(Stored(key), [.. s_document.Zip(put.Fields, static (name, value) => new HashEntry(name, value))],
+                    cancellationToken: CancellationToken.None).AsTask(),
             },
-            None: () => target.Keys.DeleteAsync(stored, cancellationToken: CancellationToken.None)).AsTask();
+            None: Task () => target.Keys.DeleteAsync(Stored(key), cancellationToken: CancellationToken.None).AsTask());
 
-        async ValueTask<bool> HashAsync(RedisValue[] fields, Expiration expiry) {
-            HashEntry[] entries = [.. s_document.Zip(fields, static (name, value) => new HashEntry(name, value))];
-            if (when is When.Always) {
-                await target.Hashes.SetAsync(stored, entries, cancellationToken: CancellationToken.None).ConfigureAwait(false);
-                return true;
-            }
-
-            return await target.Hashes.SetWithExpiryAsync(stored, entries, expiry, when, cancellationToken: CancellationToken.None).ConfigureAwait(false);
-        }
+    internal async Task<bool> MutateAsync(IBatch target, string channel, string key, Option<(RedisValue[] Fields, TimeSpan? Lifetime)> content,
+        Option<Precondition> when) {
+        RedisValue condition = when.Map(RedisValue (guard) => guard is Precondition.Absent ? "NX" : "XX").IfNone(RedisValue.EmptyString);
+        string notice = NoticePayload.Encoded(key, content.IsSome ? ChangeKind.Upserted : ChangeKind.Deleted);
+        RedisValue[] arguments = content.Match<RedisValue[]>(
+            Some: put => this switch {
+                Values => [key, channel, notice, condition, "SET", put.Lifetime is { } ttl ? (RedisValue)(ttl.Ticks / TimeSpan.TicksPerMillisecond) : RedisValue.EmptyString, put.Fields[0]],
+                Documents => [key, channel, notice, condition, "HSET", RedisValue.EmptyString,
+                    .. Enumerable.Range(0, s_document.Length * 2).Select(index => index % 2 is 0 ? s_document[index / 2] : put.Fields[index / 2])],
+            },
+            None: () => [key, channel, notice, condition, "DEL", RedisValue.EmptyString]);
+        using RespResult reply = await target.Scripts.EvaluateAsync(Mutation, [Stored(key), Index], arguments, cancellationToken: CancellationToken.None).ConfigureAwait(false);
+        return reply.ReadScalar().ReadBoolean();
     }
 
     internal Condition Unchanged(string key, RedisValue[] held)
@@ -103,7 +147,7 @@ internal closed record CommandScope(IDatabaseAsync Target) {
     internal sealed record Direct(IDatabase Database) : CommandScope(Database);
 
     internal sealed record Batch(IBatch Pending) : CommandScope(Pending) {
-        internal Atom<Seq<IO<Unit>>> Completions { get; } = Atom(Seq<IO<Unit>>());
+        internal Atom<Seq<Task>> Writes { get; } = Atom(Seq<Task>());
     }
 
     internal sealed record Transaction(ITransaction Pending) : CommandScope(Pending) {
@@ -185,14 +229,14 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
 
     // --- [WRITES]
 
-    private IO<IO<Revision>> Put(Keyspace space, string key, Expiration expiry, Option<Precondition> when, Func<Revision, long, Fin<RedisValue[]>> fields)
+    private IO<IO<Revision>> Put(Keyspace space, string key, TimeSpan? lifetime, Option<Precondition> when, Func<Revision, long, Fin<RedisValue[]>> fields)
         => from at in Now
            let revision = Revision.Next(at)
            from stored in IO.lift(fields(revision, at.ToUnixTimeTicks()))
-           from read in Written(space, key, Some((Fields: stored, Expiry: expiry)), when)
+           from read in Written(space, key, Some((Fields: stored, Lifetime: lifetime)), when)
            select read.Map(_ => revision);
 
-    private IO<IO<bool>> Written(Keyspace space, string key, Option<(RedisValue[] Fields, Expiration Expiry)> content, Option<Precondition> when)
+    private IO<IO<bool>> Written(Keyspace space, string key, Option<(RedisValue[] Fields, TimeSpan? Lifetime)> content, Option<Precondition> when)
         => commands switch {
             CommandScope.Transaction open => Queued(open, space, key, content, when).Map(IO.pure),
             CommandScope.Batch batch => Batched(batch, space, key, content, when),
@@ -202,7 +246,7 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
                 .Map(IO.pure)).Map(IO.pure),
         };
 
-    private static IO<bool> Inserted(CommandScope.Transaction open, Keyspace space, string key, Option<(RedisValue[] Fields, Expiration Expiry)> content,
+    private static IO<bool> Inserted(CommandScope.Transaction open, Keyspace space, string key, Option<(RedisValue[] Fields, TimeSpan? Lifetime)> content,
         Option<Precondition> when)
         => from guarded in when.Traverse(stated => stated is Precondition.Absent
                    ? open.Guard(Condition.KeyNotExists(space.Stored(key)), Fault.Of(DataReason.Taken, (Space: space.Name, Key: key)))
@@ -211,7 +255,7 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
            from sent in Enqueued(open, space, key, content)
            select true;
 
-    private IO<bool> Queued(CommandScope.Transaction open, Keyspace space, string key, Option<(RedisValue[] Fields, Expiration Expiry)> content, Option<Precondition> when)
+    private IO<bool> Queued(CommandScope.Transaction open, Keyspace space, string key, Option<(RedisValue[] Fields, TimeSpan? Lifetime)> content, Option<Precondition> when)
         => from held in when.IsNone && content.IsSome
                ? IO.pure<RedisValue[]>([RedisValue.Null])
                : Held(open, space, key, when.Map(static stated => stated switch {
@@ -225,7 +269,7 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
            from kept in open.Cells.SwapIO(cells => cells.AddOrUpdate((space, key), content.Map(static put => put.Fields).IfNone([RedisValue.Null])))
            select wrote;
 
-    private static IO<Unit> Enqueued(CommandScope.Transaction open, Keyspace space, string key, Option<(RedisValue[] Fields, Expiration Expiry)> content)
+    private static IO<Unit> Enqueued(CommandScope.Transaction open, Keyspace space, string key, Option<(RedisValue[] Fields, TimeSpan? Lifetime)> content)
         => from data in IO.lift(() => space.WriteAsync(open.Pending, key, content))
            from indexed in Indexed(open.Pending, space, key, content.IsSome ? ChangeKind.Upserted : ChangeKind.Deleted)
            from queued in open.Queued.SwapIO(tasks => tasks.Add(data).Add(indexed))
@@ -239,26 +283,15 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
                RedisChannel.Literal(space.Name), NoticePayload.Encoded(key, kind), cancellationToken: CancellationToken.None).AsTask())
            select Task.WhenAll(index, notice);
 
-    private IO<IO<bool>> Batched(CommandScope.Batch batch, Keyspace space, string key, Option<(RedisValue[] Fields, Expiration Expiry)> content,
+    private IO<IO<bool>> Batched(CommandScope.Batch batch, Keyspace space, string key, Option<(RedisValue[] Fields, TimeSpan? Lifetime)> content,
         Option<Precondition> when) {
         Option<Error> refusal = when.Map(Error (stated) => Fault.Of(stated is Precondition.Absent ? DataReason.Taken : DataReason.NotFound, (Space: space.Name, Key: key)));
-        When native = when.Map(static stated => stated is Precondition.Absent ? When.NotExists : When.Exists).IfNone(When.Always);
-        return from sent in IO.lift(() => space.WriteAsync(batch.Pending, key, content, native)).MapFail(ValkeyConnection.Faulted)
-               let read = IO.liftAsync(env => sent.WaitAsync(env.Token)).MapFail(ValkeyConnection.Faulted)
-               let record = read.Bind(wrote => wrote ? Recorded(space, key, content) : IO.pure(unit))
-               from added in batch.Completions.SwapIO(tasks => tasks.Add(record))
-               select from wrote in read
+        return from sent in IO.lift(() => space.MutateAsync(batch.Pending, connection.WireChannel(space.Name), key, content, when))
+               from kept in batch.Writes.SwapIO(writes => writes.Add(sent))
+               select from wrote in IO.liftAsync(env => sent.WaitAsync(env.Token)).MapFail(ValkeyConnection.Faulted)
                       from met in refusal.Filter(_ => !wrote).Traverse(static moved => IO.fail<Unit>(moved)).As()
                       select wrote;
     }
-
-    private IO<Unit> Recorded(Keyspace space, string key, Option<(RedisValue[] Fields, Expiration Expiry)> content)
-        => from pending in IO.lift(() => connection.Database.CreateTransaction())
-           from guard in IO.lift(() => pending.AddCondition(space.Unchanged(key, content.Map(static put => put.Fields).IfNone([RedisValue.Null]))))
-           from indexed in Indexed(pending, space, key, content.IsSome ? ChangeKind.Upserted : ChangeKind.Deleted)
-           from committed in IO.liftAsync(() => pending.ExecuteAsync())
-           from acknowledged in iff(committed, IO.liftAsync(indexed.ToUnit), IO.pure(unit))
-           select unit;
 
     // --- [PAGES]
 
@@ -337,9 +370,8 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
     }
 
     protected override Fin<IO<IO<Revision>>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry) {
-        Expiration ttl = expiry.Map(static span => new Expiration(TimeSpan.FromTicks(Math.Max(TimeSpan.TicksPerMillisecond, CacheTiers.Clamped(span).Ticks))))
-            .IfNone(Expiration.Default);
-        return Put(new Keyspace.Values(keyspace), key, ttl, when,
+        TimeSpan? lifetime = expiry.Map(static span => TimeSpan.FromTicks(Math.Max(TimeSpan.TicksPerMillisecond, CacheTiers.Clamped(span).Ticks))).ToNullable();
+        return Put(new Keyspace.Values(keyspace), key, lifetime, when,
             (revision, _) => Keyspace.s_value.Encode((Value: value, Revision: revision)).Map(static encoded => (RedisValue[])[encoded.Bytes]));
     }
 
@@ -390,7 +422,7 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
         => Put(
             new Keyspace.Documents(collection),
             key,
-            Expiration.Default,
+            lifetime: null,
             when,
             (revision, ticks) => (RedisValue[])[
                 revision.To(), ticks, content.Bytes.Length, version.Map(static held => (RedisValue)held).IfNone(RedisValue.EmptyString), content.Kind.Key, content.Bytes,

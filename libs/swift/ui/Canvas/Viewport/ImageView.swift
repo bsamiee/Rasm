@@ -307,8 +307,7 @@ public struct ZoomableImage: View {
                 return Command(controls.id, controls.title, systemImage: controls.symbol, shortcut: shortcuts.window[action], isEnabled: canPerform(action)) { perform(action) }
             }
         }.onKeyPress { event in
-            let action = CanvasZoomAction.allCases.first { action in shortcuts.focused[action]?.contains { shortcut in shortcut.key == event.key && shortcut.modifiers == event.modifiers } == true }
-            switch action {
+            switch shortcuts.action(for: event) {
             case let action? where canPerform(action):
                 perform(action)
                 return .handled

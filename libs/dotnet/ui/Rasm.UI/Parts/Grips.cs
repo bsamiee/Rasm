@@ -1,5 +1,6 @@
 using System.Numerics;
 using Rasm.UI.Editing;
+using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
@@ -15,11 +16,17 @@ namespace Rasm.UI.Parts;
 public readonly record struct Grip(Key Key, Vector2 At);
 
 public sealed record Grips<T>(Func<T, Seq<Grip>> Read, Func<T, Seq<Grip>, KeyModifiers, (T Value, HashMap<Key, Option<Key>> Renames)> Moved) where T : notnull {
+    internal static readonly Func<T, Seq<Key>, Option<(T Value, HashMap<Key, Option<Key>> Renames)>> s_fixedRemoval = static (_, _) => None;
+
     public Func<T, Vector2, Option<Key>, Option<(T Value, Key Key)>> Placed { get; init; } = static (_, _, _) => None;
-    public Func<T, Seq<Key>, Option<(T Value, HashMap<Key, Option<Key>> Renames)>> Removed { get; init; } = static (_, _) => None;
+    public Func<T, Seq<Key>, Option<(T Value, HashMap<Key, Option<Key>> Renames)>> Removed { get; init; } = s_fixedRemoval;
     public bool DraggedOut { get; init; }
     public Func<T, Key, float, Option<T>> Spread { get; init; } = static (_, _, _) => None;
-    public Func<T, Key, int, Option<T>> Incremented { get; init; } = static (_, _, _) => None;
+    public Option<Func<T, Key, int, Gear, Option<T>>> Incremented { get; init; }
+    public Option<Func<T, Key, int, Option<T>>> Endpoint { get; init; }
+    public Option<Func<T, Key, double, Option<T>>> Assigned { get; init; }
+
+    internal bool Removable => Removed != s_fixedRemoval;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -135,7 +142,7 @@ public static class Grips {
             (_, to) => Some(along.Of(to)),
             static (weights, edges) => Weighed(edges, weights.Sum(static weight => (double)(float)weight)),
             static (_, _) => Option<float>.None) with {
-            Removed = static (_, _) => None,
+            Removed = Grips<Seq<Factor>>.s_fixedRemoval,
             DraggedOut = false,
         };
 

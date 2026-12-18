@@ -222,7 +222,7 @@ public sealed class LutFormatTests(Fixtures fixtures) {
         Lut3D lattice = Lut3D.From(2, samples, Vector3.Zero, Vector3.One).ThrowIfFail();
 
         _ = Expect.FailedReason(
-            LutFormat.DirectDrawSurface.Encode(new ColorTransform.Cube(lattice, LutInterpolation.Tetrahedral), nameof(LutFormat.DirectDrawSurface), MetadataSamples.Studio),
+            LutFormat.DirectDrawSurface.Encode(new ColorTransform.Cube(lattice, LutInterpolation.Tetrahedral), nameof(LutFormat.DirectDrawSurface), FileMetadata.Empty),
             ImagingReason.Unsupported);
     }
 
@@ -231,7 +231,7 @@ public sealed class LutFormatTests(Fixtures fixtures) {
         float[] samples = [2f, 1f, 0.5f, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
         Lut3D lattice = Lut3D.From(2, samples, Vector3.Zero, Vector3.One).ThrowIfFail();
         await using MemoryStream stream = new();
-        await LutFormat.DirectDrawSurface.Encode(new ColorTransform.Cube(lattice, LutInterpolation.Tetrahedral), nameof(LutFormat.DirectDrawSurface), MetadataSamples.Studio)
+        await LutFormat.DirectDrawSurface.Encode(new ColorTransform.Cube(lattice, LutInterpolation.Tetrahedral), nameof(LutFormat.DirectDrawSurface), FileMetadata.Empty)
             .ThrowIfFail()(stream).RunAsync(TestContext.Current.CancellationToken);
 
         byte[] file = stream.ToArray();

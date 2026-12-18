@@ -1,8 +1,10 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using Arches.Profiles;
 using Rasm.Geometry;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets;
+using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
 using Rhino.Display;
@@ -14,6 +16,8 @@ namespace Arches.Widgets;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Construction {
+    private static readonly ConditionalWeakTable<Arch, Lazy<(double Extent, double Top)>> s_extents = [];
+
     private static readonly WidgetStyle s_line = new() {
         Stroke = Some<WidgetPaint>(Ink), Ink = Some<WidgetPaint>(Ink), Width = Some<Scalar>(1.05d), HaloWidth = 0d,
         Reveal = WidgetReveal.Always, InactiveOpacity = 1d, InactiveWidth = 1d,
@@ -55,7 +59,10 @@ internal static class Construction {
         Scalar near = new Scalar.Proximity(center) < 31d + width * 0.34d + upright * 0.18d;
         Scalar value = rise.Number().Max(-rise.Number());
         Scalar caught = scale.Landmarks.Fold((Scalar)0d, (any, mark) => any.Max(value.Is(mark.At)));
-        double edge = span / 2d + held.Ring;
+        (double edge, double top) = s_extents.GetValue(arch, static geometry => new(() => Extent(geometry))).Value;
+        double margin = 0.18d * span;
+        double extent = edge + margin;
+        double heightLimit = top + margin;
         Seq<WidgetPart> sides = Seq(1d, -1d).Map(sign => new WidgetPart { Frame = new PartFrame.Facing(ScalarPoint.On(beside, sign * (edge + 71d * unit), 0d)) }).Strict();
         Scalar side = new Scalar.Taken(sides[0], sides[1]).Choose(-1d, 1d);
         Readout follows = held.Reach.IsSome
@@ -66,27 +73,30 @@ internal static class Construction {
             Follows = follows,
             Graduations = Graduation.Linear(state.Units),
         };
-        Option<Property<ArchState, double>> spanEdit = ArchGuides.Feet.Rev().Find(end => state.Holds(end.Span) || state.Holds(end.Heading)).Map(static end => end.Span);
-        Widget grid = Field(state, state.Of(spanEdit.IfNone(ArchGuides.Span)), rise, factor);
-        Widget datums = new WidgetPart(new Primitive.Path(face.PointAt(-0.75d * span, 0d), face.PointAt(0.75d * span, 0d))) {
+        Option<(Property<ArchState, double> Span, double Anchor)> spanEdit = ArchGuides.Feet.Map(static (end, index) => (end.Span, end.Heading, Anchor: 0.5d * index))
+            .Rev().Find(end => state.Holds(end.Span) || state.Holds(end.Heading)).Map(static end => (end.Span, end.Anchor));
+        (Property<ArchState, double> spanProperty, double anchor) = spanEdit.IfNone(() => held.Draft.Exists(static draft => draft.Centered)
+            ? (ArchGuides.BothFeet, 0.5d) : (ArchGuides.Span, 0d));
+        Widget grid = Field(state, state.Of(spanProperty), held.Turned ? 1d - anchor : anchor, rise, factor, extent, heightLimit);
+        Widget datums = new WidgetPart(new Primitive.Path(face.PointAt(-extent, 0d), face.PointAt(extent, 0d))) {
             Style = s_line with { Opacity = Some<Scalar>(0.53d) },
         }
             + new WidgetPart(new Primitive.Label(Readout.Length(span), face.Origin) {
-                Places = [new LabelPlace(new Vector2d(0d, 19d)), new LabelPlace(new Vector2d(0d, -19d)) { Cost = 3d }], Priority = 21, Most = 56d,
+                Places = [new LabelPlace(new Vector2d(0d, 17d)) { Vertical = TextVerticalAlignment.Bottom }, .. LabelPlace.Beside], Priority = 21, Most = 56d,
             }) { Role = WidgetRole.Measure, Style = new WidgetStyle { Reveal = WidgetReveal.Always } }
-            + new WidgetPart(new Primitive.Path(face.PointAt(-0.72d * span, height), face.PointAt(0.72d * span, height))) {
+            + new WidgetPart(new Primitive.Path(face.PointAt(-extent, height), face.PointAt(extent, height))) {
                 Style = s_line with {
                     Stroke = Some<WidgetPaint>(new WidgetPaint.Ramp(caught, [new GradientStop(0d, Ink), new GradientStop(1d, Active)])),
                     Opacity = Some<Scalar>(0.78d),
                 },
             }
-            + new WidgetPart(new Primitive.Path(face.PointAt(0d, -0.16d * span), face.PointAt(0d, height + 0.23d * span))) {
+            + new WidgetPart(new Primitive.Path(face.PointAt(0d, -arch.Stilt), face.PointAt(0d, heightLimit))) {
                 Style = s_line with { Opacity = Some<Scalar>(0.56d) },
             }
             + new WidgetPart(new Primitive.Path(new Point3d(10d, 0d, 0d), new Point3d(10d, 10d, 0d), new Point3d(0d, 10d, 0d))) {
                 Frame = new PartFrame.Sized(face), Style = s_line with { Opacity = Some<Scalar>(0.72d) }, Shown = Some(height > 20d * unit),
             };
-        Widget levels = held.Type.Focus.IsNone ? Levels(held, scale, rise, factor) : Widget.Empty;
+        Widget levels = held.Type.Focus.IsNone ? Levels(held, scale, rise) : Widget.Empty;
         Seq<WidgetPart> targets = levels.Parts.Filter(static part => part.Input is PartInput.Choose).Strict();
         Scalar preview = targets.Fold((Scalar)0d, static (any, part) => any.Max(part.In(WidgetStyleState.Hover)));
         Widget drawing = datums + levels + SettingOutOf(arch).While(1d - preview);
@@ -105,13 +115,17 @@ internal static class Construction {
         ];
     }
 
-    private static Widget Field(WidgetState<ArchState> state, Bound<double> width, Bound<double> rise, double factor) {
+    private static (double Extent, double Top) Extent(Arch arch) {
+        Rhino.Geometry.Plane face = arch.Facing;
+        Transform toElevation = Transform.PlaneToPlane(face, Rhino.Geometry.Plane.WorldXY);
+        BoundingBox contour = new(arch.Contour, toElevation);
+        return (double.Max(double.Abs(contour.Min.X), double.Abs(contour.Max.X)), contour.Max.Y);
+    }
+
+    private static Widget Field(WidgetState<ArchState> state, Bound<double> width, double anchor, Bound<double> rise, double factor, double extent, double top) {
         Arch arch = state.Value.Arch;
         double span = arch.Length;
-        double margin = 0.2d * span;
-        double top = arch.Shape.Profile.Rise * span + arch.Ring.Map(static ring => ring.Crown + ring.KeyProjection).IfNone(0d) + margin;
-        double extent = span / 2d + margin;
-        Rhino.Geometry.Plane plane = arch.Facing with { Origin = arch.Deep(state.Value.Depth / 2d) * arch.Facing.Origin };
+        Rhino.Geometry.Plane plane = arch.Facing;
         double sign = double.CopySign(1d, arch.Rise);
         Seq<Graduation> divisions = Graduation.Linear(state.Units);
         Primitive.Ruler Lines(Rail rail, Interval across, Bound snap)
@@ -119,17 +133,24 @@ internal static class Construction {
                 Facing = new RulerFacing.In(plane) { Grid = Some((across, 0.75d, 320d, 252d)) },
                 Spacing = 56d, TickSpacing = 12d, Labeled = false, Ends = false, SnapTo = Some(snap),
             };
-        Primitive.Path horizontal = new(plane.PointAt(-extent, 0d), plane.PointAt(extent, 0d));
+        Primitive.Ruler Across(double from, double to, double zero, double pace) {
+            bool reverse = from > to;
+            Rail distance = new(new Primitive.Path(plane.PointAt(from, 0d), plane.PointAt(to, 0d)), (from - zero) * pace, (to - zero) * pace);
+            return Lines(distance, reverse ? new Interval(-top, arch.Stilt) : new Interval(-arch.Stilt, top), width);
+        }
+        Seq<Primitive> spanGrid = anchor switch {
+            0d => [Across(-extent, extent, -span / 2d, 1d)],
+            1d => [Across(extent, -extent, span / 2d, -1d)],
+            _ => [Across(0d, extent, 0d, 2d), Across(0d, -extent, 0d, -2d)],
+        };
         Primitive.Path vertical = new(plane.PointAt(0d, -arch.Stilt), plane.PointAt(0d, top));
         (Bound<double> height, Rail upright) = state.Holds(ArchGuides.Stilt)
             ? (state.Of(ArchGuides.Stilt), new Rail(vertical, 0d, arch.Stilt + top))
             : (rise, new Rail(vertical, -sign * arch.Stilt / factor, sign * top / factor));
-        return new WidgetPart(
-            Lines(new Rail(horizontal, -margin, span + margin), new Interval(-arch.Stilt, top), width),
-            Lines(upright, new Interval(-extent, extent), height)) {
+        return new WidgetPart(spanGrid.Add(Lines(upright, new Interval(-extent, extent), height))) {
             Style = s_line with {
-                Stroke = Wash(Ink, 0.36d, 0.30d),
-                Ink = Wash(Ink, 0.13d, 0.09d),
+                Stroke = Wash(Ink, 0.30d, 0.26d),
+                Ink = Wash(Ink, 0.11d, 0.08d),
                 Width = Some<Scalar>(1d),
                 Opacity = Some<Scalar>(state.Held ? 1d : 0.82d),
             },
@@ -138,24 +159,29 @@ internal static class Construction {
 
     // --- [LEVELS]
 
-    private static Widget Levels(ArchState held, Scale scale, Bound<double> rise, double factor) {
+    private static Widget Levels(ArchState held, Scale scale, Bound<double> rise) {
         double current = double.Abs(held.Rise);
-        Seq<Landmark> marks = toSeq(scale.Landmarks
-            .Where(mark => mark.Name.Length > 0 && mark.At >= scale.Low && mark.At <= scale.High && (mark.At - current) * factor < 0.55d * held.Span)
-            .OrderBy(static mark => mark.Of.IsSome).ThenBy(mark => double.Abs(mark.At - current))).Strict();
-        Seq<Landmark> named = marks.Take(5).Strict();
-        return Monoid.combine(marks.Map((mark, index) => Level(held, rise, factor, mark, index, named.Exists(mark.Equals))));
+        double factor = ArchGuides.CrownRay(held.Arch).Factor;
+        Seq<(Landmark Mark, int Index)> marks = toSeq(scale.Landmarks
+            .Map(static (mark, index) => (Mark: mark, Index: index))
+            .Where(row => row.Mark.Name.Length > 0 && double.Abs(row.Mark.At - current) * factor < 0.55d * held.Span)
+            .OrderBy(row => double.Abs(row.Mark.At - current)).ThenBy(static row => row.Mark.Of.IsSome).DistinctBy(static row => row.Mark.At)).Strict();
+        return Monoid.combine(marks.Map((row, rank) => Level(held, rise, row.Mark, row.Index, rank)));
     }
 
-    private static Widget Level(ArchState held, Bound<double> rise, double factor, Landmark mark, int index, bool named) {
+    private static Widget Level(ArchState held, Bound<double> rise, Landmark mark, int index, int rank) {
         Arch arch = held.Arch;
         double span = arch.Length;
         double current = double.Abs(held.Rise);
-        double height = mark.At * factor;
         double signed = double.CopySign(mark.At, held.Rise);
+        bool named = rank < 4;
+        Option<Arch> proposed = ArchGuides.Rise.Written(held, signed).ToOption().Map(static next => next.Arch);
+        return proposed.Map(next => LevelAt(next, (next.Top - arch.Facing.Origin) * arch.Up)).IfNone(Widget.Empty);
+
+        Widget LevelAt(Arch next, double height) {
         Point3d left = arch.Facing.PointAt(-0.68d * span, height);
         Point3d right = arch.Facing.PointAt(0.62d * span, height);
-        Point3d apex = arch.Facing.PointAt(0d, height);
+        Point3d apex = next.Top;
         Scalar caught = rise.Is(signed);
         Option<Arch> other = held.Other(mark);
         WidgetStyle style = s_line with {
@@ -175,14 +201,16 @@ internal static class Construction {
                 new LabelPlace(new Vector2d(-8d, -12d)) { Horizontal = TextHorizontalAlignment.Right, Cost = 13d },
                 new LabelPlace(new Vector2d(-8d, 12d)) { Horizontal = TextHorizontalAlignment.Right, Cost = 14d },
             ],
-            Priority = 40 - index, Most = 26d,
+            Priority = 40 - rank, Most = 26d,
         }, new Primitive.Path(Point3d.Origin, new Point3d(0.68d * span, 0d, 0d))) {
             Frame = new PartFrame.Model(arch.Facing with { Origin = left }),
             Input = new PartInput.Choose(rise, signed), Rank = 5, Role = WidgetRole.Label,
+            HoverInstance = new Key.Ordinal((uint)index).Under(new Key.Named(nameof(Levels))).Under(rise.Key),
             Readout = Some(Readout.Of($"Rise {Readout.Length(mark.At).Weighted(Font.FontWeight.Semibold)}\n{difference}")),
             Style = style with { Width = Some<Scalar>(0d), Stroke = WidgetStyleSheet.Tint(Ink, 0d) },
         };
         Scalar hot = named ? target.In(WidgetStyleState.Hover) : 0d;
+        Scalar reveal = named ? new Scalar.StateWeight(target, WidgetStyleState.Hover, WidgetStyleState.Focused) : 0d;
         Widget line = new WidgetPart(new Primitive.Path(left, right)) {
             Style = s_line with {
                 Dash = (7d, 3d),
@@ -205,18 +233,14 @@ internal static class Construction {
                 };
         }).IfNone(Widget.Empty);
         WidgetStyle trial = s_line with { Stroke = Some<WidgetPaint>(Active), Width = Some<Scalar>(1.55d) };
-        Widget preview = (named ? held.Risen(signed).ToOption() : None).Map(next =>
-            new WidgetPart(new Primitive.Path(left, right),
-                new Primitive.Path(next.Arch.Shape.Profile.Line.Sampled().Map(at => (ScalarPoint)next.Arch.At(at)).Strict())) {
-                Style = trial, Shown = Some(hot),
-            }
-            + new WidgetPart(new Primitive.Path(arch.Contour.Map(static at => (ScalarPoint)at).Strict()) { Closed = arch.Ring.IsSome }) {
-                Style = s_line with { Dash = (3d, 5d), Opacity = Some<Scalar>(0.6d) }, Shown = Some(hot * (1d - caught)),
-            }
+        Widget preview = named ?
+            (new WidgetPart(new Primitive.Path(left, right)) { Style = trial } + ArchParts.Contour(next, trial)).While(reveal)
+            + ArchParts.Contour(arch, s_line with { Dash = (3d, 5d), Opacity = Some<Scalar>(0.6d) }).While(hot * (1d - caught))
             + new WidgetPart(new Primitive.Path(apex)) {
                 Role = WidgetRole.Handle, Style = trial with { Point = PointStyle.Circle, Extent = Some<Scalar>(6.8d) }, Shown = Some(hot),
-            }).IfNone(Widget.Empty);
+            } : Widget.Empty;
         return named || other.IsSome ? source + line + (named ? (Widget)target : Widget.Empty) + preview : Widget.Empty;
+        }
     }
 
     // --- [COMPASS]

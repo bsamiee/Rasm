@@ -1,9 +1,9 @@
 using System.Collections.Generic;
-using System.Runtime.CompilerServices;
-using System.Text.Json;
+using Grasshopper2;
 using Grasshopper2.Data;
 using Grasshopper2.Display;
 using Grasshopper2.Parsing;
+using Grasshopper2.Types;
 using Grasshopper2.Types.Assistant;
 using Grasshopper2.Types.Shapes;
 using Grasshopper2.UI.Icon;
@@ -17,14 +17,16 @@ namespace Rasm.Grasshopper.Types;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition)
-    : TypeAssistant<T>(JsonNamingPolicy.CamelCase.ConvertName(typeof(T).Name)), ITypeAssistant where T : notnull {
-
+internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<TextForm<T>> text)
+    : TypeAssistant<T>(Naming.Format<T>(casing: Prose.GrammarCasing.Lower)), ITypeAssistant where T : notnull {
     // --- [IDENTITY]
 
     public override IIcon Icon => definition.Icon.IfNone(() => base.Icon);
 
-    public override IEnumerable<string> Constructors => definition.Text.Map(text => text.Constructors.IsEmpty ? Seq(Name) : text.Constructors).IfNone([]);
+    public override IEnumerable<string> Constructors => ConstructorNames(text);
+
+    internal static Seq<string> ConstructorNames(Option<TextForm<T>> form)
+        => form.Map(held => held.Constructors.IsEmpty ? Seq(typeof(T).Name.Split('`', 2)[0].ToLowerInvariant()) : held.Constructors).IfNone([]);
 
     // --- [VALUES]
 
@@ -32,32 +34,32 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition)
         => definition.Copy.Map(copy => copy(instance))
             .IfNone(() => definition.Geometry.Map(role => role.Copied(instance)).IfNone(() => DerivedDefaults<T>.Copied(instance)));
 
-    public override int Sort(T a, T b) => definition.Sort.Filter(_ => a is not null && b is not null).Map(sort => sort(a, b)).IfNone(() => base.Sort(a, b));
+    public override int Sort(T a, T b) => (a, b) switch {
+        (null, _) or (_, null) => base.Sort(a, b),
+        _ => definition.Sort.Map(sort => sort(a, b)).IfNone(() => StringComparer.Ordinal.Compare(Format(a), Format(b))),
+    };
 
-    private readonly ConditionalWeakTable<Pear<T>, Lazy<(string Primary, string Secondary)>> _descriptions = [];
+    public override string DescribePrimary(Pear<T> pear) => definition.Description(pear).Primary;
 
-    private (string Primary, string Secondary) Description(Pear<T> pear) => _descriptions.GetValue(pear, held => new(() => definition.Description(held))).Value;
-
-    public override string DescribePrimary(Pear<T> pear) => Description(pear).Primary;
-
-    public override string DescribeSecondary(Pear<T> pear) => Description(pear).Secondary;
+    public override string DescribeSecondary(Pear<T> pear) => definition.Description(pear).Secondary;
 
     public override IValueDisplay Show(Pear<T> pear) => definition.Display.Map(display => display(pear)).IfNone(() => base.Show(pear));
 
     public override bool Test(T instance, out string invalidReason)
         => (invalidReason = string.Join(System.Environment.NewLine, definition.Invalid(instance).ToSeq()
-            + Parts(instance).Choose(static part => part.IsValidWithLog(out string log) ? None : Some(log)))).Length is 0;
+            + definition.Parts(instance).Choose(static part => part.IsValidWithLog(out string log) ? None : Some(log)))).Length is 0;
 
     // --- [TEXT]
 
-    public override string Format(T instance) => definition.Text.Map(text => text.Format(instance)).IfNone(() => base.Format(instance));
+    public override string Format(T instance) => text.Map(form => form.Format(instance)).IfNone(() => base.Format(instance));
 
-    public override Result<T> Parse(string constructor, string text, Pear<T> existing)
-        => definition.Text.Match(
-            Some: form => form.Parse(constructor, text, Optional(existing).Map(static pear => pear.Item)).Match(
-                Succ: value => Result<T>.Succeed(value, text, 0, text.Length),
-                Fail: error => TextForm<T>.Failed(error, text)),
-            None: () => base.Parse(constructor, text, existing));
+    public override Result<T> Parse(string constructor, string input, Pear<T> existing)
+        => text.Match(
+            Some: form => form.Parse(constructor, input, Optional(existing).Map(static pear => pear.Item)).Bind(value => Test(value, out string reason)
+                ? value : TextForm.Refused(RhinoReason.Invalid, input, 0, input.Length, Error.New(reason))).Match(
+                Succ: value => Result<T>.Succeed(value, input, 0, input.Length),
+                Fail: error => TextForm<T>.Failed(error, input)),
+            None: () => base.Parse(constructor, input, existing));
 
     // --- [PERSISTENCE]
 
@@ -65,11 +67,11 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition)
         => definition.Storage.Write(writer, location, instance).Match(Succ: static _ => true, Fail: static error => Session.Failed(error).Return(anything: false));
 
     public override bool Read(IReader reader, Name location, out T instance) {
-        (bool read, T value) = definition.Storage.Read(reader, location).Match(
+        (bool loaded, T value) = definition.Storage.Read(reader, location).Match(
             Succ: static held => (true, held),
-            Fail: error => Session.Failed(error).Return((base.Read(reader, location, out T fallback), fallback)));
+            Fail: static error => Session.Failed(error).Return((false, default(T)!)));
         instance = value;
-        return read;
+        return loaded;
     }
 
     // --- [HOST]
@@ -90,35 +92,40 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition)
     // --- [GEOMETRY]
 
     public override void Draw(Pear<T> pear, DisplayBag bag)
-        => definition.Geometry.Iter(role => role.Draw.Match(
+        => definition.Geometry.Bind(static role => role.Draw).Match(
             Some: draw => draw(pear, bag),
-            None: () => role.Parts(pear.Item).Iter(part => Optional(TypeAssistantServer.FindByValue(part)).Filter(assistant => !ReferenceEquals(assistant, this))
-                .Iter(assistant => assistant.Draw(Garden.IPear(part, pear.Meta), bag)))));
+            None: () => definition.Parts(pear.Item).Iter(part => Assistant(part)
+                .Filter(static assistant => assistant.ZupportsDraw).Iter(assistant => assistant.Draw(Garden.IPear(part, pear.Meta), bag))));
 
-    public override IEnumerable<GeometryBase> ToGeometry(Pear<T> pear) => Parts(pear.Item);
+    public override IEnumerable<GeometryBase> ToGeometry(Pear<T> pear) => definition.Parts(pear.Item);
 
     public override ObjectAttributes ModifyBakeAttributes(Pear<T> pear, RhinoDoc document, ObjectAttributes initial) => Attributed(pear, initial);
 
     public override ObjectAttributes ModifyBakeAttributes(Pear<T> pear, File3dm file, ObjectAttributes initial) => Attributed(pear, initial);
 
-    public override object Transform(T instance, Transform matrix) => definition.Geometry.Map(object (role) => role.Transformed(instance, matrix)).IfNone(() => base.Transform(instance, matrix));
+    public override object? Transform(T instance, Transform matrix)
+        => matrix.IsValid ? definition.Geometry.Map(object (role) => role.Transformed(instance, matrix)).IfNone(() => base.Transform(instance, matrix)) : null;
 
     public override object? Deform(T instance, SpaceMorph morph)
         => definition.Geometry.Match(
             Some: role => role.Morphed(instance, morph).Match(Succ: static held => (object?)held, Fail: static error => Session.Failed(error).Return((object?)null)),
             None: () => base.Deform(instance, morph));
 
-    public override BoundingBox BoundingBox(T instance) => GeometryRole<T>.Bounds(definition.Geometry, instance, static part => part.GetBoundingBox(accurate: true));
+    public override BoundingBox BoundingBox(T instance)
+        => definition.Parts(instance).Map(static part => part.GetBoundingBox(accurate: true)).Fold(Rhino.Geometry.BoundingBox.Empty, Rhino.Geometry.BoundingBox.Union);
 
-    public override BoundingBox TransformBox(T instance, Transform transformation) => GeometryRole<T>.Bounds(definition.Geometry, instance, part => part.GetBoundingBox(transformation));
+    public override BoundingBox TransformBox(T instance, Transform transformation)
+        => definition.Parts(instance).Map(part => part.GetBoundingBox(transformation)).Fold(Rhino.Geometry.BoundingBox.Empty, Rhino.Geometry.BoundingBox.Union);
 
     public override bool ClosestPoint(T instance, Point3d locus, out Point3d site)
         => Answered(
-            Reached(instance, locus, static (assistant, part, at) => (assistant.ClosestPoint(part, at, out Point3d found), found), static (sites, reach) => sites.MinBy(reach)), locus, out site);
+            Reached(instance, locus, static (assistant, part, at) => assistant.ZupportsClosestPoint && assistant.ClosestPoint(part, at, out Point3d found)
+                ? Some(found) : None, static (distance, best) => distance < best), locus, out site);
 
     public override bool FurthestPoint(T instance, Point3d locus, out Point3d site)
         => Answered(
-            Reached(instance, locus, static (assistant, part, at) => (assistant.FurthestPoint(part, at, out Point3d found), found), static (sites, reach) => sites.MaxBy(reach)), locus, out site);
+            Reached(instance, locus, static (assistant, part, at) => assistant.ZupportsFurthestPoint && assistant.FurthestPoint(part, at, out Point3d found)
+                ? Some(found) : None, static (distance, best) => distance > best), locus, out site);
 
     // --- [MEASURES]
 
@@ -134,9 +141,9 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition)
 
     // --- [SUPPORT]
 
-    bool ITypeAssistant.ZupportsDraw => definition.Geometry.IsSome;
+    bool ITypeAssistant.ZupportsDraw => definition.HasGeometry;
 
-    bool ITypeAssistant.ZupportsBake => definition.Geometry.IsSome;
+    bool ITypeAssistant.ZupportsBake => definition.HasGeometry;
 
     bool ITypeAssistant.ZupportsLink => definition.Link.IsSome;
 
@@ -144,50 +151,49 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition)
 
     bool ITypeAssistant.ZupportsReadWrite => true;
 
-    bool ITypeAssistant.ZupportsRoundTripping => definition.Text.IsSome;
+    bool ITypeAssistant.ZupportsRoundTripping => text.IsSome;
 
     bool ITypeAssistant.ZupportsDeform => definition.Geometry.IsSome;
 
     bool ITypeAssistant.ZupportsTransform => definition.Geometry.IsSome;
 
-    bool ITypeAssistant.ZupportsBoundingBox => definition.Geometry.IsSome;
+    bool ITypeAssistant.ZupportsBoundingBox => definition.HasGeometry;
 
-    bool ITypeAssistant.ZupportsTransformBox => definition.Geometry.IsSome;
+    bool ITypeAssistant.ZupportsTransformBox => definition.HasGeometry;
 
-    bool ITypeAssistant.ZupportsLength => Measures(Metric.Length);
+    bool ITypeAssistant.ZupportsLength => definition.Measures(Metric.Length);
 
-    bool ITypeAssistant.ZupportsArea => Measures(Metric.Area);
+    bool ITypeAssistant.ZupportsArea => definition.Measures(Metric.Area);
 
-    bool ITypeAssistant.ZupportsAreaCentroid => Measures(Metric.Area);
+    bool ITypeAssistant.ZupportsAreaCentroid => definition.Measures(Metric.Area);
 
-    bool ITypeAssistant.ZupportsVolume => Measures(Metric.Volume);
+    bool ITypeAssistant.ZupportsVolume => definition.Measures(Metric.Volume);
 
-    bool ITypeAssistant.ZupportsVolumeCentroid => Measures(Metric.Volume);
+    bool ITypeAssistant.ZupportsVolumeCentroid => definition.Measures(Metric.Volume);
 
-    bool ITypeAssistant.ZupportsClosestPoint => definition.Geometry.IsSome;
+    bool ITypeAssistant.ZupportsClosestPoint => definition.HasGeometry;
 
-    bool ITypeAssistant.ZupportsFurthestPoint => definition.Geometry.IsSome;
+    bool ITypeAssistant.ZupportsFurthestPoint => definition.HasGeometry;
 
     // --- [PARTS]
 
-    private Seq<GeometryBase> Parts(T instance) => definition.Geometry.Map(role => role.Parts(instance)).IfNone([]);
-
     private ObjectAttributes Attributed(Pear<T> pear, ObjectAttributes initial) => definition.Geometry.Map(role => role.Attributes(pear, initial)).IfNone(initial);
 
-    private bool Measures(Metric metric) => definition.Geometry.Exists(role => role.Metrics.Contains(metric));
+    private Option<ITypeAssistant> Assistant(GeometryBase part)
+        => Optional(TypeAssistantServer.FindByValue(part)).Filter(assistant => !ReferenceEquals(assistant, this));
 
-    private Option<Point3d> Reached(
-        T instance, Point3d locus, Func<ITypeAssistant, GeometryBase, Point3d, (bool Found, Point3d Site)> find, Func<Seq<Point3d>, Func<Point3d, double>, Point3d> pick)
-        => Some(Parts(instance)
-                .Choose(part => Optional(TypeAssistantServer.FindByValue(part)).Filter(assistant => !ReferenceEquals(assistant, this)).Map(assistant => find(assistant, part, locus)))
-                .Filter(static hit => hit.Found && hit.Site.IsValid)
-                .Map(static hit => hit.Site))
-            .Filter(static sites => !sites.IsEmpty)
-            .Map(sites => pick(sites, site => site.DistanceToSquared(locus)));
+    private Option<Point3d> Reached(T instance, Point3d locus, Func<ITypeAssistant, GeometryBase, Point3d, Option<Point3d>> find, Func<double, double, bool> better)
+        => definition.Parts(instance)
+            .Choose(part => Assistant(part).Bind(assistant => find(assistant, part, locus)).Filter(static site => site.IsValid)
+                .Map(point => (Point: point, Distance: point.DistanceToSquared(locus))).Filter(static row => double.IsFinite(row.Distance)))
+            .Fold(Option<(Point3d Point, double Distance)>.None, (best, hit) => best.Filter(held => !better(hit.Distance, held.Distance)) || Some(hit))
+            .Map(static hit => hit.Point);
 
     private bool Centroid(Metric metric, T instance, out double size, out Point3d centroid) {
-        Option<(double Size, Point3d Centroid)> measured = definition.Geometry.Filter(role => role.Metrics.Contains(metric))
-            .Bind(role => metric.Measured(role.Parts(instance)));
+        Option<(double Size, Point3d Centroid)> measured = definition.Measures(metric)
+            ? Some(definition.Parts(instance)).Filter(parts => metric != Metric.Volume || definition.Geometry.IsSome || parts.ForAll(static part => part is Brep { IsSolid: true }))
+                .Bind(metric.Measured)
+            : None;
         (size, centroid) = measured.IfNone((0d, Point3d.Origin));
         return measured.IsSome;
     }

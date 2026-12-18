@@ -32,6 +32,22 @@ public static partial class FilePublication {
     public static IO<Unit> Publish(FilePath staged, FilePath target, FileWriteMode mode = FileWriteMode.Overwrite, Durability durability = Durability.ContentAndDirectory)
         => Flushed(staged, durability).Bind(_ => PublishReady(staged, target, mode, durability));
 
+    public static IO<Unit> PublishDirectory(FolderPath staged, FolderPath target, Durability durability = Durability.ContentAndDirectory)
+        => (from parents in IO.lift((FolderPath.From(Path.GetDirectoryName(staged.To()) ?? staged.To()),
+                FolderPath.From(Path.GetDirectoryName(target.To()) ?? target.To())).Apply(static (source, destination) => Seq(source, destination)).As())
+            from ready in Flushed(staged, durability)
+            from moved in Answered(target, IO.lift(() => Directory.Move(staged.To(), target.To())))
+            from durable in Flushed(parents, durability)
+            select unit).Uninterrupted;
+
+    public static IO<T> Serialized<T>(FolderPath folder, NamePart purpose, IO<T> body) {
+        FolderAddress address = new(folder);
+        return from gate in IO.lift(address.Staged<FolderPath>(purpose.To()))
+               from confined in IO.lift(() => address.Confined(gate))
+               from value in FolderInterpreter.Locked(gate, body)
+               select value;
+    }
+
     internal static IO<Unit> PublishReady(FilePath staged, FilePath target, FileWriteMode mode, Durability durability)
         => Answered(target, Claimed(staged, target, mode, None)
             .Bind(claim => claim.Clear.Ensuring(Flushed(Seq(staged.Folder, target.Folder), durability)))

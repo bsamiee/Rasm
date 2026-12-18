@@ -1,6 +1,5 @@
 import { posix } from 'node:path';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
-import { BenchGate } from '@rasm/benchmark/gate';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, Option, Order, Record, Schema, Struct } from 'effect';
@@ -12,8 +11,8 @@ import { Pyproject } from '#/pyproject';
 
 const ARCHIVE_OUTPUTS = '**/[!.]*.zip';
 const SUITES = {
-    test: { verb: 'test-host', mode: 'headless', runs: 'tests', configurations: {}, ui: { ui: { mode: 'ui' } } },
-    bench: { verb: 'bench', mode: 'bench', runs: 'benchmarks', configurations: { gpu: { gpuBackend: 'auto', debugCycles: true }, smoke: { smoke: true } }, ui: { viewport: { mode: 'viewport', gpuBackend: 'auto' } } },
+    test: { verb: 'test-host', mode: 'headless', runs: 'tests', configurations: {}, ui: { ui: { mode: 'ui', channels: ['display'] } } },
+    bench: { verb: 'bench', mode: 'bench', runs: 'benchmarks', configurations: { gpu: { gpuBackend: 'auto', debugCycles: true }, smoke: { smoke: true } }, ui: { viewport: { mode: 'viewport', gpuBackend: 'auto', channels: ['display'] } } },
 } as const;
 const PATTERNS = `{${Struct.keys(SUITES).join(',')}}_*.py`;
 
@@ -102,8 +101,8 @@ const plugin = Plugin({
                             const sharedConfigs = { ...configurations, ...(suites[dir]?.manifest === file && suites[dir].ui === true && ui) };
                             const description = `Runs Blender host ${runs} against ${file} built by ${packTarget}`;
                             return group === 'bench'
-                                ? Plugin.bench(context, { executor: executor('test-host'), dependsOn, inputs: sharedInputs, options: sharedOptions, configurations: { ...BenchGate.configurations, ...sharedConfigs }, description })
-                                : { verb, target: { executor: executor('test-host'), cache: false, parallelism: false, dependsOn, inputs: sharedInputs, options: sharedOptions, configurations: sharedConfigs, metadata: { description } } satisfies TargetConfiguration };
+                                ? Plugin.bench(context, { executor: executor('test-host'), dependsOn, inputs: sharedInputs, options: sharedOptions, configurations: sharedConfigs, description })
+                                : { verb, sampling: { flags: ['--hypothesis-seed', '--randomly-seed'] }, target: { executor: executor('test-host'), cache: false, parallelism: false, dependsOn, inputs: sharedInputs, options: sharedOptions, configurations: sharedConfigs, metadata: { description } } satisfies TargetConfiguration };
                         }),
                 );
             const hosted = (targets: readonly { readonly verb?: string }[]) => ({ metadata: { ...(Array.isReadonlyArrayNonEmpty(platforms) && { platforms }), ...(Array.isReadonlyArrayNonEmpty(targets) && { host: 'blender' }) } });

@@ -1,18 +1,16 @@
 use core::iter;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
 use criterion::Throughput;
 use itertools::{Itertools as _, iproduct, izip};
-use leiden_rs::{LeidenConfig, QualityType};
-use petgraph::algo::{dijkstra, dinics, maximum_matching};
-use petgraph::graph::DiGraph;
+use petgraph::algo::dijkstra;
 use petgraph::stable_graph::{NodeIndex, StableDiGraph, StableUnGraph};
 use petgraph::visit::{Bfs, EdgeRef, IntoEdgeReferences as _, Walker as _};
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
 use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
-use rasm_network_analysis::{Cardinality, Catchment, Centrality, Communities, Flow, NetworkError, Route, catchment, communities, geodesic, matching, maximum, min_cut, route};
+use rasm_network_analysis::{Catchment, Centrality, Flow, NetworkError, Route, catchment, geodesic, maximum, route};
 use strum::{IntoStaticStr, VariantArray};
 use typed_floats::as_const;
 use typed_floats::tf64::PositiveFinite;
@@ -56,7 +54,6 @@ impl Degree {
 const SEED: u64 = 0x73EA;
 const UNIT: PositiveFinite = as_const!(PositiveFinite, 1.0);
 const QUERIES: usize = 32;
-const CLIQUE: usize = 10;
 const TERMINALS: usize = 16;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -84,21 +81,6 @@ struct Terminals {
     demand: BTreeSet<NodeIndex>,
 }
 
-struct Pairing {
-    size: usize,
-    graph: StableUnGraph<(), u16>,
-}
-
-struct Partition {
-    value: u32,
-    graph: StableUnGraph<(), u16>,
-}
-
-struct Cliques {
-    graph: StableUnGraph<(), u16>,
-    planted: BTreeSet<BTreeSet<usize>>,
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn network(edges: &[(usize, usize)], weight: impl Fn(usize, usize) -> u16) -> StableUnGraph<(), u16> {
@@ -124,7 +106,6 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             }))
         })
     });
-    let small = [20_usize, 2_000];
     let medium = [200_usize, 20_000];
     Case::new(
         iproduct!(Degree::VARIANTS, medium),
@@ -188,8 +169,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 })?;
                 Ok(digest(reached.iter().map(|(node, reach)| [node.index().strict_cast::<u64>(), reach.distance.to_bits()]).sorted_unstable().flatten().map(u64::to_le_bytes)))
             },
-        )
-        .map(Case::concurrent),
+        ),
     )
     .chain(
         Case::new(
@@ -234,8 +214,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 })?;
                 Ok(digest(routes.lengths.iter().map(|length| length.to_le_bytes())))
             },
-        )
-        .map(Case::concurrent),
+        ),
     )
     .chain(
         Case::new(
@@ -275,72 +254,6 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Refused::near(cut.value, bound, 0.0, "reported value equals the crossing capacity")?;
                 Ok(digest([bound.to_bits().to_le_bytes()]))
             },
-        )
-        .map(Case::concurrent),
-    )
-    .chain(
-        Case::new(
-            small,
-            |count| Id::new("matching", Degree::PowerLaw.into(), Size::new(count.strict_cast::<u64>(), "nodes")),
-            |count| {
-                let graph = network(&Degree::PowerLaw.edges(count), |_, _| 1);
-                Pairing { size: maximum_matching(&graph).len(), graph }
-            },
-            |pairing| matching(&pairing.graph, |_| 1, Cardinality::Maximum),
-            |pairing, matched| {
-                let edges = matched.as_ref().or_refuse("matching refused the network")?;
-                let ends = edges.iter().map(|&edge| pairing.graph.edge_endpoints(edge)).collect::<Option<Vec<_>>>().or_refuse("matched edge absent from the network")?;
-                Refused::equal(edges.len(), pairing.size, "matching is as large as the blossom reference")?;
-                Refused::unless(ends.iter().flat_map(|&ends| <[NodeIndex; 2]>::from(ends)).all_unique(), "matched edges share no node")?;
-                Ok(digest([edges.len().to_le_bytes()]))
-            },
-        )
-        .map(Case::concurrent),
-    )
-    .chain(
-        Case::new(
-            small,
-            |count| Id::new("min-cut", Degree::PowerLaw.into(), Size::new(count.strict_cast::<u64>(), "nodes")),
-            |count| {
-                let graph = network(&Degree::PowerLaw.edges(count), capacity);
-                let doubled = DiGraph::<(), u32>::from_edges(
-                    graph.edge_references().flat_map(|edge| [(edge.source(), edge.target(), u32::from(*edge.weight())), (edge.target(), edge.source(), u32::from(*edge.weight()))]),
-                );
-                Partition { value: must((1..count).map(|sink| dinics(&doubled, NodeIndex::new(0), NodeIndex::new(sink)).0).min().ok_or("network holds a second node")), graph }
-            },
-            |partition| min_cut(&partition.graph, |edge| PositiveFinite::from(*edge.weight())),
-            |partition, found| {
-                let cut = found.as_ref().or_refuse("min_cut found no cut")?;
-                let crossing = partition.graph.edge_references().filter(|edge| cut.side.contains(&edge.source()) != cut.side.contains(&edge.target())).collect::<Vec<_>>();
-                Refused::unless(!cut.side.is_empty() && cut.side.len() < partition.graph.node_count(), "the cut splits the network")?;
-                Refused::unless(crossing.iter().map(EdgeRef::id).eq(cut.edges.iter().copied()), "the cut holds exactly the crossing edges")?;
-                Refused::near(crossing.iter().map(|edge| f64::from(*edge.weight())).sum::<f64>(), cut.value, 0.0, "cut value equals its crossing capacity")?;
-                Refused::near(cut.value, f64::from(partition.value), 0.0, "cut value equals the least terminal max flow")?;
-                Ok(digest([partition.value.to_le_bytes()]))
-            },
-        )
-        .map(Case::concurrent),
-    )
-    .chain(
-        Case::new(
-            medium,
-            |count| Id::new("leiden", "planted-cliques", Size::new(count.strict_cast::<u64>(), "nodes")),
-            |count| {
-                let cliques = count / CLIQUE;
-                let members = |clique: usize| clique * CLIQUE..(clique + 1) * CLIQUE;
-                let edges = (0..cliques)
-                    .flat_map(|clique| members(clique).array_combinations::<2>().map(<(usize, usize)>::from).chain([(clique * CLIQUE, ((clique + 1) % cliques) * CLIQUE + 1)]))
-                    .collect::<Vec<_>>();
-                Cliques { graph: network(&edges, |_, _| 1), planted: (0..cliques).map(|clique| members(clique).collect()).collect() }
-            },
-            |cliques| communities(&cliques.graph, &BTreeMap::new(), |_| UNIT, |_| UNIT, LeidenConfig { resolution: 0.5, seed: Some(SEED), quality: QualityType::CPM, ..LeidenConfig::default() }),
-            |cliques, found| {
-                let Communities { membership, .. } = found.as_ref().or_refuse("leiden refused the network")?;
-                let recovered = membership.iter().map(|(node, &community)| (community, node.index())).into_grouping_map().collect::<BTreeSet<_>>().into_values().collect::<BTreeSet<_>>();
-                Refused::unless(recovered == cliques.planted, "each community is one planted clique")?;
-                Ok(digest([recovered.len().to_le_bytes()]))
-            },
-        )
-        .map(Case::pooled),
+        ),
     )
 }

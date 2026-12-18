@@ -28,11 +28,14 @@ internal sealed record CachedTexture(IMTLTexture Texture, Seq<TextureKey> Ancest
 
 internal readonly record struct SpareShape(
     nuint Length, MTLPixelFormat Format = default, MTLTextureType Type = default, MTLTextureUsage Usage = default, nuint Width = 0, nuint Height = 0,
-    MTLStorageMode Storage = default) {
+    MTLStorageMode Storage = default, nuint RowBytes = 0) {
     internal static SpareShape Of(MTLTextureDescriptor texture)
         => new(texture.ArrayLength, texture.PixelFormat, texture.TextureType, texture.Usage, texture.Width, texture.Height, texture.StorageMode);
 
-    internal static SpareShape Of(IMTLTexture texture) => new(texture.ArrayLength, texture.PixelFormat, texture.TextureType, texture.Usage, texture.Width, texture.Height, texture.StorageMode);
+    internal static SpareShape Of(IMTLTexture texture)
+        => new(texture.ArrayLength, texture.PixelFormat, texture.TextureType, texture.Usage, texture.Width, texture.Height, texture.StorageMode, texture.BufferBytesPerRow);
+
+    internal IMTLResource StorageOf(IMTLResource resource) => RowBytes != 0 && resource is IMTLTexture { Buffer: { } buffer } ? buffer : resource;
 }
 
 public readonly record struct TextureShape(PixelExtent Extent, MTLPixelFormat Format, MTLTextureUsage Usage);
@@ -175,9 +178,11 @@ public sealed class TexturePool(IMTLDevice device, Option<long> budget = default
     private const long SpareReleases = 1L << 4;
     private const MTLTextureUsage Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite | MTLTextureUsage.RenderTarget;
 
+    private readonly record struct IdleResource(SpareShape Shape, IMTLResource Resource, IMTLResource Storage, long Bytes, long Use);
+
     private readonly Lock _gate = new();
     private readonly Dictionary<TextureKey, CacheEntry> _entries = [];
-    private readonly List<(SpareShape Shape, IMTLResource Resource, long Use)> _spares = [];
+    private readonly List<IdleResource> _spares = [];
     private LanguageExt.HashSet<NativeHandle> _lent;
     private long _uses;
     private bool _disposed;
@@ -198,11 +203,11 @@ public sealed class TexturePool(IMTLDevice device, Option<long> budget = default
     internal Option<T> Spare<T>(SpareShape shape) where T : class, IMTLResource {
         lock (_gate)
             return toSeq(Range(0, _spares.Count)).Rev()
-                .Choose(at => _spares[at].Shape == shape && _spares[at].Resource is T typed ? Some((At: at, Resource: typed)) : None)
+                .Choose(at => _spares[at] is var spare && spare.Shape == shape && spare.Resource is T typed ? Some((At: at, Resource: typed, spare.Storage)) : None)
                 .FoldWhile(Option<T>.None, (_, candidate) => {
                     _spares.RemoveAt(candidate.At);
-                    Option<T> alive = candidate.Resource.SetPurgeableState(MTLPurgeableState.NonVolatile) is not MTLPurgeableState.Empty ? Some(candidate.Resource) : None;
-                    alive.IfNone(candidate.Resource.Dispose);
+                    Option<T> alive = candidate.Storage.SetPurgeableState(MTLPurgeableState.NonVolatile) is not MTLPurgeableState.Empty ? Some(candidate.Resource) : None;
+                    alive.IfNone(() => Discarded(candidate.Resource, candidate.Storage));
                     return alive;
                 }, static step => step.State.IsNone);
     }
@@ -220,8 +225,11 @@ public sealed class TexturePool(IMTLDevice device, Option<long> budget = default
             (released.Bind(static entry => entry.Entry.Ancestors) + toSeq(fresh[true]).Bind(static made => made.Value.Ancestors)).Distinct()
                 .Iter(ancestor => ignore(_entries.TryGetValue(ancestor, out CacheEntry? entry) ? _entries[ancestor] = entry with { Use = use } : entry));
             dropped.Concat(fresh[false].Select(static made => made.Value.Texture)).AsIterable().Iter(Emptied);
-            spared.AsIterable().Iter(rented => rented.Resource.SetPurgeableState(_lent.Contains(rented.Resource.Handle) ? MTLPurgeableState.KeepCurrent : MTLPurgeableState.Volatile));
-            _spares.AddRange(spared.Select(rented => (rented.Shape, rented.Resource, use)));
+            _spares.AddRange(spared.Select(rented => {
+                IMTLResource storage = rented.Shape.StorageOf(rented.Resource);
+                storage.SetPurgeableState(_lent.Contains(rented.Resource.Handle) ? MTLPurgeableState.KeepCurrent : MTLPurgeableState.Volatile);
+                return new IdleResource(rented.Shape, rented.Resource, storage, (long)storage.AllocatedSize, use);
+            }));
             ignore(Shed(_disposed ? long.MaxValue : use - SpareReleases));
             LanguageExt.HashSet<(Type Kind, UInt128 Digest)> replaced = toHashSet(fresh[true].Select(static made => (made.Key.Kind, made.Key.Digest)));
             Seq<KeyValuePair<TextureKey, CacheEntry>> changed = toSeq(_entries.Where(entry => entry.Value.Holds is 0
@@ -234,7 +242,7 @@ public sealed class TexturePool(IMTLDevice device, Option<long> budget = default
             Evicted(cascaded);
             fresh[true].AsIterable().Iter(made => Settled(made.Key, new CacheEntry(made.Value.Texture, 0, use, made.Value.Ancestors, made.Value.Stamps)));
             long resident = _entries.Values.Sum(static entry => (long)entry.Texture.AllocatedSize)
-                + _spares.Sum(static spare => (long)spare.Resource.AllocatedSize);
+                + _spares.Sum(static spare => spare.Bytes);
             return (_disposed, long.Max(resident - Budget, (long)device.CurrentAllocatedSize - (long)device.RecommendedMaxWorkingSetSize)) switch {
                 (true, _) or (_, <= 0L) => unit,
                 (false, var excess) => Evicted(toSeq(_entries.Where(static entry => entry.Value.Holds is 0)
@@ -263,28 +271,36 @@ public sealed class TexturePool(IMTLDevice device, Option<long> budget = default
         });
 
     private long Shed(long before) {
-        Seq<IMTLResource> stale = toSeq(_spares).Filter(spare => spare.Use < before).Map(static spare => spare.Resource).Strict();
-        long freed = stale.Sum(static resource => (long)resource.AllocatedSize);
+        Seq<IdleResource> stale = toSeq(_spares).Filter(spare => spare.Use < before).Strict();
+        long freed = stale.Sum(static spare => spare.Bytes);
         _spares.RemoveAll(spare => spare.Use < before);
-        stale.Iter(Emptied);
+        stale.Iter(spare => Emptied(spare.Resource, spare.Storage));
         return freed;
     }
 
     private long ShedExcess(long excess) {
         (long remaining, int count) = toSeq(_spares).FoldWhile(
             (Remaining: excess, Count: 0),
-            static (state, spare) => (state.Remaining - (long)spare.Resource.AllocatedSize, state.Count + 1),
+            static (state, spare) => (state.Remaining - spare.Bytes, state.Count + 1),
             static step => step.State.Remaining > 0L);
-        Seq<IMTLResource> dropped = toSeq(_spares.Take(count)).Map(static spare => spare.Resource).Strict();
+        Seq<IdleResource> dropped = toSeq(_spares.Take(count)).Strict();
         _spares.RemoveRange(0, count);
-        dropped.Iter(Emptied);
+        dropped.Iter(spare => Emptied(spare.Resource, spare.Storage));
         return excess - remaining;
     }
 
-    private void Emptied(IMTLResource resource) {
-        resource.SetPurgeableState(_lent.Contains(resource.Handle) ? MTLPurgeableState.KeepCurrent : MTLPurgeableState.Empty);
+    private void Emptied(IMTLResource resource) => Emptied(resource, resource);
+
+    private void Emptied(IMTLResource resource, IMTLResource storage) {
+        storage.SetPurgeableState(_lent.Contains(resource.Handle) ? MTLPurgeableState.KeepCurrent : MTLPurgeableState.Empty);
+        Discarded(resource, storage);
+    }
+
+    private void Discarded(IMTLResource resource, IMTLResource storage) {
         _lent = _lent.Remove(resource.Handle);
         resource.Dispose();
+        if (!ReferenceEquals(resource, storage))
+            storage.Dispose();
     }
 
     public void Dispose() {
@@ -327,14 +343,89 @@ public sealed class TexturePool(IMTLDevice device, Option<long> budget = default
                 return error;
             }));
 
-    private Fin<TextureLease> Leased(TextureShape shape, MTLStorageMode storage)
+    /// <summary>Copies encoded texels into a shared 2D color texture.</summary>
+    /// <remarks>The span starts at the lowest address. A negative stride puts the first image row at the end of the span's strided rows.</remarks>
+    public Fin<TextureLease> Leased(TextureShape shape, ReadOnlySpan<byte> bytes, int bytesPerRow) {
+        if (Bounded(shape.Extent) is Fin<PixelExtent>.Fail(var error))
+            return error;
+
+        int texelBytes = TexelBytes(shape.Format);
+        int rowBytes = shape.Extent.Width * texelBytes;
+        int height = shape.Extent.Height;
+        int stride = height is 1 ? rowBytes : bytesPerRow;
+        long sourceStride = long.Abs(stride);
+        long sourceBytes = (height - 1L) * sourceStride + rowBytes;
+        return (texelBytes, sourceBytes) switch {
+            (0, _) => Fault.Of(ImagingReason.Unsupported, shape.Format),
+            _ when sourceStride < rowBytes || sourceBytes > bytes.Length => Fault.Of(ImagingReason.Range, (bytes.Length, bytesPerRow, shape.Extent, shape.Format)),
+            _ => LeasedLinear(shape, rowBytes) switch {
+                Fin<TextureLease>.Succ(var lease) => Fill(lease, bytes, stride, rowBytes, height),
+                var failure => failure,
+            },
+        };
+    }
+
+    private Fin<TextureLease> LeasedLinear(TextureShape shape, int rowBytes) {
+        nuint alignment = device.GetMinimumLinearTextureAlignment(shape.Format);
+        nuint stride = alignment > 0 ? ((nuint)rowBytes + alignment - 1) / alignment * alignment : 0;
+        nuint length = stride * (nuint)shape.Extent.Height;
+        return Fault.Unless(stride > 0 && length <= device.MaxBufferLength && length <= int.MaxValue, MetalReason.Oversize, (shape, length))
+            .Bind(_ => Leased(shape, MTLStorageMode.Shared, stride));
+    }
+
+    private static unsafe Fin<TextureLease> Fill(TextureLease lease, ReadOnlySpan<byte> bytes, int stride, int rowBytes, int height) {
+        IMTLTexture texture = lease.Texture;
+        if (texture.Buffer is not { Contents: not 0 and var address }) {
+            lease.Dispose();
+            return Fault.Of(MetalReason.Refused, lease.Shape);
+        }
+
+        int pitch = (int)texture.BufferBytesPerRow;
+        Span<byte> contents = new((byte*)address + texture.BufferOffset, pitch * height);
+        if (stride == pitch) {
+            bytes[..((height - 1) * pitch + rowBytes)].CopyTo(contents);
+        } else {
+            int origin = stride < 0 ? -(height - 1) * stride : 0;
+            for (int row = 0; row < height; row++)
+                bytes.Slice(origin + row * stride, rowBytes).CopyTo(contents.Slice(row * pitch, rowBytes));
+        }
+
+        return lease;
+    }
+
+    private static int TexelBytes(MTLPixelFormat format) => format switch {
+        MTLPixelFormat.A8Unorm or MTLPixelFormat.R8Unorm or MTLPixelFormat.R8Unorm_sRGB or MTLPixelFormat.R8Snorm or MTLPixelFormat.R8Uint or MTLPixelFormat.R8Sint => 1,
+        MTLPixelFormat.RG8Unorm or MTLPixelFormat.RG8Unorm_sRGB or MTLPixelFormat.RG8Snorm or MTLPixelFormat.RG8Uint or MTLPixelFormat.RG8Sint
+            or MTLPixelFormat.R16Unorm or MTLPixelFormat.R16Snorm or MTLPixelFormat.R16Uint or MTLPixelFormat.R16Sint or MTLPixelFormat.R16Float
+            or MTLPixelFormat.B5G6R5Unorm or MTLPixelFormat.A1BGR5Unorm or MTLPixelFormat.ABGR4Unorm or MTLPixelFormat.BGR5A1Unorm => 2,
+        MTLPixelFormat.BGRA8Unorm or MTLPixelFormat.BGRA8Unorm_sRGB
+            or MTLPixelFormat.RGBA8Unorm or MTLPixelFormat.RGBA8Unorm_sRGB or MTLPixelFormat.RGBA8Snorm or MTLPixelFormat.RGBA8Uint or MTLPixelFormat.RGBA8Sint
+            or MTLPixelFormat.RG16Unorm or MTLPixelFormat.RG16Snorm or MTLPixelFormat.RG16Uint or MTLPixelFormat.RG16Sint or MTLPixelFormat.RG16Float
+            or MTLPixelFormat.R32Uint or MTLPixelFormat.R32Sint or MTLPixelFormat.R32Float
+            or MTLPixelFormat.RGB10A2Unorm or MTLPixelFormat.RGB10A2Uint or MTLPixelFormat.BGR10A2Unorm or MTLPixelFormat.RG11B10Float or MTLPixelFormat.RGB9E5Float
+            or MTLPixelFormat.BGR10_XR or MTLPixelFormat.BGR10_XR_sRGB => 4,
+        MTLPixelFormat.RGBA16Unorm or MTLPixelFormat.RGBA16Snorm or MTLPixelFormat.RGBA16Uint or MTLPixelFormat.RGBA16Sint or MTLPixelFormat.RGBA16Float
+            or MTLPixelFormat.RG32Uint or MTLPixelFormat.RG32Sint or MTLPixelFormat.RG32Float
+            or MTLPixelFormat.BGRA10_XR or MTLPixelFormat.BGRA10_XR_sRGB => 8,
+        MTLPixelFormat.RGBA32Uint or MTLPixelFormat.RGBA32Sint or MTLPixelFormat.RGBA32Float => 16,
+        _ => 0,
+    };
+
+    private Fin<TextureLease> Leased(TextureShape shape, MTLStorageMode storage, nuint stride = 0)
         => Bounded(shape.Extent).Bind(extent => {
-            using MTLTextureDescriptor descriptor = MTLTextureDescriptor.CreateTexture2DDescriptor(shape.Format, (nuint)extent.Width, (nuint)extent.Height, mipmapped: false);
-            descriptor.Usage = shape.Usage;
-            descriptor.StorageMode = storage;
-            return Spare<IMTLTexture>(SpareShape.Of(descriptor)).Match(Some: Fin.Succ, None: () => Allocated(descriptor))
-                .Map(texture => new TextureLease(texture, shape, Returned));
+            using MTLTextureDescriptor descriptor = new() {
+                TextureType = MTLTextureType.k2D, PixelFormat = shape.Format, Width = (nuint)extent.Width, Height = (nuint)extent.Height, StorageMode = storage, Usage = shape.Usage,
+            };
+            lock (_gate)
+                return _disposed ? Error.New(new ObjectDisposedException(nameof(TexturePool))) : Spare<IMTLTexture>(SpareShape.Of(descriptor) with { RowBytes = stride })
+                    .Match(Some: Fin.Succ, None: () => stride == 0 ? Allocated(descriptor) : Linear(descriptor, stride))
+                    .Map(texture => new TextureLease(texture, shape, Returned));
         });
+
+    private Fin<IMTLTexture> Linear(MTLTextureDescriptor descriptor, nuint stride) {
+        using IMTLBuffer? storage = device.CreateBuffer(stride * descriptor.Height, MTLResourceOptions.StorageModeShared);
+        return Optional(storage?.CreateTexture(descriptor, 0, stride)).ToFin(Fault.Of(MetalReason.Refused, (descriptor.Width, descriptor.Height, descriptor.PixelFormat, stride)));
+    }
 
     private Unit Returned(IMTLTexture texture) => Released([], [], spared: [(SpareShape.Of(texture), texture)], dropped: [], HashMap<UInt128, UInt128>());
 

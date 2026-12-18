@@ -38,10 +38,13 @@ public sealed record AppearanceOptions(
     CommandPromptStyle PromptStyle,
     bool Autocomplete,
     bool Fuzzy,
-    [property: Range(16, 64)] int ToolbarIcons,
-    [property: Range(16, 64)] int TabIcons,
-    [property: Range(16, 64)] int PanelButtons,
-    bool Sidebar) : IDomains<AppearanceOptions> {
+    [property: Range(Appearance.IconMinimum, Appearance.IconMaximum)] int ToolbarIcons,
+    [property: Range(Appearance.IconMinimum, Appearance.IconMaximum)] int TabIcons,
+    [property: Range(Appearance.IconMinimum, Appearance.PanelIconMaximum)] int PanelButtons,
+    [property: Range(Appearance.PaddingMinimum, Appearance.PaddingMaximum)] int ToolbarPadding,
+    bool Sidebar,
+    ChromeOptions Chrome,
+    CrosshairOptions Crosshair) : IDomains<AppearanceOptions> {
 
     private Seq<RhinoTheme> Themes { get; init; }
 
@@ -65,12 +68,14 @@ public sealed record AppearanceOptions(
         s_theme.State,
         Appearance.Choices,
         OpenToolbars.Sidebar.State,
-        static (theme, choices, sidebar) => new AppearanceOptions(
+        Appearance.Chrome.State,
+        Appearance.Crosshair.State,
+        static (theme, choices, sidebar, chrome, crosshair) => new AppearanceOptions(
             theme.Current, choices.Dark, choices.Prompt, choices.Style, choices.Autocomplete, choices.Fuzzy,
-            choices.ToolbarIcons, choices.TabIcons, choices.PanelButtons, sidebar) { Themes = theme.Available },
+            choices.ToolbarIcons, choices.TabIcons, choices.PanelButtons, choices.ToolbarPadding, sidebar, chrome, crosshair) { Themes = theme.Available },
         static options => ((options.Theme, options.Themes),
             new InterfaceChoices(options.DarkMode, options.Prompt, options.PromptStyle, options.Autocomplete, options.Fuzzy,
-                options.ToolbarIcons, options.TabIcons, options.PanelButtons), options.Sidebar));
+                options.ToolbarIcons, options.TabIcons, options.PanelButtons, options.ToolbarPadding), options.Sidebar, options.Chrome, options.Crosshair));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

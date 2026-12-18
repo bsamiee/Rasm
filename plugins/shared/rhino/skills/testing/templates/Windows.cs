@@ -17,7 +17,7 @@ public static partial class RhinoProcess {
 
     private static partial DirectoryInfo? CreateProfile() => null;
 
-    private static partial void Prepare(string application, DirectoryInfo? profile) {
+    private static partial void Prepare(string application) {
         Resolver.Initialize(Path.GetFullPath(Path.Join(application, "..")));
         string[] runtimes = Directory.GetDirectories(
             Path.GetFullPath(Path.Join(Resolver.RhinoSystemDirectory, "..", "Plug-ins")),

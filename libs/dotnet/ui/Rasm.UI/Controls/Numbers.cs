@@ -12,7 +12,7 @@ using Rasm.UI.Media;
 using Rasm.UI.Parts;
 using Rasm.UI.Plotting;
 using Rasm.UI.Styling;
-using Rasm.UI.Typography;
+using SkiaSharp;
 
 namespace Rasm.UI.Controls;
 
@@ -29,6 +29,7 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
     public Option<Factor> Fine { get; init; }
     public Option<int> Primary { get; init; }
     public Option<double> Neutral { get; init; }
+    internal Option<Key> SharedColumns { get; init; }
     public BoxSizing Thumb { get; init; } = BoxSizing.Content;
     public AxisRange Band { get; init; } = AxisRange.Unit;
     public Option<Func<(View Track, View Entry), View>> Presentation { get; init; }
@@ -47,74 +48,62 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
     private View Shown(Numbers<T> numbers, Context context) {
         Option<Seq<double>> values = Value.Value.Map(value => numbers.Read(value).Strict());
         Scale domain = Numbers<T>.Scaled(Value.Domain);
-        Scale scale = Neutral.Fold(domain.Over(values.IfNone([])), static (held, origin) => held with { Origin = origin });
-        Notation notation = scale.Notation;
+        Scale scale = domain.Over(values.IfNone([]));
         QuantityFormat format = Value.Formatted(context.Format);
-        Func<Seq<double>, string> listed = shown => format.Culture.TextInfo.Listed(shown.Map(held => format.Write(notation, held)));
+        (View text, View entry) = numbers.Entry(Value, domain, format, values);
         NodaTime.Duration repeat = context.Theme.Host.Repeat;
-        View text = Value.Mixed
-            ? Bound.Blank
-            : values.Map(shown => (View)new Text(shown.Head.Filter(_ => shown.Count is 1).Bind(scale.LandmarkAt).Map(static mark => mark.Title).IfNone(() => listed(shown))) {
-                Role = TypeRole.Value,
-                MaxLines = 1,
-            }).IfNone(Bound.Blank);
-        View entry = new Opening(text, new Lazy<View>(() => Entry(numbers, domain, listed, format))) {
-            Trigger = new Trigger.Typed(),
-            Side = UnitPoint.Center,
-        };
-        View face = Presentation.Map(draw => draw((Barred(numbers, scale, values, None), entry))).IfNone(() => Form.SwitchPartially(
+        View face = Presentation.Map(draw => draw((Barred(numbers, scale, values, format, None), entry))).IfNone(() => Form.SwitchPartially(
             (Bar: this, Numbers: numbers, Scale: scale, Values: values, Repeat: repeat, Entry: entry, Format: format),
-            @default: static (held, _) => held.Bar.Arrowed(held.Numbers, held.Scale, held.Values, held.Repeat,
-                held.Bar.Barred(held.Numbers, held.Scale, held.Values, Some(held.Entry))),
+            @default: static (held, _) => held.Bar.Arrowed(held.Numbers, held.Scale, held.Repeat, held.Format,
+                held.Bar.Barred(held.Numbers, held.Scale, held.Values, held.Format, Some(held.Entry))),
             scrub: static held => held.Bar.Scrubbed(held.Numbers, held.Scale, held.Entry, held.Format),
             stepper: static held => new Flex(PhysicalAxis.Horizontal,
-                held.Bar.Arrow(held.Numbers, held.Values, held.Repeat, -1),
+                held.Bar.Arrow(held.Numbers, held.Scale, held.Repeat, held.Format, -1),
                 held.Entry with { BoxSizing = held.Entry.BoxSizing with { Width = Sizing.Fill } },
-                held.Bar.Arrow(held.Numbers, held.Values, held.Repeat, 1)),
-            meter: static held => held.Bar.Arrowed(held.Numbers, held.Scale, held.Values, held.Repeat,
-                held.Bar.Barred(held.Numbers, held.Scale, held.Values, None))));
+                held.Bar.Arrow(held.Numbers, held.Scale, held.Repeat, held.Format, 1)),
+            meter: static held => held.Bar.Arrowed(held.Numbers, held.Scale, held.Repeat, held.Format,
+                held.Bar.Barred(held.Numbers, held.Scale, held.Values, held.Format, None))));
         return (face with {
+            Key = Value.Key,
             Style = Presentation.IsSome ? face.Style with { States = face.Style.States.Union(Value.Marks) }
                 : new(Filled ? StyleRole.Field : StyleRole.Track) { States = Value.Marks },
             Behavior = face.Behavior with { Help = Form == ControlForm.Meter ? Some(text) : face.Behavior.Help },
             Spoken = Accessible.Derived with {
-                Role = AccessRole.Slider,
+                Role = Value.Settable ? AccessRole.Group : AccessRole.Status,
                 Label = Value.Name,
                 Help = Value.Help,
                 Orientation = Along,
                 Value = values.Bind(shown => shown.Count switch {
-                    1 => shown.Head.Map(held => (AccessValue)new AccessValue.Ranged(held, domain.Ends.Low, domain.Ends.High) {
-                        Description = Some(format.Write(notation, held)),
+                    1 => shown.Head.Map(held => (AccessValue)new AccessValue.Ranged(held, domain.Limits.Low, domain.Limits.High) {
+                        Description = Some(format.Write(domain.Notation, held)),
                     }),
-                    _ => Some<AccessValue>(new AccessValue.Text(listed(shown))),
+                    _ => Some<AccessValue>(new AccessValue.Text(format.Write(domain.Notation, shown))),
                 }),
             },
         }).Stretched(Along);
     }
 
-    private Layers Barred(Numbers<T> numbers, Scale scale, Option<Seq<double>> values, Option<View> label) {
+    private Layers Barred(Numbers<T> numbers, Scale scale, Option<Seq<double>> values, QuantityFormat format, Option<View> label) {
         Seq<int> indices = toSeq(Range(0, values.Map(static shown => shown.Count).IfNone(1))).Strict();
-        Seq<View> tracks = numbers.Ordered || Ends ? [Track(numbers, scale, indices, values)] : indices.Map(index => Track(numbers, scale, [index], values));
+        Seq<View> tracks = numbers.Ordered || Ends ? [Track(numbers, scale, indices, values, format)] : indices.Map(index => Track(numbers, scale, [index], values, format));
         return new Layers((tracks.Count is 1 ? tracks : Seq<View>(new Flex(Along, tracks) { Gap = Gap.Row })) + label.ToSeq()) {
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
         };
     }
 
-    private View Track(Numbers<T> numbers, Scale scale, Seq<int> held, Option<Seq<double>> values) {
+    private View Track(Numbers<T> numbers, Scale scale, Seq<int> held, Option<Seq<double>> values, QuantityFormat format) {
         (double low, double high) = scale.Usual.IfNone(scale.Ends);
-        Scale motion = scale with { Landmarks = [] };
         Seq<float> marks = scale.Landmarks.Filter(mark => mark.At >= low && mark.At <= high).Map(mark => (float)scale.Share(mark.At)).Distinct().Strict();
         Seq<float> neutral = Neutral.Filter(at => at >= low && at <= high).Map(at => (float)scale.Share(at)).ToSeq();
         Seq<Vector2> stops = (marks + neutral + (scale.Endless ? [] : Seq(low, high).Filter(double.IsFinite).Map(at => (float)scale.Share(at))))
             .Map(share => Along.With(s_middle, share)).Distinct().Strict();
-        return new Part.Drag<T>(Value, Grips.Fixed(held.Map(index => Lens<T, Vector2>.New(
-            value => Along.With(s_middle, (float)scale.Share(numbers.Read(value).At(index).IfNone(scale.Origin))),
-            at => value => Moved(numbers, motion, value, index, Along.Of(at)))))) {
+        return new Part.Drag<T>(Value, Handles(numbers, scale, Along, held)) {
             Fine = Fine,
             Detents = stops,
             Face = (key, _) => new Layers {
                 BoxSizing = Thumb,
                 Style = new(StyleRole.Handle) { Rules = Primary.Map(index => key == Grips.Keyed(index) ? s_mark : s_soft).IfNone(StyleSheet.Empty) },
+                Spoken = values.Map(shown => Handle(shown, key, numbers, scale, format)).IfNone(Accessible.Derived),
             },
         }.Drawn(PlotPlane.Track.Unit(Along), Behind
             + (Filled ? [] : Seq(new Layers { Style = new(StyleRole.Track) }.Stretched(Along)))
@@ -133,10 +122,7 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
             from start in anchor
             select new Func<Vector2, Vector2>(delta => scale.Scrubbed(start, delta.X, -delta.Y, scaleSteps.Pitch, scaleSteps.Spacing, scaleSteps.Steps)
                 .Map(step => new Vector2((float)scale.Share(step.Value.At) - (float)scale.Share(start), 0f)).IfFail(Vector2.Zero));
-        Scale motion = scale with { Landmarks = [] };
-        Grips<T> grips = Grips.Along(plane, Lens<T, float>.New(
-            value => (float)scale.Share(numbers.Read(value).Head.IfNone(scale.Origin)),
-            share => value => Moved(numbers, motion, value, 0, share)));
+        Grips<T> grips = Handles(numbers, scale, plane.Along, [0]);
         Option<View> ladder = Ladder.Filter(static steps => !steps.Steps.IsEmpty).Map(steps => (View)new Flex(PhysicalAxis.Vertical,
             steps.Steps.Rev().Map(step => (View)new Text(format.Write(scale.Notation, (float)step)) {
                 Role = TypeRole.Value,
@@ -146,82 +132,134 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
             Ground = Some(CursorShape.Resizing(PhysicalAxis.Horizontal)),
             Fine = Fine,
             Travel = travel,
+            Face = (key, _) => new Layers { Spoken = Value.Value.Map(value => Handle(numbers.Read(value), key, numbers, scale, format)).IfNone(Accessible.Derived) },
             Detents = (scale.Landmarks.Map(mark => mark.At) + (scale.Endless ? [] : Seq(scale.Ends.Low, scale.Ends.High)))
                     .Filter(double.IsFinite).Map(at => new Vector2((float)scale.Share(at), s_middle.Y)).Distinct().Strict(),
         }.Drawn(plane, new Text(Value.Name) { Role = TypeRole.Label, MaxLines = 1 });
-        return new Grid(new Tracks(Sizing.Content, Sizing.Fill), Seq(scrub with { Behavior = scrub.Behavior with { Help = ladder } }, entry));
+        return new Grid(new Tracks(Sizing.Content, Sizing.Fill) { Shared = SharedColumns },
+            Seq(scrub with { Behavior = scrub.Behavior with { Help = ladder } }, entry));
     }
 
-    private View Arrowed(Numbers<T> numbers, Scale scale, Option<Seq<double>> values, NodaTime.Duration repeat, View bar)
-        => scale.Step is > 0d and < double.PositiveInfinity || scale.Endless || numbers.Ordered
-            ? new Flex(PhysicalAxis.Horizontal, Arrow(numbers, values, repeat, -1), bar, Arrow(numbers, values, repeat, 1)) { Gap = Gap.Row }
+    private View Arrowed(Numbers<T> numbers, Scale scale, NodaTime.Duration repeat, QuantityFormat format, View bar)
+        => Value.Settable && (scale.HasStep || numbers.Ordered)
+            ? new Flex(Along, Arrow(numbers, scale, repeat, format, Along == PhysicalAxis.Horizontal ? -1 : 1), bar,
+                Arrow(numbers, scale, repeat, format, Along == PhysicalAxis.Horizontal ? 1 : -1)) { Gap = Gap.Row }
             : bar;
 
-    private View Arrow(Numbers<T> numbers, Option<Seq<double>> values, NodaTime.Duration repeat, int sign)
-        => Controls.Form.Arrow(sign, new Part.Press(_ => Shifted(numbers, values, sign)) { Repeats = repeat });
+    private View Arrow(Numbers<T> numbers, Scale scale, NodaTime.Duration repeat, QuantityFormat format, int sign) {
+        View face = Controls.Form.Arrow(sign, new Part.Press(_ => Shifted(numbers, scale, EditPhase.Commit, sign)) {
+            Repeats = repeat,
+            RepeatAction = Some<Func<SKRect, IO<Unit>>>(_ => Shifted(numbers, scale, EditPhase.Step, sign)),
+            Cancelled = Value.Edited(new Edit<T>(EditPhase.Cancel, static value => value)),
+        });
+        return face with {
+            Style = face.Style with {
+                States = Value.Settable ? [] : [StyleState.Disabled],
+                Transform = Along == PhysicalAxis.Vertical && Form != ControlForm.Stepper
+                    ? Some(SKMatrix.CreateRotation(-sign * float.Pi / 2f))
+                    : face.Style.Transform,
+            },
+            Spoken = face.Spoken with {
+                Label = Messages.Of(typeof(View).Assembly).Write(format.Culture, sign < 0 ? "Value.Decrease" : "Value.Increase", ("field", Value.Name)),
+            },
+        };
+    }
 
     // --- [EDITS]
 
-    private T Moved(Numbers<T> numbers, Scale scale, T value, int index, float share) {
-        Seq<double> now = numbers.Read(value);
-        double target = scale.Moved(scale.Ends.Low, share, Gear.Normal);
-        Option<double> before = now.Take(index).Last;
-        Option<double> after = now.Skip(index + 1).Head;
-        (Option<double> Floor, Option<double> Ceiling) bounds = now.Head.Exists(first => now.Last.Exists(last => first > last)) ? (after, before) : (before, after);
-        double placed = now.At(index).Filter(_ => numbers.Ordered || Ends)
-            .Map(_ => double.Max(double.Min(target, bounds.Ceiling.IfNone(double.PositiveInfinity)), bounds.Floor.IfNone(double.NegativeInfinity)))
-            .IfNone(target);
-        return numbers.Written(value, now.Map((held, at) => at == index ? placed : held)).IfFail(value);
+    private Grips<T> Handles(Numbers<T> numbers, Scale scale, PhysicalAxis along, Seq<int> channels) {
+        Seq<double> stops = scale.Landmarks.Map(static mark => mark.At)
+            + Neutral.ToSeq() + Seq(scale.Ends.Low, scale.Ends.High).Filter(_ => !scale.Endless);
+        Seq<(float Share, double At)> detents = stops.Filter(double.IsFinite).Map(at => ((float)scale.Share(at), at)).Strict();
+        Func<T, Seq<Grip>> read = value => {
+            Seq<double> shown = numbers.Read(value).Strict();
+            return channels.Choose(index => shown.At(index).Map(number =>
+                new Grip(Grips.Keyed(index), along.With(s_middle, (float)scale.Share(number)))));
+        };
+        return new(read,
+            (value, targets, modifiers) => (targets.Fold(value, (held, grip) => Place(held, grip.Key, along.Of(grip.At), modifiers).IfNone(held)), [])) {
+            Placed = (value, at, nearest) => from key in nearest
+                                             from moved in Place(value, key, along.Of(at), KeyModifiers.None)
+                                             select (moved, key),
+            Incremented = Some<Func<T, Key, int, Gear, Option<T>>>((value, key, steps, gear) =>
+                Adjust(value, key, (current, _) => scale.HasStep
+                    ? scale.Nudged(current, steps, gear)
+                    : scale.AtShare((float)scale.Share(current) + gear.Factor * steps * Scale.Percent.Step))),
+            Endpoint = Some<Func<T, Key, int, Option<T>>>((value, key, sign) => Adjust(value, key,
+                (_, ends) => sign < 0 ? ends.Low : ends.High)),
+            Assigned = Some<Func<T, Key, double, Option<T>>>((value, key, number) => Adjust(value, key,
+                (_, ends) => number >= ends.Low && number <= ends.High ? number : double.NaN)),
+        };
+
+        Option<T> Place(T value, Key key, float share, KeyModifiers modifiers)
+            => Adjust(value, key, (_, _) => detents.Find(stop => stop.Share == share && !modifiers.HasFlag(KeyModifiers.Option))
+                .Map(static stop => stop.At)
+                .IfNone(() => scale.Positioned(share, modifiers.HasFlag(KeyModifiers.Option) ? Gear.Fine : Gear.Normal)));
+
+        Option<T> Adjust(T value, Key key, Func<double, (double Low, double High), double> change)
+            => from index in key is Key.Ordinal ordinal ? Some(int.CreateSaturating(ordinal.Index)) : None
+               let values = numbers.Read(value).Strict()
+               from before in values.At(index)
+               let ends = Limits(numbers, scale, values, index)
+               let target = change(before, ends)
+               where double.IsFinite(target) && ends.Low <= ends.High
+               let placed = scale.Nearest(double.Clamp(target, ends.Low, ends.High)).At
+               from written in numbers.Replaced(value, values, index, placed).ToOption()
+               select written;
     }
 
-    private IO<Unit> Shifted(Numbers<T> numbers, Option<Seq<double>> values, int sign)
-        => values.Filter(_ => numbers.Ordered)
-            .Bind(static shown => from first in shown.Head from last in shown.Last select last - first)
-            .Match(
-                Some: span => Value.Edited(new Edit<T>(EditPhase.Commit, current => numbers.Written(current, numbers.Read(current).Map(held => held + sign * span)))),
-                None: () => Value.Stepped(sign, Gear.Normal));
-
-    private TextField Entry(Numbers<T> numbers, Scale scale, Func<Seq<double>, string> listed, QuantityFormat format) {
-        Atom<(Option<Error> Refused, Option<string> Confirmed)> session = Atom((Option<Error>.None, Option<string>.None));
-        Bound<string> entry = Value.Focused(value => Some(listed(numbers.Read(value))),
-            (value, typed) => format.Read(scale, numbers.Read(value), typed).Bind(parsed => numbers.Written(value, parsed)));
-        return new TextField(entry with { Edited = Edited }) { Refusal = Some(() => session.Value.Refused) };
-
-        IO<Unit> Edited(Edit<string> edit)
-            => edit.Phase == EditPhase.Cancel || edit.Phase == EditPhase.Begin
-                ? session.SwapIO(static _ => (None, None)).Bind(_ => entry.Edited(edit))
-                : (from value in Value.Value.ToFin(Fault.Of(UIReason.Missing, Value.Key))
-                   from text in edit.From(entry.Value)
-                   from parsed in format.Read(scale, numbers.Read(value), text)
-                   select Entered(text, parsed, edit.Phase))
-                    .IfFail(error => session.SwapIO(_ => (Some(error), None)).Bind(_ => Value.Edited(new Edit<T>(EditPhase.Preview, _ => error))));
-
-        IO<Unit> Entered(string text, Seq<double> parsed, EditPhase phase) {
-            Seq<(double Number, double At, Option<Error> Refusal)> stops = parsed.Map(number => {
-                (double at, Option<Error> refusal) = scale.Nearest(number);
-                return (number, at, refusal);
-            }).Strict();
-            Option<Error> error = stops.Choose(stop => stop.Refusal.Map(reason => Error.New(reason.Code,
-                Messages.Of(typeof(View).Assembly).Write(format.Culture, stop.Number > stop.At ? "Limit.Above" : "Limit.Below",
-                    ("limit", format.Write(scale.Notation, stop.At))), reason))).Head;
-            Seq<double> target = stops.Map(static stop => stop.At).Strict();
-            Edit<T> accepted = new(phase, current => numbers.Written(current, target).Map(next => Value.Domain.Nearest(next).At));
-            Edit<T> direct = new(phase, current => numbers.Written(current, parsed));
-            bool flagged = phase == EditPhase.Commit && error.IsSome;
-            return session.SwapIO(held => (flagged, held.Confirmed == Some(text)) switch {
-                (true, true) => (None, None),
-                (true, false) => (error, Some(text)),
-                (false, _) => (error, None),
-            }).Bind(swapped => Value.Edited(flagged && swapped.Refused.IsNone
-                ? accepted
-                : swapped.Confirmed.Bind(_ => error).Map(reason => new Edit<T>(EditPhase.Preview, _ => reason)).IfNone(direct)));
-        }
+    private (double Low, double High) Limits(Numbers<T> numbers, Scale scale, Seq<double> values, int index) {
+        (double low, double high) = scale.Limits;
+        if (!numbers.Ordered && !Ends) return (low, high);
+        Option<double> before = index is 0 ? None : values.At(index - 1);
+        Option<double> after = values.At(index + 1);
+        (Option<double> floor, Option<double> ceiling) = values.Head.Exists(first => values.Last.Exists(last => first > last))
+            ? (after, before) : (before, after);
+        return (double.Max(low, floor.IfNone(low)), double.Min(high, ceiling.IfNone(high)));
     }
+
+    private Accessible Handle(Seq<double> values, Key key, Numbers<T> numbers, Scale scale, QuantityFormat format)
+        => (from index in key is Key.Ordinal ordinal ? Some(int.CreateSaturating(ordinal.Index)) : None
+            from number in values.At(index)
+            let range = Limits(numbers, scale, values, index)
+            let labels = Messages.Of(typeof(View).Assembly)
+            let spoken = values.Count is 1 ? Value.Name
+                : labels.Write(format.Culture, "Value.Component", ("field", Value.Name), ("index", index + 1))
+            select Accessible.Derived with {
+                Role = AccessRole.Slider,
+                Label = spoken,
+                Help = Value.Help,
+                Value = Some<AccessValue>(new AccessValue.Ranged(number, range.Low, range.High) {
+                    Description = scale.LandmarkAt(number).Map(static mark => mark.Title) || Some(format.Write(scale.Notation, number)),
+                }),
+            }).IfNone(Accessible.Derived);
+
+    private IO<Unit> Shifted(Numbers<T> numbers, Scale scale, EditPhase phase, int sign)
+        => Value.Edited(new Edit<T>(phase, current => {
+            Seq<double> shown = numbers.Read(current).Strict();
+            (double low, double high) = scale.Limits;
+            return (numbers.Ordered, shown) switch {
+                (_, []) => current,
+                (true, [var first, _, ..]) => PastRange(first, shown.Last.IfNone(first)),
+                _ => numbers.Written(current, shown.Map((held, index) => Primary.ForAll(channel => channel == index)
+                    ? scale.HasStep ? scale.Nudged(held, sign, Gear.Normal)
+                        : scale.Nearest(scale.AtShare((float)scale.Share(held) + sign * Scale.Percent.Step)).At
+                    : held)),
+            };
+
+            Fin<T> PastRange(double first, double last) {
+                double from = double.Min(first, last);
+                double to = double.Max(first, last);
+                return low - from <= high - to
+                    ? numbers.Written(current, shown.Map(held => held + double.Clamp(sign * (to - from), low - from, high - to)))
+                    : Fault.Of(UIReason.Range, (from, to));
+            }
+        }));
 
     // --- [PLACES]
 
     private Option<View> Spanned(Scale scale, Seq<double> shown)
-        => Reach.Of([.. (shown.Count is 1 ? shown.Add(scale.Origin) : shown).Map(held => (float)scale.Share(held))]).Range
+        => Reach.Of([.. (shown.Count is 1 ? shown.Add(Neutral.IfNone(scale.Origin)) : shown).Map(held => (float)scale.Share(held))]).Range
             .Map(span => (View)new Mark(Along.Map(
                 horizontal: new Figure.Region { First = span, Second = Band }, vertical: new Figure.Region { First = Band, Second = span })) {
                 Style = new(StyleRole.Span) { Rules = Primary.IsSome ? s_span : StyleSheet.Empty },
@@ -295,22 +333,42 @@ public sealed record Dial<T>(Bound<T> Value) : View.Component where T : notnull 
 
     // --- [DRAWING]
 
-    public override View Drawn(Context context) => Numbers<T>.Derived.Match(Some: Turned, None: () => new Reading<T>(Value).Drawn(context));
+    public override View Drawn(Context context)
+        => Numbers<T>.Derived.Match(Some: numbers => Turned(numbers, Value.Formatted(context.Format)), None: () => new Reading<T>(Value).Drawn(context));
 
-    private View Turned(Numbers<T> numbers) {
-        Scale scale = Numbers<T>.Scaled(Value.Domain).Over(Value.Value.Map(numbers.Read).IfNone([]));
+    private View Turned(Numbers<T> numbers, QuantityFormat format) {
+        Option<Seq<double>> values = Value.Value.Map(value => numbers.Read(value).Strict());
+        Scale domain = Numbers<T>.Scaled(Value.Domain);
+        Scale scale = domain.Over(values.IfNone([]));
         bool whole = scale.Curve is ScaleCurve.Periodic;
         Fraction sweep = whole ? Fraction.MaxValue : Sweep;
         float start = Reading.Top + (float)sweep / 2f;
         PlotPlane.Polar plane = whole ? PlotPlane.Polar.Unit : Reading.Turn;
-        Option<double> held = Value.Value.Bind(value => numbers.Read(value).Head);
+        Option<double> held = values.Bind(static shown => shown.Head);
         View drawn = new Part.Drag<T>(Value, Grips.Fixed(Lens<T, Vector2>.New(
             value => new Vector2(start - (float)sweep * (float)scale.Share(numbers.Read(value).Head.IfNone(scale.Origin)), 1f),
-            at => value => (float)sweep > 0f ? numbers.Written(value, [scale.Moved(scale.Ends.Low, (start - at.X) / (float)sweep, Gear.Normal)]).IfFail(value) : value)) with {
-            Incremented = (value, _, sign) => numbers.Read(value).Head
-                .Filter(_ => scale.Step is > 0d and < double.PositiveInfinity || scale.Endless)
-                .Bind(number => numbers.Written(value, [scale.Nudged(number, sign, Gear.Normal)]).ToOption()),
-        }).Drawn(plane,
+            at => value => (float)sweep > 0f
+                ? Adjust(value, _ => scale.Positioned((start - at.X) / (float)sweep, Gear.Normal)).IfNone(value)
+                : value)) with {
+            Incremented = Some<Func<T, Key, int, Gear, Option<T>>>((value, _, steps, gear) => Adjust(value, number =>
+                scale.HasStep ? scale.Nudged(number, steps, gear)
+                    : scale.AtShare((float)scale.Share(number) + steps * gear.Factor * Scale.Percent.Step))),
+            Endpoint = Some<Func<T, Key, int, Option<T>>>((value, _, sign) => whole ? None : Adjust(value, _ =>
+                sign < 0 ? scale.Limits.Low : scale.Limits.High)),
+            Assigned = Some<Func<T, Key, double, Option<T>>>((value, _, number) => scale.Nearest(number).Refusal.IsNone
+                ? Adjust(value, _ => number) : None),
+        }) {
+            Face = (_, _) => new Layers {
+                Spoken = Accessible.Derived with {
+                    Role = AccessRole.Slider,
+                    Label = Value.Name,
+                    Help = Value.Help,
+                    Value = held.Map(number => (AccessValue)new AccessValue.Ranged(number, scale.Limits.Low, scale.Limits.High) {
+                        Description = format.Write(scale.Notation, number),
+                    }),
+                },
+            },
+        }.Drawn(plane,
             Seq(Reading.Arc(start, sweep, Fraction.MinValue, Fraction.MaxValue, StyleRole.Track, None, []))
                 .Add(held.Bind(number => Reading.Arc(start, sweep,
                     Fraction.Clamped(float.Min((float)scale.Share(scale.Origin), (float)scale.Share(number))),
@@ -319,25 +377,94 @@ public sealed record Dial<T>(Bound<T> Value) : View.Component where T : notnull 
                 .Add(held.Map(number => start - (float)sweep * (float)scale.Share(number)).Map(at => (View)new Mark(new Figure.Path([new Vector2(at, 0f), new Vector2(at, 1f)])) {
                     Style = new(StyleRole.Needle),
                 }))
-                .Somes());
+                .Somes().Add(numbers.Entry(Value, domain, format, values).Entry));
         return drawn with {
+            Key = Value.Key,
             Style = drawn.Style with { States = drawn.Style.States.Union(Value.Marks) },
             BoxSizing = BoxSizing.Content with { Aspect = plane.Aspect },
             Spoken = Accessible.Derived with {
-                Role = AccessRole.Slider,
+                Role = Value.Settable ? AccessRole.Group : AccessRole.Status,
                 Label = Value.Name,
                 Help = Value.Help,
-                Value = held.Map(number => (AccessValue)new AccessValue.Ranged(number, scale.Low, scale.High)),
+                Value = held.Map(number => (AccessValue)new AccessValue.Text(format.Write(scale.Notation, number))),
             },
         };
+
+        Option<T> Adjust(T value, Func<double, double> change) {
+            Seq<double> shown = numbers.Read(value).Strict();
+            return from before in shown.Head
+                   let candidate = change(before)
+                   where double.IsFinite(candidate)
+                   from after in numbers.Replaced(value, shown, 0, scale.Nearest(candidate).At).ToOption()
+                   select after;
+        }
     }
 }
 
 internal sealed record Numbers<T>(Func<T, Seq<double>> Read, Func<T, Seq<double>, Fin<T>> Written) where T : notnull {
 
+    // --- [EXACT_ENTRY]
+
+    internal (View Text, View Entry) Entry(Bound<T> bound, Scale scale, QuantityFormat format, Option<Seq<double>> values) {
+        View text = values.Filter(_ => !bound.Mixed).Map(shown => (View)new View.Text(
+            shown.Head.Filter(_ => shown.Count is 1).Bind(scale.LandmarkAt).Map(static mark => mark.Title)
+                .IfNone(() => format.Write(scale.Notation, shown))) { Role = TypeRole.Value, MaxLines = 1 }).IfNone(Bound.Blank);
+        return (text, bound.Settable ? new View.Opening(text, new Lazy<View>(() => Editor(bound, scale, format))) {
+            Trigger = new Trigger.Typed { Scope = bound.Key },
+            Side = UnitPoint.Center,
+            Spoken = Accessible.Derived with {
+                Role = AccessRole.Button,
+                Label = Messages.Of(typeof(View).Assembly).Write(format.Culture, "Value.Edit", ("field", bound.Name)),
+                Help = bound.Help,
+                Value = values.Map(shown => (AccessValue)new AccessValue.Text(format.Write(scale.Notation, shown))),
+            },
+        } : text);
+    }
+
+    private TextField Editor(Bound<T> bound, Scale scale, QuantityFormat format) {
+        Atom<(Option<Error> Refused, Option<string> Confirmed)> session = Atom((Option<Error>.None, Option<string>.None));
+        Bound<string> entry = bound.Focused(value => Some(format.Write(scale.Notation, Read(value))), Parsed);
+        return new TextField(entry with { Edited = Edited }) { Refusal = Some(() => session.Value.Refused) };
+
+        Fin<T> Parsed(T value, string text)
+            => format.Read(scale, Read(value), text).Bind(parsed => Written(value, parsed));
+
+        IO<Unit> Edited(Edit<string> edit)
+            => edit.Phase == EditPhase.Cancel || edit.Phase == EditPhase.Begin
+                ? session.SwapIO(static _ => (None, None)).Bind(_ => bound.Edited(new Edit<T>(edit.Phase, static current => current)))
+                : (from text in edit.From(entry.Value)
+                   from value in (bound.Value || bound.Reference).ToFin(Fault.Of(UIReason.Missing, bound.Key))
+                   from parsed in format.Read(scale, Read(value), text)
+                   select Entered(text, parsed, edit.Phase))
+                    .IfFail(error => session.SwapIO(_ => (Some(error), None)).Bind(_ => bound.Edited(new Edit<T>(EditPhase.Preview, _ => error))));
+
+        IO<Unit> Entered(string text, Seq<double> parsed, EditPhase phase) {
+            Option<Error> error = parsed.Choose(number => {
+                Limit stop = scale.Nearest(number);
+                return stop.Refusal.Map(reason => Error.New(reason.Code,
+                    Messages.Of(typeof(View).Assembly).Write(format.Culture, number > stop.At ? "Limit.Above" : "Limit.Below",
+                        ("limit", format.Write(scale.Notation, stop.At))), reason));
+            }).Head;
+            Edit<T> accepted = new(phase, current => format.Read(scale, Read(current), text)
+                .Bind(numbersRead => Written(current, numbersRead.Map(number => scale.Nearest(number).At))));
+            Edit<T> direct = new(phase, current => Parsed(current, text));
+            bool flagged = phase == EditPhase.Commit && error.IsSome;
+            return session.SwapIO(held => (flagged, held.Confirmed == Some(text)) switch {
+                (true, true) => (None, None),
+                (true, false) => (error, Some(text)),
+                (false, _) => (error, None),
+            }).Bind(swapped => bound.Edited(flagged && swapped.Refused.IsNone
+                ? accepted
+                : flagged ? error.Map(reason => new Edit<T>(EditPhase.Preview, _ => reason)).IfNone(direct) : direct));
+        }
+    }
+
     // --- [DERIVATION]
 
     internal bool Ordered { get; init; }
+
+    internal Fin<T> Replaced(T value, Seq<double> shown, int channel, double number)
+        => Written(value, shown.Map((held, index) => index == channel ? number : held));
 
     internal static Option<Numbers<T>> Derived { get; } = typeof(T) == typeof((double, double))
         ? Some(new Numbers<T>(static value => value is ValueTuple<double, double>(var low, var high) ? [low, high] : [],

@@ -1,98 +1,190 @@
 internal import Darwin
+internal import Dispatch
+package import Files
 package import Foundation
 package import System
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 package enum UnixSocket: Sendable {
-    package static func withClient(
-        at path: FilePath, receiveTimeout: Duration = .seconds(5), serving serve: @escaping @Sendable (@escaping @Sendable () -> Void) async throws(any Error) -> Void,
-        client body: (FileDescriptor) async throws(any Error) -> Void
-    ) async throws(any Error) {
-        try await withThrowingTaskGroup(of: Void.self) { servers in
-            let (readiness, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingOldest(1))
-            servers.addTask {
-                defer { signal.finish() }
-                try await serve { signal.yield() }
-            }
-            let outcome = await Result { () async throws(any Error) in
-                var ready = readiness.makeAsyncIterator()
-                let client: FileDescriptor =
-                    switch await ready.next(isolation: nil) {
-                    case .some: try unsafe open(at: path, receiveTimeout: receiveTimeout) { socket, address, length in unsafe Darwin.connect(socket, address, length) }
-                    case nil: throw Errno.socketNotConnected
-                    }
-                defer { _ = Darwin.close(client.rawValue) }
-                try await body(client)
-            }
-            servers.cancelAll()
-            try await servers.waitForAll()
+    package struct Client: ~Copyable, Sendable {
+        private let socket: OwnedFileDescriptor
+        private static let delimiter = UInt8(ascii: "\n")
+        private var unread = Data()
+
+        fileprivate init(_ socket: consuming OwnedFileDescriptor) { self.socket = socket }
+
+        package func write(_ bytes: Data) async throws {
+            try Task.checkCancellation()
+            let descriptor = socket.descriptor
+            let outcome = await Self.perform { Result { _ = try descriptor.writeAll(bytes) } }
+            try Task.checkCancellation()
             try outcome.get()
         }
-    }
 
-    package static func bind(to path: FilePath) throws(Errno) -> FileDescriptor { try unsafe open(at: path) { socket, address, length in unsafe Darwin.bind(socket, address, length) } }
-
-    private static func open(at path: FilePath, receiveTimeout: Duration = .zero, _ attach: (Int32, UnsafePointer<sockaddr>, socklen_t) -> Int32) throws(Errno) -> FileDescriptor {
-        var address = sockaddr_un()
-        let name = path.string.utf8
-        let nameCapacity = MemoryLayout.size(ofValue: address.sun_path)
-        let pathBytes =
-            switch name.count {
-            case ..<nameCapacity: Array(name)
-            default: throw Errno.fileNameTooLong
+        package mutating func readLine() async throws(Errno) -> Data? {
+            guard !Task.isCancelled else { throw .canceled }
+            if let newline = unread.firstIndex(of: Self.delimiter) {
+                let end = unread.index(after: newline)
+                let line = unread[..<end]
+                unread = unread[end...]
+                return line
             }
-        address.sun_family = sa_family_t(AF_UNIX)
-        address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
-        withUnsafeMutableBytes(of: &address.sun_path) { target in unsafe target.copyBytes(from: pathBytes) }
+            let descriptor = socket.descriptor
+            let pending = unread
+            unread = Data()
+            let (next, outcome) = await Self.perform { Self.readLine(from: descriptor, pending: pending) }
+            guard !Task.isCancelled else { throw .canceled }
+            unread = next
+            return try outcome.get()
+        }
 
-        let socket =
-            switch Darwin.socket(AF_UNIX, SOCK_STREAM, 0) {
-            case let descriptor where descriptor >= 0: descriptor
-            default: throw Errno(rawValue: errno)
-            }
-        let (seconds, attoseconds) = receiveTimeout.components
-        var timeout = timeval(tv_sec: Int(seconds), tv_usec: Int32(attoseconds / 1_000_000_000_000))
-        var ignoresBrokenPipe: Int32 = 1
-        let status =
-            switch unsafe Darwin.setsockopt(socket, SOL_SOCKET, SO_NOSIGPIPE, &ignoresBrokenPipe, socklen_t(MemoryLayout<Int32>.size)) {
-            case 0:
-                switch unsafe Darwin.setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size)) {
-                case 0:
-                    withUnsafePointer(to: address) { pointer in
-                        unsafe pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { target in unsafe attach(socket, target, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        private static func perform<Value: Sendable>(_ operation: @escaping @Sendable () -> Value) async -> Value {
+            await withCheckedContinuation { reply in DispatchQueue.global().async { reply.resume(returning: operation()) } }
+        }
+
+        private static func readLine(from descriptor: FileDescriptor, pending: Data) -> (Data, Result<Data?, Errno>) {
+            var line = pending
+            let chunks = sequence(state: ()) { _ -> Result<Data, Errno>? in
+                Result { () throws(Errno) -> Data in
+                    var bytes = Data(count: Int(Darwin.getpagesize()))
+                    let count = try unsafe bytes.withUnsafeMutableBytes { buffer throws(Errno) in
+                        try fileCall(retryingInterrupts: true) { unsafe Darwin.read(descriptor.rawValue, buffer.baseAddress, buffer.count) }
                     }
-                case let failure: failure
+                    bytes.count = count
+                    return bytes
                 }
-            case let failure: failure
             }
-        switch status {
-        case 0: return FileDescriptor(rawValue: socket)
-        default:
-            let error = Errno(rawValue: errno)
-            _ = Darwin.close(socket)
-            throw error
+            let end = chunks.lazy.compactMap { chunk -> (Data, Result<Data?, Errno>)? in
+                switch chunk {
+                case .failure(let error): return (line, .failure(error))
+                case .success(let bytes) where bytes.isEmpty: return (Data(), line.isEmpty ? .success(nil) : .failure(.badMessage))
+                case .success(let bytes):
+                    switch bytes.firstIndex(of: delimiter) {
+                    case let newline?:
+                        line.append(bytes[...newline])
+                        return (bytes.suffix(from: bytes.index(after: newline)), .success(line))
+                    case nil:
+                        line.append(bytes)
+                        return nil
+                    }
+                }
+            }.first { _ in true }
+            return switch end {
+            case let result?: result
+            case nil: preconditionFailure("Socket reads end with a line, EOF, or an error")
+            }
         }
     }
-}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+    private enum Completion: Sendable {
+        case server
+        case client
+    }
 
-extension FileDescriptor {
-    package func readLine() throws(any Error) -> Data {
-        let receive = { () -> Result<UInt8?, any Error> in
-            Result {
-                var byte: UInt8 = 0
-                let count = try withUnsafeMutableBytes(of: &byte) { target in try unsafe read(into: target) }
-                return count == 1 ? byte : nil
+    package static func withClient(
+        at path: FilePath, timeout: Duration = .seconds(5), serving serve: @escaping @Sendable (@escaping @Sendable () -> Void) async throws -> Void,
+        client body: @escaping @Sendable (inout Client) async throws -> Void
+    ) async throws(any Error) {
+        guard timeout >= .zero else { throw Errno.invalidArgument }
+        try await withThrowingTaskGroup(of: Completion.self) { tasks in
+            try Task.checkCancellation()
+            let (readiness, signal) = AsyncThrowingStream<Void, any Error>.makeStream(bufferingPolicy: .bufferingOldest(1))
+            tasks.addTask {
+                do {
+                    try await serve { signal.yield() }
+                    signal.finish(throwing: Errno.socketNotConnected)
+                    return .server
+                } catch {
+                    signal.finish(throwing: error)
+                    throw error
+                }
+            }
+            tasks.addTask {
+                do {
+                    async let _ = { () async in
+                        if timeout > .zero, (try? await Task.sleep(for: timeout)) != nil {
+                            signal.finish(throwing: Errno.timedOut)
+                        }
+                    }()
+                    var ready = readiness.makeAsyncIterator()
+                    let started = try await ready.next(isolation: nil) != nil
+                    try Task.checkCancellation()
+                    guard started else { throw Errno.socketNotConnected }
+                }
+                let socket = try open(at: path, timeout: timeout) { descriptor, address, length in
+                    unsafe Darwin.connect(descriptor, address, length)
+                }
+                let descriptor = socket.descriptor.rawValue
+                var client = Client(socket)
+                defer { withExtendedLifetime(client) {} }
+                try await withTaskCancellationHandler {
+                    try Task.checkCancellation()
+                    try await body(&client)
+                    try Task.checkCancellation()
+                } onCancel: {
+                    _ = Darwin.shutdown(descriptor, SHUT_RDWR)
+                }
+                return .client
+            }
+            switch try await tasks.next() {
+            case .client:
+                tasks.cancelAll()
+                try await tasks.waitForAll()
+            case .server: try await tasks.waitForAll()
+            case nil: preconditionFailure("A socket fixture has a server and a client")
             }
         }
-        let bytes = sequence(first: receive()) { last in
-            switch last {
-            case .success(let byte?) where byte != UInt8(ascii: "\n"): receive()
-            case .success, .failure: nil
+    }
+
+    package static func bind(to path: FilePath) throws(Errno) -> OwnedFileDescriptor {
+        try open(at: path) { descriptor, address, length in unsafe Darwin.bind(descriptor, address, length) }
+    }
+
+    private static func open(
+        at path: FilePath, timeout: Duration = .zero, _ attach: (Int32, UnsafePointer<sockaddr>, socklen_t) -> Int32
+    ) throws(Errno) -> OwnedFileDescriptor {
+        var address = sockaddr_un()
+        let capacity = MemoryLayout.size(ofValue: address.sun_path)
+        let length = unsafe path.withPlatformString { name in
+            let length = unsafe strlen(name)
+            switch length {
+            case ..<capacity:
+                withUnsafeMutableBytes(of: &address.sun_path) { target in
+                    unsafe target.copyBytes(from: UnsafeRawBufferPointer(start: name, count: length))
+                }
+            default: ()
+            }
+            return length
+        }
+        switch length {
+        case 0: throw .invalidArgument
+        case capacity...: throw .fileNameTooLong
+        default: ()
+        }
+        address.sun_family = sa_family_t(AF_UNIX)
+        address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size - capacity + length)
+
+        let socket = OwnedFileDescriptor(FileDescriptor(rawValue: try fileCall { Darwin.socket(AF_UNIX, SOCK_STREAM, 0) }))
+        let descriptor = socket.descriptor
+        try descriptor.preventInheritance()
+        _ = try fileCall { Darwin.fcntl(descriptor.rawValue, F_SETNOSIGPIPE, 1) }
+        switch timeout {
+        case .zero: ()
+        default:
+            let (seconds, attoseconds) = timeout.components
+            let attosecondsPerMicrosecond = Duration.microseconds(1).components.attoseconds
+            let microseconds = max(seconds == 0 ? 1 : 0, attoseconds / attosecondsPerMicrosecond)
+            var interval = timeval(tv_sec: Int(seconds), tv_usec: Int32(microseconds))
+            try [SO_RCVTIMEO, SO_SNDTIMEO].forEach { option throws(Errno) in
+                _ = try fileCall { unsafe Darwin.setsockopt(descriptor.rawValue, SOL_SOCKET, option, &interval, socklen_t(MemoryLayout<timeval>.size)) }
             }
         }
-        return Data(try bytes.compactMap { try $0.get() })
+        _ = try fileCall {
+            withUnsafePointer(to: address) { pointer in
+                unsafe pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { target in unsafe attach(descriptor.rawValue, target, socklen_t(address.sun_len)) }
+            }
+        }
+        return socket
     }
 }

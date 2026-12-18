@@ -62,12 +62,18 @@ public sealed class DecompositionTests {
         });
 
     [Fact]
-    public void InterpolatingReflectionsPreservesOrientationReversal()
-        => ModelGrid.Mirror.Select(ModelGrid.Mirror, ModelGrid.Fraction).Sample(static (start, end, fraction) => {
+    public void InterpolatingReflectionsPreservesDistancesAndInterpolatesTranslation()
+        => ModelGrid.Mirror.Select(ModelGrid.Mirror, ModelGrid.Point, ModelGrid.Fraction).Sample(static (start, end, point, fraction) => {
             Decomposition from = Decomposition.Of(start, RhinoMath.ZeroTolerance).ThrowIfFail();
             Decomposition to = Decomposition.Of(end, RhinoMath.ZeroTolerance).ThrowIfFail();
             Transform between = from.Toward(to).Bind(at => at(fraction)).ThrowIfFail();
+            Point3d origin = Point3d.Origin;
+            Point3d startOrigin = start * origin;
+            Point3d endOrigin = end * origin;
+            Point3d movedOrigin = between * origin;
 
+            RhinoHost.PointsClose(startOrigin + fraction * (endOrigin - startOrigin), movedOrigin, RhinoMath.SqrtEpsilon);
+            Assert.Equal(point.DistanceTo(origin), (between * point).DistanceTo(movedOrigin), RhinoMath.SqrtEpsilon);
             Assert.Equal(-1d, between.Determinant, RhinoMath.SqrtEpsilon);
         });
 

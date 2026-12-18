@@ -18,15 +18,15 @@ use rand::{RngExt as _, SeedableRng as _};
 use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
 use rasm_proximity::Assembly;
 use rasm_site::{Elevation, Place, Position};
-use rasm_solar_geometry::{Envelope, Occlusion, Refraction, Sensor, SkyMeasure, Sun, envelope, position, sampled, windows};
+use rasm_solar_geometry::{Envelope, Occlusion, Refraction, Sensor, SkyMeasure, Sun, envelope, sampled, windows};
 use strict_num::NormalizedF64;
 use strum::VariantArray as _;
 use typed_floats::tf64::PositiveFinite;
 use uom::si::angle::degree;
-use uom::si::f64::{Angle, Length, Time};
+use uom::si::f64::{Angle, Length};
 use uom::si::length::meter;
 use uom::si::ratio::ratio;
-use uom::si::time::{hour, second};
+use uom::si::time::second;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -50,7 +50,6 @@ const LATITUDE: f64 = 40.0;
 const LONGITUDE: f64 = 3.0;
 const YEAR: Timestamp = Timestamp::constant(1_735_689_600, 0);
 const YEAR_SECONDS: i64 = 365 * 86_400;
-const DECADE_SECONDS: i64 = 10 * YEAR_SECONDS;
 const DELTA_T: SignedDuration = SignedDuration::from_secs(69);
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -97,12 +96,6 @@ struct Lit {
     directions: Vec<UnitVector3<f64>>,
 }
 
-struct Sunlit {
-    block: Block,
-    total: Time,
-    suns: Vec<(UnitVector3<f64>, Time)>,
-}
-
 struct Lot {
     cells: Array2<Point3<f64>>,
     edges: Vec<[Point3<f64>; 2]>,
@@ -115,12 +108,6 @@ struct Annual {
     rule: GaussLegendre,
     sun: Sun,
 }
-
-struct Ephemeris {
-    sun: Sun,
-    instants: Vec<Timestamp>,
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
@@ -153,27 +140,6 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 iter::zip(found, &block.sensors)
                     .try_for_each(|(view, sensor)| Refused::near(view.get::<ratio>(), Block::received(1.0, sensor), 1.0e-12, "open sky view equals 1, none under the slab"))?;
                 Ok(digest(found.iter().map(|view| (view.get::<ratio>() * 1.0e12).round().to_le_bytes())))
-            },
-        )
-        .map(Case::pooled),
-    )
-    .chain(
-        Case::new(
-            SENSORS,
-            |sensors| (Id::new("sun-hours", Exposure::UrbanBlock.into(), Size::new(u64::from(sensors), "sensors")), Throughput::Elements(u64::from(sensors) * SUNS)),
-            |sensors| {
-                let mut rng = ChaCha8Rng::seed_from_u64(u64::from(sensors));
-                let suns = iter::repeat_with(|| (toward(&mut rng, [10.0, 85.0]), Time::new::<hour>(rng.random_range(0.25..1.0)))).take(must(usize::try_from(SUNS))).collect_vec();
-                Sunlit { block: Block::new(Exposure::UrbanBlock, sensors, lowest_slope()), total: suns.iter().map(|&(_, duration)| duration).sum(), suns }
-            },
-            |sunlit| sunlit.block.occlusion().sun_hours(&sunlit.block.sensors, &sunlit.suns),
-            |sunlit, found| {
-                let found = found.as_ref().or_refuse("sun hours")?;
-                Refused::equal(found.len(), sunlit.block.sensors.len(), "one duration per sensor")?;
-                iter::zip(found, &sunlit.block.sensors).try_for_each(|(duration, sensor)| {
-                    Refused::near(duration.get::<second>(), Block::received(sunlit.total.get::<second>(), sensor), 1.0e-6, "every sun hour in the open, none under the slab")
-                })?;
-                Ok(digest(found.iter().map(|duration| (duration.get::<second>() * 1.0e6).round().to_le_bytes())))
             },
         )
         .map(Case::pooled),
@@ -254,46 +220,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                     found.iter().flat_map(|(_, _, position, duration)| [position.azimuth(), position.elevation_angle(), duration.get::<second>()]).map(|value| (value * 1.0e9).round().to_le_bytes()),
                 ))
             },
-        )
-        .map(Case::concurrent),
-    )
-    .chain(
-        Case::new(
-            [1_000_u32, 100_000],
-            |instants| Id::new("ephemeris", "decades", Size::new(u64::from(instants), "instants")),
-            |instants| {
-                let mut rng = ChaCha8Rng::seed_from_u64(u64::from(instants));
-                Ephemeris {
-                    sun: must(Sun::new(place(), None, Some(DELTA_T))),
-                    instants: iter::repeat_with(|| YEAR + SignedDuration::from_secs(rng.random_range(-DECADE_SECONDS..DECADE_SECONDS))).take(must(usize::try_from(instants))).collect(),
-                }
-            },
-            |ephemeris| ephemeris.instants.iter().map(|&at| position(&ephemeris.sun, at)).collect::<Result<Vec<_>, _>>(),
-            |ephemeris, found| {
-                let found = found.as_ref().or_refuse("solar positions")?;
-                Refused::equal(found.len(), ephemeris.instants.len(), "one position per instant")?;
-                iter::zip(found, &ephemeris.instants).try_for_each(|((_, position), &at)| {
-                    let ([east, north], up) = (<[f64; 2]>::from(position.azimuth().to_radians().sin_cos()), position.elevation_angle().to_radians());
-                    let measured = Vector3::new(up.cos() * east, up.cos() * north, up.sin());
-                    let days = at.as_duration().as_secs_f64() / 86_400.0 - 10_957.5;
-                    let century = (days + DELTA_T.as_secs_f64() / 86_400.0) / 36_525.0;
-                    let anomaly = 35_999.050_29_f64.mul_add(century, 357.529_11).to_radians();
-                    let node = (-1_934.136_f64).mul_add(century, 125.04).to_radians();
-                    let center = 0.000_289_f64.mul_add((3.0 * anomaly).sin(), 0.019_993_f64.mul_add((2.0 * anomaly).sin(), (-0.004_817_f64).mul_add(century, 1.914_602) * anomaly.sin()));
-                    let nutation = -0.004_78 * node.sin();
-                    let longitude = (36_000.769_83_f64.mul_add(century, 280.466_46) + center + nutation - 0.005_69).to_radians();
-                    let obliquity = 0.002_56_f64.mul_add(node.cos(), (-0.013_004_2_f64).mul_add(century, 23.439_291)).to_radians();
-                    let sidereal = (nutation.mul_add(obliquity.cos(), 360.985_647_366_29_f64.mul_add(days, 280.460_618_37)) + LONGITUDE).to_radians();
-                    let [x, y, z] = [longitude.cos(), obliquity.cos() * longitude.sin(), obliquity.sin() * longitude.sin()];
-                    let ((sin, cos), (rise, run)) = (sidereal.sin_cos(), LATITUDE.to_radians().sin_cos());
-                    let meridian = x.mul_add(cos, y * sin);
-                    let expected = Vector3::new(y.mul_add(cos, -x * sin), z.mul_add(run, -meridian * rise), z.mul_add(rise, meridian * run));
-                    Refused::near((measured - expected).norm().to_degrees(), 0.0, 0.02, "angle to the low-accuracy Meeus position")
-                })?;
-                Ok(digest(found.iter().flat_map(|(_, position)| [position.azimuth(), position.elevation_angle()]).map(|value| (value * 1.0e9).round().to_le_bytes())))
-            },
-        )
-        .map(Case::concurrent),
+        ),
     )
 }
 

@@ -7,6 +7,7 @@ using Eto.Forms;
 using Rasm.UI.Accessibility;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Quantities;
+using Rasm.UI.Editing.Values;
 using Rasm.UI.Input;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
@@ -75,7 +76,12 @@ internal static class WpfAccessibility {
 
         internal bool Sent(Key key, Act act, KeyModifiers modifiers) => sent(new InputEvent.Perform(act, new Target.Element(key)) { Modifiers = modifiers });
 
-        internal Unit Focused() => focused();
+        internal Unit Focused(Key key) {
+            ignore(focused());
+            return ignore(sent(new InputEvent.FocusRequested(key)));
+        }
+
+        internal bool Requested(InputEvent input) => sent(input);
 
         internal System.Collections.Generic.List<AutomationPeer> Children(Seq<AccessibilityNode> nodes)
             => [.. nodes.Filter(node => !_placed.Contains(node.Key)).Choose(node => _peers.Find(node.Key)).Map(static AutomationPeer (peer) => peer)];
@@ -159,6 +165,7 @@ internal static class WpfAccessibility {
                         (ValuePatternIdentifiers.ValueProperty, peer.Texted(peer._prior), peer.Texted(peer._node)),
                         (RangeValuePatternIdentifiers.ValueProperty, peer.Ranged(peer._prior).Map(static range => range.Value).IfNone(double.NaN),
                             peer.Ranged(peer._node).Map(static range => range.Value).IfNone(double.NaN)),
+                        (RangeValuePatternIdentifiers.IsReadOnlyProperty, !peer.Writable(peer._prior), !peer.Writable(peer._node)),
                         (TogglePatternIdentifiers.ToggleStateProperty, Toggled(peer._prior), Toggled(peer._node)),
                         (ExpandCollapsePatternIdentifiers.ExpandCollapseStateProperty, Expansion(peer._prior), Expansion(peer._node)),
                         (AutomationElementIdentifiers.IsEnabledProperty, !peer._prior.Phase.Has(StyleState.Disabled), !peer._node.Phase.Has(StyleState.Disabled)))
@@ -190,7 +197,7 @@ internal static class WpfAccessibility {
         protected override string GetClassNameCore() => nameof(NodePeer);
 
         protected override Point GetClickablePointCore()
-            => _surface.Screened(_node.Frame) switch {
+            => _node.VisibleFrame.Map(_surface.Screened).IfNone(Rect.Empty) switch {
                 { IsEmpty: true } => new Point(double.NaN, double.NaN),
                 var bounds => new Point(bounds.Left + bounds.Width / 2d, bounds.Top + bounds.Height / 2d),
             };
@@ -224,13 +231,13 @@ internal static class WpfAccessibility {
 
         protected override bool IsKeyboardFocusableCore() => !_node.Actions.IsEmpty;
 
-        protected override bool IsOffscreenCore() => !_surface.IsVisible;
+        protected override bool IsOffscreenCore() => !_surface.IsVisible || _node.VisibleFrame.IsNone;
 
         protected override bool IsPasswordCore() => _node.Secret(_surface.Entering);
 
         protected override bool IsRequiredForFormCore() => false;
 
-        protected override void SetFocusCore() => ignore(_surface.Focused());
+        protected override void SetFocusCore() => ignore(_surface.Focused(_node.Key));
 
         public override object? GetPattern(PatternInterface patternInterface) {
             Option<PatternInterface> implied = Rowed(_node.Role).Pattern;
@@ -263,14 +270,15 @@ internal static class WpfAccessibility {
 
         double IRangeValueProvider.LargeChange => double.NaN;
 
-        bool IRangeValueProvider.IsReadOnly => !_node.Actions.Exists(static act => act == Act.Increment || act == Act.Decrement);
+        bool IRangeValueProvider.IsReadOnly => !Writable(_node);
 
-        void IRangeValueProvider.SetValue(double value)
-            => ignore(Ranged(_node).Bind(range => value.CompareTo(range.Value) switch {
-                > 0 => Some(Act.Increment),
-                < 0 => Some(Act.Decrement),
-                _ => Option<Act>.None,
-            }).Map(act => Sent(act, KeyModifiers.None)));
+        void IRangeValueProvider.SetValue(double value) {
+            if (_node.Phase.Has(StyleState.Disabled)) throw new ElementNotEnabledException();
+            AccessValue.Ranged range = Ranged(_node).Filter(static range => range.Settable)
+                .IfNone(static () => throw new InvalidOperationException(nameof(IRangeValueProvider.IsReadOnly)));
+            if (!double.IsFinite(value) || value < range.Min || value > range.Max) throw new ArgumentOutOfRangeException(nameof(value));
+            ignore(_surface.Requested(new InputEvent.Assign(_node.Key, value)));
+        }
 
         string IValueProvider.Value => Texted(_node) ?? throw new InvalidOperationException(nameof(IsPasswordCore));
 
@@ -322,15 +330,21 @@ internal static class WpfAccessibility {
                 ScrollAmount.NoAmount => Option<Act>.None,
             }).Map(act => Sent(act, KeyModifiers.None)));
 
-        void IScrollProvider.SetScrollPercent(double horizontalPercent, double verticalPercent)
-            => ignore(_node.Spoken.Orientation.Bind(along => (along.Map(horizontal: horizontalPercent, vertical: verticalPercent), Percent(along)) switch {
-                ( < 0d, _) => Option<Act>.None,
-                (0d, _) => Some(along.Map(horizontal: Act.Home, vertical: Act.Top)),
-                ( >= 100d, _) => Some(along.Map(horizontal: Act.End, vertical: Act.Bottom)),
-                (var wanted, var now) when wanted > now => Some(along.Map(horizontal: Act.Right, vertical: Act.PageDown)),
-                (var wanted, var now) when wanted < now => Some(along.Map(horizontal: Act.Left, vertical: Act.PageUp)),
-                _ => Option<Act>.None,
-            }).Map(act => Sent(act, KeyModifiers.None)));
+        void IScrollProvider.SetScrollPercent(double horizontalPercent, double verticalPercent) {
+            if (_node.Phase.Has(StyleState.Disabled)) throw new ElementNotEnabledException();
+            if (!ScrollPercent(horizontalPercent)) throw new ArgumentOutOfRangeException(nameof(horizontalPercent));
+            if (!ScrollPercent(verticalPercent)) throw new ArgumentOutOfRangeException(nameof(verticalPercent));
+            PhysicalAxis axis = _node.Spoken.Orientation.Filter(along => Along(along).IsSome)
+                .IfNone(static () => throw new InvalidOperationException(nameof(IScrollProvider.SetScrollPercent)));
+            if (axis.Map(horizontal: verticalPercent, vertical: horizontalPercent) != ScrollPatternIdentifiers.NoScroll)
+                throw new InvalidOperationException(nameof(IScrollProvider.SetScrollPercent));
+
+            double wanted = axis.Map(horizontal: horizontalPercent, vertical: verticalPercent);
+            if (wanted != ScrollPatternIdentifiers.NoScroll)
+                ignore(_surface.Requested(new InputEvent.ScrollPosition(_node.Key, Fraction.Clamped((float)(wanted / 100d)))));
+
+            static bool ScrollPercent(double percent) => percent is ScrollPatternIdentifiers.NoScroll or (>= 0d and <= 100d);
+        }
 
         // --- [READS]
 
@@ -341,6 +355,8 @@ internal static class WpfAccessibility {
         private bool Sent(Act act, KeyModifiers modifiers) => _surface.Sent(_node.Key, act, modifiers);
 
         private Option<AccessValue.Ranged> Ranged(AccessibilityNode held) => held.Value(_surface.Entering).Bind(static value => value is AccessValue.Ranged range ? Some(range) : None);
+
+        private bool Writable(AccessibilityNode held) => !held.Phase.Has(StyleState.Disabled) && Ranged(held).Exists(static range => range.Settable);
 
         private string? Texted(AccessibilityNode held) => held.Value(_surface.Entering).Map(value => value.Spoken(_surface.Format)).ValueUnsafe();
 

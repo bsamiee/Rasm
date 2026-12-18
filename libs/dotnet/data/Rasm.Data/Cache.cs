@@ -36,7 +36,7 @@ public static class Cache {
     public static Operation<Unit> Retain<TKey>(string region, Func<TKey, bool> keep) where TKey : notnull => Operation.Write(Replay.Idempotent, target => target.Retain(region, keep));
 
     private static Operation<T> Fill<T>(string region, Option<CacheEntryPolicy> policy, Func<StoreInterpreter, Fin<IO<IO<T>>>> fill)
-        => new(Replay.Idempotent, (target, scope, _) =>
+        => new(Replay.Once, (target, scope, _) =>
             from writable in Scope.Writable(scope)
             from supported in Fault.Unless(!scope.Exists(static held => held is Scope.Batch), DataReason.Unsupported, (Engine: target.GetType(), Region: region, Scope: scope))
             from valid in policy.Traverse(static stated => stated.Validated()).As()

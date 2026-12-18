@@ -1,5 +1,6 @@
 using System.Drawing;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Settings;
@@ -20,7 +21,9 @@ public closed record CameraSource {
 
     public sealed record Projected(ViewportInfo Projection, Size Pixels) : CameraSource;
 
-    public sealed record Named(string View) : CameraSource;
+    public sealed record Named(string View) : CameraSource {
+        public Option<Guid> Identity { get; init; }
+    }
 
     public sealed record Rendered(Option<RenderView> View = default) : CameraSource;
 
@@ -36,20 +39,22 @@ public closed record CameraSource {
             .Distinct(static _ => unit, static view => view).Signal().Feed);
     }
 
-    private static IO<CameraView> Read(RhinoDoc doc, ViewportRef row)
+    internal static IO<CameraView> Read(RhinoDoc doc, ViewportRef row)
         => use(() => new ViewInfo(row.Viewport)).Bind(view =>
             IO.lift(Viewed(view.Viewport, row.Viewport.Size, Viewports.Units(doc, Some(row.Viewport)), Some(FocalBlur.Of(view)))));
 
     public IO<CameraView> Read(RhinoDoc doc)
         => (this switch {
             Port { Target: var target } => Viewports.With(doc, target, row => Read(doc, row)),
-            Stored { View: var view } => IO.lift(() => Viewed(view, doc.ModelUnits)),
+            Stored { View: var view } => IO.lift(() => Viewed(view, doc)),
             Projected { Projection: var projection, Pixels: var pixels } => IO.lift(() => Viewed(projection, pixels, doc.ModelUnits, None)),
-            Named { View: var name } => NamedViews.Read(doc, name, view => IO.lift(Viewed(view, doc.ModelUnits))),
+            Named { View: var name, Identity: var id } => id.Match(
+                Some: found => NamedViews.Read(doc, found, name, view => IO.lift(() => Viewed(view, doc))),
+                None: () => NamedViews.Read(doc, name, view => IO.lift(() => Viewed(view, doc)))),
             Rendered { View: var chosen } => chosen.Fold(
                 (from source in use(() => new Rhino.Render.RenderSourceView(doc))
                  from view in use(Calls.Of(source.GetViewInfo))
-                 from camera in IO.lift(Viewed(view, doc.ModelUnits))
+                 from camera in IO.lift(() => Viewed(view, doc))
                  select camera).Bracket(),
                 (read, view) => view switch {
                     RenderView.Active or RenderView.Specific => new Port(view.Target).Read(doc),
@@ -58,9 +63,11 @@ public closed record CameraSource {
                 }),
         }).OnMainThread;
 
-    private static Fin<CameraView> Viewed(ViewInfo view, LengthUnit unit) {
+    internal static Fin<CameraView> Viewed(ViewInfo view, RhinoDoc doc) {
         ViewportInfo camera = view.Viewport;
-        return Viewed(camera, camera.ScreenPort.Size, unit, Some(FocalBlur.Of(view)));
+        Size pixels = camera.ScreenPort.Size;
+        LengthUnit unit = view.ViewType is ViewType.PageView ? doc.PageUnits : doc.ModelUnits;
+        return Viewed(camera, pixels is { Width: > 0, Height: > 0 } ? pixels : view.RenderingSize, unit, Some(FocalBlur.Of(view)));
     }
 
     internal static Fin<CameraView> Viewed(ViewportInfo camera, Size pixels, LengthUnit unit, Option<FocalBlur> blur)
@@ -86,24 +93,44 @@ public closed record CameraFit {
 
     public sealed record Photograph(Seq<(Point3d World, System.Drawing.Point Screen)> Pairs) : CameraFit;
 
-    public IO<CameraPose> Pose(RhinoDoc doc, ViewportTarget target) => Viewports.With(doc, target, row => Fit(row).Bind(static camera => IO.lift(CameraPose.Of(camera)))).OnMainThread;
+    public IO<CameraPose> Pose(RhinoDoc doc, ViewportTarget target) => View(doc, target).Map(static camera => camera.Pose);
+
+    public IO<CameraView> View(RhinoDoc doc, ViewportTarget target)
+        => Viewports.With(doc, target, row =>
+            from opening in CameraSource.Read(doc, row)
+            from fitted in Fit(row)
+            from camera in IO.lift(CameraSource.Viewed(fitted, opening.Pixels, opening.Unit, opening.Blur))
+            select camera).OnMainThread;
+
+    public IO<Seq<Guid>> Apply(RhinoDoc doc, ViewportSet targets, Redraw redraw)
+        => Viewports.EditResolved(doc, targets, row => (
+            from unlocked in IO.lift(Fault.Unless(!row.ProjectionLocked, RhinoReason.Declined, row.Viewport.Id))
+            from fitted in Fit(row)
+            from moved in CameraPose.Record(row.Viewport, fitted)
+            select moved).Bracket(), redraw);
+
+    public Fin<Unit> Frame(ViewportInfo camera)
+        => this switch {
+            Dolly { Border: not (>= 0d and < double.PositiveInfinity) and var border } => Fault.Of(RhinoReason.OutOfRange, border),
+            Dolly dolly => Fault.Unless(dolly.Shown switch {
+                    Seq<GeometryBase> geometry => camera.DollyExtents(geometry, dolly.Border),
+                    BoundingBox box => box.IsValid && box.Transform(camera.GetXform(CoordinateSystem.World, CoordinateSystem.Camera))
+                        && camera.DollyExtents(box, dolly.Border),
+                }, RhinoReason.Declined, dolly),
+            Extents { HalfAngle: var angle } when angle.Exists(static value => value is not (> 0d and < Math.PI / 2d)) =>
+                Fault.Of(RhinoReason.OutOfRange, angle),
+            Extents fit => Fault.Unless(fit.Bounds switch {
+                BoundingBox box => camera.Extents(fit.HalfAngle.IfNone(() => camera.CameraAngle), box),
+                Sphere sphere => camera.Extents(fit.HalfAngle.IfNone(() => camera.CameraAngle), sphere),
+            }, RhinoReason.Declined, fit),
+            Window { Area: var area } when !Viewports.ContainsPixels(area) => Fault.Of(RhinoReason.OutOfRange, area),
+            Window { Area: var area } => Fault.Unless(camera.ZoomToScreenRect(area), RhinoReason.Declined, area),
+            Standard or Photograph => Fault.Of(RhinoReason.Unsupported, this),
+        };
 
     private IO<ViewportInfo> Fit(ViewportRef row)
         => this switch {
-            Dolly { Border: not (>= 0d and < double.PositiveInfinity) and var border } => IO.fail<ViewportInfo>(Fault.Of(RhinoReason.OutOfRange, border)),
-            Dolly dolly => Fitted(row.Viewport, camera => dolly.Shown switch {
-                Seq<GeometryBase> geometry => camera.DollyExtents(geometry, dolly.Border),
-                BoundingBox box => camera.DollyExtents(box, dolly.Border),
-            }),
-            Extents fit => Fitted(row.Viewport, camera => {
-                double angle = fit.HalfAngle.IfNone(() => camera.CameraAngle);
-                return fit.Bounds switch {
-                    BoundingBox box => camera.Extents(angle, box),
-                    Sphere sphere => camera.Extents(angle, sphere),
-                };
-            }),
-            Window { Area: var area } when !Viewports.ContainsPixels(area) => IO.fail<ViewportInfo>(Fault.Of(RhinoReason.OutOfRange, area)),
-            Window { Area: var area } => Fitted(row.Viewport, camera => camera.ZoomToScreenRect(area)),
+            Dolly or Extents or Window => use(() => new ViewportInfo(row.Viewport)).Bind(camera => IO.lift(() => Frame(camera).Map(_ => camera))),
             Standard { Direction: var direction } =>
                 from copy in use(() => new RhinoViewport(row.Viewport))
                 from set in Calls.Accepted(() => direction switch {
@@ -112,11 +139,12 @@ public closed record CameraFit {
                 })
                 from camera in use(() => new ViewportInfo(copy))
                 select camera,
+            Photograph { Pairs: var pairs } when pairs.Count < 6 || pairs.Exists(static pair => !pair.World.IsValid) =>
+                IO.fail<ViewportInfo>(Fault.Of(RhinoReason.Invalid, pairs)),
+            Photograph { Pairs: var pairs } when row.View.ActiveViewportID != row.Viewport.Id =>
+                IO.fail<ViewportInfo>(Fault.Of(RhinoReason.Unsupported, row.Viewport.Id)),
             Photograph { Pairs: var pairs } => Matched(row.View, pairs),
         };
-
-    private IO<ViewportInfo> Fitted(RhinoViewport viewport, Func<ViewportInfo, bool> fit)
-        => use(() => new ViewportInfo(viewport)).Bind(camera => IO.lift(Fault.Unless(fit(camera), RhinoReason.Declined, this).Map(_ => camera)));
 
     private static unsafe IO<ViewportInfo> Matched(RhinoView view, Seq<(Point3d World, System.Drawing.Point Screen)> pairs)
         => use(static () => new ViewportInfo()).Bind(matched => IO.lift(() => Native.Value<Unit>(view.RuntimeSerialNumber, _ => {

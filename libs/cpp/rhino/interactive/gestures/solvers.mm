@@ -2,6 +2,7 @@
 
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSHapticFeedback.h>
+#include <boost/scope/scope_exit.hpp>
 #include <magic_enum/magic_enum.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
 
@@ -77,11 +78,11 @@ auto grid_of(const Drag& drag, const scene::Reader& reader, const ON_Xform& oute
         const auto& plane = viewport.ConstructionPlane();
         const ON_3dVector direction = line.Direction().UnitVector();
         const auto parallel = [&direction](const ON_Plane& frame) { return direction.IsParallelTo(frame.xaxis) || direction.IsParallelTo(frame.yaxis) || direction.IsParallelTo(frame.zaxis); };
-        const bool world = parallel(ON_Plane::World_xy);
-        const ON_3dPoint origin = world ? ON_3dPoint::Origin : plane.m_plane.origin;
+        const bool construction = parallel(plane.m_plane);
+        const ON_3dPoint origin = construction ? plane.m_plane.origin : ON_3dPoint::Origin;
         const ON_3dVector offset = drag.motions.front().rail || drag.settings.base ? ON_3dVector::ZeroVector : drag.start - reader.placement().frame.origin;
         const ON_3dPoint zero = origin + offset;
-        return (world || parallel(plane.m_plane)) && plane.m_snap_spacing > 0.0 && ON_IsValid(plane.m_snap_spacing) ? std::optional{ON_Line{zero, zero + plane.m_snap_spacing * direction}}
+        return (construction || parallel(ON_Plane::World_xy)) && plane.m_snap_spacing > 0.0 && ON_IsValid(plane.m_snap_spacing) ? std::optional{ON_Line{zero, zero + plane.m_snap_spacing * direction}}
                                                                                                                     : std::nullopt;
     };
     return motions.size() == 1U && drag.settings.sets(rhino_drag_flags_grid_snap) && RhinoApp().AppSettings().GridSnap() ? axis().and_then(lattice) : std::nullopt;
@@ -215,7 +216,7 @@ auto follow_motion(scene::Evaluation& evaluation, Holding& held, const Pointer& 
                 .trackball = trackball,
                 .transform = from_start,
                 .constrained = pointer.snap.has_value() || drag.settings.constraint.visit(values::Overloaded{[](std::monostate) { return false; }, [](const auto&) { return true; }}),
-                .snapped = exact
+                .snapped = exact || grid
             },
             resolution.currents,
             requested,
@@ -306,9 +307,11 @@ auto start_of(const scene::Reader& reader, const rhino_motion& motion, std::span
     auto rail = slides ? rail_of(reader, reader.rows().rails[motion.rail]) : nullptr;
     double length{};
     const bool measured = rail && magic_enum::enum_flags_test(reader.rows().rails[motion.rail].flags, rhino_rail_flags_by_length) && rail->GetLength(&length) && std::isnormal(length);
+    const ON_Xform placed = motion_of(reader, motion, scene::slice(initials, motion.components));
     return {
         .frame = frame_of(reader, motion),
-        .inverse = motion_of(reader, motion, scene::slice(initials, motion.components)).Inverse(),
+        .inverse = placed.Inverse(),
+        .station = slides ? placed * ON_3dPoint::Origin : ON_3dPoint::UnsetPoint,
         .rail = std::move(rail),
         .length = measured ? std::optional{length} : std::nullopt
     };
@@ -533,7 +536,7 @@ auto Cancel_hold::operator()(Holding* held) const noexcept -> void {
     const std::unique_ptr<Holding> owned{held};
     const auto now = scene::Clock::now();
     values::contain([&owned, now] {
-        release(*owned, now);
+        const boost::scope::scope_exit released{[&] noexcept { values::contain([&] { release(*owned, now); }); }};
         abandon(*owned->list, owned->document);
     });
 }
@@ -541,7 +544,7 @@ auto Cancel_hold::operator()(Holding* held) const noexcept -> void {
 auto drop(Hold held, scene::Clock::time_point now, std::optional<void*&> replacement) -> std::expected<void, values::Rhino_error> {
     const std::unique_ptr<Holding> owned{held.release()};
     scene::List& list = *owned->list;
-    release(*owned, now);
+    const boost::scope::scope_exit released{[&] noexcept { values::contain([&] { release(*owned, now); }); }};
     const auto outcome = raise(list, {.replacement = replacement, .object = {.document = owned->document, .id = {}}, .kind = rhino_display_event_kind_dropped})
                              .or_else([&](values::Rhino_error refusal) -> std::expected<void, values::Rhino_error> {
                                  abandon(list, owned->document);

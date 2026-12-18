@@ -54,7 +54,7 @@ public sealed class LiveModel<TState> where TState : notnull {
                     .Bind(held => when(held.Readers is 0,
                         _reading.SwapIO(static reading => reading with { Mark = reading.Mark + 1, Stale = true, Change = None }).Map(unit)
                             >> IO.lift(() => reader.Scope.Iter(static scope => scope.Dispose()))).As()).OnMainThread)
-            .Bind(_ => Refresh(read).RepeatUntil(_ => _reading.Value.Current.IsSome)));
+            .Bind(_ => Refresh(read).RepeatUntil(_ => !_reading.Value.Stale)));
 
     private IO<Unit> Refresh(IO<TState> read)
         => _reading.ValueIO.Bind(held => when(held.Stale, read.Bind(next => _reading.SwapIO(current =>

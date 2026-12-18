@@ -9,7 +9,7 @@ import { suites } from '#/suites';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const modes = { default: 'gated', update: 'update', profile: 'diagnostic', smoke: 'diagnostic' } as const;
+const modes = ['smoke', 'profile'] as const;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -22,11 +22,10 @@ if (import.meta.main) {
             suites: Record.map(
                 suites,
                 (measure) =>
-                    ({ workspace, mode, paired, profiles }: { readonly workspace: string; readonly mode: keyof typeof modes; readonly paired: boolean; readonly profiles: string }) =>
+                    ({ workspace, mode, profiles }: { readonly workspace: string; readonly mode: 'compare' | (typeof modes)[number]; readonly profiles: string }) =>
                         measure({
                             workspace,
                             mode,
-                            paired,
                             profiles,
                             nxJson: readNxJsonFromDisk(workspace),
                             loadGraph: Effect.tryPromise({

@@ -5,6 +5,7 @@ using Grasshopper2.Doc;
 using Grasshopper2.Extensions;
 using Grasshopper2.Framework;
 using Grasshopper2.Interop;
+using Grasshopper2.SpecialObjects;
 using Grasshopper2.UI.Canvas;
 using GrasshopperIO.DataBase;
 using Rasm.Data.Files;
@@ -41,11 +42,36 @@ public closed record GrasshopperSource {
 
     public sealed record Content(Stream Stream) : GrasshopperSource;
 
+    public sealed record Fragment : GrasshopperSource {
+        private readonly byte[] _bytes;
+        private readonly string? _pathHint;
+
+        internal Fragment(byte[] bytes, string? pathHint) => (_bytes, _pathHint) = (bytes, pathHint);
+
+        public IO<Unit> Write(Stream destination) => IO.liftAsync(environment => destination.WriteAsync(_bytes.AsMemory(), environment.Token).AsTask().ToUnit());
+
+        internal Document Decode() => new(GrasshopperIO.IO.ReadNodeFromByteArray(_bytes, _pathHint));
+    }
+
     public sealed record Recovered(SessionEntry Entry) : GrasshopperSource;
 
     public sealed record Clipboard(ClipboardKind Kind) : GrasshopperSource;
 
     public sealed record Migrated(string Xml) : GrasshopperSource;
+
+    public static IO<Fragment> Capture(Document document, ObjectQuery objects)
+        => DocumentEdit.Exclusive(document, IO.lift(Fin<Fragment> () => {
+            Seq<IDocumentObject> roots = objects.Find(document).Map(static member => member.FoundingObject).Distinct().Strict();
+            Seq<IDocumentObject> descendants = Reachability.From(roots,
+                static members => members.Bind(static member => member is GroupObject group ? toSeq(group.Content) : []));
+            HashSet<Guid> selected = toHashSet((roots + descendants).Map(static member => member.InstanceId));
+            return Fault.Unless(!selected.IsEmpty, RhinoReason.Missing, objects).Map(_ => {
+                Node root = Node.Create(nameof(Document));
+                document.Objects.Store(root.CreateWriter(nameof(Document.Objects)), member => selected.Contains(member.InstanceId));
+                string? pathHint = document.File.Path;
+                return new Fragment(GrasshopperIO.IO.WriteNodeToByteArray(root, pathHint), pathHint);
+            });
+        }).OnMainThread);
 
     // --- [RECOVERY]
 
@@ -62,7 +88,7 @@ public closed record GrasshopperSource {
                 when written != default && new FileInfo(entry.OriginalPath) is { Exists: true, LastWriteTimeUtc: var changed } && changed > written.AddSeconds(1)
                 => Some((entry.OriginalPath, Option<SessionEntry>.None)),
             Recovered { Entry: var entry } => Some((entry.AutoSavePath, Some(entry))),
-            Empty or Content or Clipboard or Migrated => None,
+            Empty or Content or Fragment or Clipboard or Migrated => None,
         };
 
     private static IO<Unit> Restored(Document document, SessionEntry entry)
@@ -84,7 +110,7 @@ public closed record GrasshopperSource {
                     .Bind(_ => IO.fail<Unit>(error)))).OnMainThread;
 
         IO<Unit> place = opening.Bag.Traverse(Push).As().Map(unit);
-        return recovered.Filter(static entry => entry.Kind is SessionEntryKind.Unnamed).Match(
+        return recovered.Filter(entry => opening.Bag.IsSome && entry.Kind is SessionEntryKind.Unnamed).Match(
             Some: entry => (
                 from destination in IO.lift(() => Conversions.Required(document.File.AutoSaveFilePath, subject: entry.Identity))
                 from placed in string.Equals(destination, entry.AutoSavePath, StringComparison.Ordinal)
@@ -101,10 +127,11 @@ public closed record GrasshopperSource {
 
     public IO<Document> Open(Opening opening)
         => from ready in Readiness.Reached(LoadState.Plugins)
-           let stored = Stored
-           let held = stored.Bind(file => (opening.Blocking + opening.Bag.ToSeq().Bind(static bag => toSeq(bag.All).Map(static stack => stack.Root)))
-               .Find(document => string.Equals(document.File.Path, file.Path, StringComparison.OrdinalIgnoreCase)
-                   || file.Recovery.Exists(entry => entry.Kind is SessionEntryKind.Named && string.Equals(document.File.Path, entry.OriginalPath, StringComparison.OrdinalIgnoreCase))))
+           from stored in IO.lift(() => Stored)
+           from held in IO.lift(() => stored.Bind(file => (opening.Blocking + opening.Bag.ToSeq().Bind(static bag => toSeq(bag.All).Map(static stack => stack.Root)))
+               .Find(document => document.State is not (DocumentState.Closing or DocumentState.Closed)
+                   && (string.Equals(document.File.Path, file.Path, StringComparison.OrdinalIgnoreCase)
+                       || file.Recovery.Exists(entry => entry.Kind is SessionEntryKind.Named && string.Equals(document.File.Path, entry.OriginalPath, StringComparison.OrdinalIgnoreCase)))))).OnMainThread
            from result in held.Match(
                Some: static document => IO.pure(document),
                None: () => Fresh(opening, stored))
@@ -113,11 +140,11 @@ public closed record GrasshopperSource {
     private IO<Document> Fresh(Opening opening, Option<(string Path, Option<SessionEntry> Recovery)> stored) {
         IO<Document> open = (
             from parent in IO.lift(() => Fault.Unless(opening.Parent.ForAll(ancestor =>
-                opening.Bag.Exists(bag => bag.All.Any(stack => stack.Head == ancestor))), RhinoReason.Missing, opening.Parent))
+                opening.Bag.Exists(bag => bag.All.Any(stack => stack.Head == ancestor))), RhinoReason.Missing, opening.Parent)).OnMainThread
             let requirements = stored.Filter(_ => opening.RestorePlugins.IsSome)
                 .Map(static file => PluginRequirements.FromFile(file.Path)).Filter(static plugins => plugins.Count > 0)
             from early in requirements.Traverse(plugins => opening.Restore(IO.pure(plugins))).As()
-            from document in Scopes.Acquired(Read(opening, stored), static document => IO.lift(document.Close))
+            from document in Scopes.Acquired(Read(opening, stored), static document => IO.lift(document.Close).OnMainThread)
             let recovery = stored.Bind(static file => file.Recovery)
             from restored in recovery.Traverse(entry => Restored(document, entry)).As()
             from migrated in this is Migrated { Xml: var xml } ? Migrate(document, xml) : unitIO
@@ -125,7 +152,7 @@ public closed record GrasshopperSource {
                 opening.Restore(PluginRestore.Required(document)) >> IO.lift(() => ignore(document.Methods.RestorePlaceholders(Grasshopper2.Undo.ActionList.Empty)))).As()
             from placed in Placed(opening, document, recovery)
             select document).BracketFail();
-        return opening.Bag.IsSome ? open : Scopes.Acquired(open, static document => IO.lift(document.Close));
+        return opening.Bag.IsSome ? open : Scopes.Acquired(open, static document => IO.lift(document.Close).OnMainThread);
     }
 
     private static IO<Unit> Migrate(Document document, string xml)
@@ -136,7 +163,8 @@ public closed record GrasshopperSource {
 
     private IO<Document> Read(Opening opening, Option<(string Path, Option<SessionEntry> Recovery)> stored)
         => this switch {
-            Empty or Migrated => IO.lift(static () => Document.NewInactiveDocument()),
+            Empty or Migrated => IO.lift(static () => Document.NewInactiveDocument()).OnMainThread,
+            Fragment fragment => IO.lift(fragment.Decode).OnMainThread,
             OnDisk or Recovered => IO.lift(stored.ToFin(Fault.Of(RhinoReason.Missing, this))).Bind(file =>
                 IO.lift(() => {
                     DocumentIO io = new(document: null, this is Recovered ? file.Recovery.IsNone : opening.TrackFiles, opening.ReportErrors, retainRoot: false, opening.ResolvePlugins);
@@ -146,11 +174,12 @@ public closed record GrasshopperSource {
                 })
                 | @catch(static error => error.HasException<FileNotFoundException>() || error.HasException<DirectoryNotFoundException>(),
                     error => IO.fail<Document>(Fault.Of(RhinoReason.Missing, file.Path, inner: error)))
-                | @catch(Unreadable, error => IO.fail<Document>(Fault.Of(RhinoReason.Unreadable, file.Path, inner: error)))),
+                | @catch(Unreadable, error => IO.fail<Document>(Fault.Of(RhinoReason.Unreadable, file.Path, inner: error)))).OnMainThread,
+            Clipboard { Kind: ClipboardKind.Instance } => IO.fail<Document>(Fault.Of(RhinoReason.Unsupported, ClipboardKind.Instance)),
             Clipboard { Kind: var kind } => IO.lift(() => {
                 DocumentIO io = new(document: null, trackFiles: false, opening.ReportErrors, retainRoot: false, opening.ResolvePlugins);
                 return io.Paste(kind) ? Conversions.Required(io.Document, subject: kind) : Fault.Of(RhinoReason.Missing, kind);
-            }),
+            }).OnMainThread,
             Content { Stream: var stream } => (stream is MemoryStream memory ? Decoded(memory) : (
                 from buffer in use(static () => new MemoryStream())
                 from copied in IO.liftAsync(environment => stream.CopyToAsync(buffer, environment.Token).ToUnit())
@@ -168,7 +197,7 @@ public closed record GrasshopperSource {
         => IO.lift(() => {
             using BinaryReader reader = new(stream, Encoding.UTF8, leaveOpen: true);
             return new Document(GrasshopperIO.IO.ReadNodeFromStream(reader, context: null));
-        });
+        }).OnMainThread;
 }
 
 public closed record GrasshopperTarget {
@@ -202,7 +231,8 @@ public closed record GrasshopperTarget {
             return io;
         }
 
-        IO<Unit> Written(Func<DocumentIO, bool> write) => IO.lift(() => Fault.Unless(write(Writer()), RhinoReason.Unwritable, this));
+        IO<Unit> Written(Func<DocumentIO, bool> write)
+            => DocumentEdit.Exclusive(document, IO.lift(() => Fault.Unless(write(Writer()), RhinoReason.Unwritable, this)).OnMainThread);
 
         return this switch {
             File file => Written(io => io.Save(file.Path.To(), contents)),
@@ -210,33 +240,33 @@ public closed record GrasshopperTarget {
             Export export => Written(io => io.Export(export.Path.To(), contents)),
             Content { Stream: var stream } => (
                 from buffer in stream is MemoryStream memory ? IO.pure(memory) : use(static () => new MemoryStream())
-                from encoded in IO.lift(() => {
+                from encoded in DocumentEdit.Exclusive(document, IO.lift(() => {
                     Node node = Node.Create(nameof(Document));
                     document.Store(node, contents);
                     using BinaryWriter writer = new(buffer, Encoding.UTF8, leaveOpen: true);
                     GrasshopperIO.IO.WriteNodeToStream(node, writer, context: null);
-                })
+                }).OnMainThread)
                 from written in ReferenceEquals(stream, buffer) ? unitIO
                     : IO.liftAsync(environment => stream.WriteAsync(buffer.GetBuffer().AsMemory(0, checked((int)buffer.Length)), environment.Token).AsTask().ToUnit())
                 select unit).Bracket(),
             Clipboard { Objects: var objects, Kind: var kind } => (
-                from prior in IO.lift(() => new ObjectQuery.Ids(toSeq(document.Objects.PrimaryAndSecondary)
-                    .Filter(static member => member.Selected).Map(static member => member.InstanceId).Strict()))
-                from restored in Scopes.Released(prior.Select(document, SelectionMode.Promote).Map(unit))
-                from selected in objects.Select(document, SelectionMode.Promote)
-                from copied in IO.lift(() => Fault.Unless(Writer().Copy(kind), RhinoReason.Declined, kind))
-                select unit).Bracket(),
+                from supported in IO.lift(() => Fault.Unless(kind is ClipboardKind.Global or ClipboardKind.Local, RhinoReason.Unsupported, kind))
+                from fragment in GrasshopperSource.Capture(document, objects)
+                from detached in Scopes.Acquired(IO.lift(fragment.Decode), static held => IO.lift(held.Close).OnMainThread)
+                from selected in new ObjectQuery.Everything().Select(detached, SelectionMode.Include)
+                from copied in IO.lift(() => Fault.Unless(new DocumentIO(detached, TrackFiles, ReportErrors).Copy(kind), RhinoReason.Declined, kind))
+                select unit).Bracket().OnMainThread,
             Parent parent => Returned(parent.Bag),
             Discard discard => Returned(discard.Bag),
         };
 
         IO<Unit> Returned(DocumentBag bag)
-            => (from head in IO.lift(() => Fault.Unless(bag.All.Any(stack => stack.Head == document), RhinoReason.Missing, document.Identity))
+            => DocumentEdit.Exclusive(document, (from head in IO.lift(() => Fault.Unless(bag.All.Any(stack => stack.Head == document), RhinoReason.Missing, document.Identity))
                 from hidden in Scopes.Changed(
                     () => document.Display.Enabled,
                     enabled => ignore((!enabled || document.State is not (DocumentState.Closing or DocumentState.Closed)) && (document.Display.Enabled = enabled)),
                     value: false)
                 from popped in IO.lift(() => Fault.Unless(bag.Pop(document, this is Parent), RhinoReason.Declined, document.Identity))
-                select unit).Bracket();
+                select unit).Bracket().OnMainThread);
     }
 }

@@ -44,7 +44,7 @@ public sealed class ExtensionTests {
             let face = PropertyId.Lit | PropertyId.Shade | PropertyId.Apex
             let side = PropertyId.Lit | PropertyId.Shade | PropertyId.Slab
             let theme = new GrasshopperTheme("Cycle") {
-                Skin = (id, _) => id == face ? Some(Binding.Inherit(side)) : id == side ? Some(Binding.Inherit(face)) : None,
+                Skin = _ => [new SkinEdit.Set(face, Binding.Inherit(side)), new SkinEdit.Set(side, Binding.Inherit(face))],
             }
             from refused in CanvasExtension.Attach(canvas, new CanvasExtension.Denied(CanvasAllowance.SelectObject), floating, new CanvasExtension.Styled(theme))
                 .Bracket().Try().Run().As()

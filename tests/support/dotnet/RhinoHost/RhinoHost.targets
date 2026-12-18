@@ -58,10 +58,10 @@
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects" Condition="'$(RhinoInProcess)' == 'true'">
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/collections/Rasm.Traversals/Rasm.Traversals.csproj" />
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" Condition="!@(ProjectReference->AnyHaveMetadataValue('Filename', 'Rasm.RhinoCommon'))" />
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
-        <ProjectReference Include="$(MSBuildThisFileDirectory)../Rasm.Testing/Rasm.Testing.csproj" Condition="'$(IsTestApplication)' == 'true'" />
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/collections/Rasm.Traversals/Rasm.Traversals.csproj;
+                                   $(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj;
+                                   $(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj"
+                          Exclude="@(ProjectReference->'%(FullPath)')" />
     </ItemGroup>
 
     <ItemGroup Label="Plug-In Shells" Condition="'$(RhinoInProcess)' == 'true'">
@@ -85,15 +85,16 @@
         <ProjectCapability Include="RuntimeEnvironmentVariableSupport" />
         <RuntimeHostConfigurationOption Include="RhinoMode" Value="$(RhinoMode)" />
         <Using Include="Rasm.RhinoCommon.Host" />
-        <Using Include="Rasm.Testing" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino Test Host" Condition="'$(RhinoInProcess)' == 'true' and '$(IsTestApplication)' == 'true'">
+        <ProjectReference Include="$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '..', 'Rasm.Testing', 'Rasm.Testing.csproj'))" Exclude="@(ProjectReference->'%(FullPath)')" />
         <Compile Include="$(MSBuildThisFileDirectory)RhinoTestHost.cs" Link="Host/RhinoTestHost.cs" />
         <Compile Include="$(MSBuildThisFileDirectory)HostTests.cs" Link="Host/HostTests.cs" Condition="'$(IncludeRhinoHostTests)' == 'true'" />
         <Compile Include="$(MSBuildThisFileDirectory)PythonEngine.cs" Link="Host/PythonEngine.cs" Condition="'$(IncludeRhinoPythonEngine)' == 'true'" />
         <Compile Include="$(MSBuildThisFileDirectory)Grasshopper2PlugIn.cs" Link="Host/Grasshopper2PlugIn.cs" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'Grasshopper2'))" />
         <RuntimeEnvironmentVariable Include="CsCheck_Threads" Value="1" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'CsCheck'))" />
+        <Using Include="Rasm.Testing" />
         <Using Include="$(RootNamespace).SelfRegisteredExtensions" Static="true" />
     </ItemGroup>
 
@@ -105,7 +106,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Rhino for Mac" Condition="'$(TargetPlatformIdentifier)' == ''">
-        <Compile Include="$(MSBuildThisFileDirectory)RhinoLease.cs" Link="Host/RhinoLease.cs" />
+        <Compile Include="$(MSBuildThisFileDirectory)RhinoProfile.cs" Link="Host/RhinoProfile.cs" />
         <Compile Include="$(MSBuildThisFileDirectory)Darwin.cs" Link="Host/Darwin.cs" Condition="'$(RhinoInProcess)' == 'true'" />
         <NxRuntimeInput Include="xcrun clang --version" Condition="'$(RhinoInProcess)' == 'true' and '$(_IsHostTargetFramework)' == 'true'" />
     </ItemGroup>
@@ -209,7 +210,7 @@
         </PropertyGroup>
         <Error Condition="!Exists('$(RhinoApplication)')" Text="$(MSBuildProjectName) requires Rhino $(RhinoSdkMajor) at '$(RhinoApplication)'" />
         <Error Condition="'$(RhinoInProcess)' == 'true' and (!Exists('$(_RhinoResources)') or !Exists('$(RunCommand)'))" Text="$(MSBuildProjectName) requires the .NET runtime of Rhino $(RhinoSdkMajor) under '$(_RhinoResources)' and .NET at '$(RunCommand)'" />
-        <PropertyGroup Condition="'$(RhinoInProcess)' == 'true'">
+        <PropertyGroup Condition="'$(RhinoInProcess)' == 'true' and '$(UseAppHost)' == 'true'">
             <RunArguments>exec &quot;$(TargetPath)&quot; $(RunArguments)</RunArguments>
         </PropertyGroup>
         <ItemGroup Condition="'$(RhinoInProcess)' == 'true'">

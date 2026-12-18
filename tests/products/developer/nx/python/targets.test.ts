@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { posix } from 'node:path';
 import { runCommandsExecutor } from '@nx/devkit/internal';
 import python from '@rasm/nx-python';
@@ -25,7 +26,7 @@ test.for(['.', 'nested'])('keeps the checker and test environments of a member a
     const graph = await workspace.graph(python, ENVIRONMENTS);
 
     await expect(workspace.execute(runCommands, { graph, project: 'library', target: 'check' })).resolves.toMatchObject(PASSED);
-    await expect(workspace.execute(runCommandsExecutor, { graph, project: 'library', target: 'test' })).resolves.toMatchObject(PASSED);
+    await expect(workspace.execute(runCommands, { graph, project: 'library', target: 'test' })).resolves.toMatchObject(PASSED);
     expect(
         workspace
             .files('.venv')
@@ -141,9 +142,9 @@ test('infers the test target of a member with its first test file and drops it w
 
     const populated = await write(TESTED).graph(python);
 
-    const terminalOutput: unknown = expect.stringContaining('1 passed');
-
-    await expect(workspace.execute(runCommandsExecutor, { graph: populated, project: 'library', target: 'test' })).resolves.toMatchObject({ success: true, terminalOutput });
+    const report = posix.join(workspace.root, 'pytest.xml');
+    await expect(workspace.execute(runCommands, { graph: populated, project: 'library', target: 'test' }, { __unparsed__: [`--junitxml=${report}`] })).resolves.toMatchObject(PASSED);
+    expect(readFileSync(report, 'utf8')).toContain('tests="1"');
 
     const removed = await write(Record.map(TESTED, () => null)).graph(python);
 
@@ -157,7 +158,7 @@ test.for([
     lock({ ...root({ dev, test: testing }, { sources: ['helper'] }), ...member('proj/library', {}, ONE), 'proj/library/tests/test_library.py': source, 'proj/helper/pyproject.toml': { project: { name: 'helper', version: '0.1.0', 'requires-python': '>=3.13', dependencies: ['pytest>=8'] } } });
     const graph = await workspace.graph(python);
 
-    await expect(workspace.execute(runCommandsExecutor, { graph, project: 'library', target: 'test' })).resolves.toMatchObject(PASSED);
+    await expect(workspace.execute(runCommands, { graph, project: 'library', target: 'test' })).resolves.toMatchObject(PASSED);
 });
 
 test('refuses member tests and the root check--python once a sibling manifest leaves the lock stale', async ({ workspace, write, lock, root, member }) => {
@@ -165,7 +166,7 @@ test('refuses member tests and the root check--python once a sibling manifest le
 
     const graph = await write(member('proj/application', { project: { dependencies: ['library', 'packaging'] }, ...SOURCED })).graph(python);
 
-    await expect(workspace.execute(runCommandsExecutor, { graph, project: 'library', target: 'test' })).resolves.toMatchObject({ success: false });
+    await expect(workspace.execute(runCommands, { graph, project: 'library', target: 'test' })).rejects.toMatchObject({ errors: [{ reason: { _tag: 'Exited' } }] });
     await expect(workspace.execute(runCommands, { graph, project: 'uv-tutorial', target: 'check--python' })).rejects.toMatchObject(EXITED);
 });
 
@@ -213,7 +214,7 @@ test('removes the environments, bytecode, and tool caches of a member under clea
     await workspace.execute(runCommands, { graph, project: 'application', target: 'check' });
     const sibling = caches();
     await workspace.execute(runCommands, { graph, project: 'library', target: 'check' });
-    await workspace.execute(runCommandsExecutor, { graph, project: 'library', target: 'test' });
+    await workspace.execute(runCommands, { graph, project: 'library', target: 'test' });
     const written = caches().difference(sibling);
 
     await workspace.execute(clean, { graph, project: 'library', target: 'clean' });

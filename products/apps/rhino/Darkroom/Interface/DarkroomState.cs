@@ -10,16 +10,15 @@ using Rasm.Data.Records;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
-using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Effects;
+using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Styling;
-using Rasm.RhinoCommon.Viewport;
 using Rasm.Traversals;
 using Rasm.UI;
 using Rasm.UI.Editing;
@@ -27,7 +26,6 @@ using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Mounting;
 using Rhino;
-using Rhino.Display;
 using Wacton.Unicolour;
 
 namespace Darkroom.Interface;
@@ -73,23 +71,24 @@ internal sealed record DarkroomView {
     public Option<UnitRect> Region { get; init; }
     public HashSet<Guid> LeftOut { get; init; }
     public ScopeKind Scope { get; init; } = ScopeKind.Histogram;
-    public Option<float> Probe { get; init; }
+    public WaveformSignal Waveform { get; init; } = WaveformSignal.Luma;
+    public Option<Fraction> ScopeColumn { get; init; }
     public HashSet<Key> Visible { get; init; }
     public Option<Guid> Entry { get; init; }
+    internal Option<(Guid Entry, int Frame)> CameraFrame { get; init; }
+    internal Option<CameraPlayback> CameraPlayback { get; init; }
     public int Moment { get; init; }
-    public Option<FilePath> Inspecting { get; init; }
+    public Option<OutputProof> OutputProof { get; init; }
     public Option<Guid> DismissedStop { get; init; }
     public Option<RenderSize> Size { get; init; }
 
-    internal bool AcceptsPreview => ViewportComparison.IsNone && Tool.ForAll(static tool => tool is PictureTool.Layers);
+    internal bool AcceptsPreview => ViewportComparison.IsNone && Tool.ForAll(static tool => tool is PictureTool.Layers { Channel.IsNone: true });
     internal Option<PicturePreview> Proof => Preview.Filter(_ => AcceptsPreview);
-    internal Option<Guid> DisplayMode => Held<PictureTool.Compare>().Bind(static compare => compare.Against is CompareSide.Model model ? Some(model.Mode) : None);
+    internal Option<CompareSide.Model> ComparedModel => Held<PictureTool.Compare>()
+        .Bind(static compare => compare.Against is CompareSide.Model model ? Some(model) : None);
 
     internal EffectChain DisplayGrade(EffectChain stack, LookLibrary looks)
-        => Plain ? EffectChain.Empty : Proof.Map(preview => preview switch {
-            PicturePreview.Look look => looks.Resolve(Some(look.Id), stack),
-            PicturePreview.Chain chain => chain.Stack,
-        }).IfNone(stack);
+        => Plain ? EffectChain.Empty : Proof.Map(preview => preview.Applied(stack, looks)).IfNone(stack);
 
     public Option<TTool> Held<TTool>() where TTool : PictureTool => Tool.Bind(static tool => tool is TTool held ? Some(held) : None);
 
@@ -138,7 +137,7 @@ internal sealed record DarkroomState(
     public bool HasWordsPill(SessionView session)
         => !Walled && !Run.Running && !Run.Paused
             && (View.ViewportComparison.IsSome || Walking || StoppedBanner || Picture.Active.IsSome || (session.Tool == DarkroomInterface.Picture && View.Tool.Exists(static tool =>
-                tool is PictureTool.Strip or PictureTool.Part or PictureTool.Vary or PictureTool.HuePick or PictureTool.Compare or PictureTool.Frame or PictureTool.Changes)));
+                tool is PictureTool.Strip or PictureTool.Light or PictureTool.Part or PictureTool.Vary or PictureTool.HuePick or PictureTool.Compare or PictureTool.Frame or PictureTool.Changes)));
 
     public bool MorningWall
         => View.Wall is WallState.Morning || (View.Wall is WallState.Closed
@@ -186,7 +185,7 @@ internal sealed record DarkroomState(
     public PictureKind Shown(SessionView session)
         => StackFor(session) switch {
             _ when View.Plain => new PictureKind.Plain(),
-            var stack when session.Hidden || Walking => new PictureKind.Graded(stack),
+            var stack when session.Hidden || View.CornerHeld || Walking => new PictureKind.Graded(stack),
             var stack when session.Tool == DarkroomInterface.Views => Run.Findings.Found.Filter(static finding => finding.Asset.IsSome)
                 .Bind(static finding => finding.Objects).Distinct().Strict() switch {
                 { IsEmpty: true } => new PictureKind.Graded(stack),
@@ -198,13 +197,25 @@ internal sealed record DarkroomState(
             var stack when session.Tool != DarkroomInterface.Picture => new PictureKind.Graded(stack),
             var stack => View.Tool.Map<PictureKind>(tool => tool switch {
                 PictureTool.Stops => new PictureKind.Stops(stack, s_outline),
-                PictureTool.Compare compare => new PictureKind.Keyed(stack, compare.By, compare.Against),
+                PictureTool.Compare compare => CanCompare(compare.Against)
+                    && (compare.By is not FrameKey.Distance || Picture.Frame.Exists(static frame => frame.DepthRange.IsSome))
+                    ? new PictureKind.Keyed(stack, compare.By, compare.Against) : new PictureKind.Graded(stack),
                 PictureTool.Part part when part.By == PartBy.Distance => new PictureKind.Graded(stack),
                 PictureTool.Part part => new PictureKind.Isolated(stack, stack.Find(part.Effect).Map(static effect
                     => effect.Where).IfNone(Coverage.Whole), DimOutside: true, s_outline),
                 PictureTool.Changes => new PictureKind.Isolated(stack, new CoverageSource.Objects(toSeq(Picture.Changes.Objects.Keys)), DimOutside: false, s_outline),
+                PictureTool.Layers { Channel: var channel } when channel.Exists(source => Picture.Frame.Exists(frame => frame.Channels.Exists(held => held == source)))
+                    => channel.Map<PictureKind>(static source => new PictureKind.Channel(source)).IfNone(() => new PictureKind.Graded(stack)),
                 PictureTool.Layers or PictureTool.Light or PictureTool.Frame or PictureTool.Strip or PictureTool.Vary or PictureTool.HuePick => new PictureKind.Graded(stack),
             }).IfNone(() => new PictureKind.Graded(stack)),
+        };
+
+    internal bool CanCompare(CompareSide side)
+        => side switch {
+            CompareSide.Plain => Picture.Frame.IsSome,
+            CompareSide.Prior => Picture.RegisteredPrevious.IsSome,
+            CompareSide.Model model => Picture.LiveViewport == Some(model.Viewport),
+            CompareSide.Channel channel => Picture.Frame.Exists(frame => frame.Channels.Exists(held => held == channel.Source)),
         };
 
     public EffectChain StackFor(SessionView session) => View.Plain || session.Tool == DarkroomInterface.Picture ? EffectiveStack : ViewStack;
@@ -217,8 +228,9 @@ internal sealed record DarkroomState(
                 Tool = tool,
                 ViewportComparison = None,
                 Preview = None,
-                Region = tool.Fold(View.Region, (area, active) => active is PictureTool.Frame frame && View.Held<PictureTool.Frame>().ForAll(held => held.Ratio != frame.Ratio)
-                    ? frame.Ratio.Area(Picture.Frame.Map(static graded => graded.Camera.Pixels).IfNone(Size.Empty))
+                ScopeColumn = None,
+                Region = tool.Fold(View.Region, (area, active) => active is PictureTool.Frame frame && View.Held<PictureTool.Frame>().ForAll(held => held.Ratio is FrameRatio.Whole || held.Ratio.Aspect != frame.Ratio.Aspect)
+                    ? frame.Ratio is FrameRatio.Crop ? area : frame.Ratio.Area(Picture.Frame.Map(static graded => graded.Camera.Pixels).IfNone(Size.Empty))
                     : area),
             },
         };
@@ -231,9 +243,15 @@ internal sealed record DarkroomState(
         => View switch {
             _ when session.Hidden => unhide,
             { Naming.IsSome: true } => Some(writeView(static view => view with { Naming = None })),
-            { Inspecting.IsSome: true } => Some(FileRows.Close(Document, writeView)),
+            { CameraPlayback.IsSome: true } => Some(CameraRows.Stop(Document)),
+            { CameraFrame.IsSome: true } => Some(writeView(static view => view with { CameraFrame = None })),
+            { OutputProof.IsSome: true } when session.Tool == DarkroomInterface.Files => Some(FileRows.Close(Document, writeView)),
             { ViewportComparison.IsSome: true } => Some(writeView(static view => view with { ViewportComparison = None })),
-            { Tool.IsSome: true } => Some(writeView(static view => view with { Tool = None, Preview = None })),
+            { Preview: var proof } when proof.Exists(static current => current is PicturePreview.Layer) => Some(writeView(static view => view with { Preview = None })),
+            _ when View.Held<PictureTool.Layers>().Exists(static tool => tool.Channel.IsSome) => Some(writeView(static view => view with {
+                Tool = view.Held<PictureTool.Layers>().Map<PictureTool>(static tool => tool with { Channel = None }),
+            })),
+            { Tool.IsSome: true } => Some(writeView(static view => view with { Tool = None, Preview = None, ScopeColumn = None })),
             _ when Walking => Some(Picture.Approach(Document)),
             _ when Walled => Some(writeView(view => (this with { View = view }).ShutWall().View)),
             { Open.IsEmpty: false } => Some(writeView(static view => view with { Open = view.Open.Take(view.Open.Count - 1) })),
@@ -270,7 +288,7 @@ internal sealed record DarkroomState(
             _ => Write(doc, static view => view with { PlacingCamera = false })) >> pick).Bracket();
 
     internal static StateSource<DarkroomView> ViewOf(RhinoDoc doc)
-        => s_views.GetValue(doc, static target => Moded(target, StateSource.Held(new DarkroomView()), Ref(Option<(Guid Viewport, Guid Mode)>.None)));
+        => s_views.GetValue(doc, static _ => StateSource.Held(new DarkroomView()));
 
     public static StateSource<DarkroomState> Of(RhinoDoc doc) {
         StateSource<DarkroomView> view = ViewOf(doc);
@@ -288,34 +306,6 @@ internal sealed record DarkroomState(
         PictureCache cache = PictureCache.Of(doc);
         return state with { Read = state.Read.Bind(rooms => rooms.MapM(room => cache.Standing(room).Bind(DeliveryReading.WithPlan))) };
     }
-
-    private static StateSource<DarkroomView> Moded(RhinoDoc doc, StateSource<DarkroomView> view, Ref<Option<(Guid Viewport, Guid Mode)>> replaced)
-        => view with {
-            Write = commit =>
-                from before in view.Read
-                from written in view.Write(commit)
-                from shown in view.Read
-                let current = shown.Head.Bind(static next => next.DisplayMode)
-                from moded in current == before.Head.Bind(static prior => prior.DisplayMode)
-                    ? unitIO
-                    : current.Match(
-                        Some: mode => Viewports.Edit(doc, new ViewportSet.One(new ViewportTarget.Active()), viewport =>
-                            from held in atomicIO(() => replaced.Value)
-                            from original in held.Map(IO.pure).IfNone(use(Calls.Of(() => viewport.DisplayMode)).Map(display => (Viewport: viewport.Id, Mode: display.Id)).Bracket())
-                            from shows in Displayed(viewport, mode)
-                            from kept in replaced.Exchange(prior => prior || Some(original))
-                            select unit,
-                            new Redraw.AllViews()).OnMainThread.Map(static _ => unit),
-                        None: () => replaced.Exchange(static _ => None).Bind(prior => prior.Traverse(kept => Restored(doc, replaced, kept)).As()).Map(static _ => unit))
-                select unit,
-        };
-
-    private static IO<Unit> Restored(RhinoDoc doc, Ref<Option<(Guid Viewport, Guid Mode)>> replaced, (Guid Viewport, Guid Mode) kept)
-        => Viewports.Edit(doc, new ViewportSet.One(new ViewportTarget.Id(kept.Viewport)), viewport => Displayed(viewport, kept.Mode), new Redraw.AllViews())
-            .OnMainThread.Map(static _ => unit)
-            | @catch(error => replaced.Exchange(held => held || Some(kept)).Bind(_ => IO.fail<Unit>(error)));
-
-    private static IO<Unit> Displayed(RhinoViewport viewport, Guid mode) => DisplayModes.With(mode, found => IO.lift(() => ignore(viewport.DisplayMode = found)));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

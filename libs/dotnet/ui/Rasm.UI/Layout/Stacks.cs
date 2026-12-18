@@ -134,7 +134,7 @@ internal static partial class Layouts {
         => (available.Along == fitted.Along.IfNone(PhysicalAxis.Horizontal), available.Along == PhysicalAxis.Horizontal) switch {
             (true, var horizontal) => (available.Layout.Members.Find(candidate =>
                 (candidate.Sized(available.Along).Stretches && horizontal ? IntrinsicSize.MinContent : IntrinsicSize.MaxContent)
-                    .Reach(candidate, available.Along) <= available.Space) | available.Layout.Members.Last)
+                    .Reach(candidate, available.Along) <= available.FittingSpace) | available.Layout.Members.Last)
                 .Map(chosen => available.Layout with { Children = [Filled(available, chosen)] })
                 .IfNone(available.Layout),
             (false, true) => Shown(available.Layout, available.Layout.Members.Map(member => Filled(available, member)).Strict()),
@@ -159,7 +159,7 @@ internal static partial class Layouts {
 
     private static LayoutNode Fitted(AvailableSpace available, View.Overflowing view, Seq<LayoutNode> items, LayoutNode rest) {
         (LayoutNode layout, PhysicalAxis along, float gap) = (available.Layout, available.Along, Gap(available.Layout));
-        float room = MathF.BitIncrement(along.End(layout.Frame)) - along.Of(layout.Frame.Location) - 2f * layout.Inset;
+        float room = available.FittingSpace;
         Seq<(LayoutNode Item, Key Key, float Extent)> measured = items.Choose(item => item.Path.Last
             .Map(key => (Item: item, Key: key, Extent: Basis(item, along, float.PositiveInfinity) + gap))).Strict();
         (Seq<(LayoutNode Item, Key Key, float Extent)> kept, Seq<(LayoutNode Item, Key Key, float Extent)> loose) = measured.Partition(item => view.Kept.Contains(item.Key));

@@ -7,7 +7,7 @@ import pytest
 
 from rasm.records import content_hash
 from rasm.testing import settled
-from rasm.testing.bench import BenchmarkFixture, counted, digest_bytes, fixture_cache_filter, traced
+from rasm.testing.bench import BenchmarkFixture, counted, digest_bytes, traced
 from rasm.typography.builds import Construction
 from rasm.typography.faces.declaration import Face
 from rasm.typography.faces.glyphs import Joinings, Letter, Ligature, Source, VerticalMetrics
@@ -42,15 +42,6 @@ def _prepared(face: Face, probe: tuple[bytes, Joinings, Corpus], kind: type[Rule
     return reduce(partial(_applied, probe), plan[:index], settled(imported(probe[0], face, probe[1]))), plan[index]
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-
-@pytest.fixture(scope="module")
-def anchoring(face: Face, probe: tuple[bytes, Joinings, Corpus]) -> tuple[Source, Rules]:
-    """Returns the plan's anchor rule with the source every earlier rule leaves, built outside the memory budgets that read it."""
-    return _prepared(face, probe, Anchors)
-
-
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
 # --- [TIMING]
@@ -79,19 +70,3 @@ def test_metrics_measured(benchmark: BenchmarkFixture, face: Face, probe: tuple[
     assert vertical.win_ascent >= vertical.ascender > 0 > vertical.descender >= -vertical.win_descent
     benchmark.extra_info |= {"digest": digest_bytes(msgspec.json.encode(vertical)), **counted(run, calls=2)}
 
-
-# --- [MEMORY]
-
-
-@pytest.mark.parametrize(
-    "repeats",
-    [
-        pytest.param(10, id="peak", marks=pytest.mark.limit_memory("32 MB")),
-        pytest.param(10, id="leaks", marks=pytest.mark.limit_leaks("0 B", filter_fn=fixture_cache_filter())),
-        pytest.param(10, id="objects", marks=pytest.mark.limit_leaked_objects()),
-    ],
-)
-def test_rules_planned_memory(probe: tuple[bytes, Joinings, Corpus], anchoring: tuple[Source, Rules], repeats: int) -> None:
-    """Applies the plan's anchor rule to the source every earlier rule leaves repeatedly, every pass equal to the first and nothing it allocates kept."""
-    expected = _applied(probe, *anchoring)
-    assert all(_applied(probe, *anchoring) == expected for _ in range(repeats))

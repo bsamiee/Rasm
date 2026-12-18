@@ -1,6 +1,6 @@
 import { Workload } from '@rasm/bench/workload';
 import { Duplex } from '@rasm/rpc/transport/duplex';
-import { Array, type Cause, Effect, identity, Layer, Queue, Record, Schema } from 'effect';
+import { Array, type Cause, Effect, Layer, Queue, Record, Schema } from 'effect';
 import { Rpc, RpcGroup, RpcSerialization } from 'effect/rpc';
 import { Socket } from 'effect/socket';
 import { assert, describe, it } from 'vitest';
@@ -41,7 +41,7 @@ describe('@rasm/rpc', () => {
             });
             yield* Effect.promise(() =>
                 Workload.measure(bench, inputs, (workload) => [
-                    workload('duplex.client concurrent calls', { work: (requests) => run(Effect.forEach(requests, (request) => client.stat(request), { concurrency: 'unbounded' })), verify: (replies, requests) => assert.deepStrictEqual(replies, requests.map(statOf)), cost: identity }),
+                    workload('duplex.client concurrent calls', { work: (requests) => run(Effect.forEach(requests, (request) => client.stat(request), { concurrency: 'unbounded' })), verify: (replies, requests) => assert.deepStrictEqual(replies, requests.map(statOf)) }),
                 ]),
             );
         }).pipe(Effect.scoped, Effect.runPromise),

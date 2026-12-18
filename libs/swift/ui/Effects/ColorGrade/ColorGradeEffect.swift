@@ -21,6 +21,7 @@ internal enum ColorFunction: String, CaseIterable, EffectFunction {
     case shape = "tone_shape"
     case curves = "rgb_curves"
     case tone = "tone_map"
+    case film = "film_stock"
     case clarity
     case blend = "solid_color"
     case gradient = "gradient_grade"
@@ -35,6 +36,21 @@ internal enum ColorFunction: String, CaseIterable, EffectFunction {
 // --- [MODELS] --------------------------------------------------------------------------
 
 public enum ColorGradeEffect: DrawnEffect {
+    public struct GradientRamp: Equatable, Sendable {
+        fileprivate let count: UInt32
+        fileprivate let payload: Data
+
+        public init(_ gradient: ColorGradient, maximumDeltaE: Double = PerceptualColor.jnd / 4) {
+            let stops = gradient.sampledColors(maximumDeltaE: maximumDeltaE)
+            let premultiplied = stops.map { stop in
+                let alpha = Float(stop.color.alpha)
+                return SIMD4(SIMD3<Float>(stop.color.linear(.sRGB)) * alpha, alpha)
+            }
+            count = UInt32(stops.count)
+            payload = Data(elements: premultiplied) + Data(elements: stops.map { Float($0.location) })
+        }
+    }
+
     public enum ThresholdMode: CaseIterable, Sendable {
         case threshold
         case edgeContour
@@ -71,15 +87,18 @@ public enum ColorGradeEffect: DrawnEffect {
     case parametricCurves(shadowLift: CGFloat = 0, midtoneGamma: CGFloat = 1, highlightGain: CGFloat = 1, preserveHue: CGFloat = 0.35)
     case rgbCurves(red: [SIMD3<Float>] = [], green: [SIMD3<Float>] = [], blue: [SIMD3<Float>] = [], master: [SIMD3<Float>] = [], preserveHue: Float = 0)
     case toneMap(curve: ToneCurve = .aces, exposureEV: CGFloat = 0, mixAmount: CGFloat = 1, input: DynamicRange = .display, bias: Float = 0)
+    case film(FilmStock)
     case clarity(
         radius: CGFloat = 8, clarity: CGFloat = 0.4, spatialSigma: Float = 0.55, rangeSigmaStops: Float = 0.75, shadows: ClosedRange<Float>? = -6 ... -2.5, highlights: ClosedRange<Float>? = 0.5...3)
     case blend(color: Color? = nil, opacity: CGFloat = 0.5, mode: ShaderBlendMode = .normal, seed: UInt32 = 1)
-    case gradientMapping(ColorGradient, mixAmount: CGFloat = 1)
+    case gradientMapping(GradientRamp, mixAmount: CGFloat = 1)
     case chromaKey(keyColor: Color? = nil, tolerance: CGFloat = 0.22, softness: CGFloat = 0.12, chroma: ClosedRange<Float> = 0.005...0.2, spill: CGFloat = 0.5)
     case vignette(strength: CGFloat = 0.45, roundness: CGFloat = 1, center: UnitPoint = .center, reach: CGFloat = 2.2, color: Color = .black, highlights: CGFloat = 0)
     case threshold(mode: ThresholdMode = .threshold, threshold: CGFloat = 0.5, softness: CGFloat = 0.05, foreground: Color? = nil, background: Color? = nil)
 
     public static func falseColorThermal(mixAmount: CGFloat = 1) -> Self { .gradientMapping(thermal, mixAmount: mixAmount) }
+
+    public static func gradientMapping(_ gradient: ColorGradient, mixAmount: CGFloat = 1) -> Self { .gradientMapping(GradientRamp(gradient), mixAmount: mixAmount) }
 
     public static func whiteBalance(neutral: PerceptualColor) -> Self {
         let bradford = simd_double3x3(rows: [SIMD3(0.8951, 0.2664, -0.1614), SIMD3(-0.7502, 1.7135, 0.0367), SIMD3(0.0389, -0.0685, 1.0296)])
@@ -105,16 +124,16 @@ public enum ColorGradeEffect: DrawnEffect {
         case .chromaKey(let key, _, _, _, _): [key ?? Self.greenScreen]
         case .vignette(_, _, _, _, let color, _): [color]
         case .threshold(_, _, _, let foreground, let background): Set([foreground, background].compactMap(\.self))
-        case .exposure, .channelMixer, .wideGamut, .cdlGrade, .colorLUT, .parametricCurves, .rgbCurves, .toneMap, .clarity, .gradientMapping: []
+        case .exposure, .channelMixer, .wideGamut, .cdlGrade, .colorLUT, .parametricCurves, .rgbCurves, .toneMap, .film, .clarity, .gradientMapping: []
         }
     }
 
     private static let greenScreen = Color(.sRGB, red: 0, green: 1, blue: 0)
-    private static let thermal: ColorGradient = {
+    private static let thermal: GradientRamp = {
         let colors: [SIMD3<Double>] = [SIMD3(0.05, 0.08, 0.35), SIMD3(0.10, 0.55, 0.78), SIMD3(0.95, 0.62, 0.12), SIMD3(1, 0.96, 0.85)]
-        return ColorGradient(
+        return GradientRamp(ColorGradient(
             stops: colors.enumerated().map { index, encoded in ColorGradient.Stop(color: PerceptualColor(gamut: .sRGB, encoded: encoded), location: Double(index) / Double(colors.count - 1)) },
-            interpolation: .oklab)
+            interpolation: .oklab))
     }()
 
     public func draw(in _: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
@@ -180,6 +199,7 @@ public enum ColorGradeEffect: DrawnEffect {
                 return source > 0 && peak > 0 && white > 0 ? draw(.bt2390, Data(elements: [parameters]), 1) : .unchanged
             }
         case .toneMap: return .unchanged
+        case .film(let stock): return EffectDraw(ColorFunction.film, stock.parameters)
         case .clarity(let radius, let clarity, let spatialSigma, let rangeSigma, let shadows, let highlights):
             let record = ClarityRecord(
                 tone: SIMD4(shadows?.lowerBound ?? -.infinity, shadows?.upperBound ?? -.infinity, highlights?.lowerBound ?? .infinity, highlights?.upperBound ?? .infinity),
@@ -188,14 +208,9 @@ public enum ColorGradeEffect: DrawnEffect {
             return EffectDraw(ColorFunction.clarity, record, reach: CGSize(width: CGFloat(record.radius), height: CGFloat(record.radius)))
         case .blend(let color, let opacity, let mode, let seed):
             return EffectDraw(ColorFunction.blend, ColorBlendRecord(seed: seed, mode: mode), colors: [context.resolveColor(color, fallback: \.accent, opacity: min(max(opacity, 0), 1))])
-        case .gradientMapping(let gradient, let mixAmount):
-            let last = 256
-            let samples = (0...last).map { index in
-                let color = gradient.color(at: Double(index) / Double(last)) ?? .clear
-                return SIMD4(SIMD3<Float>(color.linear(.sRGB)), Float(color.alpha))
-            }
-            return gradient.stops.isEmpty || mixAmount == 0
-                ? .unchanged : EffectDraw(ColorFunction.gradient, GradientGradeRecord(amount: held(mixAmount, 0...1), stops: UInt32(samples.count)), payload: Data(elements: samples))
+        case .gradientMapping(let ramp, let mixAmount):
+            return ramp.count == 0 || mixAmount == 0
+                ? .unchanged : EffectDraw(ColorFunction.gradient, GradientGradeRecord(amount: held(mixAmount, 0...1), stops: ramp.count), payload: ramp.payload)
         case .chromaKey(let keyColor, let tolerance, let softness, let chroma, let spill):
             let record = ChromaKeyRecord(tolerance: held(tolerance, 0...1), softness: held(softness, 0...1), chroma: SIMD2(chroma.lowerBound, chroma.upperBound), spill: held(spill, 0...1))
             return EffectDraw(ColorFunction.chromaKey, record, colors: [context.resolveRGBA(keyColor ?? Self.greenScreen)])

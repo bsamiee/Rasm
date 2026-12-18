@@ -91,7 +91,7 @@ public sealed class DistributedTieredCacheTests(ValkeyServers servers) : CacheTe
     protected override StoreAddress Address {
         get {
             ValkeyAddress backend = servers.Evicting();
-            return new TieredCacheAddress(Guid.NewGuid().ToString("N"), (backend.Configuration, backend.KeyPrefix), backend.Configuration);
+            return new TieredCacheAddress(Guid.NewGuid().ToString("N"), (backend.Configuration, backend.KeyPrefix));
         }
     }
 

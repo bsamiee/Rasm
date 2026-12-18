@@ -41,11 +41,16 @@ public readonly record struct DeterministicLcg(uint State) {
     public (ImmutableArray<T> Items, DeterministicLcg Next) Generate<T>(int count, Func<DeterministicLcg, int, (T Value, DeterministicLcg Next)> step) {
         ArgumentOutOfRangeException.ThrowIfNegative(count);
         T[] items = GC.AllocateUninitializedArray<T>(count);
-        DeterministicLcg cursor = this;
-        for (int index = 0; index < count; index++)
-            (items[index], cursor) = step(cursor, index);
+        DeterministicLcg next = Generate(items.AsSpan(), step);
+        return (ImmutableCollectionsMarshal.AsImmutableArray(items), next);
+    }
 
-        return (ImmutableCollectionsMarshal.AsImmutableArray(items), cursor);
+    public DeterministicLcg Generate<T>(Span<T> destination, Func<DeterministicLcg, int, (T Value, DeterministicLcg Next)> step) {
+        DeterministicLcg cursor = this;
+        for (int index = 0; index < destination.Length; index++)
+            (destination[index], cursor) = step(cursor, index);
+
+        return cursor;
     }
 
     public (ImmutableArray<T> Shuffled, DeterministicLcg Next) Shuffle<T>(ReadOnlySpan<T> items) {

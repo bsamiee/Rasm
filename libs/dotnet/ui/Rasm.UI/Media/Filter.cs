@@ -65,7 +65,8 @@ public closed record Filter {
             Css { Function.Reach: var reach, Amount: var amount } => reach * amount,
             Displace { Scale: var scale } => MathF.Abs(scale) / 2f,
             Lit => 1f,
-            Convolve { Size: var size } => int.Max(size.Width, size.Height) / 2,
+            Convolve { Size: var size, Anchor: var anchor } => int.Max(
+                int.Max(anchor.X, size.Width - anchor.X - 1), int.Max(anchor.Y, size.Height - anchor.Y - 1)),
             Magnify or Effect or ColorFilter => 0f,
         };
 
@@ -96,11 +97,14 @@ public closed record Filter {
     }
 
     public sealed record Displace(Material Source, float Scale) : Filter {
+        public SKColorChannel Horizontal { get; init; } = SKColorChannel.R;
+        public SKColorChannel Vertical { get; init; } = SKColorChannel.G;
+
         internal override PaintInputs Inputs => Source.Inputs;
 
         private protected override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input)
             => Source.Shader(target).Map(map => map.Using(static shader => SKImageFilter.CreateShader(shader))
-                .Using(displacement => SKImageFilter.CreateDisplacementMapEffect(SKColorChannel.R, SKColorChannel.G, Scale, displacement, input)));
+                .Using(displacement => SKImageFilter.CreateDisplacementMapEffect(Horizontal, Vertical, Scale, displacement, input)));
     }
 
     public sealed record Lit(LightSource Source, Reflection Surface, ColorValue Color, float SurfaceScale) : Filter {
@@ -128,21 +132,28 @@ public closed record Filter {
     }
 
     public sealed record Convolve : Filter {
-        private Convolve(SKSizeI size, Seq<float> kernel, float gain, float bias) => (Size, Kernel, Gain, Bias) = (size, kernel.Strict(), gain, bias);
+        private Convolve(SKSizeI size, Seq<float> kernel, float gain, float bias, SKPointI anchor)
+            => (Size, Kernel, Gain, Bias, Anchor) = (size, kernel.Strict(), gain, bias, anchor);
 
         public SKSizeI Size { get; }
         public Seq<float> Kernel { get; }
         public float Gain { get; }
         public float Bias { get; }
+        public SKPointI Anchor { get; }
+        public SKShaderTileMode Tile { get; init; } = SKShaderTileMode.Clamp;
+        public bool ConvolveAlpha { get; init; }
 
         [MethodShape]
-        public static Fin<Convolve> Validated(SKSizeI size, Seq<float> kernel, float gain, float bias)
-            => Fault.Unless(size is { Width: > 0, Height: > 0 } && kernel.Count == Math.BigMul(size.Width, size.Height), UIReason.Range, (size, kernel.Count))
-                .Map(_ => new Convolve(size, kernel, gain, bias));
+        public static Fin<Convolve> Validated(SKSizeI size, Seq<float> kernel, float gain, float bias, Option<SKPointI> anchor = default) {
+            SKPointI pivot = anchor.IfNone(new SKPointI(size.Width / 2, size.Height / 2));
+            return (Fault.Unless(size is { Width: > 0, Height: > 0 } && kernel.Count == Math.BigMul(size.Width, size.Height), UIReason.Range, (size, kernel.Count)),
+                Fault.Unless(pivot.X >= 0 && pivot.X < size.Width && pivot.Y >= 0 && pivot.Y < size.Height, UIReason.Range, pivot),
+                Fault.Unless(float.IsFinite(gain) && float.IsFinite(bias) && kernel.ForAll(float.IsFinite), UIReason.Range, (gain, bias)))
+                .Apply((_, _, _) => new Convolve(size, kernel, gain, bias, pivot)).As();
+        }
 
         private protected override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input)
-            => SKImageFilter.CreateMatrixConvolution(Size, Kernel.AsSpan(), Gain, Bias, new SKPointI(Size.Width / 2, Size.Height / 2),
-                SKShaderTileMode.Clamp, convolveAlpha: false, input);
+            => SKImageFilter.CreateMatrixConvolution(Size, Kernel.AsSpan(), Gain, Bias, Anchor, Tile, ConvolveAlpha, input);
     }
 
     public sealed record Effect : Filter {

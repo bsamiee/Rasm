@@ -6,7 +6,6 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Tone;
-using Rasm.Testing;
 
 namespace Rasm.Metal.Benchmarks;
 
@@ -16,7 +15,6 @@ public enum LookExecution {
     FusedLook,
     RetainedLook,
     InteractiveTailEdit,
-    HalfFloatPresent,
     LookWithLiveReadings,
 }
 
@@ -51,25 +49,22 @@ public class PassEncoderBenchmarks : FramePassBenchmarks {
     [ParamsAllValues]
     public LookExecution Execution { get; init; }
 
-    private protected override MTLPixelFormat TargetFormat => Execution is LookExecution.HalfFloatPresent ? MTLPixelFormat.RGBA16Float : MTLPixelFormat.RGBA32Float;
-
     private protected override Seq<PixelPass.Measured> Readings => Execution is LookExecution.LookWithLiveReadings ? s_liveReadings : [];
 
     private protected override bool ReusesSource => Execution is LookExecution.InteractiveTailEdit;
 
     private protected override FramePixels Source(uint seed)
-        => new PixelFrame(default, Extent, Extent, new PixelContent.Colors(AlphaConvention.Straight),
-            PixelSamples.Fill(Plates.Hdr(Extent, seed).Select(static pixel => pixel with { W = float.ScaleB(1f, float.ILogB(pixel.W)) }).ToArray()));
+        => Plates.Hdr(Extent, new PixelContent.Colors(AlphaConvention.Straight), seed, static pixel => pixel with { W = float.ScaleB(1f, float.ILogB(pixel.W)) });
 
     private protected override int ExpectedStages
         => Execution switch {
-            LookExecution.FusedLook or LookExecution.InteractiveTailEdit or LookExecution.HalfFloatPresent => 2,
+            LookExecution.FusedLook or LookExecution.InteractiveTailEdit => 2,
             LookExecution.RetainedLook or LookExecution.LookWithLiveReadings => 7,
         };
 
     private protected override PixelPass PassAt(int slot)
         => Execution switch {
-            LookExecution.FusedLook or LookExecution.HalfFloatPresent or LookExecution.LookWithLiveReadings => s_fusedLook,
+            LookExecution.FusedLook or LookExecution.LookWithLiveReadings => s_fusedLook,
             LookExecution.RetainedLook => s_retainedLook,
             LookExecution.InteractiveTailEdit => new PixelPass.Point(s_retainedPrefix, Exposure(TailStops(slot))),
         };
@@ -77,7 +72,7 @@ public class PassEncoderBenchmarks : FramePassBenchmarks {
     private protected override Option<PixelPass> Equivalent(int slot)
         => Execution switch {
             LookExecution.FusedLook or LookExecution.LookWithLiveReadings => s_retainedLook,
-            LookExecution.RetainedLook or LookExecution.HalfFloatPresent => s_fusedLook,
+            LookExecution.RetainedLook => s_fusedLook,
             LookExecution.InteractiveTailEdit => new PixelPass.Point(s_fusedPrefix, Exposure(TailStops(slot))),
         };
 

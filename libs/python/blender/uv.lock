@@ -1494,7 +1494,7 @@ dependencies = [
     { name = "pytest" },
     { name = "rasm-imaging" },
     { name = "rasm-records" },
-    { name = "rasm-testing", extra = ["ocio"] },
+    { name = "rasm-testing", extra = ["arrays", "bench", "ocio"] },
     { name = "scipy" },
     { name = "tifffile" },
 ]

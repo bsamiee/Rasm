@@ -1,10 +1,10 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using AppKit;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.UI.Styling;
-using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Depth;
 using Rasm.UI.Editing;
 using Rasm.UI.Eto;
@@ -61,9 +61,11 @@ internal sealed class ViewportPaneHost(PaneHost docked, Option<RhinoDoc> doc, Op
     private static readonly Seq<(HeldKey Held, KeyModifiers Modifiers)> s_modifiers =
         [(HeldKey.Control, KeyModifiers.Primary), (HeldKey.Option, KeyModifiers.Option), (HeldKey.Shift, KeyModifiers.Shift)];
 
+    private readonly ConditionalWeakTable<object, Task<Fin<Unit>>> _pending = new();
     private readonly EnvIO _scope = EnvIO.New(token: CancellationToken.None);
     private readonly Atom<Routed> _routed = Atom(new Routed());
     private Func<HostSignal, IO<bool>> _answer = static _ => IO.pure(value: false);
+    private Option<uint> _pointedView;
 
     internal IO<Unit> Refreshed { private get; set; } = unitIO;
     internal bool PointerDepth { private get; init; }
@@ -108,6 +110,19 @@ internal sealed class ViewportPaneHost(PaneHost docked, Option<RhinoDoc> doc, Op
            from followed in RhinoAppearance.Changed.Within(_ => Appearance.Bind(appeared => Sent(new HostSignal.Appeared(appeared))).Map(unit)).Scoped(Some(_scope))
            from typed in when(OperatingSystem.IsWindows() && area.IsSome, HeldKeys.Pressed.Within(Pressed).Scoped(Some(_scope))).As()
            select unit;
+
+    public IO<Unit> Dispatch(object owner, IO<Unit> actions)
+        => IO.lift(() => {
+            lock (_pending) {
+                IO<Unit> wait = _pending.TryGetValue(owner, out Task<Fin<Unit>>? previous) && !previous.IsCompleted
+                    ? Session.Waited<Fin<Unit>>(previous.WaitAsync).Map(unit)
+                    : unitIO;
+                CancellationToken token = _scope.Token;
+                IO<Unit> queued = wait >> IO.lift(token.ThrowIfCancellationRequested) >> actions.OnMainThread;
+                _pending.AddOrUpdate(owner, Session.StartAsync(queued, nameof(Dispatch)));
+                return unit;
+            }
+        });
 
     internal IO<bool> Sent(HostSignal signal) => _answer(signal);
 
@@ -156,14 +171,20 @@ internal sealed class ViewportPaneHost(PaneHost docked, Option<RhinoDoc> doc, Op
     private IO<Unit> Follow
         => doc.Bind(document => area.Map(covered => Pointer.Events.In(document).Within(mouse => mouse.Kind switch {
             MouseEventKind.Move or MouseEventKind.Enter or MouseEventKind.Hover =>
-                covered.Region(mouse.Args.View).Traverse(region => Moved(document, covered, region, mouse.Args)).As().Map(unit),
-            MouseEventKind.Leave => Sent(new HostSignal.Pointed(None)).Map(unit),
+                (from sample in mouse.Sample
+                 from region in covered.Region(sample.View)
+                 select Moved(covered, region, mouse.Args, sample)).IfNone(Left),
+            MouseEventKind.Leave => mouse.Sample.Exists(sample => _pointedView != Some(sample.View.RuntimeSerialNumber)) ? unitIO : Left(),
             MouseEventKind.EndMove or MouseEventKind.Down or MouseEventKind.EndDown or MouseEventKind.Up or MouseEventKind.EndUp or MouseEventKind.DoubleClick => unitIO,
         }))).IfNone(unitIO);
 
-    private IO<Unit> Moved(RhinoDoc document, ViewportArea covered, StageRegion region, Rhino.UI.MouseCallbackEventArgs args) {
-        System.Drawing.Point client = args.ViewportPoint;
-        SKPoint at = ViewportArea.At(args.View, region, new Point2d(client.X, client.Y));
+    private IO<Unit> Left() => _pointedView.IsNone ? unitIO
+        : IO.lift(() => ignore(_pointedView = None)) >> Sent(new HostSignal.Pointed(None)).Map(unit);
+
+    private IO<Unit> Moved(ViewportArea covered, StageRegion region, Rhino.UI.MouseCallbackEventArgs args,
+        (Rhino.Display.RhinoView View, Guid Viewport, System.Drawing.Point Client) sample) {
+        System.Drawing.Point client = sample.Client;
+        SKPoint at = ViewportArea.At(sample.View, region, new Point2d(client.X, client.Y));
         Routed routed = _routed.Value;
         bool holds = routed.Touches.Exists((pane, touchable) => !routed.Framed(pane)
             && routed.Moves.Find(pane).Exists(moved => moved.Opacity > 0f && moved.Region.Bind(covered.Region).Bind(static other => other.Window) == region.Window
@@ -171,12 +192,12 @@ internal sealed class ViewportPaneHost(PaneHost docked, Option<RhinoDoc> doc, Op
         Vector2 relative = region.Frame is { Width: > 0f, Height: > 0f } frame
             ? new Vector2((at.X - frame.Left) / frame.Width, (at.Y - frame.Top) / frame.Height)
             : Vector2.Zero;
-        return from canceled in when(holds, IO.lift(() => ignore(args.Cancel = true))).As()
-               from read in PointerDepth && args.View.ClientRectangle.Contains(client)
-                   ? DepthReading.Read(document,
-                       new DepthSource.Drawn(new ViewportTarget.Serial(args.View.RuntimeSerialNumber),
-                           Region: Some(new System.Drawing.Rectangle(client, new System.Drawing.Size(1, 1)))),
-                       static reading => reading.Depths.Map(static grid => Some(grid.Span[0, 0])))
+        return from tracked in IO.lift(() => ignore(_pointedView = Some(sample.View.RuntimeSerialNumber)))
+               from canceled in when(holds, IO.lift(() => ignore(args.Cancel = true))).As()
+               from read in PointerDepth && sample.View.ClientRectangle.Contains(client)
+                   ? use(() => sample.View.ActiveViewport).Bind(viewport => viewport.Id == sample.Viewport
+                       ? DepthReading.AtClient(viewport, client) : IO.pure(Option<double>.None))
+                       .Bracket().Catch(static _ => IO.pure(Option<double>.None))
                    : IO.pure(Option<double>.None)
                from pointed in Sent(new HostSignal.Pointed(Some(new Spot(new Vector2(at.X, at.Y), relative, region.Key, read))))
                select unit;
@@ -221,6 +242,7 @@ internal sealed class ViewportPaneHost(PaneHost docked, Option<RhinoDoc> doc, Op
 
     public void Dispose() {
         Refreshed = unitIO;
+        _scope.Source.Cancel();
         _scope.Dispose();
     }
 }

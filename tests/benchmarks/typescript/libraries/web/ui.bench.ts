@@ -1,6 +1,6 @@
 import { Workload } from '@rasm/bench/workload';
 import { FocusStrip } from '@rasm/web-ui/collection/focus-strip';
-import { Array, identity } from 'effect';
+import { Array } from 'effect';
 import { assert, describe, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -35,7 +35,6 @@ describe('@rasm/web-ui', () => {
                         );
                     },
                     digest: (steps) => steps.map(({ placed }) => placed.heroX),
-                    cost: identity,
                 }),
             ],
         );

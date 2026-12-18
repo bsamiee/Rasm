@@ -61,7 +61,10 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
 
     private static Seq<ObjectLook> ReadLooks(HashSet<Guid> draft, HashSet<Guid> thrust)
         => Styled(toSeq(draft), new LookEffect.Hidden()) + Styled(toSeq(thrust.Filter(id => !draft.Contains(id))),
-            new LookEffect.Wireframe(AppearanceSettings.GridThickLineColor) { FaceOpacity = Fraction.Create(0.10f) });
+            new LookEffect.Wireframe(AppearanceSettings.GridThickLineColor) {
+                FaceOpacity = Fraction.Create(0.10f),
+                Lines = WireframeLines.Edges | WireframeLines.Boundary | WireframeLines.NonManifold,
+            });
 
     private static Seq<ObjectLook> Styled(Seq<Guid> owners, LookEffect effect)
         => owners.IsEmpty ? [] : [new ObjectLook(new ObjectScope { Objects = owners, Selection = SelectionFilter.SelectedIncludingSubobjects }, [effect])];
@@ -97,7 +100,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
                     InspectionKey = Some(Eto.Forms.Keys.D),
                     Drafted = Some<Func<Option<ArchState>, IO<Unit>>>(held => ShowDraft(doc, id, held)),
                 })).Map(unit),
-            DocumentEvents.Each(RetainLooks),
+            DocumentEvents.Each(static doc => ArchMenu.FollowWalls(doc) >> RetainLooks(doc)),
         ],
         Toolbars = new RuiFile {
             Toolbars = [new ToolbarDefinition(s_title, [

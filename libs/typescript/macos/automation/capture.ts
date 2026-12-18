@@ -30,7 +30,7 @@ class Frame extends Schema.Opaque<Frame>()(
 const LongestSide = Schema.Int.check(Schema.isGreaterThan(0));
 class Capture extends Schema.Opaque<Capture>()(
     Schema.Struct({
-        source: Schema.TaggedUnion({ windows: { numbers: Schema.NonEmptyArray(Element.WindowNumber) }, element: { ref: Element.Ref }, region: { frame: Element.Frame } }),
+        source: Schema.TaggedUnion({ windows: { numbers: Schema.NonEmptyArray(Element.WindowNumber) }, element: { ref: Element.Ref }, region: { frame: Element.Frame, window: Schema.optionalKey(Element.WindowNumber) } }),
         longestSide: Schema.OptionFromOptionalKey(LongestSide),
         mode: Schema.TaggedUnion({
             still: { annotations: Schema.Array(Schema.Struct({ frame: Element.Frame, label: Schema.String })).pipe(Schema.withConstructorDefault(Effect.succeed([]))), text: Schema.optionalKey(Schema.Boolean) },

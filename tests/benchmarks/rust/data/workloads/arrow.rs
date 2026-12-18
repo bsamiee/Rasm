@@ -202,7 +202,6 @@ where R: Reading
                 Refused::equal(actual, table.expected, "read-back rows equal the generator's").map(|()| actual)
             },
         )
-        .map(Case::concurrent)
     }
 }
 
@@ -344,8 +343,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                     let actual = digest(rows.iter().map(SensorRow::encoded));
                     Refused::equal(actual, probe.expected, "lookup returns exactly the matching rows").map(|()| actual)
                 },
-            )
-            .map(Case::concurrent),
+            ),
         )
         .chain(Arrival::<Metered>::cases())
         .chain(Arrival::<Profiled>::cases())

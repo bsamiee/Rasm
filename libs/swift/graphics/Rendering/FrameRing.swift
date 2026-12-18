@@ -63,6 +63,7 @@ struct FrameSlot: ~Copyable, Sendable {
     var scratch: ScratchArena
     var argumentTables: ArgumentTablePool
     var fences: FencePool
+    let timestampHeap: (any MTL4CounterHeap)?
 
     fileprivate init(index: Int, queue: any MTL4CommandQueue, label: String, scratch: ScratchArena.Configuration) throws(RenderingError) {
         let device = queue.device
@@ -82,7 +83,7 @@ struct FrameSlot: ~Copyable, Sendable {
 
     fileprivate init(
         index: Int, owner: ObjectIdentifier, allocator: any MTL4CommandAllocator, commandBuffer: any MTL4CommandBuffer, scratch: consuming ScratchArena, argumentTables: consuming ArgumentTablePool,
-        fences: consuming FencePool
+        fences: consuming FencePool, timestampHeap: (any MTL4CounterHeap)? = nil
     ) {
         self.index = index
         self.owner = owner
@@ -91,6 +92,7 @@ struct FrameSlot: ~Copyable, Sendable {
         self.scratch = scratch
         self.argumentTables = argumentTables
         self.fences = fences
+        self.timestampHeap = timestampHeap
     }
 
     mutating func resetForReuse() {
@@ -522,7 +524,8 @@ public final class FrameRing: Sendable {
         var workingTracker = tracker
         workingTracker.beginSubmission(completedThrough: completionEvent.signaledValue)
         var graph = PassGraph(
-            commandQueue: commandQueue, commandBuffer: commandBuffer, scratch: slot.scratch, argumentTables: slot.argumentTables, fences: slot.fences, tracker: workingTracker, history: history)
+            commandQueue: commandQueue, commandBuffer: commandBuffer, scratch: slot.scratch, argumentTables: slot.argumentTables, fences: slot.fences, tracker: workingTracker, history: history,
+            timestampHeap: slot.timestampHeap)
         let recording = Result { () throws(RenderingError) in
             try validate()
             try encode(&graph)
@@ -532,7 +535,8 @@ public final class FrameRing: Sendable {
         let retentions = finished.retentions
         let measurements = finished.measurements
         var slotToStore: FrameSlot? = FrameSlot(
-            index: slotIndex, owner: owner, allocator: allocator, commandBuffer: commandBuffer, scratch: finished.scratch, argumentTables: finished.argumentTables, fences: finished.fences)
+            index: slotIndex, owner: owner, allocator: allocator, commandBuffer: commandBuffer, scratch: finished.scratch, argumentTables: finished.argumentTables, fences: finished.fences,
+            timestampHeap: finished.timestampHeap)
         defer {
             switch slotToStore.take() {
             case let rejected?: releaseUnusedSlot(rejected)
@@ -597,9 +601,9 @@ public final class FrameRing: Sendable {
     // --- [COMPLETION]
 
     private struct CompletionResolution {
-        let submission: InFlightSubmission
+        let result: Deferred<Result<GPUCommitMetrics, RenderingError>>
         let releasedSlot: SlotOffer
-        let outcome: Result<Feedback, RenderingError>
+        let outcome: Result<GPUCommitMetrics, RenderingError>
     }
 
     private func record(_ event: SubmissionEvent, for ticket: GPUCommitMetrics.ID) {
@@ -616,7 +620,9 @@ public final class FrameRing: Sendable {
                 let readyCount = held.inFlight.prefix(while: \.progress.isComplete).count
                 let completed = (0..<readyCount).map { _ in
                     let entry = held.inFlight.removeFirst()
-                    let outcome = entry.completion(faultedAt: fault?.firstSubmission)
+                    let outcome = entry.completion(faultedAt: fault?.firstSubmission).map { feedback in
+                        GPUCommitMetrics(id: entry.id, gpuStartTime: feedback.start, gpuEndTime: feedback.end, passTimings: entry.measurements?.resolve() ?? [])
+                    }
                     switch outcome {
                     case .success:
                         entry.signals.forEach { signal in
@@ -628,7 +634,7 @@ public final class FrameRing: Sendable {
                     case .failure: ()
                     }
                     residency.retireTransient(entry.retentions.allocations, inFlightCount: held.inFlight.count)
-                    return CompletionResolution(submission: entry, releasedSlot: held.offerSlot(entry.slotIndex), outcome: outcome)
+                    return CompletionResolution(result: entry.result, releasedSlot: held.offerSlot(entry.slotIndex), outcome: outcome)
                 }
                 let recoveryReady = held.inFlight.isEmpty || fault?.terminalFailure != nil
                 return (rejection, completed, recoveryReady ? fault?.recoveryReady : nil)
@@ -639,12 +645,8 @@ public final class FrameRing: Sendable {
         case nil: ()
         }
         batch.completed.forEach { completion in
-            let submission = completion.submission
-            let outcome = completion.outcome.map { feedback in
-                GPUCommitMetrics(id: submission.id, gpuStartTime: feedback.start, gpuEndTime: feedback.end, passTimings: submission.measurements?.resolve() ?? [])
-            }
             completion.releasedSlot.resumeWaiter()
-            submission.result.resolve(outcome)
+            completion.result.resolve(completion.outcome)
         }
         batch.recoveryReady?.resolve(())
     }

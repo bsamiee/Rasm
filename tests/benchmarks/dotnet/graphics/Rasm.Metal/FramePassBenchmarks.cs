@@ -22,7 +22,6 @@ public abstract class FramePassBenchmarks {
 
     private protected PixelExtent Extent { get; private set; } = PixelExtent.Reference;
     private protected virtual PixelExtent Output => Extent;
-    private protected virtual MTLPixelFormat TargetFormat => MTLPixelFormat.RGBA32Float;
     private protected virtual Seq<PixelPass.Measured> Readings => [];
     private protected virtual bool ReusesSource => false;
     private protected virtual bool Approximate => false;
@@ -30,7 +29,7 @@ public abstract class FramePassBenchmarks {
     private protected virtual Option<PixelPass> Equivalent(int slot) => None;
     private protected abstract PixelPass PassAt(int slot);
 
-    private protected virtual FramePixels Source(uint seed) => Plates.Frame(Extent, new PixelContent.Colors(AlphaConvention.Straight), seed);
+    private protected virtual FramePixels Source(uint seed) => Plates.Hdr(Extent, new PixelContent.Colors(AlphaConvention.Straight), seed);
 
     // --- [LIFECYCLE]
 
@@ -57,9 +56,9 @@ public abstract class FramePassBenchmarks {
             PassEncoder encoder = use(PassEncoder.For(device)).Run(scope);
             _encoder = encoder;
             IMTLTexture Upload(PixelFrame frame) => use(IO.lift(() => encoder.Textures.Uploaded(frame))).Run(scope);
-            IMTLTexture AllocateTarget(MTLPixelFormat format) {
+            IMTLTexture AllocateTarget() {
                 using MTLTextureDescriptor destination = TexturePool.Described(Output, 1, MTLStorageMode.Shared);
-                destination.PixelFormat = format;
+                destination.PixelFormat = MTLPixelFormat.RGBA32Float;
                 return use(IO.lift(() => encoder.Textures.Allocated(destination))).Run(scope);
             }
 
@@ -78,7 +77,7 @@ public abstract class FramePassBenchmarks {
             _frames = [.. Enumerable.Range(0, RingDepth).Select(index => {
                 (IMTLTexture read, UInt128 digest, FrozenDictionary<GuideRole, IMTLTexture> guides, FrozenDictionary<GuideRole, UInt128> guideDigests) =
                     shared.IfNone(() => PreparedSource(DeterministicLcg.DefaultSeed + (uint)index));
-                return new FrameTextures(read, AllocateTarget(TargetFormat), guides) { Content = digest, GuideContents = guideDigests };
+                return new FrameTextures(read, AllocateTarget(), guides) { Content = digest, GuideContents = guideDigests };
             })];
 
             _ = toSeq(_frames).Iter(_ => ignore(SubmitNextFrame()));
@@ -101,17 +100,12 @@ public abstract class FramePassBenchmarks {
                 Vector4[] pixels = ReadPixels(_frames[slot].Write);
                 RequireResult(_frames[slot], pixels);
                 _ = Equivalent(slot).Iter(reference => {
-                    FrameTextures twin = _frames[slot] with { Write = AllocateTarget(MTLPixelFormat.RGBA32Float) };
+                    FrameTextures twin = _frames[slot] with { Write = AllocateTarget() };
                     using MPSCommandBuffer check = encoder.Encode(reference, twin).Run();
                     PassEncoder.Completed(check).Run();
                     MetalGpuDiagnoser.ExpectCommandBuffers();
                     Vector4[] expected = ReadPixels(twin.Write);
-                    DigestValidator.Require(nameof(Equivalent), TargetFormat is MTLPixelFormat.RGBA16Float
-                        ? Enumerable.Range(0, pixels.Length).All(index => {
-                            Vector4 value = expected[index];
-                            return pixels[index] == new Vector4((float)(Half)value.X, (float)(Half)value.Y, (float)(Half)value.Z, (float)(Half)value.W);
-                        })
-                        : pixels.AsSpan().SequenceEqual(expected));
+                    DigestValidator.Require(nameof(Equivalent), pixels.AsSpan().SequenceEqual(expected));
                 });
                 return (Plates.Digest(nameof(SubmitNextFrame), pixels), Approximate ? Some<ImmutableArray<Vector4>>([.. pixels]) : None);
             })];

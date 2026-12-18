@@ -503,6 +503,17 @@ auto sample(const Reader& reader, std::uint32_t rail, std::span<const double> va
     });
 }
 
+auto point_of(const Track& track, double value) -> std::optional<ON_3dPoint> {
+    const double fraction = position_of(track, value);
+    const auto by_length = [&] {
+        double parameter{};
+        return track.curve->GetNormalizedArcLengthPoint(fraction, &parameter) ? parameter : ON_UNSET_VALUE;
+    };
+    const double parameter = !ON_IsValid(fraction) ? ON_UNSET_VALUE : track.by_length ? by_length() : track.curve->Domain().ParameterAt(fraction);
+    const ON_3dPoint point = point_at(*track.curve, parameter);
+    return point.IsValid() ? std::optional{point} : std::nullopt;
+}
+
 auto ruler_curve_of(const Reader& reader, const rhino_ruler& ruler, const Track& track) -> std::unique_ptr<ON_Curve> {
     const auto fraction = [&track](double value) { return track.scale.fraction_of(value); };
     const auto [from, to] = std::ranges::minmax({evaluate(reader, ruler.drawn_from), evaluate(reader, ruler.drawn_to)}, {}, fraction);

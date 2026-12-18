@@ -40,7 +40,10 @@ public closed record RenderView {
         };
 
     public IO<Size> ViewportSize(RhinoDoc doc)
-        => Viewports.With(doc, Target, static port => IO.pure(port.Viewport.Size)).OnMainThread;
+        => this switch {
+            Active or Specific => Viewports.With(doc, Target, static port => IO.pure(port.Viewport.Size)).OnMainThread,
+            Named or Snapshot => new CameraSource.Rendered(Some(this)).Read(doc).Map(static camera => camera.Pixels),
+        };
 
     public static Fin<RenderView> Of(RenderSettings settings)
         => settings.RenderSource switch {
@@ -56,7 +59,7 @@ public closed record RenderView {
             Specific { Viewport: var name } => doc.Views.Find(name, compareCase: false) is not null,
             Named { View: var name } => doc.NamedViews.FindByName(name) >= 0,
             Snapshot { State: var name } => doc.Snapshots.Names.Contains(name, StringComparer.OrdinalIgnoreCase),
-        });
+        }).OnMainThread;
 }
 
 public closed record RenderSize {

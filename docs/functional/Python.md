@@ -89,7 +89,7 @@ class Tree[T](msgspec.Struct, frozen=True):
 
 Algebras receive a node's value and its children's results: `tree.fold(lambda _, depths: 1 + max(depths, default=0))` reads depth:
 - Recursion follows data depth, as CPython eliminates no tail call and no checker ties the arguments `@tailrec` replays to its signature
-- Recursion takes what its guard reads, a held key (`masked(key, held)`) or a cyclic path (`walk(child, *within, node)`), `@cache` sharing DAG nodes
+- Carry visited identity through a cyclic walk. Memoize a DAG result by immutable node identity and evaluation inputs
 - `reduce(stepped, commands, order)` folds, `accumulate(commands, stepped, initial=order)` scans states `pairwise` compares, `next` ends at a match
 - Comprehensions flatten each element's parts by `*` (`[*hit.groups() for line in lines if (hit := rx.match(line))]`) and merge mappings by `**`
 - `for a, b in (f(x),)` binds what inner clauses share, and a tuple key (`(at > now, abs(at - now))`) merges ordered searches into one `min`
@@ -100,14 +100,14 @@ Algebras receive a node's value and its children's results: `tree.fold(lambda _,
 
 Combinators name each traversal shape, the standard form for `tuple` results and the expression form where steps return `Option`:
 
-| [INDEX] | [SHAPE]   | [STANDARD]                                     | [EXPRESSION]                                                |
-| :-----: | :-------- | :--------------------------------------------- | :---------------------------------------------------------- |
-|  [01]   | Choose    | `tuple(*f(x).to_list() for x in xs)`           | `Block.choose(f)`, `Seq.choose(f)`, `Block.collect(f)`      |
-|  [02]   | First hit | `next(hits, None)`, `nlargest(1, hits, key=f)` | `Seq.try_pick(f)`, `Block.try_head()`                       |
-|  [03]   | Split     | `more_itertools.partition`, failures first     | `Block.partition(test)`, passes first                       |
-|  [04]   | Group     | `groupby`, `more_itertools.map_reduce`         | `Map.change(key, f)` over the held `Option`, `Map.try_find` |
-|  [05]   | Thread    | `accumulate(xs, f, initial=state)`             | `Seq.scan(f, state)`, `seq.fold_back(f, xs)(state)`         |
-|  [06]   | Unfold    | `iterate(step, seed)`, `iter(read, b"")`       | `Block.unfold(step, seed)` until `Nothing`                  |
+| [INDEX] | [SHAPE]   | [STANDARD]                                 | [EXPRESSION]                                                |
+| :-----: | :-------- | :----------------------------------------- | :---------------------------------------------------------- |
+|  [01]   | Choose    | `tuple(*f(x).to_list() for x in xs)`       | `Block.choose(f)`, `Seq.choose(f)`, `Block.collect(f)`      |
+|  [02]   | First hit | `next(hits, None)`                         | `Seq.try_pick(f)`, `Block.try_head()`                       |
+|  [03]   | Split     | `more_itertools.partition`, failures first | `Block.partition(test)`, passes first                       |
+|  [04]   | Group     | `groupby`, `more_itertools.map_reduce`     | `Map.change(key, f)` over the held `Option`, `Map.try_find` |
+|  [05]   | Thread    | `accumulate(xs, f, initial=state)`         | `Seq.scan(f, state)`, `seq.fold_back(f, xs)(state)`         |
+|  [06]   | Unfold    | `iterate(step, seed)`, `iter(read, b"")`   | `Block.unfold(step, seed)` until `Nothing`                  |
 
 ## [05]-[FAILURE]
 
@@ -138,21 +138,22 @@ def validated[T, E](results: Collection[Result[T, E]], /) -> Result[tuple[T, ...
 
 ## [06]-[EFFECTS]
 
-Cores return effects as data, and one shell interprets them under structured concurrency:
+Cores return work as data. The shell owns resources, cancellation, and concurrency. Independent file reads can share the caller's worker budget:
 
 ```python
-def planned[K, V: Hashable](wanted: Mapping[K, V], live: Mapping[K, V], /) -> frozendict[K, V | None]:
-    return frozendict(wanted.items() - live.items()) | dict.fromkeys(live.keys() - wanted.keys())
-
-
 @catch(exception=OSError)
-def applied(path: Path, data: bytes | None, /) -> int | None:
-    return path.unlink() if data is None else path.write_bytes(data)
+def read_file(path: Path, /) -> bytes:
+    return path.read_bytes()
+
+
+async def read_files(paths: Iterable[Path], limiter: CapacityLimiter, /) -> tuple[Result[bytes, OSError], ...]:
+    return tuple(await amap(lambda path: to_thread.run_sync(read_file, path, limiter=limiter), paths))
 ```
 
-`await anyio.gather(*(to_thread.run_sync(applied, *entry) for entry in plan.items()))` commits the plan a dry run prints, in plan order:
-- Capabilities (store, clock, random source) enter as one `Protocol` value the shell builds, and `partial` binds it into each step
-- `CapacityLimiter` bounds concurrency, `fail_after` sets a deadline, `ExitStack.callback` adds a release, and `CancelScope(shield=True)` shields it
+- `amap` returns results in input order. For unbounded input, use a bounded stream with a fixed number of worker tasks
+- Use a transaction for writes that commit together. Sequence dependent writes according to the operation's dependencies
+- Pass each operation the capabilities it uses. Use `partial` to bind a shared dependency where the callable is composed
+- `CapacityLimiter` bounds active work, `fail_after` bounds a scope and `CancelScope(shield=True)` protects cleanup
 - Releases in `finally` hold no `return`, `break`, or `continue`, which discard the raised exception and draw a `SyntaxWarning`
 - `anyio.to_interpreter.run_sync(f, *args)` runs pure CPU-bound work in a subinterpreter, `InterpreterPoolExecutor().map(f, xs)` from sync code
 - `to_thread.run_sync` runs a blocking call, and interpreters re-import the module defining `f`, so its top level stays import-safe

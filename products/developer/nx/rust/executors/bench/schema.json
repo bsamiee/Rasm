@@ -8,16 +8,13 @@
         "targets": {
             "type": "array",
             "minItems": 1,
-            "description": "Benchmark targets with instrumented or timing harness profiles",
-            "items": [{ "type": "object", "properties": { "name": { "type": "string", "minLength": 1, "pattern": "^(?!\\.{1,2}$)[^\\/\\\\]+$" }, "profile": { "type": "string", "enum": ["timing", "alloc", "counters", "instructions", "paired"] } }, "required": ["name", "profile"], "additionalProperties": true }],
-            "additionalItems": { "type": "object", "properties": { "name": { "type": "string", "minLength": 1, "pattern": "^(?!\\.{1,2}$)[^\\/\\\\]+$" }, "profile": { "type": "string", "enum": ["timing", "alloc", "counters", "instructions", "paired"] } }, "required": ["name", "profile"], "additionalProperties": true }
+            "description": "Benchmark targets with the harness profile each one runs",
+            "items": [{ "type": "object", "properties": { "name": { "type": "string", "minLength": 1, "pattern": "^(?!\\.{1,2}$)[^\\/\\\\]+$" }, "profile": { "type": "string", "enum": ["timing", "counters", "instructions", "smoke"] } }, "required": ["name", "profile"], "additionalProperties": true }],
+            "additionalItems": { "type": "object", "properties": { "name": { "type": "string", "minLength": 1, "pattern": "^(?!\\.{1,2}$)[^\\/\\\\]+$" }, "profile": { "type": "string", "enum": ["timing", "counters", "instructions", "smoke"] } }, "required": ["name", "profile"], "additionalProperties": true }
         },
-        "outputDir": { "type": "string", "minLength": 1, "description": "Directory relative to the workspace root for fresh raw benchmark reports" },
-        "profile": { "type": "string", "enum": ["timing", "alloc", "counters", "instructions", "paired", "counts", "smoke"], "description": "Harness profile measured, counts running the count profiles of the host platform and smoke the timing targets once ungated", "default": "counts" },
-        "pairedBaseline": { "type": "string", "minLength": 1, "description": "Tango binary relative to the workspace root measured as the paired base in place of the merge-base build" },
-        "baseRef": { "type": "string", "minLength": 1, "description": "Ref whose merge base with HEAD a paired run builds as its base", "default": "origin/main" },
-        "updateBaseline": { "type": "boolean", "description": "Writes candidate baseline through git show HEAD: ratchet validation when no regression is detected", "default": false },
-        "forceBaselineReset": { "type": "boolean", "description": "Overrides ratchet validation during baseline updates", "default": false },
+        "outputDir": { "type": "string", "minLength": 1, "description": "Directory relative to the workspace root where each suite report is written" },
+        "profile": { "type": "string", "enum": ["timing", "counters", "instructions", "smoke"], "description": "Harness profile run alone, smoke running each case once with no comparison; absent runs paired timing and the counter profile of the host platform" },
+        "base": { "type": "string", "minLength": 1, "description": "Ref whose merge base with HEAD the run measures against, defaulting to the nx.json base" },
         "allocTolerance": { "type": "number", "minimum": 0, "description": "Relative tolerance for sampled counts" },
         "allocToleranceBytes": { "type": "number", "minimum": 0, "description": "Additional absolute tolerance for sampled byte counts" },
         "alpha": { "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1, "description": "Two-sided significance level after Benjamini-Hochberg adjustment", "default": 0.01 },
@@ -29,5 +26,5 @@
     },
     "required": ["cwd", "package", "targets", "outputDir"],
     "additionalProperties": true,
-    "description": "Runs isolated Criterion, allocation, counter, Callgrind, and merge-base paired Tango benchmarks with statistical regression gating"
+    "description": "Runs Criterion, counter, and Callgrind benchmarks in each of the merge-base and head trees and compares the two sides with @rasm/benchmark statistics"
 }

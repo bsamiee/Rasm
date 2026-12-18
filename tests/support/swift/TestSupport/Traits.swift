@@ -24,20 +24,13 @@ package struct TemporaryDirectory: TestTrait, SuiteTrait, TestScoping {
     }
 }
 
-package struct MetalDevice: TestTrait, SuiteTrait {
+package enum MetalDevice {
     private static let devices = MTLCopyAllDevices()
-    fileprivate let comment: Comment?
-    fileprivate let supports: @Sendable (any MTLDevice) -> Bool
 
-    package var isRecursive: Bool { true }
+    package static var current: any MTLDevice { get throws { try supporting { _ in true } } }
 
-    package static var current: any MTLDevice { get throws { try #require(Test.current.flatMap(device(for:))) } }
-
-    package func prepare(for test: Test) async throws { try await ConditionTrait.enabled(if: Self.device(for: test) != nil, comment, sourceLocation: test.sourceLocation).prepare(for: test) }
-
-    private static func device(for test: Test) -> (any MTLDevice)? {
-        let requirements = test.traits.compactMap { $0 as? Self }
-        return requirements.isEmpty ? nil : devices.first { device in requirements.allSatisfy { $0.supports(device) } }
+    package static func supporting(_ requirement: (any MTLDevice) -> Bool, sourceLocation: SourceLocation = #_sourceLocation) throws -> any MTLDevice {
+        try #require(devices.first { $0.supportsFamily(.metal4) && requirement($0) }, "Requires a Metal 4 device meeting the test's capability", sourceLocation: sourceLocation)
     }
 }
 
@@ -49,8 +42,10 @@ extension Trait where Self == TemporaryDirectory {
     package static var socketDirectory: Self { Self(root: URL(filePath: "/tmp", directoryHint: .isDirectory)) }
 }
 
-extension Trait where Self == MetalDevice {
-    package static var metal4: Self { .metal("Requires Metal 4") { $0.supportsFamily(.metal4) } }
+extension Tag {
+    @Tag package static var metal: Self
+}
 
-    package static func metal(_ comment: Comment? = nil, supporting requirement: @escaping @Sendable (any MTLDevice) -> Bool) -> Self { Self(comment: comment, supports: requirement) }
+extension Trait where Self == Tag.List {
+    package static var metal4: Self { .tags(.metal) }
 }

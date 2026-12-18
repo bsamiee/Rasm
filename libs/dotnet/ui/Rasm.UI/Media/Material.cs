@@ -101,6 +101,7 @@ public closed record Material {
         public SKSamplingOptions Sampling { get; init; } = new(SKFilterMode.Linear);
         public Option<SKRect> Region { get; init; }
         public Option<Matrix3x2> Transform { get; init; }
+        public bool RawSamples { get; init; }
 
         internal override Option<SKShader> Shader(PaintTarget target) {
             SKRect frame = target.Frame;
@@ -108,7 +109,8 @@ public closed record Material {
             SKMatrix matrix = Region.Match(
                 Some: region => ImageFit.Mapping(region, origin).PostConcat(Placed(frame, origin, Transform)),
                 None: () => Placed(frame, Source.Info.Rect, Transform));
-            return Optional(Source.ToShader(Tile, Vertical.IfNone(Tile), Sampling, matrix));
+            SKShaderTileMode vertical = Vertical.IfNone(Tile);
+            return Optional(RawSamples ? Source.ToRawShader(Tile, vertical, Sampling, matrix) : Source.ToShader(Tile, vertical, Sampling, matrix));
         }
     }
 
@@ -141,6 +143,11 @@ public closed record GradientShape {
             return SKShader.CreateLinearGradient(new SKPoint(-0.5f, 0f), new SKPoint(0.5f, 0f), colors, SkiaColors.Srgb, positions, tile,
                 SKMatrix.CreateScale(turn.MapRect(frame).Width, 1f).PostConcat(turn).PostConcat(SKMatrix.CreateTranslation(frame.MidX, frame.MidY)).PostConcat(local));
         }
+    }
+
+    public sealed record Axial(UnitLine Axis) : GradientShape {
+        internal override SKShader Shader(SKRect frame, SKColorF[] colors, float[] positions, SKShaderTileMode tile, SKMatrix local)
+            => SKShader.CreateLinearGradient(Point(frame, Axis.From), Point(frame, Axis.To), colors, SkiaColors.Srgb, positions, tile, local);
     }
 
     public sealed record Radial(UnitPoint Center) : GradientShape {
@@ -196,7 +203,7 @@ internal sealed record RuntimeEffect {
         HashMap<string, Func<SKRuntimeEffectUniform>> uniforms, HashMap<string, SKRuntimeEffectChild> nativeChildren)
         => (Program, Reads, Colors, Lengths, Children, Uniforms, NativeChildren, Inputs) = (program, reads, colors, lengths, children, uniforms, nativeChildren,
             PaintInputs.Of(children.Values.ToSeq().Map(static child => child.Inputs)
-                .Add(new(reads.Exists(static read => read == Uniform.Clock), reads.Exists(static read => read == Uniform.Pointer), []))));
+                .Add(new(!uniforms.IsEmpty || reads.Exists(static read => read == Uniform.Clock), reads.Exists(static read => read == Uniform.Pointer), []))));
 
     private SKRuntimeEffect Program { get; }
     private Seq<Uniform> Reads { get; }
@@ -262,7 +269,8 @@ internal sealed record RuntimeEffect {
     private Option<T> Built<T>(PaintTarget target, SKMatrix local, Seq<(string Name, SKColorF Color)> colors,
         Func<SKRuntimeEffect, SKRuntimeEffectUniforms, SKRuntimeEffectChildren, T> build) where T : SKObject {
         Seq<(string Name, Option<SKShader> Shader)> made = Children.AsIterable().ToSeq()
-            .Map(pair => (Name: pair.Key, Shader: pair.Value.Shader(target).Map(shader => shader.Using(owned => owned.WithLocalMatrix(local))))).Strict();
+            .Map(pair => (Name: pair.Key, Shader: pair.Value.Shader(target)
+                .Map(shader => local.IsIdentity ? shader : shader.Using(owned => owned.WithLocalMatrix(local))))).Strict();
         try {
             return made.Traverse(static held => held.Shader.Map(shader => (held.Name, Shader: shader))).As().Bind(shaders => {
                 using SKRuntimeEffectUniforms uniforms = new(Program);

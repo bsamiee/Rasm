@@ -33,7 +33,7 @@ public abstract partial class SqlInterpreter(IO<Instant> now, SqlDialect dialect
     protected internal override StoreCapabilities Capabilities
         => StoreCapabilities.ReadTransaction | StoreCapabilities.WriteTransaction | StoreCapabilities.InteractiveTransaction
             | StoreCapabilities.Documents | StoreCapabilities.DeleteDocument | StoreCapabilities.Values
-            | StoreCapabilities.Rows | StoreCapabilities.MutateRows | StoreCapabilities.Queues;
+            | StoreCapabilities.Rows | StoreCapabilities.MutateRows | StoreCapabilities.Queues | StoreCapabilities.StreamRows | StoreCapabilities.StreamInserts;
 
     public override async ValueTask DisposeAsync() {
         await ambient.Match(Some: static _ => ValueTask.CompletedTask, None: resources.DisposeAsync).ConfigureAwait(false);
@@ -48,15 +48,19 @@ public abstract partial class SqlInterpreter(IO<Instant> now, SqlDialect dialect
     protected abstract StoreInterpreter Joined(IO<Instant> now, DataConnection db, Scope scope);
 
     protected Error Faulted(Error error)
-        => error.Is(Errors.TimedOut)
-            ? Fault.Of(DataReason.Unavailable, GetType(), inner: error)
-            : Dialect.MapFault(error) is var mapped && !ReferenceEquals(mapped, error)
-                ? mapped
-                : error.Exception.Bind(SqlTables.LinqFault).Map<Error>(found => Fault.Of(found.Reason, found.Subject, inner: error)).IfNone(error);
+        => error switch {
+            ManyErrors multiple => Error.Many(toSeq(multiple.AsIterable()).Map(Faulted)),
+            _ when error.Is(Errors.TimedOut) => Fault.Of(DataReason.Unavailable, GetType(), inner: error),
+            _ when Dialect.MapFault(error) is var mapped && !ReferenceEquals(mapped, error) => mapped,
+            _ => error.Exception.Bind(SqlTables.LinqFault).Map<Error>(found => Fault.Of(found.Reason, found.Subject, inner: error)).IfNone(error),
+        };
 
     // --- [SESSIONS]
 
-    public Fin<IO<IO<T>>> Session<T>(SqlAccess access, Func<DataConnection, Instant, IO<T>> body, Option<IsolationLevel> isolation = default, Option<Scope> scope = default) {
+    public Fin<IO<IO<T>>> Session<T>(SqlAccess access, Func<DataConnection, Instant, IO<T>> body, Option<IsolationLevel> isolation = default, Option<Scope> scope = default)
+        => Session(access, db => Now.Bind(at => body(db, at)), isolation, scope);
+
+    public Fin<IO<IO<T>>> Session<T>(SqlAccess access, Func<DataConnection, IO<T>> body, Option<IsolationLevel> isolation = default, Option<Scope> scope = default) {
         Option<Scope> current = AmbientScope || scope;
         return Fault
             .Unless(
@@ -65,8 +69,8 @@ public abstract partial class SqlInterpreter(IO<Instant> now, SqlDialect dialect
                 (Engine: GetType(), Access: access, Scope: current))
             .Map(_ => ambient
                 .Match(
-                    Some: held => Now.Bind(at => body(held.Db, at)),
-                    None: () => Opened(access, isolation, db => Now.Bind(at => body(db, at))))
+                    Some: held => IO.lift(() => body(held.Db)).Flatten(),
+                    None: () => Opened(access, isolation, body))
                 .MapFail(Faulted)
                 .Map(IO.pure));
     }
@@ -149,22 +153,27 @@ public abstract partial class SqlInterpreter(IO<Instant> now, SqlDialect dialect
     // --- [ROWS]
 
     protected internal override Fin<IO<IO<Seq<TRow>>>> SelectRows<TRow>(Option<Filter<TRow>> where, Seq<(ColumnRef<TRow> Column, SortOrder Order)> order, Option<int> limit,
-        Option<Scope> scope) => SqlTables.Select(Mapping, where, order, limit).Bind(run => Session(SqlAccess.Read, (db, _) => run(db), scope: scope));
+        Option<Scope> scope) => SqlTables.Select(Mapping, where, order, limit).Bind(run => Session(SqlAccess.Read, run, scope: scope));
 
-    protected internal override Fin<IO<IO<Seq<TResult>>>> QueryRows<TResult>(Func<IDataContext, IQueryable<TResult>> build, Option<Scope> scope) {
-        Func<DataConnection, IO<Seq<TResult>>> run = SqlTables.Query(build);
-        return Session(SqlAccess.Read, (db, _) => run(db), scope: scope);
-    }
+    protected internal override Fin<IO<IO<Seq<TResult>>>> QueryRows<TResult>(Func<IDataContext, IQueryable<TResult>> build, Option<Scope> scope)
+        => Session(SqlAccess.Read, SqlTables.Query(build), scope: scope);
+
+    protected internal override Fin<IO<IO<TResult>>> StreamRows<TRow, TResult>(Func<IDataContext, IQueryable<TRow>> build,
+        Func<IAsyncEnumerable<TRow>, CancellationToken, ValueTask<TResult>> consume, Option<Scope> scope)
+        => Session(SqlAccess.Read, SqlTables.Query(build, consume), scope: scope);
+
+    protected internal override Fin<IO<IO<long>>> CopyRows<TRow>(IAsyncEnumerable<TRow> rows, Option<Scope> scope)
+        => Session(SqlAccess.Write, db => SqlTables.Copy(db, rows), Some(IsolationLevel.ReadCommitted), scope);
 
     protected internal override Fin<IO<IO<long>>> WriteRows<TRow>(WriteMode mode, Seq<TRow> rows, Option<Scope> scope)
         => SqlTables.Write(Mapping, mode, rows, Dialect.Provider.SqlProviderFlags)
-            .Bind(run => Session(SqlAccess.Write, (db, _) => run(db), Some(IsolationLevel.ReadCommitted), scope));
+            .Bind(run => Session(SqlAccess.Write, run, Some(IsolationLevel.ReadCommitted), scope));
 
     protected internal override Fin<IO<IO<long>>> UpdateRows<TRow>(Filter<TRow> where, Seq<FieldUpdate<TRow>> updates, Option<Scope> scope)
-        => SqlTables.Update(Mapping, where, updates).Bind(run => Session(SqlAccess.Write, (db, _) => run(db), scope: scope));
+        => SqlTables.Update(Mapping, where, updates).Bind(run => Session(SqlAccess.Write, run, scope: scope));
 
     protected internal override Fin<IO<IO<long>>> DeleteRows<TRow>(Filter<TRow> where, Option<Scope> scope)
-        => SqlTables.Delete(Mapping, where).Bind(run => Session(SqlAccess.Write, (db, _) => run(db), scope: scope));
+        => SqlTables.Delete(Mapping, where).Bind(run => Session(SqlAccess.Write, run, scope: scope));
 
     // --- [MAINTENANCE]
 

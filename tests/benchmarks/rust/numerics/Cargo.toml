@@ -13,18 +13,13 @@ path    = "timing.rs"
 harness = false
 
 [[bench]]
-name    = "alloc"
-path    = "alloc.rs"
+name    = "smoke"
+path    = "smoke.rs"
 harness = false
 
 [[bench]]
 name    = "counters"
 path    = "counters.rs"
-harness = false
-
-[[bench]]
-name    = "paired"
-path    = "paired.rs"
 harness = false
 
 [[bench]]
@@ -36,7 +31,6 @@ harness = false
 
 [dev-dependencies]
 average                 = { workspace = true }
-bounded-integer         = { workspace = true }
 clarabel                = { workspace = true }
 criterion               = { workspace = true }
 datasketches            = { workspace = true }
@@ -46,7 +40,6 @@ gungraun                = { workspace = true }
 itertools               = { workspace = true }
 nalgebra                = { workspace = true }
 ndarray                 = { workspace = true }
-nlopt                   = { workspace = true }
 nonempty-collections    = { workspace = true }
 num-complex             = { workspace = true }
 num-dual                = { workspace = true }
@@ -63,7 +56,6 @@ rasm-stats              = { workspace = true }
 rayon                   = { workspace = true }
 strict-num              = { workspace = true }
 strum                   = { workspace = true }
-tango-bench             = { workspace = true }
 typed_floats            = { workspace = true }
 uom                     = { workspace = true }
 

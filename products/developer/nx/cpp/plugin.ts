@@ -15,8 +15,6 @@ const SOURCES = ['default', '^default'] as const;
 const DEFAULT_HOST_PACKAGES: Record.ReadonlyRecord<string, string> = { Vulkan: 'metal', CUDA: 'metal', OpenCL: 'metal', OpenGL: 'metal' };
 const DEFAULT_HOST_LINKS: Record.ReadonlyRecord<string, string> = { '-framework\\s+(?:Metal(?:FX)?|AppKit|UIKit)\\b|\\.app/Contents/+(?:Frameworks|MacOS)(?:[/;"]|$)': 'metal' };
 const UNBOUNDED = { concurrency: 'unbounded' } as const;
-// Owner channels a harness host reads: Rhino seeds its licence from the owner's profile, Metal reads the owner's device switches
-const HOST_CHANNELS: Record.ReadonlyRecord<string, NonNullable<Plugin['TargetRow']['channels']>> = { metal: ['gpu'], rhino: ['profile'] };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -107,6 +105,7 @@ const readPreset = Effect.fnUntraced(function* (preset: string, binaryDir: strin
             const buildable = own.filter(({ abstract }) => abstract !== true);
             const programs = executablesByRoot[member.root] ?? [];
             const benchmarks = programs.filter(Struct.get('benchmark'));
+            const manifest = member.manifest.endsWith(CMakeLists.filename) ? new CMakeLists({ file: member.manifest, text: yield* fs.readFileString(join(workspaceRoot, member.manifest)) }) : undefined;
             const packed = member.manifest.endsWith(CMakeLists.filename) && (yield* fs.exists(join(workspaceRoot, member.directory, 'CPackConfig.cmake')));
             const usage = compiled.reach(found(own.flatMap(({ compileDependencies = [], interfaceCompileDependencies = [] }) => [...compileDependencies, ...interfaceCompileDependencies])));
             const rawIncludes = Array.dedupe([...own.flatMap(({ includePaths, interfacePaths }) => [...includePaths, ...interfacePaths]), ...usage.flatMap(Struct.get('interfacePaths'))]);
@@ -120,7 +119,8 @@ const readPreset = Effect.fnUntraced(function* (preset: string, binaryDir: strin
                 runnable: buildable.some(({ type }) => type === 'EXECUTABLE'),
                 testHost: Option.getOrUndefined(Array.findFirst(programs, (p) => Option.fromUndefinedOr(p.host))),
                 packed,
-                versioned: packed && (yield* Effect.isSuccess(new CMakeLists({ file: member.manifest, text: yield* fs.readFileString(join(workspaceRoot, member.manifest)) }).version)),
+                catch2: manifest?.calls('catch2_suite', 'catch_discover_tests') === true,
+                versioned: packed && manifest !== undefined && (yield* Effect.isSuccess(manifest.version)),
                 targets: Array.dedupe(buildable.map(Struct.get('name'))),
                 executables: Array.dedupe(benchmarks.flatMap(Struct.get('artifacts')).map(({ path }) => reply.built(path))),
                 benchmarkHost: Option.getOrUndefined(Array.findFirst(benchmarks, (b) => Option.fromUndefinedOr(b.host))),
@@ -214,7 +214,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
     const configurePresets = Record.fromIterableWith(planned, ({ name, configure }) => [name, { presets: [{ configure }] }] as const);
     const cmake = { executor: context.executor('cmake') };
     const equivalentStep = Schema.toEquivalence(CMakeTreeCtor.PresetStep);
-    const rowOf = (verb: string, target: TargetConfiguration, extra?: Pick<Plugin['TargetRow'], 'channels'> & { readonly tool?: string; readonly release?: true }) => ({ verb, ...extra, target: { ...cmake, ...target } });
+    const rowOf = (verb: string, target: TargetConfiguration, extra?: Pick<Plugin['TargetRow'], 'sampling'> & { readonly tool?: string; readonly release?: true }) => ({ verb, ...extra, target: { ...cmake, ...target } });
     const projects = Record.fromIterableWith(roots.keys(), (root) => {
         const clangTidy = [...NxWorkspace.ancestors(root).map((at) => NxWorkspace.fileset(at, '.clang-tidy')), NxWorkspace.fileset(root, '**', '.clang-tidy')];
         const rows = configurations.flatMap((configuration) =>
@@ -243,10 +243,6 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
         const installing = runnable.filter(({ member, configuration }) => member.install && configuration.installRoots.has(member.root));
         const covered = Array.dedupe(tested.flatMap(({ configuration, member }) => configuration.members.filter((o) => o.tested && o.targets.length > 0 && o.directory !== member.directory && NxWorkspace.ancestors(o.directory).includes(member.directory)).map(Struct.get('name'))));
         const runner = testHost ?? Option.getOrUndefined(Array.findFirst(benchmarking, ({ member }) => Option.fromUndefinedOr(member.benchmarkHost)));
-        const channels = Option.fromUndefinedOr(runner).pipe(
-            Option.flatMap((host) => Record.get(HOST_CHANNELS, host)),
-            Option.getOrElse(() => []),
-        );
         const cachedTests = testHost === undefined && !tested.some(({ member, configuration }) => member.appRuntimeTests || configuration.members.some((o) => covered.includes(o.name) && o.appRuntimeTests));
         const packing = runnable.flatMap((row) => Array.fromNullishOr(row.member.packed ? row.configuration.package : undefined).map((preset) => ({ ...row, preset })));
         const manifests = Array.dedupeWith(
@@ -339,13 +335,12 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
                         inputs: [...taskInputs(held), ...Array.dedupe(held.flatMap(({ configuration }) => configuration.testEnvironment)).map((variable) => ({ env: variable })), ...(covered.length > 0 ? [{ input: 'default', projects: covered }] : [])],
                         metadata: describe(`Runs ${testHost === undefined ? '' : `${testHost} host `}CTest suites of ${name}`, 'ctest --help', '--output-on-failure'),
                     },
-                    { channels },
+                    held.some(({ member, configuration }) => member.catch2 || configuration.members.some((other) => covered.includes(other.name) && other.catch2)) ? { sampling: { environment: 'TEST_RANDOM_SEED' } } : undefined,
                 ),
             ),
             ...when(benchmarking, (held) => {
                 const base = configured(held, ({ configuration, member }) => ({ tree, preset: configuration.configure, executables: member.executables, outputDir: outputAt(member.directory, 'bench', 'bench') }));
                 const row = Plugin.bench(context, {
-                    channels,
                     options: base.options,
                     configurations: { ...base.configurations, smoke: { smoke: true } },
                     dependsOn: [buildTarget],

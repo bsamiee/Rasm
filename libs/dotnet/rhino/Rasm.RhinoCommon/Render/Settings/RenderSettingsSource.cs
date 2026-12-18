@@ -88,12 +88,14 @@ public closed record RenderSettingsSource {
         };
 
     public static IO<T> Within<T>(RhinoDoc doc, Seq<Step<RenderSettings>> steps, IO<T> body)
-        => (from prior in use(Snapshot(doc), snapshot => Written(doc, snapshot).Ensuring(IO.lift(snapshot.Dispose)))
-            from staged in use(Snapshot(doc))
-            from edited in EditStage.InPlace<RenderSettings>().Apply(staged, steps)
-            from applied in Written(doc, edited)
-            from value in body
-            select value).Bracket();
+        => steps.IsEmpty ? body
+            : (from prior in use(Snapshot(doc))
+               from staged in use(Copied(prior).OnMainThread)
+               from edited in EditStage.InPlace<RenderSettings>().Apply(staged, steps)
+               from value in (Written(doc, edited) >> body).Ensuring(
+                   IO.lift(() => Optional(RhinoDoc.FromRuntimeSerialNumber(doc.RuntimeSerialNumber)).Filter(static open => !open.IsClosing))
+                       .Bind(found => found.Traverse(open => Written(open, prior)).As().Map(unit)).OnMainThread)
+               select value).Bracket();
 
     public static Step<RenderSettings> Part<T>(Func<RenderSettings, T> part, params Seq<Step<T>> steps) where T : class, IDisposable
         => Step.Then<RenderSettings>(settings => use(() => part(settings)).Bind(held => EditStage.InPlace<T>().Apply(held, steps)).Map(_ => settings).Bracket());

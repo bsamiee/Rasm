@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Rasm.Imaging.Color;
@@ -125,7 +124,9 @@ public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Step
             new ColorEncoding(Gamut.Acescg, new Transfer.Linear()), [new ColorTransform.Aces(rendering)], Some(new ColorEncoding(device.LimitingGamut, new Transfer.Linear()))));
 
     public static Fin<ViewTransform> Curve(Gamut basis, ToneCurveShape shape, float preserveHue = 1f, float purity = 0f, Vector3 inset = default, Vector3 rotation = default)
-        => from rendering in basis.Inset(inset, rotation)
+        => from valid in shape.Validated()
+           from controls in Fault.Unless(preserveHue is >= 0f and <= 1f && purity is >= 0f and <= 1f, ImagingReason.Range, (preserveHue, purity))
+           from rendering in basis.Inset(inset, rotation)
            let restored = purity * inset
            from recovery in restored == inset ? rendering : basis.Inset(restored, rotation)
            let linear = new ColorEncoding(basis, new Transfer.Linear())
@@ -135,58 +136,4 @@ public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Step
         => Of(new(working, new Transfer.Linear()), new ColorTransform.Photoreceptor(intensity, contrast, light, chromatic, working));
 
     private static ViewTransform Of(ColorEncoding linear, params ReadOnlySpan<ColorTransform> steps) => new(linear, [new ColorTransform.NegativeDesaturation(), .. steps], Some(linear));
-}
-
-public sealed record FilmStock(
-    float PreExposure, Vector3 PreFilter, Vector3 Scale, Vector3 Rotation, Vector3 Multiplier, Vector2 LogRange, Vector2 Toe, Vector2 Shoulder,
-    float NegativeExposure, float NegativeDensity, Vector3 Backlight, float PrintExposure, float PrintDensity, Option<float> BlackPoint,
-    Vector3 PostFilter, Vector3 Weights, float MidtoneSaturation, Vector2 MidtoneWindow) {
-    public static FilmStock Default { get; } = new(
-        4.3f, Vector3.One, new(1.05f, 1.12f, 1.045f), Vector3.DegreesToRadians(new(0.5f, 2f, 0.1f)), Vector3.One, new(-10f, 22f), new(0.44f, 0.28f), new(0.591f, 0.779f),
-        6f, 5f, Vector3.One, 6f, 27.5f, None, Vector3.One, new(0.3f, 0.5f, 0.2f), 1.02f, new(0.5f, 0.45f));
-    public static FilmStock Nostalgia { get; } = Default with {
-        PreExposure = 5.563035f,
-        Multiplier = new(1.1f, 1f, 1.2f),
-        LogRange = new(-10f, 23f),
-        NegativeExposure = 5.8f,
-        Backlight = new(0.99f, 1.1f, 1.035989f),
-        PrintDensity = 40f,
-        BlackPoint = -5f,
-        MidtoneSaturation = 1.1f,
-    };
-    public static FilmStock Silver { get; } = Default with {
-        PreExposure = 3.9f,
-        PreFilter = new(0.95f, 0.975f, 1f),
-        Multiplier = new(1f, 1f, 1.06f),
-        NegativeExposure = 4.7f,
-        NegativeDensity = 7f,
-        Backlight = new(0.9992f, 0.99f, 1f),
-        PrintExposure = 4.7f,
-        PrintDensity = 30f,
-        BlackPoint = 0.5f,
-        PostFilter = new(1f, 1f, 0.96f),
-        MidtoneSaturation = 1f,
-    };
-
-    public Fin<ViewTransform> Developed()
-        => from _ in Fault.Unless(
-               float.IsNormal(LogRange.Y - LogRange.X) && float.IsNormal(Shoulder.X - Toe.X) && float.IsNormal(Vector3.Sum(Weights))
-               && float.IsNormal(MidtoneWindow.Y) && Vector3.AllWhereAllBitsSet(Vector3.IsFinite(Vector3.One / Scale) & Vector3.IsFinite(Scale)),
-               ImagingReason.Degenerate, (LogRange, Toe, Shoulder, Weights, MidtoneWindow, Scale))
-           from valid in Fault.Unless(TensorPrimitives.IsFiniteAll([
-               PreExposure, NegativeExposure, NegativeDensity, PrintExposure, PrintDensity, MidtoneSaturation, MidtoneWindow.X, BlackPoint.IfNone(0f), Toe.Y, Shoulder.Y,
-               PreFilter.X, PreFilter.Y, PreFilter.Z, Rotation.X, Rotation.Y, Rotation.Z, Multiplier.X, Multiplier.Y, Multiplier.Z,
-               Backlight.X, Backlight.Y, Backlight.Z, PostFilter.X, PostFilter.Y, PostFilter.Z,
-           ]), ImagingReason.Range, this)
-           let extension = Matrix4x4.Transpose(Gamut.Columns(Primary))
-           from back in float.IsNormal(extension.GetDeterminant()) && Matrix4x4.Invert(extension, out Matrix4x4 inverse)
-               ? Fin.Succ(inverse) : Fault.Of(ImagingReason.Degenerate, extension)
-           let linear = new ColorEncoding(Gamut.StandardRgb, new Transfer.Linear())
-           select new ViewTransform(linear, [new ColorTransform.Range(Some((0f, 0f)), None), new ColorTransform.Film(this, extension, back)], Some(linear));
-
-    private Vector3 Primary(Vector3 primary) {
-        double hue = new Unicolour(ColourSpace.Rgb, primary.X, primary.Y, primary.Z).Hsb.H + double.RadiansToDegrees(Vector3.Dot(primary, Rotation));
-        (double red, double green, double blue) = new Unicolour(ColourSpace.Hsb, hue, 1d / Vector3.Dot(primary, Scale), 1d).Rgb.Tuple;
-        return new Vector3((float)red, (float)green, (float)blue) * (float)(Vector3.Dot(primary, Multiplier) / (red + green + blue));
-    }
 }

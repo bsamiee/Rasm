@@ -18,7 +18,7 @@ public struct Capture: Encodable, Sendable {
     @CasePathable @TaggedDecodable public enum Source: Hashable, Sendable {
         case windows(numbers: [CGWindowID])
         case element(ref: Int)
-        case region(frame: CGRect)
+        case region(frame: CGRect, window: CGWindowID? = nil)
     }
 
     public struct LongestSide: RawRepresentable, Decodable, Sendable {

@@ -143,6 +143,7 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
     private let isNavigationEnabled: Bool
     private let navigation: CanvasNavigation
     private let requestedWheelPolicy: CanvasWheelPolicy?
+    private let shortcuts: CanvasZoomShortcuts
     private let onSelection: ((CGPoint) -> Void)?
     private let onNavigation: (() -> Void)?
     private let background: (CanvasViewport) -> Background
@@ -150,18 +151,18 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
 
     public init(
         viewport: Binding<CanvasViewport>, contentBounds: CGRect? = nil, fit: CanvasFit = .init(), rubberBand: RubberBand? = nil, isNavigationEnabled: Bool = true,
-        navigation: CanvasNavigation = .standard, wheelPolicy: CanvasWheelPolicy? = nil, onNavigation: (() -> Void)? = nil, onSelection: ((CGPoint) -> Void)? = nil,
-        @ContentBuilder background: @escaping (CanvasViewport) -> Background, @ContentBuilder content: @escaping (CanvasViewport) -> Content
+        navigation: CanvasNavigation = .standard, wheelPolicy: CanvasWheelPolicy? = nil, shortcuts: CanvasZoomShortcuts = .init(), onNavigation: (() -> Void)? = nil,
+        onSelection: ((CGPoint) -> Void)? = nil, @ContentBuilder background: @escaping (CanvasViewport) -> Background, @ContentBuilder content: @escaping (CanvasViewport) -> Content
     ) {
         self.init(
             viewport: viewport, presentation: .live, contentBounds: contentBounds, fit: fit, rubberBand: rubberBand, isNavigationEnabled: isNavigationEnabled, navigation: navigation,
-            wheelPolicy: wheelPolicy, onNavigation: onNavigation, onSelection: onSelection, background: background, content: content)
+            wheelPolicy: wheelPolicy, shortcuts: shortcuts, onNavigation: onNavigation, onSelection: onSelection, background: background, content: content)
     }
 
     init(
         viewport: Binding<CanvasViewport>, presentation: CanvasViewportPresentation, contentBounds: CGRect? = nil, fit: CanvasFit = .init(), rubberBand: RubberBand? = nil,
-        isNavigationEnabled: Bool = true, navigation: CanvasNavigation = .standard, wheelPolicy: CanvasWheelPolicy? = nil, onNavigation: (() -> Void)? = nil, onSelection: ((CGPoint) -> Void)? = nil,
-        @ContentBuilder background: @escaping (CanvasViewport) -> Background, @ContentBuilder content: @escaping (CanvasViewport) -> Content
+        isNavigationEnabled: Bool = true, navigation: CanvasNavigation = .standard, wheelPolicy: CanvasWheelPolicy? = nil, shortcuts: CanvasZoomShortcuts = .init(), onNavigation: (() -> Void)? = nil,
+        onSelection: ((CGPoint) -> Void)? = nil, @ContentBuilder background: @escaping (CanvasViewport) -> Background, @ContentBuilder content: @escaping (CanvasViewport) -> Content
     ) {
         _viewport = viewport
         self.presentation = presentation
@@ -171,6 +172,7 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
         self.isNavigationEnabled = isNavigationEnabled
         self.navigation = navigation
         requestedWheelPolicy = wheelPolicy
+        self.shortcuts = shortcuts
         self.onSelection = onSelection
         self.onNavigation = onNavigation
         self.background = background
@@ -206,8 +208,12 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
                 advanceInertia(at: date.timeIntervalSinceReferenceDate)
             }
         }.coordinateSpace(.canvasViewport).layoutDirectionBehavior(.fixed).contentShape(Rectangle()).clipped().onRoutedWheel(handleScroll).focusable(canNavigateWithKeyboard, interactions: .edit)
-            .focused($focused).onKeyPress { handleKey($0) }.onGeometryChange(for: CGSize.self, of: \.size) { size in resize(to: size, backingScale: displayScale) }.onChange(of: displayScale) {
-                _, scale in resize(to: viewport.viewportSize, backingScale: scale)
+            .focused($focused).onKeyPress { handleKey($0) }.accessibilityActions {
+                ForEach(canNavigateWithKeyboard ? CanvasZoomAction.allCases.filter { action in action.isAvailable(in: navigation) && target(for: action) != viewport } : [], id: \.self) { action in
+                    Button(action.controls.title) { navigate(to: target(for: action)) }
+                }
+            }.onGeometryChange(for: CGSize.self, of: \.size) { size in resize(to: size, backingScale: displayScale) }.onChange(of: displayScale) { _, scale in
+                resize(to: viewport.viewportSize, backingScale: scale)
             }.onChange(of: contentBounds) { resize(to: viewport.viewportSize, backingScale: displayScale) }.onChange(of: fit) { resize(to: viewport.viewportSize, backingScale: displayScale) }
             .onChange(of: touchOwner, endReleasedGesture).onChange(of: transformOwner, endReleasedGesture).onChange(of: allowsInertia) { _, allowed in
                 switch inertia {
@@ -362,11 +368,12 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
     }
 
     private func handleKey(_ key: KeyPress) -> KeyPress.Result {
-        switch (canNavigateWithKeyboard, key.key) {
-        case (true, .escape) where drag != nil || wheel != nil || inertia != nil:
+        switch (canNavigateWithKeyboard, key.key, shortcuts.action(for: key)) {
+        case (true, .escape, _) where drag != nil || wheel != nil || inertia != nil:
             cancelNavigation()
             return .handled
-        case (true, _) where navigation.contains(.pan) && drag == nil && key.modifiers.isSubset(of: .numericPad):
+        case (true, _, let action?) where action.isAvailable(in: navigation) && drag == nil: return navigate(to: target(for: action)) ? .handled : .ignored
+        case (true, _, _) where navigation.contains(.pan) && drag == nil && key.modifiers.isSubset(of: .numericPad):
             let line = wheelPolicy.panPointsPerLine
             let translation: CGSize =
                 switch key.key {
@@ -376,15 +383,21 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
                 case .downArrow: CGSize(width: 0, height: -line.height)
                 default: .zero
                 }
-            switch viewport.translated(by: translation).constrained(to: contentBounds) {
-            case let target where target != viewport:
-                cancelNavigation()
-                onNavigation?()
-                viewport = target
-                return .handled
-            default: return .ignored
-            }
+            return navigate(to: viewport.translated(by: translation).constrained(to: contentBounds)) ? .handled : .ignored
         default: return .ignored
+        }
+    }
+
+    private func target(for action: CanvasZoomAction) -> CanvasViewport { action.applying(to: viewport, content: contentBounds, fit: fit, step: canvasStyle.zoomStepFactor) }
+
+    @discardableResult private func navigate(to target: CanvasViewport) -> Bool {
+        switch target {
+        case _ where navigable && target != viewport:
+            cancelNavigation()
+            onNavigation?()
+            viewport = target
+            return true
+        default: return false
         }
     }
 

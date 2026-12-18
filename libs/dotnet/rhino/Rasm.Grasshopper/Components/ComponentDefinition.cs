@@ -43,7 +43,7 @@ public sealed record ComponentDefinition(Guid Id, Delegate Solve) : ObjectDefini
     internal override Fin<Type> Host<TMarker>()
         => Layout.Bind(static Fin<Type> (ports) => ports switch {
             { Unresolved.IsEmpty: false } => Error.Many(ports.Unresolved),
-            { Variable: true } when ports.Inputs.Exists(static port => port.Placement is Placement.Optional { Hidden: true })
+            { Variable: true } when !ports.CaseInputs.IsEmpty || ports.Inputs.Exists(static port => port.Placement is Placement.Optional { Hidden: true })
                 => Fault.Of(RhinoReason.Unsupported, (typeof(TMarker), typeof(Placement.Repeated), typeof(Placement.Optional))),
             { Variable: true } => typeof(VariableHost<TMarker>),
             _ => typeof(ModularHost<TMarker>),
@@ -55,6 +55,7 @@ public sealed record SolvePhases {
     public Func<Solution, IO<Unit>> Starting { get; init; } = static _ => IO.pure(unit);
     public Func<Solution, FleetingCustomData, IO<Unit>> Finished { get; init; } = static (_, _) => IO.pure(unit);
     public Func<Port, ITree, IO<ITree>> Tree { get; init; } = static (_, tree) => IO.pure(tree);
+    public Option<Func<Solution, SolutionData, IO<Unit>>> Accepting { get; init; }
 }
 
 public closed record MetaMixing {

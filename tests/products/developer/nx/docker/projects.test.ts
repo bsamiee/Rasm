@@ -9,15 +9,13 @@ const { it } = Workspace;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.for([
-    { home: 'in the workspace', colima: (root: string) => join(root, '.cache/colima'), cache: (root: string) => join(root, '.cache'), engine: '.cache/colima' },
-    { home: 'unset', colima: () => undefined, cache: (root: string) => join(root, '.cache'), engine: '.cache/docker' },
-    { home: 'empty', colima: () => '', cache: (root: string) => join(root, '.cache'), engine: '.cache/docker' },
-    { home: 'outside the workspace', colima: () => join(tmpdir(), 'colima'), cache: (root: string) => join(root, '.cache'), engine: '.cache/docker' },
-    { home: 'at the workspace root, whose project it would replace,', colima: (root: string) => root, cache: () => tmpdir(), engine: undefined },
-    { home: 'unset and CACHE_DIR outside the workspace', colima: () => undefined, cache: () => tmpdir(), engine: undefined },
-])('places the engine project at $engine with COLIMA_HOME $home', async ({ colima, cache, engine }, { workspace }) => {
+    { home: 'in the workspace', colima: (root: string) => join(root, '.cache/colima'), engine: '.cache/colima' },
+    { home: 'unset', colima: () => undefined, engine: undefined },
+    { home: 'empty', colima: () => '', engine: undefined },
+    { home: 'outside the workspace', colima: () => join(tmpdir(), 'colima'), engine: undefined },
+    { home: 'at the workspace root, whose project it would replace,', colima: (root: string) => root, engine: undefined },
+])('places the engine project at $engine with COLIMA_HOME $home', async ({ colima, engine }, { workspace }) => {
     vi.stubEnv('COLIMA_HOME', colima(workspace.root));
-    vi.stubEnv('CACHE_DIR', cache(workspace.root));
 
     const { nodes } = await workspace.write({ 'nx.json': '{}', 'project.json': '{ "name": "repository", "targets": {} }' }).graph(docker);
 

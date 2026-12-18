@@ -5,11 +5,10 @@
     "properties": {
         "project": { "type": "string", "description": "Project file, relative to the workspace root" },
         "configuration": { "type": "string", "description": "MSBuild configuration to test" },
-        "resultsDirectory": { "type": "string", "description": "Project report directory, relative to the workspace root" },
-        "frameworks": { "type": "array", "description": "Test frameworks evaluated for this configuration", "items": { "type": "string" } },
+        "resultsDirectory": { "type": "string", "description": "Report directory of this configuration, relative to the workspace root" },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
-    "required": ["project", "configuration", "resultsDirectory", "frameworks"],
+    "required": ["project", "configuration", "resultsDirectory"],
     "additionalProperties": true,
-    "description": "Runs the project's tests, validates TRX outcomes, and cleans passing run directories"
+    "description": "Runs the project's Microsoft.Testing.Platform suites seeded from the task, replacing the reports in its results directory"
 }

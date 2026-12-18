@@ -3,7 +3,7 @@ import { join, relative, sep } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { layer } from '@effect/platform-node/NodeServices';
 import { Workload } from '@rasm/bench/workload';
-import { Array, Effect, FileSystem, identity, Order, PathFilter, Schema, Struct } from 'effect';
+import { Array, Effect, FileSystem, Order, PathFilter, Schema, Struct } from 'effect';
 import stylelint, { type Config } from 'stylelint';
 import taraz from 'stylelint-taraz';
 import { assert, describe, it } from 'vitest';
@@ -81,7 +81,6 @@ describe('stylelint-taraz', () => {
                         );
                     },
                     digest: warningsOf,
-                    cost: identity,
                 }),
             ],
         );

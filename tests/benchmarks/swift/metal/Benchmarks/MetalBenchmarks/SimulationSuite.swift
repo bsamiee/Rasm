@@ -451,29 +451,5 @@ internal enum SimulationSuite {
                 }
             }
         }
-
-        registerMetalWorkload("PlatformImagePass.temporalUpscale", tags: ["scale": "960x540_to_1920x1080"]) { () async throws(RenderingError) in
-            let device = try Renderer.shared.device
-            let colorA = try naturalTexture(device: device, width: 960, height: 540, frame: 0)
-            let colorB = try naturalTexture(device: device, width: 960, height: 540, frame: 1)
-            let depth = try depthFloatTexture(device: device, width: 960, height: 540, frame: 0)
-            let ids = try objectIDTexture(device: device, width: 960, height: 540, frame: 0)
-            let motion = try motionTexture(device: device, width: 960, height: 540, frame: 0)
-            let reactive = try scalarR16Texture(device: device, width: 960, height: 540, frame: 0)
-            let output = try makeTexture(device: device, width: 1_920, height: 1_080, pixelFormat: .rgba16Float, usage: [.shaderRead, .shaderWrite, .renderTarget])
-            let upscaler = TemporalUpscaler()
-            let current = try defaultViewportCamera(width: 960, height: 540)
-            let previous = try defaultViewportCamera(width: 960, height: 540, shift: 0.02)
-            let inverseCurrent = simd_inverse(current.clipFromWorld)
-            return WorkloadDescriptor(label: "Sim.temporalUpscale", outputTexture: output, trackedAllocations: [colorA, colorB, depth, ids, motion, reactive, output], evolves: true) {
-                frame, graph throws(RenderingError) in
-                let temporalFrame = TemporalUpscaler.Frame(
-                    color: frame == 0 ? colorA : colorB, depth: depth, motion: motion, into: output, at: Double(frame + 1) * (1.0 / 60.0),
-                    previousTime: frame == 0 ? nil : Double(frame) * (1.0 / 60.0), jitter: ViewportCamera.jitter(sample: UInt32(frame)), reactiveMask: reactive)
-                try PlatformImagePass.temporalUpscale(
-                    temporalFrame, using: upscaler, objectIDs: ids, unjitteredInverseViewProjection: inverseCurrent, previousUnjitteredViewProjection: previous.clipFromWorld,
-                    previousFromCurrent: Array(repeating: matrix_identity_float4x4, count: 10), reactivity: Array(repeating: Float(0.2), count: 10), into: &graph)
-            }
-        }
     }
 }

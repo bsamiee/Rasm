@@ -1,30 +1,34 @@
 using Grasshopper2.Components;
 using Grasshopper2.Data;
+using Grasshopper2.Data.Meta;
 using Grasshopper2.Doc;
 using Grasshopper2.Parameters;
 using Grasshopper2.UI;
 using GrasshopperIO;
 using Rasm.Grasshopper.Components;
+using Rasm.Grasshopper.Data;
 using Rasm.Grasshopper.Objects;
+using Rasm.Grasshopper.Parameters;
 using Rasm.Grasshopper.Ports;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Modeling.Placement;
 using Rasm.RhinoCommon.Widgets;
+using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Styling;
-using SuperLinq;
 
 namespace Rasm.Grasshopper.Widgets;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 public abstract record ViewportWidget {
-    internal abstract Seq<Port> Ports { get; }
+    internal abstract Seq<Port> Ports(Port owner);
 
-    internal abstract WidgetInstances Shown(Component owner, int display, ILookup<string, AbstractParameter> inputs);
+    internal abstract WidgetInstances Shown(Component owner, Port port, int display, Atom<Option<PoseFrame>> frame);
 
     internal abstract Option<Func<IDocumentObject, BodyFace>> Face(Port port);
 
@@ -35,17 +39,26 @@ public abstract record ViewportWidget {
         };
 }
 
+public sealed record WidgetPresentation<TState>(TState State, Option<MetaData> Metadata, WidgetPresence Preview) where TState : notnull {
+    public bool Selected { get; init; }
+    public bool DrawWires { get; init; }
+    public bool DrawMeshes { get; init; }
+    public ObjectDisplayStyle DisplayStyle { get; init; }
+}
+
 public sealed record ViewportWidget<TState>(WidgetDefinition<TState> Widget, TimeProvider Clock) : ViewportWidget where TState : notnull {
-    public Func<TState, WidgetPresence> Presence { get; init; } = static _ => WidgetPresence.Shown;
+    public Func<WidgetPresentation<TState>, WidgetPresence> Present { get; init; } = static context => context.Preview;
+    public ViewScope View { get; init; } = new ViewScope.Every();
     public Seq<WidgetLink<TState>> Links { get; init; } = WidgetLink.Derived<TState>();
     public Easing Easing { get; init; } = Easing.Linear;
 
-    internal override Seq<Port> Ports => Links.Map(static link => link.Port).Strict();
+    /// <summary>Maps each matched input site to a unique persistent address. A part identifier can preserve this address when its input path changes.</summary>
+    public Func<TState, Site, Site> Address { get; init; } = static (_, site) => site;
 
-    internal override WidgetInstances Shown(Component owner, int display, ILookup<string, AbstractParameter> inputs)
-        => new WidgetInstances<TState>(owner, display, this, Links.Map(static (link, index) => (Link: link, Position: index))
-            .Choose(row => Optional(inputs[row.Link.Key.Identifier].FirstOrDefault())
-                .Map(parameter => (row.Link, parameter, row.Position))).Strict());
+    internal override Seq<Port> Ports(Port owner) => Links.Map(link => link.Port(owner)).Strict();
+
+    internal override WidgetInstances Shown(Component owner, Port port, int display, Atom<Option<PoseFrame>> frame)
+        => new WidgetInstances<TState>(owner, port, display, frame, this);
 
     internal override Option<Func<IDocumentObject, BodyFace>> Face(Port port)
         => Conversions.Present<Func<IDocumentObject, BodyFace>>(!Links.IsEmpty, owner => InterfaceBody.Faced(Clock, owner,
@@ -69,80 +82,180 @@ public abstract record WidgetLink<TState> where TState : notnull {
 
     internal abstract string Caption { get; }
 
-    internal abstract Port Port { get; }
+    internal abstract Port Port(Port owner);
 
     internal abstract Row<TState> Row { get; }
 
-    internal abstract Fin<TState> Read(IDataAccess access, int index, WidgetAddress at, TState state);
+    internal abstract Fin<(TState State, WidgetBinding Binding)> Read(IDataAccess access, int index, AbstractParameter parameter, Site site, TState state);
 
     internal abstract bool Same(TState left, TState right);
 
-    internal abstract Fin<ITree> Stored(ITree? prior, HashMap<WidgetAddress, TState> states);
+    internal abstract Fin<ITree> Stored(ITree prior, Seq<(Site Site, TState State)> states);
 
     internal abstract Seq<(double Value, Option<Scale> Scale)> Split(TState state);
 
-    internal abstract Fin<TState> Joined(TState state, Seq<double> components);
+    internal abstract Fin<TState> Posed(TState state, double progress, Func<int, Option<(double From, double To)>> values);
 }
 
 public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : WidgetLink<TState> where TState : notnull where T : notnull {
     public override Key Key => Property.Key;
 
+    /// <summary>
+    /// Selects the linked site's read and write address. Returning null leaves the value in the founding input.
+    /// A shared address gives all matched widgets the same linked input.
+    /// </summary>
+    public Func<Site, Tree<T>, Site?> Match { get; init; } = static (site, _) => site;
+
     internal override string Caption => Property.Name;
 
-    internal override Port Port
+    internal override Port Port(Port owner)
         => new Port<T> {
-            Key = new Name(Property.Key.Identifier),
+            Key = new Name($"{owner.Key}.{Property.Key.Identifier}"),
+            Formerly = [new Name(Property.Key.Identifier)],
             Nomen = new Nomen(Caption, Property.Help.IfNone(Caption)),
             Code = Caption,
             Access = Access.Tree,
             Requirement = Requirement.MayBeMissing,
             Wire = new Wire<T>(),
-            Placement = new Placement.Optional(nameof(ViewportWidget.Ports)),
+            Placement = new Placement.Optional(owner.Nomen.Name),
         };
 
     internal override Row<TState> Row => new Field<TState, T>(Property);
 
-    internal override Fin<TState> Read(IDataAccess access, int index, WidgetAddress at, TState state)
-        => (from twig in index >= 0 && index < access.CountIn && access.GetTree(index, out Tree<T> tree) && tree.PathCount > 0
-                ? Some(tree.Twigs[int.Clamp(at.Twig, 0, tree.PathCount - 1)]) : None
-            where twig.LeafCount > 0
-            let item = int.Clamp(at.Item, 0, twig.LeafCount - 1)
-            where !twig.NullAt(item)
-            select twig.ItemAt(item))
-            .Match(Some: value => Property.Written(state, value), None: () => state);
+    internal override Fin<(TState State, WidgetBinding Binding)> Read(IDataAccess access, int index, AbstractParameter parameter, Site site, TState state)
+        => from prior in Conversions.Cast<Tree<T>>(parameter.PersistentDataWeak, Key)
+           let tree = access.GetTree(index, out Tree<T> solved) ? solved : prior
+           let target = Optional(Match(site, tree))
+           let pear = target.Bind(at => At(tree, at))
+           from value in pear.Map(held => Property.Written(state, held.Item)).IfNone(() => Fin.Succ(state))
+           select (value, new WidgetBinding(parameter, target, prior, parameter.IsDriven(), pear.Bind(static held => Optional(held.Meta))));
 
     internal override bool Same(TState left, TState right) => Property.Read(left) == Property.Read(right);
 
-    internal override Fin<ITree> Stored(ITree? prior, HashMap<WidgetAddress, TState> states)
-        => from tree in prior is null ? Garden.TreeEmpty<T>() : Conversions.Cast<Tree<T>>(prior, Key)
-           let values = toHashMap(states.AsIterable().Choose(row => Property.Read(row.Value).Map(value => (row.Key, value))))
-           from present in Fault.Unless(!values.IsEmpty, RhinoReason.Missing, Key)
-           select (ITree)Written(tree, values);
+    internal override Fin<ITree> Stored(ITree prior, Seq<(Site Site, TState State)> states)
+        => from tree in Conversions.Cast<Tree<T>>(prior, Key)
+           from admitted in states.Traverse(row => Property.Read(row.State)
+               .Traverse(value => Property.Domain(row.State).Admitted(value)).As().Map(value => (row.Site, Value: value))).As()
+           from edits in toSeq(admitted.GroupBy(static row => row.Site)).Traverse(group => {
+               Option<T>[] values = [.. group.Select(static row => row.Value).Distinct().Take(2)];
+               return Fault.Unless(values.Length is 1, RhinoReason.Mismatched, (Key, group.Key))
+                   .Map(_ => (group.Key, values[0].Map(value => At(tree, group.Key)
+                       .Map(pear => pear.WithItem(value)).IfNone(() => Garden.Pear(value))).ValueUnsafe()));
+           }).As()
+           from written in tree.UpsertSites(edits)
+           select (ITree)written;
+
+    private static Option<Pear<T>> At(Tree<T> tree, Site site)
+        => tree.Paths.Index(site.Path) is >= 0 and var twig && site.Item < tree.Twigs[twig].LeafCount
+            ? Optional(tree.Pears[twig, site.Item])
+            : None;
+
+    public Option<Func<T, T, double, Fin<T>>> Interpolate { get; init; }
 
     internal override Seq<(double Value, Option<Scale> Scale)> Split(TState state)
-        => Property.Read(state).Bind(static value => BoundComponents.Of(value).ToOption()).Map(values => {
-            Option<Scale> scale = Property.Domain(state) is Domain<T>.Measured measured ? Some(measured.Scale) : None;
-            return values.Map(value => (value, scale)).Strict();
+        => Property.Read(state).Bind(value => {
+            Domain<T> domain = Property.Domain(state);
+            return Encoded(value, domain).ToOption().Filter(static values => values.ForAll(double.IsFinite)).Map(values => {
+                Option<Scale> scale = (values.Count, domain, typeof(T)) switch {
+                    (1, Domain<T>.Measured { Scale: var measured }, _) => Some(measured),
+                    (1, Domain<T>.Offered { Items.Count: var count }, _) => Some(Scale.Count.Within(0d, count - 1d)),
+                    (1, _, var flag) when flag == typeof(bool) => Some(Scale.Count.Within(0d, 1d)),
+                    (1, _, { IsEnum: true }) => Some(Scale.Count.Within(0d, Enum.GetValues(typeof(T)).Length - 1d)),
+                    _ => None,
+                };
+                return values.Map(value => (value, scale)).Strict();
+            });
         }).IfNone([]);
 
-    internal override Fin<TState> Joined(TState state, Seq<double> components)
-        => Property.Read(state).ToFin(Fault.Of(RhinoReason.Missing, Property.Key))
-            .Bind(value => BoundComponents.With(value, components))
-            .Bind(value => Property.Written(state, value));
+    internal override Fin<TState> Posed(TState state, double progress, Func<int, Option<(double From, double To)>> values)
+        => Property.Read(state).Match(
+            Some: value => {
+                Domain<T> domain = Property.Domain(state);
+                return Encoded(value, domain).ToOption().Match(
+                    Some: components => Sample(state, value, domain, components, components.Map((_, index) => values(index)).Strict(), progress),
+                    None: () => Fin.Succ(state));
+            },
+            None: () => Fin.Succ(state));
 
-    internal static Tree<T> Written(Tree<T> prior, HashMap<WidgetAddress, T> values) {
-        ILookup<int, int> edits = values.Keys.ToLookup(static at => at.Twig, static at => at.Item);
-        int count = values.Keys.Fold(static (held, at) => int.Max(held, at.Twig + 1), prior.PathCount);
-        return values.IsEmpty ? prior : Garden.TreeFromTwigs((prior.Paths.Last, count - prior.PathCount) switch {
-            (_, 0) => prior.Paths,
-            (null, _) => Paths.CreateConsecutive(count, Paths.Zero.First, 0),
-            ( { Length: > 0 } last, var added) when last.LastElement <= int.MaxValue - added
-                => new Paths(prior.Paths.Concat(Paths.CreateConsecutive(added, last.Offset(last.Length - 1, 1), last.Length - 1))),
-            ( { } last, var added) => new Paths(prior.Paths.Concat(Paths.CreateConsecutive(added, last + 0, last.Length))),
-        }, prior.AllTwigs.Pad(count, Garden.TwigEmpty<T>()).Select((twig, index) =>
-            edits.Contains(index)
-                ? Garden.TwigFromPears(twig.Pears.Pad(edits[index].Max() + 1).Select((pear, item) =>
-                    values.Find(new WidgetAddress(index, item)).Match(Some: value => Garden.Pear(value, pear?.Meta), None: () => pear)))
-                : twig));
+    private Fin<TState> Sample(TState state, T value, Domain<T> domain, Seq<double> components, Seq<Option<(double From, double To)>> ends, double progress) {
+        Fin<T> Endpoint(Func<(double From, double To), double> read)
+            => Decoded(value, domain, components.Zip(ends, (number, end) => end.Map(read).IfNone(number)).Strict());
+
+        return ends.ForAll(static row => row.IsNone) ? state
+            : (progress switch {
+                0d => Endpoint(static row => row.From),
+                1d => Endpoint(static row => row.To),
+                _ => from first in Endpoint(static row => row.From)
+                     from last in Endpoint(static row => row.To)
+                     from sample in EqualityComparer<T>.Default.Equals(first, last) ? Fin.Succ(first)
+                         : Interpolate.Map(blend => blend(first, last, progress)).IfNone(() => Blended(domain, first, last, progress))
+                     select sample,
+            }).Bind(sample => EqualityComparer<T>.Default.Equals(value, sample) ? Fin.Succ(state) : Property.Written(state, sample));
     }
+
+    private static Fin<Seq<double>> Encoded(T value, Domain<T> domain)
+        => (domain, value) switch {
+            (Domain<T>.Offered { Items: var items }, _) => items.Map(static (item, index) => (Item: item, Index: (double)index))
+                .Find(row => EqualityComparer<T>.Default.Equals(row.Item, value)).Map(static row => Seq(row.Index))
+                .ToFin(Fault.Of(RhinoReason.Missing, value)),
+            (_, Transform { IsValid: true, IsAffine: true } affine)
+                => Seq(affine.M00, affine.M01, affine.M02, affine.M03, affine.M10, affine.M11, affine.M12, affine.M13, affine.M20, affine.M21, affine.M22, affine.M23),
+            (_, Quaternion { IsValid: true, IsZero: false } turn) => Seq(turn.A, turn.B, turn.C, turn.D),
+            _ => BoundComponents.Of(value),
+        };
+
+    private static Fin<T> Decoded(T held, Domain<T> domain, Seq<double> values)
+        => (domain, held) switch {
+            (Domain<T>.Offered { Items: var items }, _) => items
+                .At(int.Clamp(int.CreateSaturating(double.Round(values[0])), 0, items.Count - 1)).ToFin(Fault.Of(RhinoReason.OutOfRange, values[0])),
+            (_, Quaternion) => Conversions.Cast<T>(new Quaternion(values[0], values[1], values[2], values[3])),
+            (_, Transform) => Conversions.Cast<T>(Transform.Identity with {
+                M00 = values[0],
+                M01 = values[1],
+                M02 = values[2],
+                M03 = values[3],
+                M10 = values[4],
+                M11 = values[5],
+                M12 = values[6],
+                M13 = values[7],
+                M20 = values[8],
+                M21 = values[9],
+                M22 = values[10],
+                M23 = values[11],
+            }),
+            _ => BoundComponents.With(held, values),
+        };
+
+    private Fin<T> Blended(Domain<T> domain, T start, T end, double progress)
+        => (domain, start, end) switch {
+            (not Domain<T>.Offered, Plane first, Plane last) => Transformed(Transform.PlaneToPlane(Plane.WorldXY, first), Transform.PlaneToPlane(Plane.WorldXY, last), progress)
+                .Bind(static moved => Conversions.Cast<T>(new Plane(moved * Point3d.Origin, moved * Vector3d.XAxis, moved * Vector3d.YAxis))),
+            (not Domain<T>.Offered, Transform first, Transform last) => Transformed(first, last, progress).Bind(static moved => Conversions.Cast<T>(moved)),
+            (not Domain<T>.Offered, Quaternion first, Quaternion last) => Conversions.Cast<T>(
+                Quaternion.Slerp(first, (first.Conjugate * last).Scalar < 0d ? last * -1d : last, double.Clamp(progress, 0d, 1d))),
+            (Domain<T>.Measured { Scale: var scale }, _, _) when Domain.Number(start) is { IsSome: true } first
+                && Domain.Number(end) is { IsSome: true } last =>
+                (from initial in first
+                 from to in last
+                 from result in Domain.Numbered(Some(start), Measured(scale, initial, to, progress))
+                 select result).ToFin(Fault.Of(RhinoReason.Invalid, Property.Key)).Bind(static result => result),
+            _ => from first in Encoded(start, domain)
+                 from last in Encoded(end, domain)
+                 from blended in Decoded(start, domain, first.Zip(last, (from, to) => double.Lerp(from, to, progress)).Strict())
+                 select blended,
+        };
+
+    private static Fin<Transform> Transformed(Transform start, Transform end, double progress)
+        => Decomposition.Between(start, end, Rhino.RhinoMath.ZeroTolerance).Bind(sample => sample(double.Clamp(progress, 0d, 1d)));
+
+    private static double Measured(Scale scale, double start, double end, double progress) {
+        double value = scale.Curve is ScaleCurve.Periodic
+            ? start + PoseFrame.Delta(scale, start, end) * progress
+            : double.Lerp(start, end, progress);
+        double snapped = scale.Step is > 0d and < double.PositiveInfinity
+            ? scale.Origin + double.Round((value - scale.Origin) / scale.Step) * scale.Step
+            : value;
+        return scale.Nearest(snapped).At;
+    }
+
 }

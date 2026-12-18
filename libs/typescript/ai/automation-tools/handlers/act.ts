@@ -7,6 +7,7 @@ import { AutomationError } from '@rasm/macos-automation/errors';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { Element } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
+import { InterfaceQuery } from '@rasm/macos-automation/interface/query';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
 import { Server } from '@rasm/mcp/server';
 import { Array, Chunk, Data, Effect, Equal, Filter, Function, HashSet, Match, Option, Predicate, Ref, Result, Schema, Stream, Struct, Tuple, UndefinedOr } from 'effect';
@@ -30,13 +31,15 @@ const Edges = { down: HashSet.add, up: HashSet.remove };
 const Contact = Data.taggedEnum<Contact>();
 const Unbatchable = { key: Schema.is(Element.KeyName.pick(['return', 'enter', 'escape'])), modifier: Schema.is(Element.Modifier.pick(['command', 'control'])), text: /[\n\r]/v };
 const isPointerOperation = Schema.is(InterfaceDescription.Operation.cases.pointer);
+const isScopedReference = Schema.is(InterfaceQuery.Reference);
+const isSample = Schema.is(Action.PointerInput.fields.pointer);
 const isValue = Schema.is(Element.Value);
 const isOpening = Event.InstanceEvent.fields.change.isAnyOf(['opened', 'prompting']);
 const mayHaveRun = AutomationError.refuses('UnansweredMayHaveRun');
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const targetRef = Action.Step.match({ key: ({ at }) => Option.fromUndefinedOr(at), pointer: ({ pointer }) => Option.liftPredicate(pointer, Predicate.isNumber), press: ({ at }) => Option.some(at), hold: () => Option.none<number>() });
+const targetRef = Action.Step.match({ key: ({ at }) => Option.liftPredicate(at, Predicate.isNumber), pointer: ({ pointer }) => Option.liftPredicate(pointer, Predicate.isNumber), press: ({ at }) => Option.liftPredicate(at, Predicate.isNumber), hold: () => Option.none<number>() });
 const edgeContact = Action.Step.matchOrElse(
     {
         key: (pressed) => Option.map(Option.fromUndefinedOr(pressed.edge), (side) => [side, Contact.Key(Struct.pick(pressed, ['key', 'text']))] as const),
@@ -58,6 +61,7 @@ const Act = {
         const target = yield* Target.current;
         const { live } = target;
         const [server, maps, { awaitRunning }, seen, side, linked] = yield* Effect.all([AutomationClient, InterfaceMap.Store, ToolCall, Ref.make(Chunk.empty<typeof Event.InstanceEvent.Type>()), View.Side, InterfaceIndex.Source]);
+        const sourceClient = yield* Effect.cached(linked(target.row));
         yield* server.changes.pipe(
             Stream.filter(({ instance }) => instance === live.instance),
             Stream.runForEach((event) => Ref.update(seen, Chunk.append(event))),
@@ -90,46 +94,58 @@ const Act = {
                                     });
                                     return yield* Match.valueTags(step, {
                                         hold: (held) => Effect.succeed([entry(held)]),
-                                        key: ({ at, ...keyed }) => UndefinedOr.match(at, { onUndefined: () => Effect.succeed([entry(keyed)]), onDefined: (aim) => Effect.map(prepareTarget(aim), ({ ref, opening }) => [...opening, entry({ ...keyed, at: ref })]) }),
-                                        pointer: Effect.fnUntraced(function* ({ in: within, _tag, ...pointing }) {
-                                            const place = yield* Effect.cached(View.point(target, { state, within }));
+                                        key: ({ at, ...keyed }) =>
+                                            Match.value(at).pipe(
+                                                Match.when(Predicate.isUndefined, () => Effect.succeed([entry(keyed)])),
+                                                Match.when(isScopedReference, (scoped) => Effect.succeed([entry({ ...keyed, at: scoped })])),
+                                                Match.orElse((aim) => Effect.map(prepareTarget(aim), ({ ref, opening }) => [...opening, entry({ ...keyed, at: ref })])),
+                                            ),
+                                        pointer: Effect.fnUntraced(function* ({ in: within, space, _tag, ...pointing }) {
+                                            const place = yield* Effect.cached(View.point(target, { state, within, space }));
                                             const aim = Match.type<typeof pointing.pointer>().pipe(
                                                 Match.when(Predicate.or(Predicate.isNumber, Predicate.isString), (at) => Effect.map(prepareTarget(at), ({ ref, opening }) => ({ at: ref, windows: [], opening }))),
+                                                Match.when(isScopedReference, (at) => Effect.succeed({ at, windows: [], opening: [] })),
                                                 Match.orElse((sample) => Effect.flatMap(place, (point) => Effect.fromResult(point(Tuple.pick(sample, [0, 1]))).pipe(Effect.map(({ at: [x, y], windows }) => ({ at: Tuple.evolve(sample, [Function.constant(x), Function.constant(y)]), windows, opening: [] }))))),
                                             );
-                                            const aims = yield* Effect.forEach(Array.prepend(pointing.path ?? [], pointing.pointer), aim, { concurrency: 'unbounded' });
+                                            const aims = yield* Effect.forEach(Array.prepend(pointing.path ?? [], pointing.pointer), aim);
                                             const [first, ...remaining] = aims;
-                                            const held = yield* read(target);
-                                            const regions = InterfaceIndex.list(held)
-                                                .values()
-                                                .flatMap(({ element }) => Option.toArray(Option.all({ ref: Option.some(element.ref), locator: InterfaceIndex.route(held, element.ref), frame: Option.fromUndefinedOr(element._tag === 'control' && element.kind === 'region' ? element.frame : undefined) })));
+                                            yield* remaining.some(({ opening }) => opening.some(({ step: opener }) => !first.opening.some((earlier) => Equal.equals(earlier.step, opener))))
+                                                ? AutomationError.of({ _tag: 'NotOpen' }, 'pointer path', { values: ['open the waypoint’s container before starting the gesture'] })
+                                                : Effect.void;
                                             const { at } = first;
-                                            const canvas = Option.fromUndefinedOr(regions.find(Predicate.isNumber(at) ? ({ ref }) => ref === at : ({ frame: [[left, top], [width, height]] }) => at[0] >= left && at[0] < left + width && at[1] >= top && at[1] < top + height));
-                                            const pointer = Predicate.isNumber(at) ? Option.match(canvas, { onNone: () => at, onSome: ({ frame: [[left, top], [width, height]] }) => Tuple.make(left + width / 2, top + height / 2) }) : at;
                                             const path = remaining.map(Struct.get('at'));
-                                            const [refs, samples] = Array.partition(path, (each) => (Predicate.isNumber(each) ? Result.succeed(each) : Result.fail(each)));
-                                            const operation =
-                                                pointing.from !== undefined || policy.through !== undefined || Predicate.isNumber(pointer) || Array.isReadonlyArrayNonEmpty(refs)
-                                                    ? Option.none()
-                                                    : Option.flatMap(canvas, ({ locator }) => Option.liftPredicate({ _tag, locator, input: { ...pointing, pointer, path: samples } }, isPointerOperation));
-                                            return [...aims.flatMap(Struct.get('opening')), entry({ _tag, ...pointing, pointer, path, ...Array.match(Array.dedupe(aims.flatMap(Struct.get('windows'))), { onEmpty: () => ({}), onNonEmpty: (windows) => ({ windows }) }) }, { operation })];
+                                            const throughSource = pointing.from === undefined && policy.through === undefined && path.every(isSample);
+                                            const canvas = yield* !isScopedReference(at) && (throughSource || Predicate.isNumber(at))
+                                                ? sourceClient.pipe(Effect.flatMap(Option.match({ onNone: () => Effect.succeedNone, onSome: () => Effect.asSome(read(target)) })), Effect.map(Option.flatMap((held) => InterfaceIndex.region(held, at, first.windows))))
+                                                : Effect.succeedNone;
+                                            const pointer = Predicate.isNumber(at)
+                                                ? canvas.pipe(
+                                                      Option.map(Struct.get('center')),
+                                                      Option.getOrElse(() => at),
+                                                  )
+                                                : at;
+                                            const operation = throughSource ? Option.flatMap(canvas, ({ locator }) => Option.liftPredicate({ _tag, locator, input: { ...pointing, pointer, path } }, isPointerOperation)) : Option.none();
+                                            const windows = Array.dedupe([...aims.flatMap(Struct.get('windows')), ...canvas.pipe(Option.flatMapNullishOr(Struct.get('window')), Option.toArray)]);
+                                            return [...first.opening, entry({ _tag, ...pointing, pointer, path, ...(windows.length > 0 && { windows }) }, { operation })];
                                         }),
-                                        press: Effect.fnUntraced(function* (pressed) {
-                                            const { node, held, ref, opening } = yield* prepareTarget(pressed.at);
-                                            const implicit = pressed.action === undefined && pressed.from === undefined && policy.through === undefined;
-                                            const learned = implicit ? Option.flatMap(node, locate) : Option.none();
-                                            const passed = Option.flatMap(learned, (at) => held.map.route(at));
-                                            return [
-                                                ...opening,
-                                                entry(
-                                                    { ...pressed, at: ref, ...Option.match(passed, { onNone: () => ({}), onSome: (from) => ({ from }) }) },
-                                                    {
-                                                        proving: Option.map(learned, (found) => ({ at: found, from: Option.getOrElse(passed, () => 'accessibility' as const) })),
-                                                        operation: implicit ? Option.map(InterfaceIndex.route(held, ref), (locator) => ({ _tag: pressed._tag, locator, ...(isValue(pressed.to) && { to: pressed.to }) })) : Option.none(),
-                                                    },
-                                                ),
-                                            ];
-                                        }),
+                                        press: ({ at, ...pressed }) =>
+                                            isScopedReference(at)
+                                                ? Effect.succeed([entry({ ...pressed, at })])
+                                                : Effect.map(prepareTarget(at), ({ node, held, ref, opening }) => {
+                                                      const implicit = pressed.action === undefined && pressed.from === undefined && policy.through === undefined;
+                                                      const learned = implicit ? Option.flatMap(node, locate) : Option.none();
+                                                      const passed = Option.flatMap(learned, (located) => held.map.route(located));
+                                                      return [
+                                                          ...opening,
+                                                          entry(
+                                                              { ...pressed, at: ref, ...Option.match(passed, { onNone: () => ({}), onSome: (from) => ({ from }) }) },
+                                                              {
+                                                                  proving: Option.map(learned, (found) => ({ at: found, from: Option.getOrElse(passed, () => 'accessibility' as const) })),
+                                                                  operation: implicit ? Option.map(InterfaceIndex.route(held, ref), (locator) => ({ _tag: pressed._tag, locator, ...(isValue(pressed.to) && { to: pressed.to }) })) : Option.none(),
+                                                              },
+                                                          ),
+                                                      ];
+                                                  }),
                                     });
                                 },
                                 (value, held) =>
@@ -170,17 +186,19 @@ const Act = {
                                 const drawn: Option.Option<(typeof Action.Outcome.Type)['outcomes'][number]> = yield* Option.match(operation, {
                                     onNone: () => Effect.succeedNone,
                                     onSome: (payload) =>
-                                        linked(target.row).pipe(
+                                        sourceClient.pipe(
                                             Effect.flatMap(Option.match({ onNone: () => (payload._tag === 'pointer' ? Effect.succeedNone : AutomationToolsError.of({ _tag: 'Unsupported', capability: 'linkedSource' }, target.row.name)), onSome: (from) => Effect.asSome(from.operate(payload)) })),
                                             Effect.match({ onSuccess: Option.map((route) => Result.succeed(Action.StepOutcome.make({ proof: 'accepted', ...(Action.Route.guards.source(route) && { route }) }))), onFailure: (error) => AutomationError.normalize(error).pipe(Result.fail, Option.some) }),
                                         ),
                                 });
-                                const source = recording ? Option.firstSomeOf([Option.map(View.front(state), (number): Capture['source'] => ({ _tag: 'windows', numbers: [number] })), Option.map(targetRef(step), (ref): Capture['source'] => ({ _tag: 'element', ref }))]) : Option.none();
+                                const pointed = step._tag === 'pointer' ? Option.filter(Option.fromUndefinedOr(step.windows), Array.isReadonlyArrayNonEmpty) : Option.none();
+                                const captureWindows = Option.orElse(pointed, () => Option.map(View.front(state), (number) => [number] as const));
+                                const source = recording ? Option.firstSomeOf([Option.map(captureWindows, (numbers): Capture['source'] => ({ _tag: 'windows', numbers })), Option.map(targetRef(step), (ref): Capture['source'] => ({ _tag: 'element', ref }))]) : Option.none();
                                 const delivered = yield* Option.isNone(drawn)
                                     ? Effect.asSome(server.act({ instance: live.instance, steps: Array.map(group, Struct.get('step')), ...policy, ...Option.match(source, { onNone: () => ({}), onSome: (from) => ({ record: { source: from, longestSide: Option.some(side), keyFrameLimit: Tools.frames } }) }) }))
                                     : Effect.succeedNone;
                                 const outcomes = Option.match(delivered, { onNone: () => Option.toArray(drawn), onSome: Struct.get('outcomes') });
-                                return { entries: group, outcomes, acted: delivered, recording: Option.all({ source, frames: delivered.pipe(Option.flatMapNullishOr(Struct.get('frames'))) }) };
+                                return { entries: group, outcomes, acted: delivered, recording: Option.all({ source, frames: delivered.pipe(Option.flatMapNullishOr(Struct.get('frames'))), state: Option.map(delivered, Struct.get('state')), before: Option.some(state) }) };
                             }),
                         ),
                         Stream.takeUntil(ended),
@@ -201,18 +219,26 @@ const Act = {
         );
         const acted = Array.filterMap(runs, (run) => Result.fromOption(run.acted, Function.constVoid));
         const state = Option.match(Array.last(acted), { onNone: () => live.state, onSome: Struct.get('state') });
-        const observed = Chunk.toReadonlyArray(yield* Ref.get(seen));
-        const closed = observed.flatMap(({ sequence, change }) => (Event.InstanceEvent.fields.change.guards.closed(change) ? [{ sequence, ref: change.container, facts: Array.fromNullishOr(change.front).map((front) => `front: ${front}`) }] : []));
+        const observed = Chunk.toReadonlyArray(yield* Ref.get(seen)).toSorted((left, right) => left.sequence - right.sequence);
+        const lifecycle = new Map(observed.flatMap(({ sequence, change }) => (Event.InstanceEvent.fields.change.isAnyOf(['opened', 'closed', 'prompting'])(change) ? [[change.container, { sequence, change }] as const] : [])));
+        const closed = lifecycle
+            .values()
+            .flatMap(({ sequence, change }) => (Event.InstanceEvent.fields.change.guards.closed(change) ? [{ sequence, ref: change.container, facts: Array.fromNullishOr(change.front).map((front) => `front: ${front}`) }] : []))
+            .toArray();
         const closedRefs = new Set(closed.map(Struct.get('ref')));
         yield* Array.isReadonlyArrayNonEmpty(closed)
             ? Server.Handle.use((handle) =>
                   handle.update(
                       InterfaceIndex.Last,
-                      Option.map((held) => closed.reduce(InterfaceIndex.close, held)),
+                      Option.map((held) => (held.instance === live.instance ? closed.reduce(InterfaceIndex.close, held) : held)),
                   ),
               )
             : Effect.void;
-        const openedRefs = Array.dedupe(observed.flatMap(({ change }) => (isOpening(change) && !closedRefs.has(change.container) ? [change.container] : [])));
+        const openedRefs = lifecycle
+            .values()
+            .filter(({ change }) => isOpening(change))
+            .map(({ change }) => change.container)
+            .toArray();
         const succeeded = ran.filter(({ outcome }) => Result.isSuccess(outcome));
         const last = yield* InterfaceIndex.lastOf(live.instance);
         const touched = Option.flatMap(last, (held) =>
@@ -234,9 +260,14 @@ const Act = {
         yield* maps.use(live, ({ prove }) => prove(ran.flatMap(({ proving, operation, outcome }) => (Option.isSome(operation) ? [] : Option.toArray(proving).map((held) => ({ ...held, outcome }))))));
         yield* awaitRunning;
         const recorded = runs.flatMap(({ entries, recording }) =>
-            Option.toArray(recording).map(({ source, frames }) => ({ source, frames: Result.map(frames, (taken) => taken.map(({ markers = [], ...frame }) => ({ ...frame, markers: markers.map((marker) => (marker._tag === 'step' ? { ...marker, index: entries[marker.index]?.index ?? marker.index } : marker)) }))) })),
+            Option.toArray(recording).map(({ frames, ...context }) => ({
+                ...context,
+                frames: Result.map(frames, (taken) => taken.map(({ markers = [], ...frame }) => ({ ...frame, markers: markers.map((marker) => (marker._tag === 'step' ? { ...marker, index: entries[marker.index]?.index ?? marker.index } : marker)) }))),
+            })),
         );
-        yield* Effect.forEach(recorded, ({ source, frames }) => View.emitFrames({ instance: live.instance, state, before: live.state }, source, Result.getOrElse(frames, Array.empty)), { discard: true });
+        const recordings = yield* Effect.forEach(recorded, ({ source, frames, state: after, before }) =>
+            Effect.map(View.emitFrames({ instance: live.instance, state: after, before }, source, Result.getOrElse(frames, Array.empty)), (images) => Result.map(frames, (taken) => taken.map((frame) => images.get(frame) ?? Struct.omit(frame, ['png'])))),
+        );
         const written = acted.flatMap(({ written: urls }) => Array.fromNullishOr(urls));
         return {
             steps: [...ran.map(({ index, opener, outcome }) => ({ index, opener, outcome })), ...refused.map(({ index, failure }) => ({ index, opener: false, outcome: Result.fail(failure) }))],
@@ -251,7 +282,7 @@ const Act = {
             ),
             ...Array.match(written, { onEmpty: () => ({}), onNonEmpty: (urls) => ({ written: Result.map(Result.all(urls), Array.flatten) }) }),
             released: acted.flatMap(Struct.get('released')),
-            ...Array.match(recorded, { onEmpty: () => ({}), onNonEmpty: (taken) => ({ frames: Result.map(Result.all(taken.map(Struct.get('frames'))), (all) => all.flat().map(Struct.omit(['png']))) }) }),
+            ...Array.match(recordings, { onEmpty: () => ({}), onNonEmpty: (taken) => ({ frames: Result.map(Result.all(taken), Array.flatten) }) }),
             events: observed.map(Struct.get('change')),
             ...(yield* Target.condition(
                 [live.instance],

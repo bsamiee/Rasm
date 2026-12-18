@@ -152,7 +152,6 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Ok(digest([united.shape.ccw_plines.len(), united.shape.cw_plines.len()].map(|count| count.strict_cast::<u64>().to_le_bytes())))
         },
     )
-    .map(Case::concurrent)
     .chain(
         Case::new(
             iproduct!(Outline::VARIANTS, VERTICES),
@@ -196,8 +195,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Refused::near(area(grown), input.area, input.slack, "offset area by the Steiner formula")?;
                 Ok(digest([grown.shape.ccw_plines[0].polyline.vertex_count().strict_cast::<u64>().to_le_bytes()]))
             },
-        )
-        .map(Case::concurrent),
+        ),
     )
     .chain(
         Case::new(
@@ -234,8 +232,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 })?;
                 Ok(digest([output.len().strict_cast::<u64>().to_le_bytes()]))
             },
-        )
-        .map(Case::concurrent),
+        ),
     )
     .chain(
         Case::new(
@@ -293,8 +290,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 }?;
                 Ok(digest([points.len(), triangles.len()].map(|count| count.strict_cast::<u64>().to_le_bytes())))
             },
-        )
-        .map(Case::concurrent),
+        ),
     )
     .chain(
         Case::new(
@@ -316,7 +312,6 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Refused::near(found.iter().map(area).sum(), input.area, 1.0e-6 * input.area, "cell areas against the clipped region's")?;
                 Ok(digest([found.iter().filter(|cell| !cell.shape.ccw_plines.is_empty()).count().strict_cast::<u64>().to_le_bytes()]))
             },
-        )
-        .map(Case::concurrent),
+        ),
     )
 }

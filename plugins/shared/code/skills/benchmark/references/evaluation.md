@@ -5,7 +5,7 @@ Cases are judged by what they decide before how precisely they measure, as bette
 | [INDEX] | [VERDICT] | [GIVEN_TO]                                              |
 | :-----: | :-------- | :------------------------------------------------------ |
 |  [01]   | Keep      | Case answering every question below                     |
-|  [02]   | Delete    | Case, helper, record, or setting no decision reads      |
+|  [02]   | Delete    | Case, helper, report, or setting no decision reads      |
 |  [03]   | Move      | Count or growth promise a test states exactly           |
 |  [04]   | Rebuild   | Case with a decision and a fault in one named part      |
 |  [05]   | Write     | Event somebody waits on with no case over its operation |
@@ -19,14 +19,14 @@ Questions run from cheapest to dearest, and a case stops at its first failure:
 4. Answer: hold an empty, an input-returned, a repeated, and a half result against its check
 5. Bound: find the direction and amount its assertion can fail by, beside the edit named for it
 6. Input: trace where values, sizes, and order come from, and which quantity grows
-7. Method: read region, rounds, comparison, and record
+7. Method: read region, rounds, comparison, and report
 8. Fault: apply the named edit in a throwaway checkout, a case staying green taking Rebuild
 9. Overlap: cases red under the same faults keep the cheapest one
 
 History and text searches list candidates that a read then settles:
 
 ```bash
-git log --format='%h %ad %s' --date=short -- "${suite}" "${records}"
+git log --format='%h %ad %s' --date=short -- "${suite}" "${support}"
 git log -i -G 'skip|retr(y|ies)|toleran|threshold' --format='%h %s' -- "${suite}" "${support}"
 rg -n 'performance\.now|hrtime|perf_counter|Instant::now|steady_clock|Stopwatch|nanoTime|ContinuousClock' "${suite}" "${support}"
 rg -n -i 'load_?avg|thermal|cpu_?(count|model|freq)|sysctl|free_?mem|sleep' "${suite}" "${support}"
@@ -140,18 +140,17 @@ Hand code a verdict keeps is reported with its job and the runner members that l
 |  [02]   | Suites agreeing, offered as proof of the harness they share     | Same verdict, as one fault biases all of them one way |
 |  [03]   | Every case's closure run through one call site of a JIT runtime | Rebuild, process per case                             |
 
-## [06]-[RECORDS]
+## [06]-[REPORTS]
 
-| [INDEX] | [FOUND]                                                         | [VERDICT]                                          |
-| :-----: | :-------------------------------------------------------------- | :------------------------------------------------- |
-|  [01]   | Comparison with no record on disk, passing or failing every run | Rebuild with a record, or Delete the comparison    |
-|  [02]   | Stored time judged across sessions                              | Delete, both builds run in one session             |
-|  [03]   | Record every run overwrites                                     | Rebuild, as each small loss becomes the new normal |
-|  [04]   | Record keyed without toolchain, machine class, or input         | Rebuild key                                        |
-|  [05]   | Row naming no current case                                      | Delete                                             |
-|  [06]   | Limit set in a runner and again in the tool judging it          | Delete the runner's                                |
-|  [07]   | Tolerance raised in the change that turned a case red           | Rebuild, cause of its spread found                 |
-|  [08]   | Ledger, dashboard, or report with no reader                     | Delete                                             |
+| [INDEX] | [FOUND]                                                         | [VERDICT]                                 |
+| :-----: | :-------------------------------------------------------------- | :---------------------------------------- |
+|  [01]   | Comparison with no base build, passing or failing every run     | Rebuild against the merge base, or Delete |
+|  [02]   | Count, time, or result stored and judged in a later session     | Delete, both builds run in one session    |
+|  [03]   | Ledger, run folder, or report copy kept past the current report | Delete                                    |
+|  [04]   | Row naming no current case                                      | Delete                                    |
+|  [05]   | Limit set in a runner and again in the tool judging it          | Delete the runner's                       |
+|  [06]   | Tolerance raised in the change that turned a case red           | Rebuild, cause of its spread found        |
+|  [07]   | Dashboard or report with no reader                              | Delete                                    |
 
 ## [07]-[LAYOUT]
 

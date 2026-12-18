@@ -35,13 +35,9 @@ Configure temporal inputs from the renderer's coordinate conventions.
 - Enable `jitteredMotionVectorsEnabled` on the temporal scaler descriptor when its motion vectors include jitter
 - Set `reset` when temporal history becomes invalid, such as after a camera cut
 
-## [04]-[CORE_IMAGE_AND_SWIFTUI]
+## [04]-[CORE_IMAGE]
 
 Include `<CoreImage/CoreImage.h>` and link `[[stitchable]]` Core Image kernels with `-framework CoreImage`. Legacy Core Image kernels use `extern "C"` and `-fcikernel`.
-
-SwiftUI color effects use `[[stitchable]] half4 effect(float2 position, half4 color, ...)`. Bind uniforms through `Shader.Argument` in declaration order and load package shaders with `ShaderLibrary.bundle(.module)`. SwiftUI's shader interface has no function-constant arguments.
-
-SwiftUI color effects take and return premultiplied color in the destination color space. Apply nonlinear transforms to straight RGB, handle zero alpha, then premultiply. Preserve extended-range values when the effect supports them.
 
 For Core Image work between `MTL4CommandQueue` submissions, create `CIContext` on an `MTLCommandQueue` and pass its command buffer to the render destination.
 
@@ -59,3 +55,11 @@ auto render(CIContext* context, CIImage* image, id<MTLTexture> target, id<MTLCom
 - Consumers wait on the output-ready event at the same ticket. Use distinct events so later input signals cannot satisfy earlier output waits
 - With a nil destination command buffer, Core Image submits its own work outside waits encoded on the application's buffer
 - `kCIContextCacheIntermediates: @NO` disables caching intermediate results, and `kCIContextCVMetalTextureCache` shares a host's texture cache
+
+## [05]-[SWIFTUI]
+
+- Bind `Shader.Argument` in declaration order. Use `ShaderLibrary.bundle(.module)` when the shader ships in a package resource bundle
+- Use one explicit `.image` argument. When independent color and coverage textures are required, compose them in an explicit Metal pass
+- Derive `maxSampleOffset` from the greatest reachable displacement in layer coordinates, including both axes and every animation phase
+- Color effects receive premultiplied color in the destination space. Use straight RGB for nonlinear transforms and restore association on output
+- Keep wide-gamut and extended-range values through explicit passes. Establish texture format and color space when routing through Core Image

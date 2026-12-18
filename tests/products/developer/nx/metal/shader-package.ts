@@ -41,7 +41,7 @@ let package = Package(
 
 const test = Workspace.it.extend('graphed', ({ workspace }) => {
     workspace.install(import.meta.resolve('@rasm/nx-metal/package.json'), import.meta.resolve('@rasm/nx/package.json')).write(PACKAGE);
-    return (productsDir?: string): Promise<ProjectGraph> => workspace.graph(metal, { includes: ['libs/cpp'], headers: ['libs/cpp/graphics/shading/**/*.h'], checks: ['tests/**/*.metal', 'libs/swift/**/*.metal'], ...(productsDir !== undefined && { productsDir }) });
+    return (): Promise<ProjectGraph> => workspace.graph(metal, { includes: ['libs/cpp'], headers: ['libs/cpp/graphics/shading/**/*.h'], checks: ['tests/**/*.metal', 'libs/swift/**/*.metal'] });
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

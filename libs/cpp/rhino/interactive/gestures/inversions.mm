@@ -119,9 +119,24 @@ auto solve_turn(const Solving& solving, const ON_Xform& target) -> void {
         return solved ? std::optional{std::array{-roll, -pitch, -yaw}} : std::nullopt;
     };
     std::ranges::for_each(angles(), [&](const std::array<double, 3>& euler) {
+        constexpr double half_turn = std::numbers::pi;
+        const auto axes = solving.frame().axes();
+        const auto residual = [&](const std::array<double, 3>& candidate, std::size_t axis) {
+            const auto found = std::ranges::find(axes, axis);
+            const auto index = static_cast<std::size_t>(std::ranges::distance(axes.begin(), found));
+            const double reference = found == axes.end() ? 0.0 : motion_value_of(solving.reader, solving.motion, index, solving.current[index]);
+            return std::remainder(candidate[axis] - reference, 2.0 * half_turn);
+        };
+        const auto error = [&](const std::array<double, 3>& candidate) {
+            return std::ranges::fold_left(std::views::indices(candidate.size()), 0.0, [&](double total, std::size_t axis) {
+                const double distance = residual(candidate, axis);
+                return std::fma(distance, distance, total);
+            });
+        };
+        const std::array alternate{euler[0] + half_turn, half_turn - euler[1], euler[2] + half_turn};
+        const auto& nearest = error(alternate) < error(euler) ? alternate : euler;
         solve_axes(solving, [&](std::size_t index, std::size_t axis) {
-            const double reference = motion_value_of(solving.reader, solving.motion, index, solving.current[index]);
-            return value_of(solving, index, reference - std::remainder(reference - euler[axis], 2.0 * std::numbers::pi));
+            return value_of(solving, index, motion_value_of(solving.reader, solving.motion, index, solving.current[index]) + residual(nearest, axis));
         });
     });
 }
@@ -186,13 +201,18 @@ auto solve_scale(const Solving& solving) -> void {
     const auto projections = frame.axes() | std::views::transform([&](std::size_t axis) { return (start * frame.directions[axis]) * frame.directions[axis]; });
     ON_3dVector radial = uniform && frame.count < frame.directions.size() ? std::ranges::fold_left(projections, ON_3dVector::ZeroVector, std::plus{}) : start;
     const double radius = uniform ? radial.LengthAndUnitize() : 0.0;
+    const auto transformed_ratio = [&](std::size_t axis) {
+        const auto factor_of = [&](std::size_t index) {
+            const ON_3dVector& direction = frame.directions[index];
+            return (*solving.transform * direction) * direction;
+        };
+        return uniform ? std::ranges::fold_left(frame.axes() | std::views::transform(factor_of), 0.0, std::plus{}) / static_cast<double>(frame.count) : factor_of(axis);
+    };
     solve_axes(solving, [&](std::size_t index, std::size_t axis) {
         const ON_3dVector& direction = uniform ? radial : frame.directions[axis];
         const double travel = uniform ? radius : start * direction;
         const auto projected = [&] { return std::fabs(travel) > ON_ZERO_TOLERANCE ? std::optional{((solving.pointer - origin) * direction) / travel} : std::nullopt; };
-        const auto ratio = uniform && (!ON_IsValid(radius) || radius <= ON_ZERO_TOLERANCE) ? std::nullopt
-                           : solving.transformed()                                         ? std::optional{(*solving.transform * direction) * direction}
-                                                                                           : projected();
+        const auto ratio = solving.transformed() ? std::optional{transformed_ratio(axis)} : projected();
         return ratio.transform([&](double factor) { return value_of(solving, index, motion_value_of(solving.reader, solving.motion, index, solving.initial[index]) * factor); })
             .value_or(solving.current[index]);
     });
@@ -223,10 +243,14 @@ auto place_scale(const Frame& frame, const CRhinoGumballFrame& gumball, const CR
 // --- [SLIDING]
 
 auto solve_along(const Solving& solving) -> void {
-    const rhino_rail& rail = solving.reader.rows().rails[solving.motion.get().rail];
+    const rhino_motion& motion = solving.motion;
+    const rhino_rail& rail = solving.reader.rows().rails[motion.rail];
     const Motion_start& pressed = solving.pressed;
+    const ON_3dPoint pointer = solving.sample.get().snapped || !pressed.station.IsValid()
+                                   ? solving.pointer
+                                   : pressed.station + (solving.pointer - solving.start);
     double parameter{};
-    solving.next[0] = (pressed.rail && pressed.rail->GetClosestPoint(solving.pointer, &parameter) ? std::optional{parameter} : std::nullopt)
+    solving.next[0] = (pressed.rail && pressed.rail->GetClosestPoint(pointer, &parameter) ? std::optional{parameter} : std::nullopt)
                           .and_then([&](double at) {
                               const ON_Interval domain = pressed.rail->Domain();
                               const auto length_fraction = [&](double whole) -> std::optional<double> {
@@ -238,8 +262,11 @@ auto solve_along(const Solving& solving) -> void {
                           })
                           .and_then([&](double along) {
                               const scene::Scale scale{.range = ON_Interval{evaluate(solving.reader, rail.from), evaluate(solving.reader, rail.to)}, .curve = rail.curve};
-                              return scale.value_at(pressed.rail->IsClosed() ? along + std::round(scale.fraction_of(solving.current[0]) - along) : along);
+                              const double current = motion_value_of(solving.reader, motion, 0U, solving.current[0]);
+                              const double turn = pressed.rail->IsClosed() ? std::round(scale.fraction_of(current) - along) : 0.0;
+                              return scale.value_at(along + turn);
                           })
+                          .transform([&](double along) { return value_of(solving, 0U, along); })
                           .value_or(solving.current[0]);
 }
 

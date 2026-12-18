@@ -7,7 +7,7 @@ import { Workload } from '@rasm/bench/workload';
 import { readIllustratorShortcuts } from '@rasm/illustrator/workspace/shortcuts.node';
 import { readInDesignShortcuts } from '@rasm/indesign/workspace/shortcuts.node';
 import { readPhotoshopShortcuts } from '@rasm/photoshop/workspace/shortcuts.node';
-import { Array, Effect, FileSystem, identity, Option, type Path, Record } from 'effect';
+import { Array, Effect, FileSystem, Option, type Path, Record } from 'effect';
 import { assert, describe, it } from 'vitest';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -30,7 +30,7 @@ const measureShortcuts = <E>(
                 return [count, { read: read(root), expected: expected(tools) }] as const;
             }),
         );
-        yield* Effect.promise(() => Workload.measure(bench, inputs, (workload) => [workload(`${name} tools`, { work: (input) => run(input.read), verify: (shortcuts, input) => assert.deepStrictEqual(shortcuts, input.expected), cost: identity })]));
+        yield* Effect.promise(() => Workload.measure(bench, inputs, (workload) => [workload(`${name} tools`, { work: (input) => run(input.read), verify: (shortcuts, input) => assert.deepStrictEqual(shortcuts, input.expected) })]));
     }).pipe(Effect.scoped, Effect.provide(layer), Effect.runPromise);
 
 const ascii = (text: string) => Buffer.from(text, 'ascii');

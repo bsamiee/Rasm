@@ -115,6 +115,11 @@ struct Refresh_rows {
     std::vector<std::uint32_t> primitives{};
 };
 
+struct Style_spans {
+    std::array<double, std::extent_v<decltype(rhino_style::states)>> states;
+    double leave;
+};
+
 struct Rows {
     std::vector<rhino_component> components;
     std::vector<rhino_landmark> landmarks;
@@ -127,6 +132,7 @@ struct Rows {
     std::vector<rhino_stop> stops;
     std::vector<rhino_gradient> gradients;
     std::vector<rhino_style> styles;
+    std::vector<Style_spans> style_spans;
     std::vector<rhino_readout_run> readout_runs;
     std::vector<rhino_label_place> label_places;
     std::vector<rhino_rail> rails;
@@ -139,6 +145,7 @@ struct Rows {
     std::vector<rhino_range> texts;
     std::vector<ON_UUID> objects;
     std::vector<rhino_inset_layer> inset_layers;
+    std::vector<std::uint32_t> inset_geometry;
     std::vector<Font> fonts;
     std::vector<Geometry> geometries;
     ankerl::unordered_dense::map<std::uint64_t, ON_wString> strings;
@@ -146,6 +153,7 @@ struct Rows {
     std::vector<Program> programs{};
     std::vector<std::uint32_t> rulers{};
     std::vector<std::uint32_t> ranked{};
+    std::vector<std::uint32_t> nearby{};
     std::vector<std::uint32_t> sighted{};
     std::vector<std::array<std::uint32_t, 2>> places{};
     std::vector<Part_facts> facts;
@@ -174,6 +182,7 @@ struct Value {
     double from{};
     Clock::time_point changed{};
     rhino_transition transition{};
+    double duration{};
 };
 
 struct Active_edit {
@@ -193,6 +202,7 @@ struct Interaction {
     std::optional<ON_3dPoint> station{};
     std::uint32_t modifiers{};
     std::optional<std::uint32_t> hovered{};
+    unsigned int hover_viewport{};
     std::optional<std::uint32_t> focused{};
     std::optional<Press> pressed{};
 
@@ -298,6 +308,12 @@ struct List : values::Protected_region::Retire_node, List_snapshot {
 
 struct Shaders;
 
+struct Animation_request {
+    unsigned int parent;
+    unsigned int frame;
+    unsigned int hint;
+};
+
 struct Scene : std::enable_shared_from_this<Scene> {
     std::shared_ptr<Shaders> shaders{};
     Scene(std::shared_ptr<viewport::Displays> viewport_state, std::uint32_t list_serial, std::uint32_t host_serial) noexcept;
@@ -308,6 +324,7 @@ struct Scene : std::enable_shared_from_this<Scene> {
     std::unique_ptr<CRhinoDisplayConduit> conduit{};
     std::once_flag conducted{};
     std::flat_map<ON_Arrowhead::arrow_type, std::optional<double>> arrowhead_bases{};
+    std::optional<Animation_request> animated{};
 };
 
 struct List_access {
@@ -549,6 +566,8 @@ inline auto style_of(const Reader& reader, std::uint32_t style) noexcept -> cons
     return rows.styles[reader.evaluation().dark == magic_enum::enum_flags_test(rows.presence, rhino_presence_flags_dark) || rows.alternate == 0U ? style : style + rows.alternate];
 }
 
+inline auto spans_of(const Rows& rows, const rhino_style& style) noexcept -> const Style_spans& { return rows.style_spans[static_cast<std::size_t>(&style - rows.styles.data())]; }
+
 inline auto lettering_of(const Reader& reader) -> const Lettering& { return reader.evaluation().refreshed->values.lettering; }
 
 // --- [HOSTS]
@@ -566,6 +585,8 @@ inline auto hosted(const Scene& state, rhino_handle list, const CRhinoViewport& 
 }
 
 auto redraw(const Host& host) -> void;
+
+auto redraw_hint(const Scene& state, const List& list, const CRhinoViewport& view) -> std::optional<unsigned int>;
 
 auto add_host(Scene& state, std::invocable<rhino_handle> auto make) -> std::expected<rhino_handle, values::Rhino_error> {
     return state.hosts.add(std::move(make)).transform([&state](rhino_handle handle) {

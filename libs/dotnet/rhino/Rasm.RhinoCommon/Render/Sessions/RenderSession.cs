@@ -136,6 +136,10 @@ public sealed unsafe record RenderSession {
 
     internal Option<CameraView> SourceCamera { get; init; }
 
+    internal Option<(Size Viewport, Rectangle Crop)> SourceRegion { get; init; }
+
+    internal double Overscan { get; init; }
+
     public Option<RhinoDoc> Document => Optional(RhinoDoc.FromRuntimeSerialNumber(_document));
 
     public EventFamily<RenderWindowEvent> Events => RenderWindowEvent.Of(Id, _document);
@@ -144,6 +148,19 @@ public sealed unsafe record RenderSession {
         => SourceCamera.Match(
             Some: camera => Frame.Size.Bind(size => IO.lift(camera.Pixels == size ? camera : camera.Sized(size))),
             None: () => NativeCamera).OnMainThread;
+
+    public IO<CameraView> Reframe(CameraView camera)
+        => from actual in Camera
+           let model = camera.In(actual.Unit)
+           from cropped in IO.lift(SourceRegion.Match(
+               Some: source => (model.Pixels == source.Viewport ? Fin.Succ(model) : model.Sized(source.Viewport))
+                   .Bind(view => view.Cropped(source.Crop)),
+               None: () => Fin.Succ(model)))
+           from padded in IO.lift(Overscan > 0d
+               ? cropped.Sized(DataWindow.Size).Bind(view => view.Overscanned(Overscan)).Map(static view => view.Padded)
+               : Fin.Succ(cropped))
+           from framed in IO.lift(padded.Pixels == actual.Pixels ? Fin.Succ(padded) : padded.Sized(actual.Pixels))
+           select framed;
 
     private IO<CameraView> NativeCamera
         => (from document in IO.lift(() => Document.ToFin(Fault.Of(RhinoReason.Missing, _document)))
@@ -172,17 +189,17 @@ public sealed unsafe record RenderSession {
     public static IO<Option<RenderSession>> Find(Guid session) => Read(new() { id = session });
 
     public static IO<Option<RenderSession>> Latest(Renderer renderer, Option<RhinoDoc> document = default)
-        => renderer.Id.Bind(id => Read(new() {
-            id = id, order = rhino_render_session_order.most_recent, by_renderer = true, quiescent = true, initializing = true,
-        }, document));
+        => renderer.Id.Bind(id => IO.lift(() => new rhino_render_session_request {
+            id = id, document = document.Map(static doc => doc.RuntimeSerialNumber).IfNone(0u),
+            order = rhino_render_session_order.most_recent, by_renderer = true, quiescent = true, initializing = true,
+        }).OnMainThread.Bind(Read));
 
-    private static IO<Option<RenderSession>> Read(rhino_render_session_request request, Option<RhinoDoc> document = default)
+    private static IO<Option<RenderSession>> Read(rhino_render_session_request request)
         => (Row(request).Map(static row => Some(row))
             | @catch(
                 static error => error.Only(RhinoReason.Declined, RhinoReason.Missing),
                 static _ => IO.pure(Option<rhino_render_session>.None)))
-            .Bind(found => IO.lift(() => found.Filter(row => document.ForAll(doc => doc.RuntimeSerialNumber == row.document))
-                .Bind(static row => Optional(RenderWindow.FromSessionId(row.id))
+            .Bind(found => IO.lift(() => found.Bind(static row => Optional(RenderWindow.FromSessionId(row.id))
                     .Map(window => new RenderSession(row.id, row.document, RenderFrame.Of(window), new Rectangle(System.Drawing.Point.Empty, window.Size())))))).OnMainThread;
 
     private static IO<rhino_render_session> Row(rhino_render_session_request request)

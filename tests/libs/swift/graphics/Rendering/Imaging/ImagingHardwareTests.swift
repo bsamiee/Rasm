@@ -103,6 +103,32 @@ internal import Testing
         queue.stopObservingPressure()
     }
 
+    @Test func stagesPaddedRowsAtAnOffsetWithoutTouchingAdjacentTexels() async throws {
+        let device = try MetalDevice.current
+        let queue = try ImagingQueue(device: device, depth: .double)
+        let untouched = SIMD4<UInt8>(1, 2, 3, 255)
+        let padding = SIMD4<UInt8>(255, 255, 255, 255)
+        let target = try device.makeTexture(width: 7, height: 5) { _, _ in untouched }
+        let region = MTLRegionMake2D(2, 1, 3, 2)
+        let firstRow = (0..<region.size.width).map { SIMD4<UInt8>(UInt8(20 + $0), 0, 0, 255) }
+        let secondRow = (0..<region.size.width).map { SIMD4<UInt8>(0, UInt8(30 + $0), 0, 255) }
+        let paddedRow = firstRow + [padding, padding]
+        let source = paddedRow + secondRow
+        let bytesPerRow = paddedRow.count * MemoryLayout.size(ofValue: padding)
+        let availableBytes = source.span.bytes.byteCount
+
+        await #expect(throws: RenderingError(.unmet(.capacity(availableBytes, limit: availableBytes - 1)))) {
+            _ = try await queue.stageTile(bytes: source.span.bytes.extracting(droppingLast: 1), bytesPerRow: bytesPerRow, region: region, to: target)
+        }
+        _ = try await queue.stageTile(bytes: source.span.bytes, bytesPerRow: bytesPerRow, region: region, to: target)
+
+        let untouchedRow = Array(repeating: untouched, count: target.width)
+        let left = Array(repeating: untouched, count: region.origin.x)
+        let right = Array(repeating: untouched, count: target.width - region.origin.x - region.size.width)
+        let expected = [untouchedRow, left + firstRow + right, left + secondRow + right, untouchedRow, untouchedRow]
+        expectNoDifference(try target.texels(), expected.flatMap(\.self))
+    }
+
     @Test func buildsLanczosPyramidAndFitsEditsToCacheLimit() async throws {
         let device = try MetalDevice.current
         let queue = try ImagingQueue(device: device, depth: .double)

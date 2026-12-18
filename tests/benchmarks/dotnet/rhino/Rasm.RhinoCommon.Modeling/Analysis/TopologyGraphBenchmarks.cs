@@ -4,13 +4,6 @@ using Rasm.RhinoCommon.Modeling.Analysis;
 
 namespace Rasm.RhinoCommon.Modeling.Benchmarks.Analysis;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-public enum TopologyMode {
-    Primal = 0,
-    Dual = 1,
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Analysis")]
@@ -27,19 +20,13 @@ public class TopologyGraphBenchmarks : IDisposable {
     [Params(32, 64, 128, 256)]
     public int Divisions { get; init; }
 
-    [ParamsAllValues]
-    public TopologyMode Mode { get; init; }
-
     [GlobalSetup]
     public void Prepare() {
         Mesh mesh = DeterministicFixtures.CreateGridMesh(Divisions, Divisions, extent: Extent);
         _mesh = mesh;
         try {
-            (_expectedVertices, _expectedEdges, _expectedWeight) = Mode switch {
-                TopologyMode.Primal => ((Divisions + 1) * (Divisions + 1), 2 * Divisions * (Divisions + 1), 2d * Extent * (Divisions + 1)),
-                TopologyMode.Dual => (Divisions * Divisions, 2 * Divisions * (Divisions - 1), 2d * Extent * (Divisions - 1)),
-            };
-            _build = TopologyGraph.Of(ModelGrid.Model, mesh, dual: Mode is TopologyMode.Dual);
+            (_expectedVertices, _expectedEdges, _expectedWeight) = (Divisions * Divisions, 2 * Divisions * (Divisions - 1), 2d * Extent * (Divisions - 1));
+            _build = TopologyGraph.Of(ModelGrid.Model, mesh, dual: true);
             _expected = Digest();
         } catch {
             Dispose();

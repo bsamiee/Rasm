@@ -12,17 +12,19 @@ Tags:
   EnumKind: CFClosedEnum
 - Name: metal_denoise_flags
   SwiftName: DenoiseFlags
+- Name: metal_denoise_plane
+  SwiftName: DenoisePlane
+  Fields:
+  - {Name: byte_offset, SwiftName: byteOffset}
+  - {Name: row_bytes, SwiftName: rowBytes}
 - Name: metal_status
   SwiftName: DenoiseStatus
   EnumKind: CFClosedEnum
 - Name: metal_denoise_request
   SwiftName: DenoiseRequest
   Fields:
-  - {Name: image_buffer, SwiftName: imageBuffer}
-  - {Name: output_buffer, SwiftName: outputBuffer}
-  - {Name: albedo_buffer, SwiftName: albedoBuffer}
-  - {Name: normal_buffer, SwiftName: normalBuffer}
   - {Name: input_scale, SwiftName: inputScale}
+  - {Name: memory_budget_mib, SwiftName: memoryBudgetMiB}
 Enumerators:
 - {Name: metal_pixel_format_float4, SwiftName: float4}
 - {Name: metal_pixel_format_half4, SwiftName: half4}
@@ -37,6 +39,7 @@ Enumerators:
 - {Name: metal_denoise_flags_clean_aux, SwiftName: cleanAux}
 - {Name: metal_denoise_flags_directional, SwiftName: directional}
 - {Name: metal_denoise_flags_ldr_srgb, SwiftName: ldrSRGB}
+- {Name: metal_denoise_flags_ldr_linear, SwiftName: ldrLinear}
 - {Name: metal_status_done, SwiftName: done}
 - {Name: metal_status_failed, SwiftName: failed}
 - {Name: metal_status_invalid, SwiftName: invalid}

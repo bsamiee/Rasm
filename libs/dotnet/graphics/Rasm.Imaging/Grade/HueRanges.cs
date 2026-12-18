@@ -10,6 +10,12 @@ namespace Rasm.Imaging.Grade;
 public sealed partial class HueRange {
     public static HueRange Open { get; } = Create(Vector3.Zero, Vector3.PositiveInfinity, Vector3.Zero);
 
+    public static bool HasHue(Vector3 light)
+        => Vector3.AllWhereAllBitsSet(Vector3.IsFinite(light))
+            && Vector3.Max(light, Vector3.Zero) is var rgb
+            && float.Max(rgb.X, float.Max(rgb.Y, rgb.Z)) is > 0f and var peak
+            && peak - float.Min(rgb.X, float.Min(rgb.Y, rgb.Z)) > peak / 100f;
+
     public Vector3 Center { get; }
     public Vector3 Width { get; }
     public Vector3 Softness { get; }

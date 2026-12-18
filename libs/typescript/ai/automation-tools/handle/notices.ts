@@ -104,7 +104,7 @@ const Notices = {
                                   const left = {
                                       state: Option.match(held, { onNone: () => state, onSome: (read) => Context.add(state, InterfaceIndex.Last, Option.some(InterfaceIndex.close(read, { sequence, ref: closing.container, facts: [closing._tag, DateTime.formatIso(at), ...Array.fromNullishOr(closing.front)] }))) }),
                                   };
-                                  const shown = narrated && (WINDOWED(closing.kind) || closing.front !== undefined) && !stated(closing.container, sequence);
+                                  const shown = (DIALOG(closing.kind) || (narrated && (WINDOWED(closing.kind) || closing.front !== undefined))) && !stated(closing.container, sequence);
                                   return Option.some(shown ? notify(left, contended ? { otherAgent: true } : {}) : left);
                               },
                               prompting: ({ container }) => Option.some(notify({ key: `${instance}/${container}` })),

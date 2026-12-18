@@ -26,9 +26,8 @@ public class CageDefinitionBenchmarks {
         Transform frame = Transform.Translation(bounds.Min - Point3d.Origin) * Transform.Scale(Plane.WorldXY, extent.X, extent.Y, extent.Z);
         CageDirection direction = CageDirection.Validated(order: 4, pointCount: PointsPerAxis).ThrowIfFail();
         CageDefinition volume = CageDefinition.Validated(frame, direction, direction, direction).ThrowIfFail();
-        (CageDefinition cage, _scope) = RhinoBenchHost.OpenSession(
-            RhinoBenchHost.Native >> new CageControl.Volume(volume).Create().Bind(static control => CageDefinition.Read(control)).Bracket());
-        try {
+        _scope = RhinoBenchHost.OpenSession(
+            RhinoBenchHost.Native >> new CageControl.Volume(volume).Create().Bind(static control => CageDefinition.Read(control)).Bracket(), (cage, _) => {
             int degree = direction.Order - 1;
             Seq<double> knots = cage.R.Knots;
             double knot = (knots[degree - 1] + knots[degree]) / 2d;
@@ -48,21 +47,14 @@ public class CageDefinitionBenchmarks {
                     };
                 }));
             _expected = DigestValidator.HashSpan(refined.Points.AsSpan());
-        } catch {
-            _ = Optional(Interlocked.Exchange(ref _scope, value: null)).Map(static scope => RhinoBenchHost.OnMainThread(scope.Dispose));
-            throw;
-        }
+        }).Scope;
     }
 
     [Benchmark]
     public CageDefinition Refine() => RhinoBenchHost.Run(DigestValidator.Required(_refine));
 
     [GlobalCleanup]
-    public void Verify() {
-        try {
-            DigestValidator.RequireEqual(nameof(Refine), _expected, DigestValidator.HashSpan(Refine().Points.AsSpan()));
-        } finally {
-            _ = Optional(Interlocked.Exchange(ref _scope, value: null)).Map(static scope => RhinoBenchHost.OnMainThread(scope.Dispose));
-        }
-    }
+    public void Verify()
+        => RhinoBenchHost.CloseSession(ref _scope, IO.lift(() =>
+            DigestValidator.RequireEqual(nameof(Refine), _expected, DigestValidator.HashSpan(Refine().Points.AsSpan()))));
 }

@@ -1,6 +1,8 @@
+using System.Data;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using LinqToDB.Data;
 using NodaTime;
 using Rasm.Data.Files;
 using Rasm.Data.Records;
@@ -18,15 +20,40 @@ public enum SqliteCheckpoint {
     Truncate = raw.SQLITE_CHECKPOINT_TRUNCATE,
 }
 
+public enum SqliteSynchronous {
+    Off,
+    Normal,
+    Full,
+    Extra,
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record SqliteAddress(Option<FilePath> Path = default, Option<StoreSchema> Schema = default, Option<NodaTime.Duration> BusyTimeout = default,
     Option<JsonSerializerOptions> JsonOptions = default) : StoreAddress {
+    public Option<SqliteSynchronous> Synchronous { get; init; }
+
+    public Option<int> WalAutoCheckpointPages { get; init; }
+
+    public bool PoolReaders { get; init; } = true;
+
     protected override IO<StoreInterpreter> Connect(IO<Instant> now)
-        => from timeout in IO.lift(Fault.Unless(BusyTimeout.ForAll(static span => span >= NodaTime.Duration.Zero), DataReason.Invalid, (typeof(SqliteAddress), BusyTimeout)))
+        => from configuration in IO.lift((
+               Fault.Unless(BusyTimeout.ForAll(static span => span >= NodaTime.Duration.Zero), DataReason.Invalid, BusyTimeout),
+               Fault.Unless(Synchronous.ForAll(Enum.IsDefined), DataReason.Invalid, Synchronous),
+               Fault.Unless(WalAutoCheckpointPages.ForAll(pages => Path.IsSome && pages >= 0), DataReason.Invalid, WalAutoCheckpointPages))
+               .Apply(static (_, _, _) => unit).As())
            from native in IO.lift(static () => SqliteNative.Provider.Value)
            from store in SqliteInterpreter.Open(this, now, SqliteNative.Vector.Value)
            select store;
+
+    /// <summary>Run a LINQ to DB query in a read transaction. Consume rows within the callback.</summary>
+    public static Operation<T> Read<T>(Func<DataConnection, IO<T>> query, IsolationLevel isolation = IsolationLevel.Serializable)
+        => Operation.For<SqliteInterpreter, T>(Replay.Once, (sqlite, scope) => sqlite.Session(SqlAccess.Read, (db, _) => query(db), Some(isolation), scope));
+
+    /// <summary>Commit a LINQ to DB unit of work when the callback succeeds.</summary>
+    public static Operation<T> Write<T>(Func<DataConnection, IO<T>> work, IsolationLevel isolation = IsolationLevel.Serializable)
+        => Operation.For<SqliteInterpreter, T>(Replay.Once, (sqlite, scope) => sqlite.Session(SqlAccess.Write, (db, _) => work(db), Some(isolation), scope));
 
     public static Operation<Unit> Backup(FilePath destination) => Operation.For<SqliteInterpreter, Unit>(Replay.Idempotent, (sqlite, scope) => sqlite.Backup(destination, scope));
 
@@ -47,7 +74,7 @@ file static class SqliteNative {
             .ToFin(Fault.Of(DataReason.Unavailable, nameof(SqliteWindowsLibrary)));
 
     internal static Lazy<Fin<Unit>> Provider { get; } = new(static () =>
-        from library in OperatingSystem.IsWindows() ? SqliteWindowsLibrary : Fin.Succ(ProviderName)
+        from library in OperatingSystem.IsWindows() ? SqliteWindowsLibrary : ProviderName
         from bound in (from handle in Try.lift(() => System.Runtime.InteropServices.NativeLibrary.Load(library, typeof(SqliteNative).Assembly, searchPath: null))
                        from setup in Try.lift(() => SQLite3Provider_dynamic_cdecl.Setup(ProviderName, new Exports(handle)))
                        from provided in Try.lift(static () => raw.SetProvider(new SQLite3Provider_dynamic_cdecl()))

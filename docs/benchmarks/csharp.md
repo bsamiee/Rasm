@@ -1,6 +1,6 @@
 # [CSHARP_BENCHMARKS]
 
-BenchmarkDotNet suites under `tests/benchmarks/dotnet/` measure .NET libraries headless, in a Metal app, and inside Rhino. Use `docs/benchmarks/gate.md` for configurations, baselines, and metric names.
+BenchmarkDotNet suites under `tests/benchmarks/dotnet/` measure .NET libraries headless, in a Metal app, and inside Rhino. Use `docs/benchmarks/gate.md` for the comparison and metric names.
 
 ## [01]-[PACKAGES]
 
@@ -13,7 +13,7 @@ BenchmarkDotNet suites under `tests/benchmarks/dotnet/` measure .NET libraries h
 |  [03]   | `BenchmarkDotNet.TestAdapter`                     | Pass or fail result without samples        |
 |  [04]   | `dotTrace` and `dotMemory` diagnosers             | `EventPipeProfiler` reads the same runtime |
 |  [05]   | NativeAOT toolchain                               | Rhino loads plug-ins under tiered JIT      |
-|  [06]   | `--statisticalTest`, `Baseline = true`            | Gate compares across commits               |
+|  [06]   | `--statisticalTest`, `Baseline = true`            | Gate compares with the merge base          |
 
 ## [02]-[LAYOUT]
 
@@ -31,7 +31,6 @@ tests/support/dotnet/
 ```
 
 - `Rasm.Benchmarking` references no host SDK, so Rhino helpers sit in `RhinoHost`
-- Suites declaring `[LoggerMessage]` reference `Microsoft.Extensions.Telemetry.Abstractions` directly, as its targets turn off the logging generator
 - Benchmark ids are full names, `<Namespace>.<Class>.<Method>(<Param>: <value>)`, and case records print a kebab id (`zip-f16-4aov-1920x1080`)
 
 | [INDEX] | [MEMBER]  | [NAME]                                             |
@@ -47,7 +46,6 @@ tests/support/dotnet/
 
 Harness validators refuse a benchmark without a category, more than 16 cases per job, and duplicate arguments. `DeterministicLcg` seeds inputs, and `DigestValidator.RequireEqual` compares result digests:
 - Jobs force tier 1, run one launch of at most 20 iterations at 250 ms, and warm up on Metal alone
-- Category `StableFootprint` fails a case that retains native memory
 - Category `Interface` marks Rhino cases needing a visible window and an awake display
 - `CpuCounterDiagnoser.ProcessCounters` counts the whole process for work on other threads, always in Rhino
 - Cases counted on one thread refuse a run with under 98% of cycles on performance cores
@@ -55,17 +53,18 @@ Harness validators refuse a benchmark without a category, more than 16 cases per
 
 ## [04]-[RUNS]
 
-`@rasm/nx-dotnet` infers `bench` for each `Exe` referencing BenchmarkDotNet, with the host as ecosystem. Metal and Rhino projects run every profile in process on one thread:
+`@rasm/nx-dotnet` infers `bench` for each `Exe` referencing BenchmarkDotNet, with the host as ecosystem and the project's `build` as its dependency. BenchmarkDotNet compiles its generated project in each tree, and Metal and Rhino projects run every profile in process on one thread:
 
 | [INDEX] | [CONFIGURATION]         | [RUNS]                                             | [HOSTS]         |
 | :-----: | :---------------------- | :------------------------------------------------- | :-------------- |
-|  [01]   | `proxy`                 | Short run with memory, taking `-- --filter <glob>` | All             |
-|  [02]   | `analysis`              | Short run with memory and disassembly              | Headless, Metal |
-|  [03]   | `simd`                  | Baseline, narrower vectors, and intrinsics off     | Headless        |
-|  [04]   | `trace`                 | CPU sampling through `EventPipeProfiler`           | All             |
-|  [05]   | `headless`, `interface` | Gated run of one Rhino `Configurations` row        | Rhino           |
+|  [01]   | `smoke`                 | Each case once with its checks                     | All             |
+|  [02]   | `proxy`                 | Short run with memory, taking `-- --filter <glob>` | All             |
+|  [03]   | `analysis`              | Short run with memory and disassembly              | Headless, Metal |
+|  [04]   | `simd`                  | Baseline, narrower vectors, and intrinsics off     | Headless        |
+|  [05]   | `trace`                 | CPU sampling through `EventPipeProfiler`           | All             |
+|  [06]   | `headless`, `interface` | Compared run of one Rhino `Configurations` row     | Rhino           |
 
-Configurations `proxy`, `analysis`, `simd`, and `trace` are ungated. Runs on macOS hold the machine awake through `caffeinate`, and outputs go to `.artifacts/dotnet/bench/`:
+Runs on macOS hold the machine awake through `caffeinate`, and each report replaces `.artifacts/dotnet/bench/<project>/suite.json`:
 
 | [INDEX] | [METRIC]                                                | [SOURCE]                                           |
 | :-----: | :------------------------------------------------------ | :------------------------------------------------- |
@@ -79,3 +78,87 @@ Configurations `proxy`, `analysis`, `simd`, and `trace` are ungated. Runs on mac
 |  [08]   | `gpu_ns`, `schedule_ns`                                 | `MetalGpuDiagnoser`, GPU run and driver scheduling |
 
 Hosted sessions too long for a case (Rhino load, document open) take `dotnet-counters` and `dotnet-trace` attached by process id.
+
+## [05]-[SUITES]
+
+Each case names the production change that turns it red and the metric that shows it:
+
+- `ObjectPlacement` `Tidy`: one Kiwi solver per `ForestDisjointSet` component turns into one for all constraints, or `Horizon` scans all pairs (`wall_ns`)
+- `ObjectPlacement` `Layered`: constraint per object pair replaces the shared `Boundary` per layer pair (`wall_ns`)
+- `ComponentSolve` `PerItem`: `DynamicInvoke` replaces the `MethodInvoker` cached per layout (`wall_ns`, `alloc_bytes`)
+- `ComponentSolve` `WholeTree`: `Whole` calls `Solved` per peer in place of once (`wall_ns`)
+- `Bake` `Update`: `Reconciled` finds earlier slots by linear scan in place of the `slots` map (`wall_ns`)
+- `SceneBatch` `MoveOne`: `Merged` always rebuilds `later + earlier` (`alloc_bytes`, `wall_ns`)
+- `SceneBatch` `ReplaceAll`: `Merged` drops its count branch (`alloc_bytes`)
+- `RenderChannel` `Interleaved`: `Woven` runs serially in place of `Parallel.For` (`wall_ns`)
+- `RenderFrame` `Frame`: rGBA frames lose the pass-through and copy a second buffer (`alloc_bytes`)
+- `RenderFrame` `Tile`: `Exact` reads the whole window and crops (`alloc_bytes`, `wall_ns`)
+- `DepthReading`: `Drawn` decodes the full frame and slices, or widens through LINQ (`alloc_bytes`, `wall_ns`)
+- `DisplayList` `ValuesOnly`: `Define` drops the `Shaped` to `Revalue` path (`wall_ns`)
+- `DisplayList` `ShapeChanged`: lowering allocates a list in place of `_spare`, or `Written` rewrites unchanged bounds (`alloc_bytes`, `wall_ns`)
+- `ShownWidget` `RedrawToForeground`: scene list evaluations re-run every frame in place of staying retained per viewport (`wall_ns`)
+- `DocumentStatistics`: statistics add per object in place of per `AggregateBy` group (`alloc_bytes`, `wall_ns`)
+- `ArchiveDiff` `Since`: `Except` and `Contains` replace the hash sets (`wall_ns`)
+- `ArchiveGraph` `Of`: `Resolve` scans rows in place of the frozen dictionary and set (`wall_ns`)
+- `ObjectEdits`: `ObjectTarget.Ids` scans `GetObjectList` in place of memoized `FindId` (`wall_ns`)
+- `TopologyGraph` `Dual`: `Through` drops `memoUnsafe` (`wall_ns`)
+- `SolidBoolean`: one difference call per cutter in place of one batched call (`wall_ns`)
+- `CloudEdit` `Normals`: normals compute sequentially in place of `AsParallel` (`wall_ns`)
+- `CageDefinition` `Refine`: `Lower` copies points in place of `MemoryMarshal.Cast` (`alloc_bytes`)
+- `Morph` `Along`: parameter lookup scans linearly in place of `BinarySearch` (`wall_ns`)
+- `MeshClashes`: every item pair tests in place of the RTree-pruned pairs (`wall_ns`)
+- `Search` `Box`: rTree builds per region in place of once (`wall_ns`, `alloc_bytes`)
+- `Section` `Cut`: `PlaneIntersectionCache` builds per plane (`wall_ns`)
+- `ImplicitMesh` `Gyroid`: finite differences replace `DScalar3` gradients (`wall_ns`)
+- `MeshField` `Levels`: level lookup scans every cut in place of the `Above` binary search (`wall_ns`)
+- `AnalyticCurve`: separate `Sin` and `Cos` replace `SinCos` (`wall_ns`)
+- `BezierVolume`: new arrays replace `SpanOwner`, or per-component loops replace `TensorPrimitives` (`alloc_bytes`, `wall_ns`)
+- `HermiteSpline`: chords lose `Strict` and re-evaluate (`alloc_bytes`, `wall_ns`)
+- `HomogeneousGrid` `Bernstein`: per-component MathNet matrices replace `Span2D` (`alloc_bytes`, `wall_ns`)
+- `MasonryRing`: `HighsLpSolver` builds per `Extreme`, or cached arrays rebuild (`wall_ns`, `alloc_bytes`)
+- `ScalarField`: leaves fold linearly in place of the `Cluster` tree, or `Reached` stops pruning (`wall_ns`)
+- `NamingStandard`: parsing splits strings or parses substrings (`alloc_bytes`)
+- `StandardName` `Renumber`: renumbering scans in place of the `CountBy` dictionary (`wall_ns`)
+- `StandardName` `Positions`: `CompareTo` compares substrings (`alloc_bytes`, `wall_ns`)
+- `EffectChain` `Apply`: `Replace` always goes through `Replaced` (`wall_ns`, `alloc_bytes`)
+- `EffectChain` `Lower`: `Stepped` rebuilds the shared prefix (`wall_ns`)
+- `EffectChain` `Deserialize`: `Info` rebuilds options in place of `s_infos.GetOrAdd` (`wall_ns`, `alloc_bytes`)
+- `ImageFile` `Png16`: deflate runs serially or in one band, or decoded rows convert serially (`wall_ns`)
+- `ImageFile` `FloatTiff`: strips encode serially or allocate per strip (`wall_ns`, `alloc_bytes`)
+- `ImageFile` EXR cases: chunks decode serially or lose pooled scratch (`wall_ns`, `alloc_bytes`)
+- `Document`: layers lose `AsParallel` or allocate per row (`wall_ns`, `alloc_bytes`)
+- `LutFormat` text formats: writers split strings or build with `string.Create` in place of `TryFormat` (`alloc_bytes`, `wall_ns`)
+- `LutFormat` `Dds`: scalar RGB9E5 loop replaces the shared-exponent kernel (`wall_ns`)
+- `PixelFrame` `Copy`: rows copy serially (`wall_ns`)
+- `PixelFrame` `Samples`: rows allocate a `Vector4[]` each (`alloc_bytes`)
+- `PassEncoder` `FusedLook`: `Fuse` stops merging point passes or keeps the premultiply pair (`gpu_ns`)
+- `PassEncoder` `RetainedLook`: scratch textures allocate in place of coming from `TexturePool` (`live_bytes`, `wall_ns`)
+- `PassEncoder` `InteractiveTailEdit`: `Compiled` ignores the cached `TextureKey` (`gpu_ns`)
+- `PassEncoder` `LookWithLiveReadings`: each reading takes its own buffer (`wall_ns`, `gpu_ns`)
+- `PassGraph` `Compile`: compilation drops the `_digests` memo (`wall_ns`, `alloc_bytes`)
+- `Filters` `GaussianPyramid`: gaussian blur stops decimating (`gpu_ns`)
+- `Filters` `BloomPyramid`: each level takes full-resolution scratch (`gpu_ns`, `live_bytes`)
+- `Filters` `LocalToneSurrounds`: surrounds sample at pitch 1 (`gpu_ns`)
+- `Filters` `BokehGather`: gathering always runs `GatherDirect` (`gpu_ns`)
+- `Fourier` `Direct`: small kernels stop taking `convolution_tiled` (`gpu_ns`)
+- `Fourier` `Fourier`: `GraphCache` compiles on every call (`wall_ns`)
+- `Quantization` `BlueNoisePoint`: noise texture decodes per dispatch (`wall_ns`, `alloc_bytes`)
+- `Quantization` `FloydSteinbergWavefront`: diffusion drops the wavefront tile (`gpu_ns`)
+- `Sorting` `HorizontalSpans`: span sorting falls back to the MPSGraph sort (`gpu_ns`)
+- `Sorting` `TailQuantiles`: tail quantiles run a full sort (`gpu_ns`)
+- `Statistics` `HistogramStops`: histograms drop threadgroup `local_bins` (`gpu_ns`)
+- `Statistics` `HistogramFlat`: histograms drop `simd_all` aggregation (`gpu_ns`)
+- `ErrorDiagnostics` `Unlistened`: `Span` drops the `HasListeners` check (`alloc_bytes`, `wall_ns`)
+- `ErrorDiagnostics` `PropagationOnly`: `Failed` ignores `IsAllDataRequested` (`alloc_bytes`)
+- `ErrorDiagnostics` `Recorded-512`: `Report` drops `Strict` on causes (`alloc_bytes`, `wall_ns`)
+- `Layouts` `Open`: `Visible` stops windowing (`wall_ns`, `alloc_bytes`)
+- `Layouts` `PageDown`: rows rebuild in place of moving from `Prior` (`alloc_bytes`, `wall_ns`)
+- `Mount`: `Arranged` stops reusing `Prior` (`wall_ns`, `alloc_bytes`)
+- `Pointers` `Hover`: `Touched` stops pruning (`wall_ns`)
+- `Pointers` `Scroll`: scrolling re-arranges in place of updating `Offsets` (`wall_ns`, `alloc_bytes`)
+- `Curve` `Overview`: `Spread` scans in place of the `_levels` pyramid (`wall_ns`)
+- `Curve` `Detail`: `Visible` returns the whole domain, or `Runs` rebuilds the mask (`wall_ns`, `alloc_bytes`)
+- `Painter` `FullPane`: `Retain` rebuilds paints (`alloc_bytes`, `wall_ns`)
+- `Painter` `OneRow`: `DrawLive` drops the `QuickReject` cull (`wall_ns`)
+- `Paragraph` `Wrap`: breaks scan linearly or `_breaks` recomputes (`wall_ns`, `alloc_bytes`)
+- `Paragraph` `Elide`: ellipsis shapes on every call (`alloc_bytes`)

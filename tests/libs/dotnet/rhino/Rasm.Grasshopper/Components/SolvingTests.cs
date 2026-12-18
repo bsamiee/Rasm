@@ -61,10 +61,10 @@ public sealed class SolvingTests(Fixtures fixtures) {
                 new DocumentEdit.Place(new ObjectSource.Instance(pin), PointF.Empty),
                 new DocumentEdit.Assign(pin, Garden.TreeFromList([0.125])),
                 new DocumentEdit.Change(new ObjectQuery.Ids(graph.Component.InstanceId), new ObjectChange.Pinned(pin.InstanceId)))
-            from first in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from first in Solutions.Solve(graph.Document, model, SolutionMode.Headless)
             from overridden in IO.lift(tolerances)
             from reset in DocumentEdit.Apply(graph.Document, ("Reset", "Tolerance"), new DocumentEdit.Assign(pin, Garden.TreeFromList([-1d])))
-            from second in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from second in Solutions.Solve(graph.Document, model, SolutionMode.Headless)
             from restored in IO.lift(tolerances)
             from observed in IO.lift(() => Assert.Equal(((configured.ModelAbsoluteTolerance, 0.125), configured), (overridden, restored)))
             select unit).Bracket());

@@ -181,19 +181,30 @@ public struct PixelContract: Hashable, Sendable {
             let targetHeadroom = peak ?? dynamicRange.effectiveHeadroom
             let headroom: ClosedRange<Float> = 1...Float.greatestFiniteMagnitude
             try RenderingError.require(headroom.contains(sourceHeadroom) && headroom.contains(targetHeadroom), .headroom(headroom))
-            let mapped: CIImage?? = (targetHeadroom < sourceHeadroom ? targetHeadroom : nil).map { target in
+            switch targetHeadroom < sourceHeadroom {
+            case false: return image
+            case true:
                 let filter = CIFilter.toneMapHeadroom()
                 filter.inputImage = image
                 filter.sourceHeadroom = sourceHeadroom
-                filter.targetHeadroom = target
-                return filter.outputImage
-            }
-            return switch mapped {
-            case nil: image
-            case let output??: output
-            case .some(nil): throw .init(.renderFailed(nil))
+                filter.targetHeadroom = targetHeadroom
+                return switch filter.outputImage {
+                case let output?: output
+                case nil: throw RenderingError(.renderFailed(nil))
+                }
             }
         }
+    }
+
+    func outputImage(_ image: CIImage, for role: ColorRole, highlights: HighlightMapping?) throws(RenderingError) -> CIImage {
+        let source = image.contentHeadroom
+        let mapping: HighlightMapping? = switch (highlights, role) {
+        case (let explicit?, _): explicit
+        case (nil, .drawable) where source.isFinite && source > dynamicRange.effectiveHeadroom: .compress(sourceHeadroom: source)
+        case (nil, .drawable) where !dynamicRange.isExtended && !(source >= 1): .clip()
+        default: nil
+        }
+        return try mapping.map { mode throws(RenderingError) in try mapHighlights(image, using: mode) } ?? image
     }
 
     public func applySubLSBDithering(to image: CIImage, bitDepth: Int = 10) -> CIImage {

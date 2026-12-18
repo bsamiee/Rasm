@@ -1,6 +1,5 @@
 internal import Benchmark
 internal import BenchmarkSupport
-internal import CoreGraphics
 internal import Foundation
 internal import Interface
 
@@ -8,7 +7,6 @@ internal import Interface
 
 private let frameTimes: [TimeInterval] = (1...240).map { frame in Double(frame) / 120 }
 private let targets: [Double] = frameTimes.map { time in 640 * sin(time * 2.4) + 180 * sin(time * 9.1) }
-private let scrollDeltas: [CGFloat] = frameTimes.map { time in CGFloat(14 * cos(time * 5.3) + 3) }
 private let presets: [(label: String, parameters: SecondOrderDynamicsParameters)] = [("snappy", .snappy), ("smooth", .smooth), ("bouncy", .bouncy)]
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -60,32 +58,6 @@ let benchmarks: @Sendable () -> Void = {
         blackHole(zip(frameTimes, targets).reduce(BallisticSpring.State<Double>()) { state, frame in spring.sample(target: frame.1, at: frame.0, from: state) })
     } setup: {
         BallisticSpring(initialVelocity: 4.5)
-    }
-    Benchmark("QuarticMomentum.sample", configuration: .init(tags: trajectory)) { _, momentum in
-        blackHole(frameTimes.map(momentum.sample))
-    } setup: {
-        QuarticMomentum(initialVelocity: 1_800)
-    }
-    Benchmark("ResidualScrollCurve.residual", configuration: .init(tags: trajectory)) { _, curve in
-        blackHole(frameTimes.map(curve.residual))
-    } setup: {
-        ResidualScrollCurve(delta: 64)
-    }
-    Benchmark("RubberBand.offset", configuration: .init(tags: trajectory)) { _, band in
-        blackHole(targets.map { overscroll in band.offset(for: overscroll, dimension: 800) })
-    } setup: {
-        RubberBand.standard
-    }
-    Benchmark("PixelStepAccumulator.accumulate", configuration: .init(tags: trajectory)) { _, accumulator in
-        blackHole(
-            accumulator.map { start in
-                scrollDeltas.reduce(into: (accumulator: start, steps: 0)) { state, delta in
-                    let stepped = state.accumulator.accumulate(delta)
-                    state.steps += stepped
-                }.steps
-            })
-    } setup: {
-        PixelStepAccumulator(stepSize: 8)
     }
     [16, 256].forEach { overlays in
         Benchmark("OverlayReducer.reduce", configuration: .init(tags: ["overlays": "\(overlays)"])) { _, events in

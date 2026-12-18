@@ -12,7 +12,7 @@ import { Material } from '@rasm/color/theme/material';
 import { Palette } from '@rasm/color/theme/palette';
 import { ColorScheme } from '@rasm/color/theme/scheme';
 import { spaces } from 'colorjs.io/fn';
-import { Array, identity, Number, Record, Result, Schema, Struct } from 'effect';
+import { Array, Number, Record, Result, Schema, Struct } from 'effect';
 import { assert, describe, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -121,10 +121,9 @@ describe('@rasm/color', () => {
                         assert.isTrue(data.every((channel, index) => channel === raster.data[index % 4 === 3 ? index : index - 2 * (index % 4) + 2]));
                     },
                     digest: Struct.get('data'),
-                    cost: identity,
                 }),
-                workload('raster.to pixels', { work: (raster) => raster.to(spaces.P3), verify: (output, raster) => assertPixels(output, raster, { expected: displayP3, tolerance: 1 }), digest: Struct.get('data'), cost: identity }),
-                workload('lut.apply pixels', { work: (raster) => lut.apply(raster), verify: (output, raster) => assertPixels(output, raster, { expected: graded, tolerance: 1 }), digest: Struct.get('data'), cost: identity }),
+                workload('raster.to pixels', { work: (raster) => raster.to(spaces.P3), verify: (output, raster) => assertPixels(output, raster, { expected: displayP3, tolerance: 1 }), digest: Struct.get('data') }),
+                workload('lut.apply pixels', { work: (raster) => lut.apply(raster), verify: (output, raster) => assertPixels(output, raster, { expected: graded, tolerance: 1 }), digest: Struct.get('data') }),
                 workload('transform.convertBuffer pixels', {
                     work: (raster) => Result.getOrThrow(transform.convertBuffer(raster)),
                     verify: (output, raster) => {
@@ -132,7 +131,6 @@ describe('@rasm/color', () => {
                         assertPixels(output, raster, { expected: displayP3, tolerance: 3 });
                     },
                     digest: Struct.get('data'),
-                    cost: identity,
                 }),
             ],
         );
@@ -151,7 +149,6 @@ describe('@rasm/color', () => {
                         assert.isTrue(probes.every((rgb) => Array.zipWith(coordinates(lut.apply(Color.of(spaces.sRGB, rgb))), graded(rgb), (actual, expected) => Math.abs(actual - expected) < 1e-9).every(Boolean)));
                     },
                     digest: ({ lattice }) => lattice.data,
-                    cost: identity,
                 }),
             ],
         );
@@ -163,7 +160,7 @@ describe('@rasm/color', () => {
             bench,
             [33, 101].map((side) => [side ** 3 - (side - 2) ** 3, GamutBoundary.Resolution.make(side)] as const),
             (workload) => [
-                workload('profile.gamut surface colors', { work: (resolution) => Result.getOrThrow(profile.gamut({ resolution })), verify: (boundary) => assert.closeTo(boundary.volume(), CIELAB_VOLUME_OF_SRGB, CIELAB_VOLUME_OF_SRGB / 10), digest: ({ hues }) => hues.map(Struct.get('boundary')), cost: identity }),
+                workload('profile.gamut surface colors', { work: (resolution) => Result.getOrThrow(profile.gamut({ resolution })), verify: (boundary) => assert.closeTo(boundary.volume(), CIELAB_VOLUME_OF_SRGB, CIELAB_VOLUME_OF_SRGB / 10), digest: ({ hues }) => hues.map(Struct.get('boundary')) }),
             ],
         );
     });
@@ -192,7 +189,6 @@ describe('@rasm/color', () => {
                         assert.strictEqual(hexes.length, CLUSTERS.length);
                         assert.isTrue(Array.zipWith(hexes, CLUSTERS, (hex, { center }) => Array.zipWith(Uint8Array.fromHex(hex.slice(1)), center, (actual, expected) => Math.abs(actual - expected) <= 2).every(Boolean)).every(Boolean));
                     },
-                    cost: identity,
                 }),
             ],
         );
@@ -220,7 +216,6 @@ describe('@rasm/color', () => {
                         assert.strictEqual(proofs.length, colors.length);
                         assert.isTrue(Array.zipWith(proofs, LITTLECMS_PROOFS, (channels, { proof }) => channels.length === proof.length && Array.zipWith(channels, proof, (channel, expected) => Math.abs(channel * 255 - expected) <= 3).every(Boolean)).every(Boolean));
                     },
-                    cost: identity,
                 }),
             ],
         );
@@ -254,7 +249,6 @@ describe('@rasm/color', () => {
                         assert.strictEqual(recipes.length, mixtures.length);
                         assert.isTrue(Array.zipWith(recipes, mixtures, (recipe, { concentrations }) => recipe.length === concentrations.length && Array.zipWith(recipe, concentrations, (actual, expected) => Math.abs(actual - expected) < 1e-4).every(Boolean)).every(Boolean));
                     },
-                    cost: identity,
                 }),
             ],
         );
@@ -277,7 +271,6 @@ describe('@rasm/color', () => {
                         assert.isTrue(schemes.flatMap(({ light, dark }) => [light, dark]).every(({ canvas, foreground, muted, accent }) => contrast(rgb(foreground), rgb(canvas)) >= 6.99 && [muted, accent].every((ink) => contrast(rgb(ink), rgb(canvas)) >= 4.49)));
                     },
                     digest: (schemes) => schemes.map((scheme) => Record.map(Struct.pick(scheme, ['light', 'dark']), ({ canvas, foreground, accent, muted }) => [canvas, foreground, accent, muted].map((color) => color.toHex()))),
-                    cost: identity,
                 }),
                 workload('Material.glass schemes', {
                     work: ({ schemes }) => schemes.map((scheme) => Result.getOrThrow(Material.glass({ scheme, backdrops: Array.map(backdrops, (level) => Color.of(spaces.sRGB, [level, level, level])) }))),
@@ -293,7 +286,6 @@ describe('@rasm/color', () => {
                         );
                     },
                     digest: (solved) => solved.map(({ light, dark }) => [light, dark].map(({ start, hairline, specular }) => [start, hairline, specular].map(Struct.get('alpha')))),
-                    cost: identity,
                 }),
             ],
         );
@@ -321,8 +313,8 @@ describe('@rasm/color', () => {
                 return [count, { palette: Palette.make({ groups: groups.map(({ name, entries }) => Palette.Group.make({ name, swatches: entries.map(Struct.get('swatch')) })) }), bytes: Uint8Array.from(words.flatMap((word) => [word >>> 8, word & 0xff])) }] as const;
             }),
             (workload) => [
-                workload('palette.toAse swatches', { work: ({ palette }) => Result.getOrThrow(palette.toAse()), verify: (output, { bytes }) => assert.deepStrictEqual(output, bytes), cost: identity }),
-                workload('Palette.fromAse swatches', { work: ({ bytes }) => Result.getOrThrow(Palette.fromAse(bytes)), verify: ({ groups }, { palette }) => assert.deepStrictEqual(groups, palette.groups), digest: ({ allSwatches }) => allSwatches.map(Struct.pick(['name', 'kind'])), cost: identity }),
+                workload('palette.toAse swatches', { work: ({ palette }) => Result.getOrThrow(palette.toAse()), verify: (output, { bytes }) => assert.deepStrictEqual(output, bytes) }),
+                workload('Palette.fromAse swatches', { work: ({ bytes }) => Result.getOrThrow(Palette.fromAse(bytes)), verify: ({ groups }, { palette }) => assert.deepStrictEqual(groups, palette.groups), digest: ({ allSwatches }) => allSwatches.map(Struct.pick(['name', 'kind'])) }),
             ],
         );
     });

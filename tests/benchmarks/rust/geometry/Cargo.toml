@@ -13,18 +13,13 @@ path    = "timing.rs"
 harness = false
 
 [[bench]]
-name    = "alloc"
-path    = "alloc.rs"
+name    = "smoke"
+path    = "smoke.rs"
 harness = false
 
 [[bench]]
 name    = "counters"
 path    = "counters.rs"
-harness = false
-
-[[bench]]
-name    = "paired"
-path    = "paired.rs"
 harness = false
 
 [[bench]]
@@ -58,7 +53,6 @@ rasm-stats             = { workspace = true }
 rayon                  = { workspace = true }
 spade                  = { workspace = true }
 strum                  = { workspace = true }
-tango-bench            = { workspace = true }
 typed_floats           = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------

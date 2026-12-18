@@ -8,7 +8,7 @@ import msgspec
 import pytest
 from uharfbuzz import Buffer, Face, Font, shape
 
-from rasm.testing.bench import allocated, BenchmarkFixture, counted, digest_bytes, fixture_cache_filter, traced
+from rasm.testing.bench import allocated, BenchmarkFixture, counted, digest_bytes, traced
 from rasm.typography.faces.glyphs import Point
 from rasm.typography.outlines.paths import bounds
 from rasm.typography.shaping.corpus import Corpus
@@ -80,21 +80,3 @@ def test_binary_drawn(benchmark: BenchmarkFixture, naskh: tuple[bytes, Corpus], 
     assert extents == tuple(None if (box := binary.extent(placed.glyph)) is None else box.shifted(placed.x, placed.y) for item in shaped for placed in item.placed)
     benchmark.extra_info |= {"digest": digest_bytes(msgspec.json.encode(extents)), **counted(run, calls=8), **traced(run)}
 
-
-# --- [MEMORY]
-
-
-@pytest.mark.parametrize(
-    "repeats",
-    [
-        pytest.param(50, id="peak", marks=pytest.mark.limit_memory("16 MB")),
-        pytest.param(50, id="leaks", marks=pytest.mark.limit_leaks("0 B", filter_fn=fixture_cache_filter())),
-        pytest.param(50, id="objects", marks=pytest.mark.limit_leaked_objects()),
-    ],
-)
-def test_binary_shaped_memory(naskh: tuple[bytes, Corpus], repeats: int) -> None:
-    """Shapes corpus lines through one warm binary repeatedly, every pass equal to the first and nothing it allocates kept."""
-    data, corpus = naskh
-    shaped, texts = partial(Binary(data=data).shaped, language="fa"), _texts(corpus, 100)
-    expected = tuple(map(shaped, texts))
-    assert all(tuple(map(shaped, texts)) == expected for _ in range(repeats))

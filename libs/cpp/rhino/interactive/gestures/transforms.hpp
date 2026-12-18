@@ -187,6 +187,8 @@ auto pointer_over(const CRhinoView& view, NSEvent* event, scene::Clock::time_poi
 
 auto context_at(const CRhinoViewport& viewport, ON_2dPoint screen) -> std::optional<CRhinoPickContext>;
 
+auto past_grip_threshold(const ON_2dPoint& origin, const CRhinoViewport& viewport, const Pointer& pointer) -> bool;
+
 // --- [SUBJECTS]
 
 auto format_of(const scene::List& list [[clang::lifetimebound]], std::uint32_t component) -> const rhino_format&;

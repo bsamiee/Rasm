@@ -10,7 +10,7 @@ Benchmarks are decisions prepared in advance: each names an edit that turns it r
 - Use `code:test` for tests, a bound on counted work included
 
 [REFERENCES]:
-- [01]-[EVALUATION](references/evaluation.md): Existing cases, harness code, and records judged, with nothing changed
+- [01]-[EVALUATION](references/evaluation.md): Existing cases, harness code, and reports judged, with nothing changed
 - [02]-[REBUILDING](references/rebuilding.md): Verdicts applied to a suite, and measured code made faster or lighter
 - [03]-[STATISTICS](references/statistics.md): Intervals from rounds, results moving with no code change, many cases judged at once, and tails
 - [04]-[RUNNERS](references/runners.md): Cases in a named runner (Vitest, Google Benchmark, criterion, BenchmarkDotNet, JMH, hyperfine)
@@ -51,23 +51,23 @@ Question decides the design:
 
 Costs with a right answer known before any run are tests. Costs a compiler, allocator, runtime, or processor decides are benchmarks:
 
-| [INDEX] | [COST]                                  | [TEST]                          | [BENCHMARK]                             |
-| :-----: | :-------------------------------------- | :------------------------------ | :-------------------------------------- |
-|  [01]   | Work (calls, queries, copies, commands) | Bound its algorithm gives       | None                                    |
-|  [02]   | Growth                                  | Counted work over sizes         | Time over sizes, where layout decides   |
-|  [03]   | Allocations                             | Zero, or a promised number      | Number no contract states, on record    |
-|  [04]   | Retained memory                         | No growth over repeated cycles  | Live bytes per loaded item              |
-|  [05]   | Peak memory                             | Stated ceiling at largest input | Change with no ceiling stated           |
-|  [06]   | Artifact size                           | Budget over the build's output  | None                                    |
-|  [07]   | Instructions                            | None                            | Change too small for a clock, on record |
-|  [08]   | Time, tails, contention, startup        | None                            | Change between builds                   |
+| [INDEX] | [COST]                                  | [TEST]                          | [BENCHMARK]                                  |
+| :-----: | :-------------------------------------- | :------------------------------ | :------------------------------------------- |
+|  [01]   | Work (calls, queries, copies, commands) | Bound its algorithm gives       | None                                         |
+|  [02]   | Growth                                  | Counted work over sizes         | Time over sizes, where layout decides        |
+|  [03]   | Allocations                             | Zero, or a promised number      | Number no contract states, between builds    |
+|  [04]   | Retained memory                         | No growth over repeated cycles  | Live bytes per loaded item                   |
+|  [05]   | Peak memory                             | Stated ceiling at largest input | Change with no ceiling stated                |
+|  [06]   | Artifact size                           | Budget over the build's output  | None                                         |
+|  [07]   | Instructions                            | None                            | Change too small for a clock, between builds |
+|  [08]   | Time, tails, contention, startup        | None                            | Change between builds                        |
 
 Metric class decides what a result compares with:
 
 | [INDEX] | [CLASS]       | [MOVES_WITH]                          | [COMPARED_WITH]                              |
 | :-----: | :------------ | :------------------------------------ | :------------------------------------------- |
-|  [01]   | Exact count   | Code, input, toolchain                | Stored count, one observation each           |
-|  [02]   | Sampled count | Scheduler, JIT, allocator, kernel     | Stored medians of fresh processes            |
+|  [01]   | Exact count   | Code, input, toolchain                | Base build's count, one observation each     |
+|  [02]   | Sampled count | Scheduler, JIT, allocator, kernel     | Base build's medians of fresh processes      |
 |  [03]   | Time          | Clock, heat, caches, layout, neighbor | Other build in the same session, on one host |
 
 - Counts are exact once fresh processes repeat them to the unit, and sampled otherwise, whatever their name promises
@@ -78,7 +78,7 @@ Metric class decides what a result compares with:
 - Parallel operations take wall time and CPU time, as one falls while the other rises
 - One quantity per operation has one name and one unit, and a rate derived from it (operations per second) belongs to the report alone
 - Tail quantile `p` answers for calls a person meets one by one, in rounds holding many times `1 / (1 - p)` separately timed calls
-- Readings of zero, below zero, or absent mean not measured until a control of known cost reads right, and fail the metric outside a record
+- Readings of zero, below zero, or absent mean not measured until a control of known cost reads right, and fail the metric
 
 ## [03]-[WORKLOAD]
 
@@ -284,22 +284,23 @@ Limits read against tolerance give one verdict:
 |  [05]   | Case, reading, or round missing, or a check failed | Invalid   | Run fails, cause fixed, no verdict drawn from the remainder |
 
 - Sessions extended until they agree, and red runs repeated until green, report luck, as each extra look is another chance to be wrong
-- Slow samples stay in the record, as collections, resizes, and lock waits are cost the code causes
+- Slow samples stay in the report, as collections, resizes, and lock waits are cost the code causes
 - Shifts smaller than one clock step divided by calls per sample stay undecided whatever their interval
 - Time moving with level instruction counts is code placement until builds linked in another order agree on it
-- Sampled counts compare independent groups of `r` processes each, run against record, `r` the least for which `2 / C(2r, r)` is under `alpha / tests`
+- Sampled counts compare independent groups of `r` processes per build, `r` the least for which `2 / C(2r, r)` is under `alpha / tests`
 - Exact counts compare one value with one value, every difference being real and tolerance stating the least one somebody acts on
 
-## [10]-[BASELINE]
+## [10]-[BASE_BUILD]
 
-Counts compare with a stored record, and time compares with the other build:
-- Key: records hold machine class, toolchain, runner, instruction set, input digest, and case list, and a run compares only where all match
-- First: a case enters with its record in one change, and a run finding no record fails with that as its own result, apart from a regression
-- Coverage: a recorded case absent from a run fails it, as a renamed or filtered case otherwise passes unseen
-- Update: a record moves by explicit command, in one change with the edit that moved its cost and the reason
-- Gain: an improvement past tolerance moves the record in the change that made it, as a later loss otherwise hides inside it
-- Drift: values inside tolerance leave the old record standing, as re-recording each one lets small losses add up unseen
-- Ownership: one tool stores records and holds thresholds, the runner's own baseline store and limits staying off
+Every metric, count and time alike, compares the working tree with the merge base of `HEAD` and the main branch, both run in one session on one host:
+- Base: one merge-base checkout builds from the build graph's cache and serves every round, as a rebuild per round measures the build
+- Records: no count, time, or result is stored for a later run, as a stored value judges a later toolchain, host, or input beside the code
+- Toolchain counts: instructions, cycles, sampled bytes, and binary sizes compare between builds, as both share the toolchain and host that move them
+- Coverage: a case the base measures and the head lacks fails the run, as a renamed or filtered case otherwise passes unseen
+- Additions: a case the head adds is reported and judged from the next change on, as its base never ran it
+- Report: one current report per target replaces the last, holding both builds and every comparison, with round outputs gone once decoded
+- Breaks: each case names the change turning it red and the metric that change moves, and a case naming none goes with its inputs
+- Ownership: one tool pairs builds and holds thresholds, the runner's own stored baselines, comparisons, and limits staying off
 
 ## [11]-[SUITE]
 

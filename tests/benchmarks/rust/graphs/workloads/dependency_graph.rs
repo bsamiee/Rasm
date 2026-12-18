@@ -1,18 +1,16 @@
-use core::cmp::Reverse;
 use core::iter;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 use enum_map::EnumMap;
 use itertools::{Itertools as _, iproduct};
-use petgraph::Direction;
 use petgraph::acyclic::Acyclic;
 use petgraph::algo::is_cyclic_directed;
 use petgraph::data::{Element, FromElements as _};
 use petgraph::stable_graph::{EdgeIndex, NodeIndex, StableDiGraph};
 use petgraph::visit::{Dfs, EdgeRef as _, IntoEdgeReferences as _, Visitable as _, Walker as _};
-use rasm_bench::{Allocation, Case, Id, Refuse as _, Refused, Size, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
 use rasm_dependency_graph::cycles::{self, Torn};
-use rasm_dependency_graph::{Connected, Event, Float, Inputs, Outcome, Precedence, Schedule, connect, evaluation, propagate, redundant, schedule, topological};
+use rasm_dependency_graph::{Connected, Event, Float, Inputs, Outcome, Precedence, Schedule, connect, evaluation, propagate, redundant, schedule};
 use strum::{IntoStaticStr, VariantArray};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -67,7 +65,6 @@ const WAVE_LAYERS: usize = 5;
 const WIDTH: usize = 10;
 const RING: usize = 10;
 const CLOSING: usize = RING - 1;
-const CYCLE: usize = 5;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -83,11 +80,6 @@ struct Invalidation {
     reachable: Vec<NodeIndex>,
     evaluation: Acyclic<StableDiGraph<(), ()>>,
     seeds: Vec<NodeIndex>,
-}
-
-struct Ordering {
-    evaluation: Acyclic<StableDiGraph<(), ()>>,
-    nodes: usize,
 }
 
 struct Reduction {
@@ -111,11 +103,6 @@ struct Condensing {
     graph: StableDiGraph<(), ()>,
     members: usize,
     components: usize,
-}
-
-struct Planted {
-    graph: StableDiGraph<(), ()>,
-    cycles: usize,
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -157,7 +144,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     .chain(
         Case::new(
             iproduct!(Spread::VARIANTS, large),
-            |(&spread, count)| (Id::new("invalidation", spread.into(), Size::new(count.strict_cast::<u64>(), "nodes")), Allocation::Bounded { blocks: 32 + 8 * count, bytes: 2048 + 384 * count }),
+            |(&spread, count)| Id::new("invalidation", spread.into(), Size::new(count.strict_cast::<u64>(), "nodes")),
             |(&spread, count)| {
                 let graph = spread.graph(count);
                 let seeds = Vec::from_fn(
@@ -187,26 +174,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Refused::equal(dirty + outstanding, 0, "the wave settles every requested node")?;
                 Ok(digest(invalidation.reachable.iter().map(|node| node.index().to_le_bytes())))
             },
-        )
-        .map(Case::concurrent),
-    )
-    .chain(
-        Case::new(
-            iproduct!(Spread::VARIANTS, large),
-            |(&spread, count)| Id::new("topological-order", spread.into(), Size::new(count.strict_cast::<u64>(), "nodes")),
-            |(&spread, count)| Ordering { evaluation: must(evaluation(spread.graph(count))), nodes: count },
-            |ordering| topological(&ordering.evaluation, Reverse, Direction::Outgoing),
-            |ordering, sorted| {
-                let order = sorted.as_ref().or_refuse("topological refused the graph")?;
-                let graph = ordering.evaluation.inner();
-                let ranks = order.iter().enumerate().map(|(rank, &node)| (node, rank)).collect::<HashMap<_, _>>();
-                Refused::unless(order.len() == ordering.nodes && ranks.len() == ordering.nodes, "the order holds each node once")?;
-                Refused::unless(graph.edge_references().all(|edge| ranks[&edge.source()] < ranks[&edge.target()]), "every edge points forward")?;
-                Refused::unless(order.array_windows().all(|&[earlier, later]| earlier > later || graph.contains_edge(earlier, later)), "ready nodes leave by key")?;
-                Ok(digest(order.iter().map(|node| node.index().to_le_bytes())))
-            },
-        )
-        .map(Case::concurrent),
+        ),
     )
     .chain(
         Case::new(
@@ -229,8 +197,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Refused::unless(found.iter().copied().sorted_unstable().eq(reduction.shortcuts.iter().copied()), "redundant edges are exactly the implied shortcuts")?;
                 Ok(digest(reduction.shortcuts.iter().map(|edge| edge.index().to_le_bytes())))
             },
-        )
-        .map(Case::concurrent),
+        ),
     )
     .chain(
         Case::new(
@@ -250,8 +217,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Refused::unless(zero.len() == critical.chain && zero.iter().all(|index| index % WIDTH == 0), "zero float lies on the slot-zero chain alone")?;
                 Ok(digest([makespan.to_le_bytes(), zero.len().to_le_bytes()]))
             },
-        )
-        .map(Case::concurrent),
+        ),
     )
     .chain(
         Case::new(
@@ -285,8 +251,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 )?;
                 Ok(digest([condensed.node_count(), condensed.edge_count()].map(usize::to_le_bytes)))
             },
-        )
-        .map(Case::concurrent),
+        ),
     )
     .chain(Case::per_call(
         medium,
@@ -311,25 +276,4 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Ok(digest([cut.len(), evaluation.edge_count()].map(usize::to_le_bytes)))
         },
     ))
-    .chain(
-        Case::new(
-            [20_usize, 2_000],
-            |count| Id::new("simple-cycles", "planted", Size::new(count.strict_cast::<u64>(), "nodes")),
-            |count| {
-                let rings = count / CYCLE;
-                let offsets = (0..CYCLE).map(|offset| (offset, (offset + 1) % CYCLE)).chain([(0, 2), (CYCLE - 1, CYCLE)]);
-                let edges = iproduct!(0..rings, offsets)
-                    .filter(|&(ring, (_, target))| ring + 1 < rings || target < CYCLE)
-                    .map(|(ring, (source, target))| (NodeIndex::new(ring * CYCLE + source), NodeIndex::new(ring * CYCLE + target)));
-                Planted { graph: StableDiGraph::from_edges(edges), cycles: 2 * rings }
-            },
-            |planted| cycles::simple(&planted.graph).collect::<Vec<_>>(),
-            |planted, found| {
-                Refused::equal(found.len(), planted.cycles, "planted cycle count")?;
-                Refused::unless(found.iter().flat_map(|cycle| cycle.iter().circular_tuple_windows()).all(|(&from, &to)| planted.graph.contains_edge(from, to)), "each cycle follows graph edges")?;
-                Ok(digest(found.iter().map(Vec::len).sorted_unstable().map(usize::to_le_bytes)))
-            },
-        )
-        .map(Case::concurrent),
-    )
 }

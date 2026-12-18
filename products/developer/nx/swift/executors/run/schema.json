@@ -3,10 +3,10 @@
     "version": 2,
     "type": "object",
     "properties": {
-        "runs": { "type": "array", "description": "Invocations as argument lists, run in order up to the first failure", "items": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } } },
+        "runs": { "type": "array", "description": "Invocations as argument lists, run in order, continuing past failures in test and benchmark suites", "items": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } } },
         "checks": {
             "type": "array",
-            "description": "Invocations as argument lists run in order once every run succeeds, each past a failure, failing with each failure once all finish",
+            "description": "Invocations run in order after successful prerequisites, collecting all failures",
             "default": [],
             "items": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } }
         },
@@ -19,5 +19,5 @@
     },
     "required": ["runs"],
     "additionalProperties": true,
-    "description": "Runs invocations in order without NX_ variables and with git status.branch off, stopping at the first failed run, then every check, failing with each failed check"
+    "description": "Runs prerequisites in order without NX_ variables and with git status.branch off, collecting all failures across independent tests and checks"
 }

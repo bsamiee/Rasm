@@ -28,6 +28,18 @@ typedef enum rhino_look_kind : uint32_t {
     rhino_look_kind_wireframe
 } rhino_look_kind;
 
+typedef enum __attribute__((flag_enum)) rhino_wireframe_lines : uint32_t {
+    rhino_wireframe_lines_none = 0U,
+    rhino_wireframe_lines_edges = 1U << 0U,
+    rhino_wireframe_lines_boundary = 1U << 1U,
+    rhino_wireframe_lines_nonmanifold = 1U << 2U,
+    rhino_wireframe_lines_isocurves = 1U << 3U,
+    rhino_wireframe_lines_mesh_wires = 1U << 4U,
+    rhino_wireframe_lines_smooth_subd = 1U << 5U,
+    rhino_wireframe_lines_tangent_edges = 1U << 6U,
+    rhino_wireframe_lines_tangent_seams = 1U << 7U
+} rhino_wireframe_lines;
+
 typedef enum rhino_selection_scope : uint32_t {
     rhino_selection_scope_any,
     rhino_selection_scope_selected,
@@ -86,6 +98,8 @@ typedef struct rhino_look_wireframe {
     rhino_color wire;
     int32_t width;
     float face_opacity;
+    rhino_wireframe_lines lines;
+    bool override_lines;
 } rhino_look_wireframe;
 
 typedef union rhino_look_data {

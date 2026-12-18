@@ -59,23 +59,28 @@ public sealed record PropertyItems<TState, T>(CommandDefinition Command, Propert
 
     public Seq<Seq<CommandItem<Macro>>> Groups {
         get {
-            Seq<Assignment<TState>> alternates = Alternate.IsEmpty ? Typed(item: false).Map(Property.To).ToSeq() : Alternate;
-            Seq<string> effects = alternates.Map(static assignment => assignment.Effect).Strict();
-            HashSet<Key> replaced = toHashSet(alternates.Map(static assignment => assignment.Property.Key));
-            Seq<Assignment<TState>> fixedSteps = Fixed.Filter(step => step.Property.Key != Property.Key).Strict();
-
-            CommandItem<Macro>.Run PresentedRun(Presentation shown, Seq<Assignment<TState>> assigned) {
-                CommandItem<Macro>.Run primary = Run(shown, assigned);
-                return alternates.IsEmpty ? primary : primary with {
-                    Alternate = Some(Run(shown with { Help = AlternateHelp(shown, effects) },
-                        assigned.Filter(step => !replaced.Contains(step.Property.Key)) + alternates)),
-                };
-            }
-
-            return Arrangement.Arranged(PresentedRun(Whole, Fixed),
-                Values.Map(value => (Grouped(value), PresentedRun(Presented(value), fixedSteps.Add(Property.To(value))))));
+            Seq<Assignment<TState>> fixedSteps = LastByProperty(Fixed);
+            Seq<Assignment<TState>> alternates = LastByProperty(Alternate);
+            Seq<Assignment<TState>> shared = fixedSteps.Filter(step => step.Property.Key != Property.Key).Strict();
+            return Arrangement.Arranged(WithAlternate(Whole, fixedSteps, alternates, None),
+                Values.Map(value => (Grouped(value), WithAlternate(Presented(value), shared.Add(Property.To(value)), alternates, Some(value)))));
         }
     }
+
+    private CommandItem<Macro>.Run WithAlternate(Presentation shown, Seq<Assignment<TState>> assigned, Seq<Assignment<TState>> configured, Option<T> chosen) {
+        Seq<Assignment<TState>> alternates = configured.IsEmpty
+            ? Typed(chosen.Exists(static value => value is false)).Map(Property.To).ToSeq()
+            : configured;
+        HashSet<Key> replaced = toHashSet(alternates.Map(static assignment => assignment.Property.Key));
+        Seq<Assignment<TState>> right = assigned.Filter(step => !replaced.Contains(step.Property.Key)) + alternates;
+        CommandItem<Macro>.Run left = Run(shown, assigned);
+        return alternates.IsEmpty || assigned.Map(static value => value.Step) == right.Map(static value => value.Step)
+            ? left
+            : left with { Alternate = Some(Run(shown with { Help = AlternateHelp(shown, alternates.Map(static assignment => assignment.Effect)) }, right)) };
+    }
+
+    private static Seq<Assignment<TState>> LastByProperty(Seq<Assignment<TState>> assignments)
+        => toSeq(assignments.Reverse().DistinctBy(static assignment => assignment.Property.Key).Reverse()).Strict();
 
     private Seq<T> Values
         => (Stops, StateShape.Of<T>()) switch {
@@ -89,7 +94,7 @@ public sealed record PropertyItems<TState, T>(CommandDefinition Command, Propert
 
     private CommandItem<Macro>.Run Run(Presentation presented, Seq<Assignment<TState>> assigned)
         => new(presented, Shaped(Macro.Of(Command, assigned.Map<MacroStep>(static assignment => assignment.Step)))) {
-            Marked = Marks.Map(marks => Condition.Over((Option<RhinoDoc> _) => marks, state => assigned.ForAll(assignment => assignment.Holds(state))) with { Menus = true }),
+            Marked = Marks.Filter(_ => !assigned.IsEmpty).Map(marks => Condition.Over((Option<RhinoDoc> _) => marks, state => assigned.ForAll(assignment => assignment.Holds(state))) with { Menus = true }),
         };
 }
 

@@ -4,6 +4,7 @@ using CoreAnimation;
 using CoreGraphics;
 using Foundation;
 using ObjCRuntime;
+using Rasm.UI.Eto.Styling;
 using Rasm.UI.Hosting;
 using Rasm.UI.Input;
 using Rasm.UI.Layout;
@@ -39,8 +40,8 @@ internal sealed class AppKitHostView : NSView {
         => (IsHiddenOrHasHiddenAncestor, Window) switch {
             (true, _) or (false, null or { IsMiniaturized: true }) => Activity.Hidden,
             (false, { OcclusionState: var state }) when !state.HasFlag(NSWindowOcclusionState.Visible) => Activity.Hidden,
-            (false, { IsKeyWindow: true }) => Activity.Active,
-            (false, { IsKeyWindow: false }) => Activity.Inactive,
+            (false, { IsKeyWindow: true }) when NSApplication.SharedApplication.Active => Activity.Active,
+            _ => Activity.Inactive,
         };
 
     public override bool IsFlipped => true;
@@ -49,10 +50,12 @@ internal sealed class AppKitHostView : NSView {
 
     // --- [FRAMES]
 
-    internal void Scheduled() => _link.Iter(link => link.Paused = !_host.Exists(static host => host.Running));
+    internal bool CanTick => _link.IsSome && Activity != Activity.Hidden;
+
+    internal void Scheduled(bool running) => _link.Iter(link => link.Paused = !running);
 
     [Export(nameof(Ticked) + ":")]
-    public void Ticked(CADisplayLink link) => _host.Iter(host => host.Ticked(link.TargetTimestamp));
+    public void Ticked(CADisplayLink link) => _host.Iter(host => host.Ticked(this, link.TargetTimestamp));
 
     private void Detached() {
         _watched.Iter(static held => held.Dispose());
@@ -69,25 +72,32 @@ internal sealed class AppKitHostView : NSView {
         Option<NSWindow> windowed = Optional(Window);
         _watched = windowed.Map(window => {
             EnvIO scope = EnvIO.New(token: CancellationToken.None);
-            ignore(use(() => NSNotificationCenter.DefaultCenter.AddObserver(NSWindow.DidChangeScreenNotification, _ => {
+            NSNotificationCenter center = NSNotificationCenter.DefaultCenter;
+            ignore(AppKitAppearance.Observing(center, NSWindow.DidChangeScreenNotification, _ => {
                 _host.Iter(static host => host.Appeared());
                 Staged();
-            }, window)).Run(scope));
+            }, window).Run(scope));
             ignore(Seq(NSWindow.DidBecomeKeyNotification, NSWindow.DidResignKeyNotification, NSWindow.DidMiniaturizeNotification,
                 NSWindow.DidDeminiaturizeNotification, NSWindow.DidChangeBackingPropertiesNotification, s_occluded)
-                .Traverse(name => use(() => NSNotificationCenter.DefaultCenter.AddObserver(name, _ => Staged(), window))).As().Run(scope));
+                .Traverse(name => AppKitAppearance.Observing(center, name, _ => Staged(), window)).As().Run(scope));
             return scope;
         });
         _link = windowed.Map(_ => {
             CADisplayLink link = GetDisplayLink(this, new Selector(nameof(Ticked) + ":"));
+            link.Paused = true;
             link.AddToRunLoop(NSRunLoop.Main, NSRunLoopMode.Common);
             return link;
         });
-        Scheduled();
         Staged();
     }
 
     // --- [ACTIVITY]
+
+    public override void SetFrameSize(CGSize newSize) {
+        bool changed = Frame.Size != newSize;
+        base.SetFrameSize(newSize);
+        if (changed) _host.Iter(host => host.Resized(this));
+    }
 
     public override void ViewDidHide() {
         base.ViewDidHide();

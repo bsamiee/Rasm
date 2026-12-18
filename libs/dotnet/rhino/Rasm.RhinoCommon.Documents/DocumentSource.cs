@@ -66,7 +66,11 @@ public closed record DocumentSource {
                 from units in holding.Units.Traverse(units => units.Write(doc)).As()
                 from added in ObjectEdits.Add(doc, holding.Members)
                 select doc,
-        }).OnMainThread.Bind(body).Bracket();
+        }).OnMainThread.Bind(doc => IO.lift(() => RhinoDoc.FromRuntimeSerialNumber(doc.RuntimeSerialNumber) switch {
+            null => Fin.Fail<RhinoDoc>(Fault.Of(RhinoReason.Missing, doc.RuntimeSerialNumber)),
+            { IsClosing: true } => Fault.Of(RhinoReason.Unfinished, doc.RuntimeSerialNumber),
+            var found => found,
+        }).OnMainThread.Bind(body)).Bracket();
 
     private static unsafe IO<RhinoDoc> Current(DocumentSource source, Func<rhino_documents, uint> serial)
         => IO.lift(() => OperatingSystem.IsMacOS()
@@ -154,8 +158,7 @@ public closed record DocumentSource {
                         : IO.liftAsync(() => completion.Task.WaitAsync(caller.Token)).Map(static late => late.Map(static held => Abandoned(held.Window, held.Reused)).IfFail(unit)))
                     .OnMainThread >> IO.fail<Fin<(NSDocument Window, bool Reused)>>(error))
             from opened in IO.lift(outcome)
-            from document in IO.lift(() => SerialNumber(opened.Window).Bind(static serial => Optional(RhinoDoc.FromRuntimeSerialNumber(serial)))
-                    .ToFin(Fault.Of(RhinoReason.Missing, path)))
+            from document in IO.lift(() => Conversions.Required(RhinoDoc.FromFilePath(opened.Window.FileUrl?.Path ?? path.To()), subject: path))
                 .OnMainThread
                 | @catch(error => IO.lift(() => Abandoned(opened.Window, opened.Reused)).OnMainThread >> IO.fail<RhinoDoc>(error))
             select (document, opened.Reused)).Bracket();
@@ -164,16 +167,7 @@ public closed record DocumentSource {
     private static Unit Abandoned(NSDocument? window, bool reused) => reused ? unit : Optional(window).Iter(static held => held.Close());
 
     [SupportedOSPlatform("macos")]
-    private static Option<uint> SerialNumber(NSDocument window) {
-        using NSString key = new("runtimeSerialNumber");
-        return window.ValueForKey(key) is NSNumber serial ? Conversions.Present(serial.UInt32Value) : None;
-    }
-
-    [SupportedOSPlatform("macos")]
     private static IO<Unit> CloseWindow(uint serial)
-        => IO.lift(() => toSeq(NSDocumentController.SharedDocumentController.Documents.OfType<NSDocument>())
-            .Find(window => SerialNumber(window) == Some(serial)))
-            .Bind(window => window.Match(
-                Some: static held => IO.lift(held.Close),
-                None: () => IO.lift(() => Fault.Unless(RhinoDoc.FromRuntimeSerialNumber(serial) is null, RhinoReason.Missing, serial))));
+        => IO.lift(() => DocumentNative.rhino_document_close(serial).ToFin(serial, unit))
+            | @catch(static error => error.Only(RhinoReason.Missing), static _ => unitIO);
 }

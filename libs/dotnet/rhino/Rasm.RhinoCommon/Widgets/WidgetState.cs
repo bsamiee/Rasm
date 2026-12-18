@@ -52,13 +52,18 @@ internal sealed class WidgetHistory {
     }
 }
 
-internal sealed class WidgetMotion(HashMap<Key, object> prior) {
+internal sealed class WidgetMotion(HashMap<Key, object> prior, NodaTime.Duration now = default, bool keyframed = false) {
     private sealed record RunningCycle(MotionCycle Cycle, NodaTime.Duration Start);
 
     internal HashMap<Key, object> Channels { get; private set; }
     internal bool Moving { get; private set; }
+    internal NodaTime.Duration Now { get; } = now;
+    internal bool Keyframed { get; } = keyframed;
 
-    internal T Sample<T>(Key key, T target, NodaTime.Duration now, TimingCurve curve) where T : notnull, IInterpolated<T> {
+    internal T Sample<T>(Key key, T target, NodaTime.Duration now, TimingCurve curve) where T : notnull, IInterpolated<T>
+        => Keyframed ? target : Retargeted(key, target, now, curve);
+
+    private T Retargeted<T>(Key key, T target, NodaTime.Duration now, TimingCurve curve) where T : notnull, IInterpolated<T> {
         Morph<T> motion = curve is TimingCurve.Instant
             ? new(target, target, now, curve)
             : prior.Find(key).Bind(static held => Optional(held as Morph<T>))
@@ -68,7 +73,10 @@ internal sealed class WidgetMotion(HashMap<Key, object> prior) {
         return motion.At(now);
     }
 
-    internal Option<Fraction> Sample(Key key, MotionCycle cycle, NodaTime.Duration now) {
+    internal Option<Fraction> Sample(Key key, MotionCycle cycle, NodaTime.Duration now)
+        => Keyframed ? cycle.At(Now) : Progressed(key, cycle, now);
+
+    private Option<Fraction> Progressed(Key key, MotionCycle cycle, NodaTime.Duration now) {
         RunningCycle running = prior.Find(key).Bind(static held => Optional(held as RunningCycle))
             .Filter(held => held.Cycle == cycle).IfNone(() => new RunningCycle(cycle, now));
         Option<Fraction> progress = cycle.At(now - running.Start);
@@ -87,6 +95,7 @@ public sealed record WidgetState<TState> where TState : notnull {
 
     private readonly WidgetHistory _history;
     private readonly Shaping _shaping;
+    private static readonly TimingCurve s_instant = new TimingCurve.Instant();
 
     private WidgetState(Scope scope, RhinoDoc document, DocumentUnits units, Option<SolvedTheme> theme, Option<Key> hovered,
         Option<SessionView> session, WidgetHistory history, Shaping shaping, Atom<(bool State, PointerObservation Pointer)> seen)
@@ -131,11 +140,18 @@ public sealed record WidgetState<TState> where TState : notnull {
 
     public Shaping Shaping => Theme.Map(static theme => theme.Host.Shaping).IfNone(_shaping);
 
+    public T Sampled<T>(Key key, T target, TimingCurve curve) where T : notnull, IInterpolated<T>
+        => Sampled(key, target, Transitions.Now, curve);
+
     public T Sampled<T>(Key key, T target, NodaTime.Duration now, TimingCurve curve) where T : notnull, IInterpolated<T>
-        => Transitions.Sample(_scope.Keyed(key), target, now, curve);
+        => Transitions.Sample(_scope.Keyed(key), target, now, Theme.Exists(static theme => theme.Motion != MotionLevel.Full) ? s_instant : curve);
+
+    public Option<Fraction> Sampled(Key key, MotionCycle cycle) => Sampled(key, cycle, Transitions.Now);
 
     public Option<Fraction> Sampled(Key key, MotionCycle cycle, NodaTime.Duration now)
-        => Theme.Filter(static theme => theme.Motion == MotionLevel.Full).Bind(_ => Transitions.Sample(_scope.Keyed(key), cycle, now));
+        => Transitions.Keyframed || Theme.Exists(static theme => theme.Motion == MotionLevel.Full)
+            ? Transitions.Sample(_scope.Keyed(key), cycle, now)
+            : None;
 
     public double Width(string text, double size, Font.FontWeight weight)
         => Width(text, size, new WidgetStyle { Weight = weight });

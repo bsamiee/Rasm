@@ -134,6 +134,18 @@ struct ColorSpaceTests {
         #expect(meetsBody)
     }
 
+    @Test func contrastRequiresAnOpaqueBackdropAndCompositesBothLayersInLinearLight() throws {
+        let ink = PerceptualColor.black.withAlpha(0.8)
+        let paper = PerceptualColor.white.withAlpha(0.5)
+        #expect(ink.contrast(against: paper) == nil)
+        #expect(ink.contrast(against: paper, backing: .black.withAlpha(0.5)) == nil)
+
+        let overBlack = try #require(ink.contrast(against: paper, backing: .black))
+        let overWhite = try #require(ink.contrast(against: paper, backing: .white))
+        #expect(abs(overBlack - 11.0 / 3.0) < 1e-6)
+        #expect(abs(overWhite - 4.2) < 1e-6)
+    }
+
     @Test(arguments: ColorDifferenceMethod.allCases) func colorDifferencesAreSymmetricAndZeroOnIdentity(method: ColorDifferenceMethod) {
         let cobalt = PerceptualColor(gamut: .displayP3, encoded: SIMD3(0.15, 0.35, 0.90))
         let amber = PerceptualColor(gamut: .displayP3, encoded: SIMD3(0.92, 0.58, 0.10))

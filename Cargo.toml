@@ -409,7 +409,6 @@ dylint_linting = "6.6.0"
 approx                 = { version = "0.7.0", features = ["vec_impl"] }
 criterion              = { version = "0.8.2", features = ["async_tokio"] }
 gungraun               = "0.20.1"
-tango-bench            = { version = "0.9.0", features = ["stack-randomize"] }
 xxhash-rust            = { version = "0.8.21", features = ["xxh3"] }
 insta                  = { version = "1.49.0", features = ["json", "redactions", "filters"] }
 http-body-util         = "0.1.5"

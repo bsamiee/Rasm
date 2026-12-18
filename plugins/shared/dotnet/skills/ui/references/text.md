@@ -29,7 +29,7 @@ internal sealed class Mapper(SKTypeface brand) : FontMapper {
 
 ## [02]-[HARFBUZZ_OBJECTS]
 
-Native HarfBuzz objects reference-count, and a scene owns them for its lifetime:
+Each native wrapper has an owner. Match that owner's lifetime to configured face data or per-run scratch storage.
 
 | [INDEX] | [TYPE]   | [CONSTRUCTION]                       | [HOLDS]                                     | [LIFETIME]              |
 | :-----: | :------- | :----------------------------------- | :------------------------------------------ | :---------------------- |
@@ -49,29 +49,11 @@ Native HarfBuzz objects reference-count, and a scene owns them for its lifetime:
 - `Font.SetVariations(variations)` replaces every setting and resets unlisted axes
 - `SetVariationNamedInstance(index)` selects a named instance, cached as a separate static font
 - `OpenTypeMetrics.TryGetPosition(tag, out position)` reads x-height, cap height, and underline metrics in scale units
-- `Font.TryGetHorizontalFontExtents` gives `Ascender`, `Descender`, and `LineGap`, with line height as their sum scaled by `Size / UnitsPerEm`
+- `Font.TryGetHorizontalFontExtents` gives a signed descender. In font units, line height is `Ascender - Descender + LineGap`
 - `Face.HasColorLayers`, `HasColorPng`, and `HasColorSvg` tell which color glyph format a face holds, and a color filter on the paint flattens them
 
-```csharp
-internal sealed class Shapers : IDisposable {
-    private readonly AtomHashMap<(SKTypeface Typeface, Seq<Variation> Axes), Font> fonts = AtomHashMap<(SKTypeface Typeface, Seq<Variation> Axes), Font>();
-
-    public HarfBuzzSharp.Buffer Buffer { get; } = new();
-
-    public IO<Font> Shaper(SKTypeface typeface) =>
-        Shaper(typeface, toSeq(typeface.VariationDesignPosition).Map(static at => new Variation { Tag = at.Axis, Value = at.Value }).Strict());
-
-    public void Dispose() => (toSeq<IDisposable>(fonts.Values) + Buffer).Iter(static held => held.Dispose());
-
-    private IO<Font> Shaper(SKTypeface typeface, Seq<Variation> axes) =>
-        fonts.Find((typeface, axes)).Map(static font => IO.pure(font)).IfNone(() =>
-            (from opened in use(IO.lift(() => (Blob: typeface.OpenStream(out int index).ToHarfBuzzBlob(), Index: index)), static opened => opened.Blob.Dispose())
-             from face in use(() => new Face(opened.Blob, opened.Index))
-             from font in IO.lift(() => new Font(face))
-             from varied in IO.lift(() => font.SetVariations([.. axes]))
-             select fonts.FindOrAdd((typeface, axes), font)).Bracket());
-}
-```
+- Build and configure the font inside its owning cache and release it on failure or eviction. A concurrent losing creation also owns a native font
+- Resolve retained fonts by face and variation coordinates before shaping. Keep the shaping buffer with each worker and copy only retained output
 
 ## [03]-[BUFFER_PROTOCOL]
 
@@ -84,11 +66,11 @@ Buffers hold code points before `Shape` and glyphs after. Protocol around one sh
 - `ClusterLevel.MonotoneGraphemes` merges marks into their base, `MonotoneCharacters` serves a caret per character, `Characters` merges none
 - `BufferFlags.BeginningOfText` and `EndOfText` mark a run that opens or closes its paragraph for initial and final forms
 - `BufferFlags.RemoveDefaultIgnorables` drops ZWJ and ZWNJ glyphs, and `ProduceUnsafeToConcat` costs and is off by default
-- Fewer glyphs than code points mark a ligature or conjunct
-- Right-to-left output comes back in visual order with descending clusters, and `ReverseClusters()` turns it back to logical order
+- Use cluster values to determine which glyphs belong to each text range. Glyph count can also change through normalization and ignorable removal
+- Right-to-left output has descending clusters under a monotone cluster policy. Keep source offsets for logical navigation and glyph order for paint
 - `GlyphInfo.Codepoint` is the glyph id after shaping, and `Cluster` its text index
-- `GlyphFlags.UnsafeToBreak` absent means a break at this cluster reshapes to the same glyphs
-- Line breakers shape the paragraph once and split at cluster starts, reshaping lines broken at a flagged cluster alone
+- Use Unicode line-break rules for permitted breaks. `UnsafeToBreak` decides whether a break at a cluster start requires reshaping both sides
+- For incremental edits, request `ProduceUnsafeToConcat` and use the flags on both sides before splicing cached glyph runs
 - `GetGlyphInfoSpan()` and `GetGlyphPositionSpan()` read native memory until the next buffer write, and `GlyphInfos` and `GlyphPositions` copy
 - `NormalizeGlyphs()` gives canonical in-cluster order for comparing output
 - `ReplacementCodepoint` replaces invalid input, and `InvisibleGlyph` sets the glyph for hidden characters
@@ -96,7 +78,7 @@ Buffers hold code points before `Shape` and glyphs after. Protocol around one sh
 - `SetScale(Size * 64, Size * 64)` returns 26.6 fixed point, and `SetScale(Size, Size)` loses subpixel advances
 - `XAdvance` accumulates into the pen, `YAdvance` does for vertical scripts, and `XOffset` and `YOffset` displace a glyph alone
 - HarfBuzz y grows up and Skia y grows down, and a glyph origin is `(pen + XOffset * s, baseline - YOffset * s)`
-- `SKFont.Size`, `ScaleX`, `SkewX`, and `Embolden` change rasterization alone, and `SKFont.Hinting` stays `None` under a scaled canvas
+- Keep shaping advances and drawing scale in agreement. Include size and horizontal scaling in metrics when those values change layout
 - Features RichTextKit lacks take a layout engine that shapes with them before wrapping, as advances and clusters feed breaks and carets
 
 ## [04]-[FEATURES_AND_VARIATIONS]

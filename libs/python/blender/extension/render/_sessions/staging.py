@@ -620,7 +620,11 @@ class _Job:
     def rendered(self, call: RenderCall, staged: tuple[tuple[bpy.types.SceneCompositorEffect, StageTarget], ...]) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
         """Prepares every frame, then renders natively with the replay engine writing the captured passes and each frame assigning its prepared groups."""
         scene = self.scene
-        frames = tuple(range(call.frame_start.default_value(scene.frame_start), call.frame_end.default_value(scene.frame_end) + 1, scene.frame_step)) if call.animation else (scene.frame_current,)
+        match call.frames(scene):
+            case Ok(frames):
+                pass
+            case Error(faults):
+                return Error(faults)
         at, subframe, camera = scene.frame_current, scene.frame_subframe, scene.camera
         sample = 0.0 if call.animation else subframe
         original = accumulated(_Authored.of(entry) for entry in dict.fromkeys(target[0] for target in staged))

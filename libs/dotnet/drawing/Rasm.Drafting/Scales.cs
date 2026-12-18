@@ -20,9 +20,22 @@ public sealed partial class DrawingScale {
 
     public UnitsNet.Length ToModel(UnitsNet.Length paper) => paper / _value;
     public UnitsNet.Length ToPaper(UnitsNet.Length model) => model * _value;
+    public double PaperPerModel => _value.ToDouble();
 
     [MethodShape]
     public static Fin<DrawingScale> Validated(QuantityValue ratio) => TryCreate(ratio, out DrawingScale? scale, out DraftingReason? fault) ? scale : fault;
+
+    public static Fin<DrawingScale> Between(UnitsNet.Length paper, UnitsNet.Length model)
+        => DraftingConvention.Measured(paper) && DraftingConvention.Measured(model) && paper > UnitsNet.Length.Zero && model > UnitsNet.Length.Zero
+            ? Validated(paper / model)
+            : new DraftingReason.ScaleLengths(paper, model);
+
+    public static Fin<DrawingScale> Observed(double paperPerModel)
+        => paperPerModel is > 0d and < double.PositiveInfinity
+            ? Validated(paperPerModel < 1d && 1d / paperPerModel is var inverse && double.IsFinite(inverse)
+                ? QuantityValue.Inverse(QuantityValue.FromDoubleRounded(inverse))
+                : QuantityValue.FromDoubleRounded(paperPerModel))
+            : Validated(paperPerModel);
 
     public static Fin<DrawingScale> Parse(ReadOnlySpan<char> text) {
         Span<System.Range> terms = stackalloc System.Range[3];
@@ -33,7 +46,7 @@ public sealed partial class DrawingScale {
     }
 
     private static Fin<BigInteger> Term(ReadOnlySpan<char> text, ReadOnlySpan<System.Range> terms, int index)
-        => BigInteger.TryParse(text[terms[index]], NumberStyles.None, CultureInfo.InvariantCulture, out BigInteger value) && value.Sign > 0
+        => BigInteger.TryParse(text[terms[index]].Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out BigInteger value) && value.Sign > 0
             ? value
             : new DraftingReason.ScaleTerms(text.ToString(), index);
 
@@ -54,7 +67,12 @@ public sealed partial record ScaleSeries {
 
     private ScaleSeries(Seq<DrawingScale> members, Func<DrawingScale, Option<string>> notation) {
         Members = members.Strict();
-        _ratios = Members.Map(static scale => (scale, ((QuantityValue)scale).ToDouble())).Strict();
+        _ordered = [.. Members.Order()];
+        (double Ratio, DrawingScale Scale)[] observable = [.. _ordered
+            .Select(static scale => (Ratio: scale.PaperPerModel, Scale: scale))
+            .Where(static member => member.Ratio is > 0d and < double.PositiveInfinity)];
+        _observedRatios = [.. observable.Select(static entry => entry.Ratio)];
+        _observedScales = [.. observable.Select(static entry => entry.Scale)];
         Seq<(DrawingScale Scale, Option<string> Label)> labelled = Members.Map(scale => (scale, notation(scale))).Strict();
         FrozenDictionary<DrawingScale, Option<string>> labels = labelled.ToFrozenDictionary(static entry => entry.Scale, static entry => entry.Label);
         Notation = scale => labels.TryGetValue(scale, out Option<string> label) ? label : notation(scale);
@@ -65,7 +83,9 @@ public sealed partial record ScaleSeries {
 
     public Seq<DrawingScale> Members { get; }
     public Func<DrawingScale, Option<string>> Notation { get; }
-    private readonly Seq<(DrawingScale Scale, double Ratio)> _ratios;
+    private readonly DrawingScale[] _ordered;
+    private readonly double[] _observedRatios;
+    private readonly DrawingScale[] _observedScales;
     private readonly FrozenDictionary<string, DrawingScale> _names;
 
     [MethodShape]
@@ -79,12 +99,25 @@ public sealed partial record ScaleSeries {
     [GeneratedRegex(@"(?<=\d)(?<gap>\s+)(?=\d)|\s+", RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture)]
     private static partial Regex Spacing { get; }
 
-    public Option<DrawingScale> Nearest(double ratio, double tolerance)
-        => ratio is > 0d and < double.PositiveInfinity && tolerance is >= 0d and < double.PositiveInfinity
-            && _ratios.Map(entry => (entry.Scale, Error: double.Abs(entry.Ratio - ratio) / double.Min(entry.Ratio, ratio))).MinBy(static entry => entry.Error) is var best
-            && best.Error <= tolerance
-            ? best.Scale
-            : None;
+    public Option<DrawingScale> Fit(DrawingScale maximum)
+        => System.Array.BinarySearch(_ordered, maximum) switch {
+            >= 0 and var exact => _ordered[exact],
+            -1 => None,
+            var insertion => _ordered[~insertion - 1],
+        };
+
+    public Option<DrawingScale> Nearest(double ratio, double tolerance) {
+        int index = System.Array.BinarySearch(_observedRatios, ratio) switch {
+            >= 0 and var exact => exact,
+            -1 => 0,
+            var insertion when ~insertion == _observedRatios.Length => _observedRatios.Length - 1,
+            var insertion => RelativeError(_observedRatios[~insertion - 1], ratio) <= RelativeError(_observedRatios[~insertion], ratio) ? ~insertion - 1 : ~insertion,
+        };
+        return ratio is > 0d and < double.PositiveInfinity && tolerance is >= 0d and < double.PositiveInfinity && _observedScales.Length > 0
+            && RelativeError(_observedRatios[index], ratio) <= tolerance ? _observedScales[index] : None;
+    }
+
+    private static double RelativeError(double left, double right) => double.Abs(left - right) / double.Min(left, right);
 
     // --- [SCALES]
 

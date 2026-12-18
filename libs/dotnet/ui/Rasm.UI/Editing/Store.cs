@@ -280,6 +280,8 @@ public sealed class Store<T> : IDisposable where T : notnull {
 
     public IO<Snapshot<T>> Now => _held.ValueIO.Bind(Shown);
 
+    public IO<Unit> Refresh() => Followed;
+
     public Source<Snapshot<T>> Changed
         => new(SourceT.liftIO<IO, Channel<Snapshot<T>>>(use(Subscribed, Unsubscribed))
             .Bind(static channel => SourceT.lift<IO, Snapshot<T>>(channel)));
@@ -387,12 +389,14 @@ public sealed class Store<T> : IDisposable where T : notnull {
 
     private Held Next(Held held, Property<T> property, Edit<T> edit) {
         Key key = property.Key;
-        Held open = held.Draft.Exists(draft => draft.Property.Key == key) && edit.Phase != EditPhase.Begin
+        bool owns = held.Draft.Exists(draft => draft.Property.Key == key);
+        if (!owns && edit.Phase == EditPhase.Cancel) return held with { Refused = held.Refused.Remove(key), Writes = [] };
+        Held open = owns && edit.Phase != EditPhase.Begin
             ? held with { Writes = [] }
             : Ended(held);
         Draft draft = open.Draft.IfNone(() => new Draft(property, open.Source));
         Func<T, Fin<T>> change = value => draft.Accumulated(value).Bind(edit.Change);
-        Fin<Seq<T>> moved = edit.Phase == EditPhase.Begin || edit.Phase == EditPhase.Cancel
+        Fin<Seq<T>> moved = edit.Phase == EditPhase.Cancel
             ? open.Source
             : open.Source.TraverseM(change).As();
         Held settled = open with {
@@ -400,14 +404,8 @@ public sealed class Store<T> : IDisposable where T : notnull {
         };
         return edit.Phase.Switch(
             (Store: this, Property: property, Edit: edit, Held: settled, Draft: draft, Change: change, Moved: moved.ToOption()),
-            begin: static state => state.Held with { Draft = state.Draft },
-            preview: static state => state.Held with {
-                Draft = state.Moved.Map(targets => state.Draft with { Preview = state.Edit.Change, Shown = targets })
-                    .IfNone(() => state.Edit.Border
-                        .Bind(border => state.Held.Source.TraverseM(target => state.Draft.Accumulated(target).Bind(border)).As().ToOption()
-                            .Map(targets => state.Draft with { Preview = border, Shown = targets }))
-                        .IfNone(state.Draft)),
-            },
+            begin: static state => state.Held with { Draft = Previewed(state.Held, state.Draft, state.Edit, state.Moved) },
+            preview: static state => state.Held with { Draft = Previewed(state.Held, state.Draft, state.Edit, state.Moved) },
             step: static state => state.Held with {
                 Draft = state.Moved.Map(targets => state.Draft with { Steps = state.Draft.Steps.Add(state.Edit.Change), Preview = None, Shown = targets }).IfNone(state.Draft),
             },
@@ -419,6 +417,13 @@ public sealed class Store<T> : IDisposable where T : notnull {
             },
             cancel: static state => state.Held with { Draft = None });
     }
+
+    private static Draft Previewed(Held held, Draft draft, Edit<T> edit, Option<Seq<T>> moved)
+        => moved.Map(targets => draft with { Preview = edit.Change, Shown = targets })
+            .IfNone(() => edit.Border
+                .Bind(border => held.Source.TraverseM(target => draft.Accumulated(target).Bind(border)).As().ToOption()
+                    .Map(targets => draft with { Preview = border, Shown = targets }))
+                .IfNone(draft));
 
     private sealed record Draft(Property<T> Property, Seq<T> Shown) {
         internal Seq<Func<T, Fin<T>>> Steps { get; init; }

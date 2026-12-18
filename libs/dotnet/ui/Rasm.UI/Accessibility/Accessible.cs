@@ -61,6 +61,7 @@ public sealed record ChartDescription(string Title, Seq<AxisDescription> Axes, S
 }
 
 public sealed record AxisDescription(Option<string> Title, Axis Axis) {
+    public Option<PhysicalAxis> Along { get; init; }
     public Seq<float> Gridlines { get; init; }
 }
 
@@ -134,6 +135,7 @@ public closed record AccessValue {
 
         public Option<Axis> Axis { get; private init; }
         public Option<string> Description { get; init; }
+        public bool Settable { get; internal init; }
     }
 
     public sealed record Point(PlotPlane Plane, Vector2 At) : AccessValue;

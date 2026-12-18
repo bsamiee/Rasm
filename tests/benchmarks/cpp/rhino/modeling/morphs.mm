@@ -10,7 +10,6 @@
 #include <iterator>
 #include <memory>
 #include <ranges>
-#include <utility>
 #include <vector>
 
 #include "bench/deterministic_lcg.hpp"
@@ -68,7 +67,6 @@ constexpr int lattice_side = 4;
     std::ranges::generate(
         points, [&] { return rhino_point{.x = lcg.next_signed_unit() * half_extent, .y = lcg.next_signed_unit() * half_extent * 0.25, .z = lcg.next_signed_unit() * half_extent * 0.25}; });
     std::vector<rhino_point> morphed = points;
-    std::vector<rhino_point> last_morphed(count);
     verify_oracle(state, rhino_status_done, created);
     const auto last = measure(
         state,
@@ -76,12 +74,9 @@ constexpr int lattice_side = 4;
             const rhino_morph_subjects subjects{.kind = rhino_morph_subject_kind_points, .reserved = 0U, .data = {.points = morphed.data()}, .count = morphed.size()};
             return rhino_morph_apply(morph.get(), {}, &subjects, nullptr);
         },
-        [&] {
-            std::swap(morphed, last_morphed);
-            std::ranges::copy(points, morphed.begin());
-        });
+        [&] { std::ranges::copy(points, morphed.begin()); });
     verify_oracle(state, rhino_status_done, last);
-    const auto matched = std::ranges::count_if(std::views::zip(points, last_morphed), [&](const auto& pair) {
+    const auto matched = std::ranges::count_if(std::views::zip(points, morphed), [&](const auto& pair) {
         const auto& [source, placed] = pair;
         return reference.PointAt(world_to_unit * std::bit_cast<ON_3dPoint>(source)).DistanceTo(std::bit_cast<ON_3dPoint>(placed)) <= ON_SQRT_EPSILON * half_extent;
     });

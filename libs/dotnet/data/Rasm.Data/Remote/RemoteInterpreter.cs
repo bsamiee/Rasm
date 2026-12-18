@@ -197,8 +197,8 @@ internal sealed class RemoteInterpreter(IO<Instant> now, Connection connection, 
     protected internal override Fin<IO<IO<Unit>>> DiscardStage(Guid stageId, string prefix)
         => Unary(StoreCapabilities.Stages, new Command.DiscardStage(stageId, prefix), static (Reply.Void _) => unit);
 
-    protected internal override Fin<IO<IO<Seq<StageManifest>>>> RecoverStages(string prefix, NodaTime.Duration staleAfter, Option<Precondition> when)
-        => Unary(StoreCapabilities.Stages, new Command.RecoverStages(prefix, staleAfter, when), static (Reply.Manifests manifests) => manifests.Value);
+    protected internal override Fin<IO<IO<Seq<StageManifest>>>> RecoverStages(string prefix, NodaTime.Duration staleAfter, Option<Precondition> when, Option<Guid> stage)
+        => Unary(StoreCapabilities.Stages, new Command.RecoverStages(prefix, staleAfter, when, stage), static (Reply.Manifests manifests) => manifests.Value);
 
     // --- [SEARCH]
 

@@ -52,33 +52,39 @@ auto paint_all(std::ranges::input_range auto&& entries, auto paint) -> std::expe
     });
 }
 
-auto passes_of(bool always_in_front, double occluded_opacity) noexcept -> std::span<const Pass> {
+auto passes_of(bool always_in_front, const rhino_style& row) noexcept -> std::span<const Pass> {
     static constexpr std::array order{Pass::occluded, Pass::tested, Pass::front};
     const auto from = [](Pass first, std::size_t count) static { return std::span<const Pass>{order}.subspan(std::to_underlying(first), count); };
-    return always_in_front || occluded_opacity >= 1.0 ? from(Pass::front, 1U) : occluded_opacity > 0.0 ? from(Pass::occluded, 2U) : from(Pass::tested, 1U);
+    const bool overlay = magic_enum::enum_flags_test(row.flags, rhino_style_flags_overlay);
+    const bool visible = magic_enum::enum_flags_test(row.flags, rhino_style_flags_visible);
+    const bool xray = magic_enum::enum_flags_test(row.flags, rhino_style_flags_xray);
+    const bool front = overlay || (!visible && !xray && (always_in_front || row.occluded_opacity >= 1.0));
+    return front ? from(Pass::front, 1U) : !visible && row.occluded_opacity > 0.0 ? from(Pass::occluded, 2U) : from(Pass::tested, 1U);
 }
 
 auto with_depth(CRhinoDisplayPipeline& pipeline, Pass pass, std::invocable auto drawn) -> decltype(std::invoke(drawn)) {
+    const EDepthMode mode = pipeline.DepthMode();
     pipeline.PushDepthTesting(pass == Pass::tested);
-    const boost::scope::scope_exit popped{[&pipeline] noexcept { pipeline.PopDepthTesting(); }};
-    const auto overridden = [&] {
-        const EDepthMode mode = pipeline.DepthMode();
-        const bool clipping = pipeline.EnableClippingPlanes(false);
-        pipeline.PushDepthWriting(pass == Pass::front);
-        pipeline.SetDepthMode(DM_ALWAYS_IN_FRONT);
-        const boost::scope::scope_exit restored{[&pipeline, mode, clipping] noexcept {
-            pipeline.SetDepthMode(mode);
+    pipeline.SetDepthMode(pass == Pass::tested ? DM_NEUTRAL : DM_ALWAYS_IN_FRONT);
+    const boost::scope::scope_exit popped{[&pipeline, mode] noexcept {
+        pipeline.SetDepthMode(mode);
+        pipeline.PopDepthTesting();
+    }};
+    const auto above = [&] {
+        const bool clipping = pass == Pass::front ? pipeline.EnableClippingPlanes(false) : false;
+        pipeline.PushDepthWriting(false);
+        const boost::scope::scope_exit restored{[&pipeline, pass, clipping] noexcept {
             pipeline.PopDepthWriting();
-            pipeline.EnableClippingPlanes(clipping);
+            pass == Pass::front ? static_cast<void>(pipeline.EnableClippingPlanes(clipping)) : static_cast<void>(0);
         }};
         return std::invoke(drawn);
     };
-    return pass == Pass::tested ? std::invoke(drawn) : overridden();
+    return pass == Pass::tested ? std::invoke(drawn) : above();
 }
 
 auto animated_window(const List& list, const Evaluation& evaluation, const CRhinoDisplayPipeline& pipeline) -> std::optional<CRhinoView&> {
     const Frame& frame = *evaluation.frame;
-    const bool continues = !evaluation.complete && evaluation.redraw_frame != frame.serial && (is_animating(list, evaluation, frame.at) || !list.departures.empty());
+    const bool continues = !evaluation.complete && (is_animating(list, evaluation, frame.at) || !list.departures.empty());
     return continues ? values::borrowed(pipeline.GetRhinoView()) : std::nullopt;
 }
 
@@ -126,6 +132,7 @@ private:
         const auto obscured = [&] {
             const auto dotted = static_cast<std::uint16_t>(CRhWidgetThickerDottedDrawAttr{}.m_pattern);
             Look occluded = fade(look, row.occluded_opacity);
+            occluded.fill = magic_enum::enum_flags_test(row.flags, rhino_style_flags_xray) ? with_opacity(look.fill, 0.0) : look.fill;
             const bool authored = row.occluded_dash.t0 > 0.0 || row.occluded_dash.t1 > 0.0;
             occluded.dash_on = authored ? row.occluded_dash.t0 : std::countl_one(dotted);
             occluded.dash_off = authored ? row.occluded_dash.t1 : std::countr_zero(dotted);
@@ -192,8 +199,12 @@ private:
 
     auto gather(const Look& look, const ON_3dPoint& point) -> void {
         const auto colors = [](const Look& held) static { return std::array{held.fill, held.stroke, held.halo}; };
-        const auto sizes = [](const Look& held) static { return std::array{held.width, held.halo_width, held.opacity, held.extent, held.inner, held.dpi}; };
-        const auto same = [&](const Look& batched) { return batched.row.get().point_style == look.row.get().point_style && colors(batched) == colors(look) && identical(sizes(batched), sizes(look)); };
+        const auto sizes = [](const Look& held) static {
+            return std::array{held.width, held.halo_width, held.opacity, held.extent, held.inner, held.dpi, static_cast<double>(held.row.get().point_rotation)};
+        };
+        const auto same = [&](const Look& batched) {
+            return batched.row.get().point_style == look.row.get().point_style && colors(batched) == colors(look) && identical(sizes(batched), sizes(look));
+        };
         const auto ended = batch_.and_then([&](const Look& batched) { return same(batched) ? std::nullopt : std::optional{batched}; });
         std::ranges::for_each(ended, std::bind_front(&Drawing::paint_points, this));
         batch_ = look;
@@ -208,7 +219,7 @@ auto paint_parts(Scene& state, Evaluation& evaluation, const Frame& frame, CRhin
     std::array<std::vector<Layer>, magic_enum::enum_count<Pass>()> members{};
     std::ranges::for_each(readers, [&](const Reader& reader) {
         const Layer part{.reader = reader, .placed = reader.placement().frame.sized, .look = look_of(reader, frame.at)};
-        std::ranges::for_each(passes_of(in_front, style_of(reader, reader.row().style).occluded_opacity), [&](Pass pass) { members[std::to_underlying(pass)].push_back(part); });
+        std::ranges::for_each(passes_of(in_front, style_of(reader, reader.row().style)), [&](Pass pass) { members[std::to_underlying(pass)].push_back(part); });
     });
     return paint_all(magic_enum::enum_values<Pass>(), [&](Pass pass) { return Drawing{state, evaluation, frame, pipeline, pass}.draw(members[std::to_underlying(pass)]); });
 }
@@ -242,8 +253,11 @@ auto is_selected(const Reader& reader, const Selection& selection) -> bool {
     const Placement& placement = reader.placement();
     const bool taken = !selection.inputs || ((*selection.inputs >> std::to_underlying(part.input.kind)) & 1U) != 0U;
     const bool answered = !selection.responsive || facts.responsive;
+    const rhino_style& row = style_of(reader, part.style);
+    const bool explicit_depth = (row.flags & (rhino_style_flags_visible | rhino_style_flags_xray | rhino_style_flags_overlay)) != 0U;
+    const bool foreground = !facts.field && (explicit_depth ? magic_enum::enum_flags_test(row.flags, rhino_style_flags_overlay) : row.occluded_opacity > 0.0);
     return !magic_enum::enum_flags_test(reader.rows().presence, rhino_presence_flags_hidden) && taken && answered && placement.visible && !reader.list().marked[reader.part()].hidden
-           && placement.opacity > 0.0 && (selection.depth == Depth::every || (selection.depth == Depth::front) == (!facts.field && style_of(reader, part.style).occluded_opacity > 0.0));
+           && placement.opacity > 0.0 && (selection.depth == Depth::every || (selection.depth == Depth::front) == foreground);
 }
 
 auto draw(List& list, Scene& state, CRhinoDisplayPipeline& pipeline, const Selection& selection, Clock::time_point now) -> std::expected<void, values::Rhino_error> {
@@ -263,8 +277,15 @@ auto draw(List& list, Scene& state, CRhinoDisplayPipeline& pipeline, const Selec
             const auto result = departed ? painted : departed;
             with_depth(pipeline, Pass::front, [&] { draw_labels(list, evaluation, pipeline, *state.viewport, selection, frame.at); });
             std::ranges::for_each(animated_window(list, evaluation, pipeline), [&](CRhinoView& window) {
-                evaluation.redraw_frame = frame.serial;
-                window.Redraw();
+                const auto requested = values::borrowed(pipeline.GetRhinoVP()).and_then([&](const CRhinoViewport& port) { return redraw_hint(state, list, port); });
+                const unsigned int parent = window.RuntimeSerialNumber();
+                const unsigned int hint = requested.value_or(CRhinoView::regenerate_display_hint);
+                const auto queue = [&] {
+                    state.animated = Animation_request{.parent = parent, .frame = frame.serial, .hint = hint};
+                    window.Redraw(hint);
+                };
+                const auto& prior = state.animated;
+                (!prior || prior->parent != parent || prior->frame != frame.serial || (prior->hint != hint && hint == CRhinoView::regenerate_display_hint)) ? queue() : static_cast<void>(0);
             });
             return result;
         })

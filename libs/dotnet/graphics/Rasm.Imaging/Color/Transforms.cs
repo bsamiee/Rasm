@@ -175,8 +175,10 @@ public closed record ColorTransform {
     public Seq<FrameStatistic> Statistics
         => this switch {
             ToneCurve curve => curve.Shape.Statistics,
-            Photoreceptor receptor => receptor.Contrast.IsSome
-                ? [FrameStatistic.MeanColor] : [FrameStatistic.LogMean, FrameStatistic.LogMaximum, FrameStatistic.LogMinimum, FrameStatistic.MeanColor],
+            Photoreceptor receptor => [
+                .. receptor.Contrast.IsNone ? Seq(FrameStatistic.LogMean, FrameStatistic.LogMaximum, FrameStatistic.LogMinimum) : [],
+                .. receptor.Light is 1f ? [] : Seq(FrameStatistic.MeanColor),
+            ],
             Sequence sequence => sequence.Steps.Bind(static step => step.Statistics).Distinct(),
             Cube or ChannelCurve or Affine or Range or Log or Exponent or Cdl or Transfer or GamutCompression or GamutCheck or Primary or Tone
                 or RgbCurve or HueCurve or HueRange or HueWeight or Wheels or Ramp or Aces or AcesFitted or Eetf or NegativeDesaturation or PbrNeutral or Film => [],
@@ -288,7 +290,9 @@ public closed record ColorTransform {
 
     public sealed record Photoreceptor(float Intensity, Option<float> Contrast, float Light, float Chromatic, Gamut Working) : ColorTransform;
 
-    public sealed record Film(FilmStock Stock, Matrix4x4 Extension, Matrix4x4 Back) : ColorTransform;
+    public sealed record Film(
+        FilmDensity Negative, FilmDensity Print, Matrix4x4 Exposure, Matrix4x4 Return, Vector3 Backlight, Vector3 PrintScale,
+        Vector3 Weights, float BlackPoint, float MidtoneSaturation, Vector2 MidtoneWindow) : ColorTransform;
 
     public sealed record Sequence : ColorTransform {
         internal Sequence(Seq<ColorTransform> steps) => Steps = steps;

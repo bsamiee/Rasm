@@ -25,19 +25,17 @@ internal static class ComparisonPage {
 
 internal sealed record ViewportStyleChoice(Guid Id, string Name, Option<DisplayModeDefinition> Style) {
     internal IO<Guid> Registered(Guid owner)
-        => Style.Map(style => DisplayModes.Ensure(owner, style with { InMenu = false })).IfNone(() => IO.pure(Id));
+        => Style.Map(style => DisplayModes.Ensure(owner, style)).IfNone(() => IO.pure(Id));
 }
 
-internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, Guid ViewportId, ViewportStyleChoice Current, Seq<ViewportStyleChoice> Catalog) {
-    private static readonly Lazy<Seq<DisplayModeDefinition>> s_presets = new(static () => ViewportStyles.Architectural.Strict());
+internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, Guid ViewportId, ViewportStyleChoice Current, Seq<ViewportStyleChoice> Styles) {
+    private static readonly Lazy<Seq<DisplayModeDefinition>> s_presets = new(static () => ViewportStyles.Architectural.Map(static style => style with { InMenu = false }).Strict());
 
     internal Option<Guid> Session { get; private init; }
     private HashMap<Guid, long> Changes { get; init; }
     public int Page { get; init; }
 
     internal bool Stands(DarkroomState room) => room.Picture.LiveViewport == Some(ViewportId);
-
-    internal Seq<ViewportStyleChoice> Styles => Catalog.Filter(style => style.Id != Current.Id).Strict();
 
     internal int PageCount => ComparisonPage.Count(Styles.Count);
 
@@ -55,7 +53,7 @@ internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, 
     internal static IO<ViewportComparison> Read(RhinoDoc doc, Option<Guid> session = default)
         => (from owner in IO.lift(static () => Conversions.Identified(typeof(DarkroomPlugIn).Assembly))
             from active in CurrentOf(doc, new ViewportTarget.Active())
-            from catalog in Listed(owner, session.IsSome)
+            from catalog in Listed(owner, active.Mode.Id, session.IsSome)
             select new ViewportComparison(owner, active.Target, active.ViewportId, active.Mode, catalog) { Session = session }).OnMainThread;
 
     private static IO<(ViewportTarget.Id Target, Guid ViewportId, ViewportStyleChoice Mode)> CurrentOf(RhinoDoc doc, ViewportTarget target)
@@ -64,12 +62,12 @@ internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, 
                     && detail != Guid.Empty ? detail : row.Viewport.Id), ViewportId: row.Viewport.Id, Mode: new ViewportStyleChoice(mode.Id, mode.LocalName, None)))
             .Bracket()).OnMainThread;
 
-    private static IO<Seq<ViewportStyleChoice>> Listed(Guid owner, bool comparison)
+    private static IO<Seq<ViewportStyleChoice>> Listed(Guid owner, Guid active, bool comparison)
         => from catalog in DisplayModes.Catalog
-           let presets = s_presets.Value.Map(style => new ViewportStyleChoice(DisplayModes.Id(owner, style), style.Name,
-               Some(comparison ? style with { Basis = Some(DisplayModeBasis.Factory) } : style))).Strict()
-           select (presets + catalog.Filter(mode => mode.InMenu && (!comparison || mode.SupportsViewportCapture)
-                   && !presets.Exists(style => style.Id == mode.Id))
+           let presets = s_presets.Value.Map(style => new ViewportStyleChoice(DisplayModes.Id(owner, style), style.Name, Some(style))).Strict()
+           let defined = toHashSet(presets.Map(static choice => choice.Id))
+           select (presets.Filter(choice => choice.Id != active) + catalog.Filter(mode => mode.Id != active && mode.InMenu
+                   && (!comparison || mode.SupportsViewportCapture) && !defined.Contains(mode.Id))
                .Map(static mode => new ViewportStyleChoice(mode.Id, mode.Name, None))).Strict();
 
     internal static IO<Unit> Watch(RhinoDoc doc, StateSource<DarkroomView> view)
@@ -84,16 +82,18 @@ internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, 
         => when(events.Exists(change => change.Viewport.IsNone || change.Viewport == Some(ViewportId)),
             from current in CurrentOf(doc, Target)
             let ids = events.Filter(static change => change.Viewport.IsNone).Map(static change => change.Mode).Distinct().Strict()
-            from catalog in ids.IsEmpty ? IO.pure(Catalog) : Listed(Owner, Session.IsSome)
-            from updated in when(Refreshed(current.Mode, catalog, ids) != this, DarkroomState.Write(doc, view => view.ViewportComparison
-                .Filter(held => held.Session == Session).Map(held => held.Refreshed(current.Mode, catalog, ids))
-                .Map(next => view with { ViewportComparison = Some(next) }).IfNone(view))).As()
+            from catalog in ids.IsEmpty && current.Mode.Id == Current.Id ? IO.pure(Styles) : Listed(Owner, current.Mode.Id, Session.IsSome)
+            from updated in DarkroomState.Write(doc, view => view.ViewportComparison.Filter(held => held.Session == Session)
+                .Map(held => held.Refreshed(current.Mode, catalog, ids)).Filter(next => view.ViewportComparison != Some(next))
+                .Map(next => view with { ViewportComparison = Some(next) }).IfNone(view))
             select unit).As().OnMainThread | @catch(static error => error.Only(RhinoReason.Missing), _ => Cancel(doc));
 
     private ViewportComparison Refreshed(ViewportStyleChoice current, Seq<ViewportStyleChoice> catalog, Seq<Guid> modes) {
-        HashMap<Guid, long> changes = modes.Filter(mode => catalog.Exists(choice => choice.Id == mode && choice.Style.IsNone))
-            .Fold(Changes, static (held, mode) => held.AddOrUpdate(mode, held.Find(mode).IfNone(0L) + 1L));
-        ViewportComparison refreshed = this with { Current = current, Catalog = catalog, Changes = changes };
+        HashSet<Guid> changed = toHashSet(modes);
+        HashMap<Guid, long> changes = current.Cons(catalog).Filter(choice => changed.Contains(choice.Id)
+                || choice.Style.Exists(style => style.Basis != Some(DisplayModeBasis.Factory) && changed.Contains(style.Base)))
+            .Fold(Changes, static (held, choice) => held.AddOrUpdate(choice.Id, held.Find(choice.Id).IfNone(0L) + 1L));
+        ViewportComparison refreshed = this with { Current = current, Styles = catalog, Changes = changes };
         return refreshed with { Page = ComparisonPage.Clamped(Page, refreshed.PageCount) };
     }
 

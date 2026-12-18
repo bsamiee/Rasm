@@ -2,10 +2,9 @@ import { fileURLToPath } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
 import { temporaryFolder } from '@rasm/testing/temporary-folder';
-import { Array, Effect, FileSystem, Filter, Path, Schema, Stream } from 'effect';
+import { Effect, FileSystem, Path, Schema, Stream } from 'effect';
 import { Yaml } from 'effect/encoding';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
-import { describe } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -881,11 +880,6 @@ const MACOS_SDK = Effect.gen(function* () {
     return ['-fobjc-arc', '-isysroot', root.trim()];
 });
 
-const [OBJECTIVE_CPP, PORTABLE] = Array.partition(
-    CHECKS,
-    Filter.fromPredicate(({ unit }: (typeof CHECKS)[number]) => unit.endsWith('.mm')),
-);
-
 const reports = Effect.fnUntraced(function* ({ rule, unit, source }: (typeof CHECKS)[number]) {
     const [spawner, fs, path] = yield* Effect.all([ChildProcessSpawner.ChildProcessSpawner, FileSystem.FileSystem, Path.Path]);
     const folder = yield* temporaryFolder({ [unit]: source });
@@ -911,9 +905,5 @@ const reports = Effect.fnUntraced(function* ({ rule, unit, source }: (typeof CHE
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.layer(layer, { excludeTestServices: true })('custom clang-tidy checks', (methods) => {
-    methods.effect.each(PORTABLE)('reports the $rule violations in $unit', reports);
-
-    describe.skipIf(process.platform !== 'darwin')('Objective-C++ units against the macOS SDK', () => {
-        methods.effect.each(OBJECTIVE_CPP)('reports the $rule violations in $unit', reports);
-    });
+    methods.effect.each(CHECKS.filter(({ unit }) => process.platform === 'darwin' || !unit.endsWith('.mm')))('reports the $rule violations in $unit', reports);
 });

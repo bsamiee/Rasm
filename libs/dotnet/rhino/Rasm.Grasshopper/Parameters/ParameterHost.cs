@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Eto.Forms;
 using Grasshopper2;
 using Grasshopper2.Bake;
@@ -31,17 +32,22 @@ internal interface IDefaultPin<out T> where T : notnull {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, GrasshopperIO.ICustomIoId, IDragAware, IBakeAware
+internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, GrasshopperIO.ICustomIoId, IGripSource, IBakeAware
     where TMarker : IDefined<ObjectDefinition> where T : notnull {
     private static readonly ParameterDefinition<T> s_definition = (ParameterDefinition<T>)TMarker.Definition;
 
     // --- [CONSTRUCTION]
 
-    public ParameterHost() : base(s_definition.Nomen.IfNone(static () => new Nomen(Naming.Format<T>(casing: Prose.GrammarCasing.Upper), "")), s_definition.Access) => AttachDefinition();
+    public ParameterHost() : base(s_definition.Nomen.IfNone(static () => new Nomen(Naming.Format<T>(casing: Prose.GrammarCasing.Upper), "")), s_definition.Access) => Initialize();
 
-    public ParameterHost(Nomen nomen, Access access) : base(nomen, access) => AttachDefinition();
+    public ParameterHost(Nomen nomen, Access access) : base(nomen, access) => Initialize();
 
     public ParameterHost(GrasshopperIO.IReader reader) : base(reader) => AttachDefinition();
+
+    private void Initialize() {
+        _ = s_definition.Initial.Iter(tree => LoadNewPersistentData(tree));
+        AttachDefinition();
+    }
 
     private void AttachDefinition() {
         _ = (s_definition.Presets + TypeDefinition.Declared<T>().Map(static type => type.Presets).IfNone([]))
@@ -53,7 +59,8 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
 
     public Guid CustomIoId => s_definition.Id;
 
-    protected override IIcon IconInternal => s_definition.Icon.IfNone(() => Optional(TypeAssistant).Map(static assistant => assistant.Icon).IfNone(() => base.IconInternal));
+    protected override IIcon IconInternal
+        => s_definition.Iconed(typeof(TMarker), () => Optional(TypeAssistant).Map(static assistant => assistant.Icon).IfNone(() => base.IconInternal));
 
     protected override IAttributes CreateAttributes() => s_definition.Bodied(base.CreateAttributes);
 
@@ -74,8 +81,7 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
 
     protected override IPear? PickOneItem()
         => s_definition.Picking.Match(
-            Some: static picking => Picked(picking.One).Bind(static found => found)
-                .Match(Some: static value => (IPear?)Garden.Pear(value), None: static () => null),
+            Some: static picking => Picked(picking.One).Bind(static found => found).ValueUnsafe(),
             None: () => TypeDefinition.Declared<T>().Bind(static type => type.Pick).Match(
                 Some: pick => Picked(pick(toSeq(PersistentData.NonNullPears).Head)).Bind(static held => held).ValueUnsafe(),
                 None: base.PickOneItem));
@@ -86,19 +92,21 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
         => s_definition.Picking.Bind(static picking => picking.Related)
             .Match(Some: static related => Listed(related.Pick), None: base.PickRelatedItems);
 
-    protected override Nomen? PickRelatedItemsNomen => s_definition.Picking.Bind(static picking => picking.Related).Map(static related => related.Nomen).ValueUnsafe();
+    protected override Nomen? PickRelatedItemsNomen => s_definition.Picking.Bind(static picking => picking.Related)
+        .Match(Some: static related => related.Nomen, None: () => base.PickRelatedItemsNomen);
 
     private static Option<TResult> Picked<TResult>(IO<TResult> pick)
-        => Session.Run(
+        => Session.Run((
             from document in IO.lift(() => Conversions.Required(RhinoDoc.ActiveDoc, subject: typeof(T)))
             from started in IO.lift(() => Fault.Unless(Editor.BeginRhinoGetter(document), RhinoReason.Declined, typeof(T)))
             from value in pick
-            select value).ToOption();
+            select value).OnMainThread).ToOption();
 
-    private static ITree? Listed(IO<Seq<T>> pick) => Picked(pick).Filter(static items => !items.IsEmpty).Match(Some: static items => (ITree?)Garden.TreeFromList(items), None: static () => null);
+    private static ITree? Listed(IO<Option<Tree<T>>> pick) => Picked(pick).Bind(static items => items).ValueUnsafe();
 
     public override void AppendToInputPanel(InputPanel panel) {
         base.AppendToInputPanel(panel);
+        s_definition.Grip.Iter(_ => panel.Add(GripButton()));
         _ = s_definition.Panelled(this, panel, []);
     }
 
@@ -106,21 +114,24 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
 
     protected override void AppendCustomModifiers(InputPanel panel) {
         base.AppendCustomModifiers(panel);
-        using IDisposable category = panel.BeginCategory(nameof(Modifiers));
-        s_definition.Modifiers.Iter(modifier => ignore(panel.AddCheck(modifier.Nomen.Name, On(modifier), on => Toggled(modifier, on), modifier.Nomen.Info)));
+        if (!s_definition.Modifiers.IsEmpty) {
+            using IDisposable category = panel.BeginCategory(nameof(Modifiers));
+            s_definition.Modifiers.Iter(modifier => ignore(panel.AddCheck(modifier.Nomen.Name, On(modifier), on => Toggled(modifier, on), modifier.Nomen.Info)));
+        }
     }
 
     protected override ModifierIcons AppendModifierIcons(ModifierIcons icons)
         => s_definition.Modifiers.Filter(On).Fold(base.AppendModifierIcons(icons), static (held, modifier) => held.Append(modifier.Icon, modifier.Nomen.Name, modifier.Nomen.Info));
 
     protected override SolutionData ProcessResult(Solution solution, SolutionData intermediateResult) {
-        _ = Optional(intermediateResult.Tree() as Tree<T>).Iter(tree => {
+        Seq<ParameterModifier<T>> enabled = s_definition.Modifiers.Filter(On).Strict();
+        _ = (s_definition.HandlesCollection || !enabled.IsEmpty ? Optional(intermediateResult.Tree() as Tree<T>) : None).Iter(tree => {
             using EnvIO scope = EnvIO.New(token: solution.Token);
-            IO<Tree<T>> work = s_definition.Modifiers.Filter(On)
-                .Fold(s_definition.Collected(tree), static (held, modifier) => held.Bind(modifier.Apply));
+            IO<Tree<T>> work = enabled.Fold(s_definition.Collected(tree), static (held, modifier) => held.Bind(modifier.Apply));
             _ = Session.Run(work.Scoped(Some(scope))).Match(
                 Succ: processed => fun(() => intermediateResult.SetTree(processed))(),
-                Fail: error => fun(() => intermediateResult.AddMessage(Message.Error(Nomen.Name, error.Message)))());
+                Fail: error => error.IsCancellation || error.Is(Errors.Cancelled)
+                    ? unit : fun(() => intermediateResult.AddMessage(Message.Error(Nomen.Name, error.Message)))());
         });
         return base.ProcessResult(solution, intermediateResult);
     }
@@ -128,6 +139,8 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
     private bool On(ParameterModifier<T> modifier) => CustomValues.Get(modifier.Key.ToString(), @default: false);
 
     private void Toggled(ParameterModifier<T> modifier, bool on) {
+        if (On(modifier) == on) return;
+
         AddUndoRecord(new VerbNoun("Toggle", modifier.Nomen.Name), new CustomValueAction(this, modifier.Key.ToString()));
         CustomValues.Set(modifier.Key.ToString(), on);
         Expire();
@@ -136,23 +149,40 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
 
     // --- [DRAGGING]
 
+    private sealed record GripBounds(BoundingBox Value);
+
+    private readonly ConditionalWeakTable<Tree<T>, GripBounds> _gripBounds = [];
+
+    public bool CanDrag => s_definition.Grip.IsSome && !this.IsDriven() && !s_definition.Modifiers.Exists(On);
+
+    private Button GripButton() {
+        Button button = new() { Text = "Move Grip…", Enabled = CanDrag };
+        button.Click += (_, _) => ignore(Session.Run(
+            from model in IO.lift(() => Conversions.Required(RhinoDoc.ActiveDoc, subject: InstanceId))
+            from edited in GripTool.Edit(model, this)
+            select edited));
+        return button;
+    }
+
     public BoundingBox DragBounds
         => s_definition.Grip
-            .Map(grip => toSeq(PersistentData.NonNullItems).Fold(BoundingBox.Empty, (box, item) => BoundingBox.Union(box, grip.Bounds(item))))
-            .IfNone(BoundingBox.Empty);
+            .Filter(_ => CanDrag)
+            .Bind(static grip => grip.Bounds)
+            .Map(bounds => _gripBounds.GetValue(PersistentData, tree => new GripBounds(
+                toSeq(tree.NonNullItems).Fold(Some(BoundingBox.Empty), (box, item) =>
+                    from held in box
+                    let next = bounds(item)
+                    where next.IsValid
+                    select BoundingBox.Union(held, next)).IfNone(BoundingBox.Unset))).Value)
+            .IfNone(BoundingBox.Unset);
 
     public bool HitShape(DragRay ray, Func<MetaData, bool> isHidden, out DragHit? hit)
-        => (hit = s_definition.Grip.Match(Some: grip => grip.Nearest(this, PersistentData, ray, isHidden), None: static () => null)) is not null;
+        => (hit = s_definition.Grip.Filter(_ => CanDrag)
+            .Match(Some: grip => grip.Nearest(this, this, PersistentData, ray, isHidden, TypeAssistant is { ZupportsTransform: true }, () => CanDrag),
+                None: static () => null)) is not null;
 
     public bool DragShape(Vector3d motion, DragHit hit)
-        => s_definition.Grip.Filter(_ => ReferenceEquals(hit.Object, this)).Bind(grip => grip.Moved(PersistentData, hit, motion)).Map(tree => {
-            Guid gesture = hit.Tag is Guid held ? held : Guid.NewGuid();
-            hit.Tag = gesture;
-            AddUndoRecord(new VerbNoun("Drag", Nomen.Name), new PersistentDataAction(this, gesture));
-            PersistentData = tree;
-            Document?.Solution.DelayedExpire(this);
-            return true;
-        }).IfNone(noneValue: false);
+        => ReferenceEquals(hit.Object, this) && hit.Tag is GripDrag<T> drag && drag.Move(motion);
 
     // --- [BAKING]
 
@@ -194,7 +224,8 @@ internal sealed class PinHost<TMarker, T> : Pin<T>, GrasshopperIO.ICustomIoId, I
 
     private T Value => toSeq(PersistentData.NonNullItems).Head.IfNone(Fallback);
 
-    protected override IIcon IconInternal => s_definition.Icon.IfNone(() => Optional(TypeAssistant).Map(static assistant => assistant.Icon).IfNone(() => base.IconInternal));
+    protected override IIcon IconInternal
+        => s_definition.Iconed(typeof(TMarker), () => Optional(TypeAssistant).Map(static assistant => assistant.Icon).IfNone(() => base.IconInternal));
 
     protected override IAttributes CreateAttributes() => s_definition.Bodied(base.CreateAttributes);
 

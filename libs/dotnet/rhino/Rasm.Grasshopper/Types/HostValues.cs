@@ -1,4 +1,5 @@
 using Grasshopper2.Components;
+using Grasshopper2.Parameters.Standard;
 using Grasshopper2.Types.Colour;
 using Grasshopper2.Types.Fields;
 using Grasshopper2.Types.Functions;
@@ -21,20 +22,22 @@ namespace Rasm.Grasshopper.Types;
 internal static class HostValues {
     private static readonly HashMap<Type, Wire> s_written = toHashMap(Seq<(Type, Wire)>(
         (typeof(PlanarRegion), new Wire<Region>().Map(
-            static (_, region) =>
-                from single in Fault.Unless(region.OuterCount is 1, RhinoReason.Mismatched, region.OuterCount)
-                let curves = toSeq(region.ToCurves(0))
-                from boundary in curves.Head.ToFin(Fault.Of(RhinoReason.Missing, region))
-                from planar in PlanarRegion.Validated(boundary, curves.Tail)
-                select planar,
-            static (_, planar) => Region.CreateFromCurves(planar.Boundary, [.. planar.Holes]))),
+            static region => Fault.Unless(region.OuterCount is 1, RhinoReason.Mismatched, region.OuterCount).Bind(_ => ReadRegion(region, 0)),
+            static planar => CheckedRegion(Region.CreateFromCurves(planar.Boundary, [.. planar.Holes]), 1, planar.Holes.Count))),
+        (typeof(PlanarSubject), new Wire<Region> { Pins = [AbsoluteTolerancePin.Id] }.Map(
+            static (_, region) => toSeq(Enumerable.Range(0, region.OuterCount))
+                .Traverse(index => ReadRegion(region, index)).As().Map(regions => new PlanarSubject(region.Plane) { Regions = regions }),
+            static (at, planar) => at.Tolerance.Bind(tolerance => WriteRegion(planar, tolerance.Absolute)))),
+        (typeof(Decomposition), new Wire<Transform>().Map<Decomposition>(
+            static value => Decomposition.Of(value, RhinoMath.ZeroTolerance),
+            static value => Matrix(value.Composed))),
         (typeof(BezierVolume), new Wire<Cage>().Map(
-            static (_, cage) => BezierVolume.Validated(cage.UCount - 1, cage.VCount - 1, cage.WCount - 1, toSeq(
+            static cage => BezierVolume.Validated(cage.UCount - 1, cage.VCount - 1, cage.WCount - 1, toSeq(
                 from w in Enumerable.Range(0, cage.WCount)
                 from v in Enumerable.Range(0, cage.VCount)
                 from u in Enumerable.Range(0, cage.UCount)
                 select cage[u, v, w].ToVector3D()).Strict()),
-            static (_, volume) => {
+            static volume => {
                 (int width, int height, int depth) = (volume.UDegree + 1, volume.VDegree + 1, volume.WDegree + 1);
                 return new Cage(width, height, depth, [
                     .. from u in Enumerable.Range(0, width)
@@ -43,21 +46,17 @@ internal static class HostValues {
                 ]);
             })),
         (typeof(UnitsNet.Angle), new Wire<Grasshopper2.Types.Numeric.Angle>().Map<UnitsNet.Angle>(
-            static (_, angle) => UnitsNet.Angle.FromRadians(Quantities.Exact(angle.Radians)),
-            static (_, angle) => Grasshopper2.Types.Numeric.Angle.FromRadians(angle.Radians.ToDouble()))),
+            static angle => UnitsNet.Angle.FromRadians(Quantities.Exact(angle.Radians)),
+            static angle => Grasshopper2.Types.Numeric.Angle.FromRadians(angle.Radians.ToDouble()))),
         (typeof(Quaternion), new Wire<Transform>().Map(
-            static (_, transform) => transform.IsRotation ? Conversions.Turn(transform) : Fault.Of(RhinoReason.Mismatched, transform),
-            static (_, rotation) => rotation.GetRotation(out Transform transform) ? transform : Fault.Of(RhinoReason.Mismatched, rotation))),
-        (typeof(Unicolour), new Wire<Colour>().Map<Unicolour>(
-            static (_, colour) => {
-                Colour oklab = colour.WithSpace(Grasshopper2.Types.Colour.Space.Oklab);
-                return new Unicolour(ColourSpace.Oklab, oklab[0], oklab[1], oklab[2], oklab.Alpha);
-            },
-            static (_, colour) => Colour.FromOklab(colour.Oklab.L, colour.Oklab.A, colour.Oklab.B, (float)colour.Alpha.A))),
-        (typeof(Eto.Drawing.Color), new Wire<Colour>().Map<Eto.Drawing.Color>(static (_, colour) => colour.ToEto(), static (_, color) => Colour.FromEto(color))),
+            static transform => transform is { IsValid: true, IsRotation: true } ? Conversions.Turn(transform) : Fault.Of(RhinoReason.Mismatched, transform),
+            static rotation => rotation is { IsValid: true, IsZero: false } && rotation.GetRotation(out Transform transform)
+                ? Matrix(transform) : Fault.Of(RhinoReason.Mismatched, rotation))),
+        (typeof(Unicolour), new Wire<Colour>().Map<Unicolour>(static colour => ToUnicolour(colour), static colour => ToColour(colour))),
+        (typeof(Eto.Drawing.Color), new Wire<Colour>().Map<Eto.Drawing.Color>(static colour => colour.ToEto(), static color => Colour.FromEto(color))),
         (typeof(System.Drawing.Color), new Wire<Colour>().Map<System.Drawing.Color>(
-            static (_, colour) => System.Drawing.Color.FromArgb(colour.ToEto().ToArgb()),
-            static (_, color) => Colour.FromGdi(color))),
+            static colour => System.Drawing.Color.FromArgb(colour.ToEto().ToArgb()),
+            static color => Colour.FromGdi(color))),
         (typeof(UnitsNet.Length), Quantity(1, UnitsNet.Length.FromMeters, static length => length.Meters)),
         (typeof(UnitsNet.Area), Quantity(2, UnitsNet.Area.FromSquareMeters, static area => area.SquareMeters)),
         (typeof(UnitsNet.Volume), Quantity(3, UnitsNet.Volume.FromCubicMeters, static volume => volume.CubicMeters))));
@@ -83,15 +82,63 @@ internal static class HostValues {
             Side.Output => None,
         });
 
+    internal static Unicolour ToUnicolour(Colour colour) {
+        Colour oklab = colour.WithSpace(Grasshopper2.Types.Colour.Space.Oklab);
+        return new Unicolour(ColourSpace.Oklab, oklab[0], oklab[1], oklab[2], oklab.Alpha);
+    }
+
+    internal static Colour ToColour(Unicolour colour) => Colour.FromOklab(colour.Oklab.L, colour.Oklab.A, colour.Oklab.B, (float)colour.Alpha.A);
+
     // --- [ROWS]
 
     private static Wire<TValue> Reading<THost, TValue>(Func<Solving, THost, Fin<TValue>> read) where THost : notnull where TValue : notnull
         => new Wire<THost>().Map(read, static (_, _) => Fault.Of(RhinoReason.Unwritable, typeof(TValue)));
 
     private static Wire<TQuantity> Quantity<TQuantity>(int power, Func<UnitsNet.QuantityValue, TQuantity> made, Func<TQuantity, UnitsNet.QuantityValue> based) where TQuantity : notnull
-        => new Wire<double> { Pins = [Grasshopper2.Parameters.Standard.UnitSystemPin.Id] }.Map(
-            (at, number) => at.Length.Map(unit => made(Quantities.Exact(number * double.Pow(LengthUnit.Scale(in unit, in LengthUnit.Meters), power)))),
-            (at, quantity) => at.Length.Map(unit => (based(quantity) * double.Pow(LengthUnit.Scale(in LengthUnit.Meters, in unit), power)).ToDouble()));
+        => new Wire<double> { Pins = [UnitSystemPin.Id] }.Map(
+            (at, number) => from valid in Fault.Unless(RhinoMath.IsValidDouble(number), RhinoReason.Invalid, number)
+                            from unit in at.Length
+                            from factor in Factor(unit, LengthUnit.Meters, power)
+                            select made(Quantities.Exact(number) * factor),
+            (at, quantity) => from unit in at.Length
+                              from factor in Factor(LengthUnit.Meters, unit, power)
+                              let number = (based(quantity) * factor).ToDouble()
+                              from valid in Fault.Unless(RhinoMath.IsValidDouble(number), RhinoReason.OutOfRange, quantity)
+                              select number);
+
+    private static Fin<UnitsNet.QuantityValue> Factor(LengthUnit source, LengthUnit destination, int power)
+        => LengthUnit.Scale(in source, in destination) is > 0d and < double.PositiveInfinity and var scale
+            ? UnitsNet.QuantityValue.Pow(Quantities.Exact(scale), power)
+            : Fault.Of(RhinoReason.OutOfRange, (source, destination));
+
+    private static Fin<PlanarRegion> ReadRegion(Region region, int index)
+        => region.ToCurves(index) is { Length: > 0 } curves
+            ? PlanarRegion.Validated(curves[0], toSeq(curves.Skip(1))).MapFail(error => {
+                curves.Iter(static curve => curve.Dispose());
+                return error;
+            })
+            : Fault.Of(RhinoReason.Missing, region, index);
+
+    private static Fin<Region> WriteRegion(PlanarSubject planar, double tolerance)
+        => from supported in Fault.Unless(planar.Points.IsEmpty && planar.Curves.IsEmpty, RhinoReason.Unsupported, planar)
+           from valid in Fault.Unless(planar.Plane.IsValid, RhinoReason.Invalid, planar.Plane)
+           let local = Transform.PlaneToPlane(planar.Plane, Plane.WorldXY)
+           from coplanar in planar.Regions.Traverse((PlanarRegion region) => (Seq(region.Boundary) + region.Holes).Traverse(curve => {
+               BoundingBox bounds = curve.GetBoundingBox(local);
+               return Fault.Unless(bounds.IsValid && double.Max(double.Abs(bounds.Min.Z), double.Abs(bounds.Max.Z)) <= tolerance, RhinoReason.OutOfRange, curve);
+           }).As()).As()
+           from region in planar.Regions.IsEmpty ? Fin.Succ(Region.Empty(planar.Plane)) : CheckedRegion(Region.CreateFromCurves(planar.Plane,
+               [.. planar.Regions.Map(static row => row.Boundary)], [.. planar.Regions.Map(static row => row.Holes.ToArray())]),
+               planar.Regions.Count, planar.Regions.Sum(static row => row.Holes.Count))
+           select region;
+
+    private static Fin<Region> CheckedRegion(Region? region, int outerCount, int innerCount)
+        => region is { } held && held.OuterCount == outerCount && held.InnerCount == innerCount
+            ? held
+            : Fault.Of(RhinoReason.Mismatched, (Expected: (outerCount, innerCount), Actual: (region?.OuterCount, region?.InnerCount)));
+
+    private static Fin<Transform> Matrix(Transform value)
+        => value is { IsValid: true, IsAffine: true } ? value : Fault.Of(RhinoReason.Invalid, value);
 
     private static Fin<Field> Capable(Field field, FieldType required) => Fault.Unless(field.Type.HasFlag(required), RhinoReason.Mismatched, (field.Type, required)).Map(_ => field);
 

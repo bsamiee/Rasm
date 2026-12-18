@@ -2,6 +2,7 @@ public import CoreGraphics
 internal import Desktop
 public import Effects
 public import Foundation
+public import Interface
 internal import QuartzCore
 public import Rendering
 public import SwiftUI
@@ -10,7 +11,7 @@ public import SwiftUI
 
 public enum MetalCanvasScheduling: Equatable, Sendable {
     case synchronizedWithOverlays
-    case dedicatedRenderThread(stackSize: Int? = nil)
+    case dedicatedRenderThread(stackSize: Int? = nil, cadence: EffectPass.Cadence = .display)
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -20,13 +21,13 @@ public struct CanvasPresentation<Content: Equatable & Sendable>: Equatable, Send
     public let content: Content
     public let revision: UInt64?
 
-    func damage(from presented: Self?, comparing worldDamage: (Content, Content) -> CGRect?) -> CanvasFrame<Content>.Damage {
+    func damage(from presented: Self?, comparing worldDamage: (Self, Self) -> CGRect?) -> CanvasFrame<Content>.Damage {
         switch presented {
-        case let previous? where previous.viewport == viewport && previous.revision == revision:
-            let bounds = previous.content == content ? CGRect.null : worldDamage(previous.content, content)
+        case let previous? where previous.viewport == viewport:
+            let bounds = previous == self ? CGRect.null : worldDamage(previous, self)
             return switch bounds {
             case let region? where region.isNull || (!region.isInfinite && region.origin.isFinite && region.size.isFinite && region.maxX.isFinite && region.maxY.isFinite):
-                .region(since: previous.content, worldBounds: region)
+                .region(since: previous, worldBounds: region)
             default: .full
             }
         default: return .full
@@ -37,15 +38,31 @@ public struct CanvasPresentation<Content: Equatable & Sendable>: Equatable, Send
 public struct CanvasFrame<Content: Equatable & Sendable>: Sendable {
     public enum Damage: Equatable, Sendable {
         case full
-        case region(since: Content, worldBounds: CGRect)
+        case region(since: CanvasPresentation<Content>, worldBounds: CGRect)
     }
 
     public let frame: Frame
-    public let viewport: CanvasViewport
-    public let content: Content
+    public let presentation: CanvasPresentation<Content>
     public let damage: Damage
     public let context: EffectContext
     public let budget: EffectBudget
+
+    public var viewport: CanvasViewport { presentation.viewport }
+    public var content: Content { presentation.content }
+
+    public var worldToDrawable: CGAffineTransform { viewport.worldToViewport.concatenating(.init(scaleX: viewport.backingScale, y: viewport.backingScale)) }
+
+    public var contentDamagePixels: CGRect {
+        let size = frame.size
+        let drawable = CGRect(x: 0, y: 0, width: size.width, height: size.height)
+        switch damage {
+        case .full: return drawable
+        case .region(_, let region) where region.isNull: return .null
+        case .region(_, let region):
+            let projected = region.applying(worldToDrawable)
+            return projected.origin.isFinite && projected.size.isFinite && projected.maxX.isFinite && projected.maxY.isFinite ? projected.integral.intersection(drawable) : drawable
+        }
+    }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -59,15 +76,25 @@ public struct MetalCanvasSurface<Content: Equatable & Sendable, Overlay: View>: 
     private let configuration: MetalSurfaceConfiguration
     private let bundle: Bundle?
     private let contentBounds: CGRect?
+    private let fit: CanvasFit
+    private let rubberBand: RubberBand?
     private let isNavigationEnabled: Bool
-    private let worldDamage: @Sendable (Content, Content) -> CGRect?
+    private let navigation: CanvasNavigation
+    private let wheelPolicy: CanvasWheelPolicy?
+    private let shortcuts: CanvasZoomShortcuts
+    private let authoredColors: Set<Color>
+    private let pipelines: Set<EffectLibrary.Pipeline>
+    private let worldDamage: @Sendable (CanvasPresentation<Content>, CanvasPresentation<Content>) -> CGRect?
     private let onSelection: ((CGPoint, CanvasPresentation<Content>) -> Void)?
+    private let onNavigation: (() -> Void)?
     private let passes: @Sendable (CanvasFrame<Content>) throws(RenderingError) -> [Pass]
     private let overlay: (CanvasPresentation<Content>) -> Overlay
 
     public init(
         viewport: Binding<CanvasViewport>, content: Content, revision: UInt64? = nil, mode: MetalCanvasScheduling = .synchronizedWithOverlays, configuration: MetalSurfaceConfiguration? = nil,
-        bundle: Bundle? = nil, contentBounds: CGRect? = nil, isNavigationEnabled: Bool = true, worldDamage: @escaping @Sendable (_ previous: Content, _ current: Content) -> CGRect? = { _, _ in nil },
+        bundle: Bundle? = nil, contentBounds: CGRect? = nil, fit: CanvasFit = .init(), rubberBand: RubberBand? = nil, isNavigationEnabled: Bool = true, navigation: CanvasNavigation = .all,
+        wheelPolicy: CanvasWheelPolicy? = nil, shortcuts: CanvasZoomShortcuts = .init(), authoredColors: Set<Color> = [], pipelines: Set<EffectLibrary.Pipeline> = [],
+        worldDamage: @escaping @Sendable (_ previous: CanvasPresentation<Content>, _ current: CanvasPresentation<Content>) -> CGRect? = { _, _ in nil }, onNavigation: (() -> Void)? = nil,
         onSelection: ((CGPoint, CanvasPresentation<Content>) -> Void)? = nil, @PassBuilder passes: @escaping @Sendable (CanvasFrame<Content>) throws(RenderingError) -> [Pass],
         @ContentBuilder overlay: @escaping (CanvasPresentation<Content>) -> Overlay
     ) {
@@ -81,8 +108,16 @@ public struct MetalCanvasSurface<Content: Equatable & Sendable, Overlay: View>: 
         }
         self.bundle = bundle
         self.contentBounds = contentBounds
+        self.fit = fit
+        self.rubberBand = rubberBand
         self.isNavigationEnabled = isNavigationEnabled
+        self.navigation = navigation
+        self.wheelPolicy = wheelPolicy
+        self.shortcuts = shortcuts
+        self.authoredColors = authoredColors
+        self.pipelines = pipelines
         self.worldDamage = worldDamage
+        self.onNavigation = onNavigation
         self.onSelection = onSelection
         self.passes = passes
         self.overlay = overlay
@@ -90,12 +125,15 @@ public struct MetalCanvasSurface<Content: Equatable & Sendable, Overlay: View>: 
 
     public init(
         viewport: Binding<CanvasViewport>, content: Content, revision: UInt64? = nil, mode: MetalCanvasScheduling = .synchronizedWithOverlays, configuration: MetalSurfaceConfiguration? = nil,
-        bundle: Bundle? = nil, contentBounds: CGRect? = nil, isNavigationEnabled: Bool = true, worldDamage: @escaping @Sendable (_ previous: Content, _ current: Content) -> CGRect? = { _, _ in nil },
+        bundle: Bundle? = nil, contentBounds: CGRect? = nil, fit: CanvasFit = .init(), rubberBand: RubberBand? = nil, isNavigationEnabled: Bool = true, navigation: CanvasNavigation = .all,
+        wheelPolicy: CanvasWheelPolicy? = nil, shortcuts: CanvasZoomShortcuts = .init(), authoredColors: Set<Color> = [], pipelines: Set<EffectLibrary.Pipeline> = [],
+        worldDamage: @escaping @Sendable (_ previous: CanvasPresentation<Content>, _ current: CanvasPresentation<Content>) -> CGRect? = { _, _ in nil }, onNavigation: (() -> Void)? = nil,
         onSelection: ((CGPoint, CanvasPresentation<Content>) -> Void)? = nil, @PassBuilder passes: @escaping @Sendable (CanvasFrame<Content>) throws(RenderingError) -> [Pass]
     ) where Overlay == EmptyView {
         self.init(
-            viewport: viewport, content: content, revision: revision, mode: mode, configuration: configuration, bundle: bundle, contentBounds: contentBounds, isNavigationEnabled: isNavigationEnabled,
-            worldDamage: worldDamage, onSelection: onSelection, passes: passes, overlay: { _ in EmptyView() })
+            viewport: viewport, content: content, revision: revision, mode: mode, configuration: configuration, bundle: bundle, contentBounds: contentBounds, fit: fit, rubberBand: rubberBand,
+            isNavigationEnabled: isNavigationEnabled, navigation: navigation, wheelPolicy: wheelPolicy, shortcuts: shortcuts, authoredColors: authoredColors, pipelines: pipelines,
+            worldDamage: worldDamage, onNavigation: onNavigation, onSelection: onSelection, passes: passes, overlay: { _ in EmptyView() })
     }
 
     public init(
@@ -113,21 +151,27 @@ public struct MetalCanvasSurface<Content: Equatable & Sendable, Overlay: View>: 
         let displayed = presented
         let build = Self.makePassBuilder(passes: passes, worldDamage: worldDamage, displayed: displayed)
         InfiniteCanvas(
-            viewport: $viewport, presentation: .presented(displayed?.viewport), contentBounds: contentBounds, isNavigationEnabled: isNavigationEnabled,
+            viewport: $viewport, presentation: .presented(displayed?.viewport), contentBounds: contentBounds, fit: fit, rubberBand: rubberBand, isNavigationEnabled: isNavigationEnabled,
+            navigation: navigation, wheelPolicy: wheelPolicy, shortcuts: shortcuts, onNavigation: onNavigation,
             onSelection: displayed.flatMap { snapshot in onSelection.map { select in { select($0, snapshot) } } },
             background: { current in
                 let requested = CanvasPresentation(viewport: current, content: content, revision: revision)
                 let scheduling: MetalSurfaceScheduling<CanvasPresentation<Content>> =
                     switch mode {
                     case .synchronizedWithOverlays: .onDemandPasses(state: requested, bundle: bundle, revision: requested.revision, passes: build)
-                    case .dedicatedRenderThread(let stackSize): .dedicatedPasses(stackSize: stackSize ?? MetalSurfaceRenderThread.defaultStackSize, state: requested, bundle: bundle, passes: build)
+                    case .dedicatedRenderThread(let stackSize, let cadence):
+                        .dedicatedPasses(
+                            stackSize: stackSize ?? MetalSurfaceRenderThread.defaultStackSize, state: requested, bundle: bundle, cadence: cadence, revision: requested.revision, passes: build)
                     }
-                MetalSurface(scheduling: scheduling, configuration: configuration) { presentation in withTransaction(\.disablesAnimations, true) { presented = presentation } }.allowsHitTesting(false)
+                MetalSurface(scheduling: scheduling, configuration: configuration, authoredColors: authoredColors, pipelines: pipelines) { presentation in
+                    withTransaction(\.disablesAnimations, true) { presented = presentation }
+                }.allowsHitTesting(false)
             }, content: { _ in displayed.map(overlay) })
     }
 
     private static func makePassBuilder(
-        passes: @escaping @Sendable (CanvasFrame<Content>) throws(RenderingError) -> [Pass], worldDamage: @escaping @Sendable (Content, Content) -> CGRect?, displayed: CanvasPresentation<Content>?
+        passes: @escaping @Sendable (CanvasFrame<Content>) throws(RenderingError) -> [Pass], worldDamage: @escaping @Sendable (CanvasPresentation<Content>, CanvasPresentation<Content>) -> CGRect?,
+        displayed: CanvasPresentation<Content>?
     ) -> @Sendable (Frame, CanvasPresentation<Content>, EffectContext, EffectBudget) throws(RenderingError) -> [Pass] {
         { frame, requested, context, budget in
             let viewport = requested.viewport
@@ -138,8 +182,7 @@ public struct MetalCanvasSurface<Content: Equatable & Sendable, Overlay: View>: 
             let expected = CGSize(width: (size.width * scale).rounded(.up), height: (size.height * scale).rounded(.up))
             return switch drawableSize {
             case expected where expected.isPositiveFinite:
-                try passes(
-                    CanvasFrame(frame: frame, viewport: viewport, content: requested.content, damage: requested.damage(from: displayed, comparing: worldDamage), context: context, budget: budget))
+                try passes(CanvasFrame(frame: frame, presentation: requested, damage: requested.damage(from: displayed, comparing: worldDamage), context: context, budget: budget))
             default: throw RenderingError(.cancelled)
             }
         }

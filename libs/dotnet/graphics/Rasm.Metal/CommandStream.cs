@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Threading.Channels;
 using BitFaster.Caching;
 using CommunityToolkit.HighPerformance;
 using Foundation;
@@ -21,7 +22,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
     private const long WatchdogBudget = 1L << 30;
 
     private readonly List<Memo<Fin<Unit>>> _completions = [];
-    private readonly List<Segment> _committed = [];
+    private readonly List<IMTLCommandBuffer> _committed = [];
     private readonly Dictionary<NativeHandle, (Seq<PixelPass.Measured> Readings, IMTLBuffer Shared, PixelExtent Extent)> _readings = [];
     private readonly TaskCompletionSource<Fin<Unit>> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private IMTLComputeCommandEncoder? _dispatching;
@@ -29,6 +30,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
     private Action? _onDrop;
     private Action? _onCommit;
     private Action? _onRelease;
+    private Channel<(int Index, Fin<Unit> Outcome)>? _segmentOutcomes;
     private long _spent;
 
     internal CommandStream(IMTLCommandBuffer first, PoolClaim claim, Action onRelease) : base(first) {
@@ -100,11 +102,13 @@ internal sealed class CommandStream : MPSCommandBuffer {
             : Copied(source).Map(copy => ignore(_readings[handle] = (Seq(reading), copy.Shared, copy.Extent))).BracketFail());
 
     internal IO<(IMTLBuffer Shared, PixelExtent Extent)> Copied(IMTLTexture source)
-        => from extent in IO.lift(() => PixelExtent.Validated((int)source.Width, (int)source.Height))
+        => from valid in IO.lift(() => Fault.Unless(source is { PixelFormat: MTLPixelFormat.RGBA32Float, TextureType: MTLTextureType.k2D },
+               ImagingReason.Unsupported, (source.PixelFormat, source.TextureType)))
+           from extent in IO.lift(() => PixelExtent.Validated((int)source.Width, (int)source.Height))
            let row = (nuint)extent.Width * (nuint)Unsafe.SizeOf<Vector4>()
            let bytes = row * (nuint)extent.Height
            from shared in use(IO.lift(() => Optional(source.Device.CreateBuffer(bytes, MTLResourceOptions.StorageModeShared)).ToFin(Fault.Of(MetalReason.Refused, extent))))
-           from copied in Blit(blit => blit.CopyFromTexture(source, 0, 0, default, new MTLSize(extent.Width, extent.Height, 1), shared, 0, row, bytes))
+           from copied in Blit(blit => blit.CopyFromTexture(source, 0, 0, default, new MTLSize(extent.Width, extent.Height, 1), shared, 0, row, 0))
            select (shared, extent);
 
     internal Fin<HashMap<PixelPass.Measured, MeasuredValue>> Measured()
@@ -163,7 +167,11 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     public override void CommitAndContinue() {
         IMTLCommandBuffer segment = Settled().RootCommandBuffer;
-        _committed.Add(new Segment(segment));
+        ChannelWriter<(int Index, Fin<Unit> Outcome)> outcomes = (_segmentOutcomes ??= Channel.CreateUnbounded<(int Index, Fin<Unit> Outcome)>(
+            new UnboundedChannelOptions { SingleReader = true })).Writer;
+        int index = _committed.Count;
+        segment.AddCompletedHandler(done => outcomes.TryWrite((index, Outcome(done))));
+        _committed.Add(segment);
         _spent = 0L;
         base.CommitAndContinue();
     }
@@ -200,15 +208,29 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     internal IO<Unit> Joined()
         => _committed.Count is 0 && _completions.Count is 0 ? IO.pure(unit)
-            : IO.liftAsync(() => Task.WhenAll(_committed.Select(static segment => segment.CompletionAsync())))
+            : IO.liftVAsync(environment => ReadSegmentsAsync(environment.Token))
                 .Bind(results => IO.lift(() => {
-                    FirstTimes = _committed is [{ Buffer: var first }, ..] ? Some((first.GpuStartTime, first.KernelStartTime)) : None;
+                    FirstTimes = _committed is [var first, ..] ? Some((first.GpuStartTime, first.KernelStartTime)) : None;
                     return (toSeq(results) + Drained()).Traverse(static result => result).As().Map(static _ => unit);
                 }));
 
+    private async ValueTask<Fin<Unit>[]> ReadSegmentsAsync(CancellationToken cancellationToken) {
+        if (_segmentOutcomes is not { Reader: var outcomes })
+            return [];
+
+        Fin<Unit>[] ordered = new Fin<Unit>[_committed.Count];
+        for (int remaining = ordered.Length; remaining > 0; remaining--) {
+            (int index, Fin<Unit> outcome) = await outcomes.ReadAsync(cancellationToken).ConfigureAwait(false);
+            ordered[index] = outcome;
+        }
+
+        return ordered;
+    }
+
     private Seq<Fin<Unit>> Drained() {
-        _committed.AsIterable().Iter(static segment => segment.Buffer.Dispose());
+        _committed.AsIterable().Iter(static buffer => buffer.Dispose());
         _committed.Clear();
+        _segmentOutcomes = null;
         Seq<Fin<Unit>> results = toSeq(_completions).Map(static completion => completion.Value).Strict();
         _completions.Clear();
         return results;
@@ -223,7 +245,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     private Option<Unit> Closed() {
         ignore(Settled());
-        _committed.AsIterable().Iter(static segment => segment.Buffer.WaitUntilCompleted());
+        _committed.AsIterable().Iter(static buffer => buffer.WaitUntilCompleted());
         ignore(Drained());
         _readings.Values.AsIterable().Iter(static reading => reading.Shared.Dispose());
         _readings.Clear();
@@ -243,25 +265,4 @@ internal sealed class CommandStream : MPSCommandBuffer {
         => buffer.Status is MTLCommandBufferStatus.Completed
             ? unit
             : Fault.Of(MetalReason.Failed, buffer.Status, inner: Optional(buffer.Error).Map(static error => LanguageExt.Common.Error.New(new NSErrorException(error))));
-
-    private sealed class Segment {
-        private readonly Atom<(Option<Fin<Unit>> Outcome, Option<Action<Fin<Unit>>> Waiter)> _state = Atom((Option<Fin<Unit>>.None, Option<Action<Fin<Unit>>>.None));
-
-        internal Segment(IMTLCommandBuffer buffer) {
-            Buffer = buffer;
-            buffer.AddCompletedHandler(done => {
-                Fin<Unit> outcome = Outcome(done);
-                _state.Swap(held => (Some(outcome), held.Outcome.IsNone ? held.Waiter : None)).Waiter.Iter(waiter => waiter(outcome));
-            });
-        }
-
-        internal IMTLCommandBuffer Buffer { get; }
-
-        internal Task<Fin<Unit>> CompletionAsync() {
-            TaskCompletionSource<Fin<Unit>> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            Option<Action<Fin<Unit>>> waiter = Some<Action<Fin<Unit>>>(outcome => completion.TrySetResult(outcome));
-            _state.Swap(held => held.Outcome.IsSome ? (held.Outcome, None) : (None, waiter)).Outcome.Iter(outcome => completion.TrySetResult(outcome));
-            return completion.Task;
-        }
-    }
 }

@@ -1,3 +1,5 @@
+#![feature(current_thread_id, integer_casts, thread_id_value)]
+
 use core::panic::AssertUnwindSafe;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -7,6 +9,14 @@ use std::{env, io, panic};
 use futures::FutureExt as _;
 use tempfile::TempDir;
 use tokio::process::Command;
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+mod allocation;
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+pub use allocation::{CountingAlloc, Reallocation, Tally};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

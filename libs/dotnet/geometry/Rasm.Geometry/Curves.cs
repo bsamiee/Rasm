@@ -18,6 +18,58 @@ public sealed partial class ParameterSpan {
             .Apply((_, _) => new ParameterSpan(start, end)).As();
 }
 
+public sealed class StationedPolyline {
+    private readonly Seq<double> _stations;
+
+    private StationedPolyline(Seq<Complex> vertices, Seq<double> stations) => (Vertices, _stations) = (vertices, stations);
+
+    public Seq<Complex> Vertices { get; }
+
+    public double Length => _stations[^1];
+
+    public static Fin<StationedPolyline> Validated(Seq<Complex> vertices)
+        => from finite in guard<Error>(vertices.ForAll(Complex.IsFinite), () => new GeometryError.Range<Seq<Complex>>(vertices)).ToFin()
+           let distinct = (vertices.Head.ToSeq() + vertices.Zip(vertices.Tail)
+               .Choose(static pair => pair.First == pair.Second ? None : Some(pair.Second))).Strict()
+           from enough in guard<Error>(distinct.Count >= 2, () => new GeometryError.Cardinality<int>(distinct.Count)).ToFin()
+           let stations = distinct.Zip(distinct.Tail, static (start, end) => Complex.Abs(end - start)).Scan(0d, static (at, step) => at + step).Strict()
+           from lengths in guard<Error>(double.IsFinite(stations[^1]) && stations.Zip(stations.Tail).ForAll(static pair => pair.First < pair.Second),
+               () => new GeometryError.Range<double>(stations[^1])).ToFin()
+           select new StationedPolyline(distinct, stations);
+
+    public Option<(double Station, Complex At)> Closest(Complex point)
+        => Complex.IsFinite(point) ? Optional(Vertices.Zip(Vertices.Tail).Select((pair, index) => {
+            Complex delta = pair.Second - pair.First;
+            double length = _stations[index + 1] - _stations[index];
+            double portion = double.Clamp(((point - pair.First) / length * Complex.Conjugate(delta / length)).Real, 0d, 1d);
+            Complex nearest = pair.First + portion * delta;
+            return (Station: _stations[index] + portion * length, At: nearest);
+        }).MinBy(row => Complex.Abs(row.At - point))) : None;
+
+    public Seq<Complex> Between(double from, double to) => (double.Clamp(from, 0d, Length), double.Clamp(to, 0d, Length)) switch {
+        var (first, last) when double.IsNaN(first) || double.IsNaN(last) => [],
+        var (first, last) when first < last => Forward(first, last),
+        var (first, last) when last < first => Forward(last, first).Rev(),
+        var (at, _) when double.IsFinite(at) => Seq(At(at, Lower(at))),
+        _ => [],
+    };
+
+    private Seq<Complex> Forward(double first, double last) {
+        int start = Lower(first);
+        int end = Lower(last);
+        int count = end - start - (_stations[end] == last ? 1 : 0);
+        return At(first, start).Cons(Vertices.Skip(start + 1).Take(int.Max(0, count))).Add(At(last, end));
+    }
+
+    private Complex At(double distance, int start) => _stations[start] == distance ? Vertices[start]
+        : Vertices[start] + (Vertices[start + 1] - Vertices[start]) * ((distance - _stations[start]) / (_stations[start + 1] - _stations[start]));
+
+    private int Lower(double distance) => _stations.AsSpan().BinarySearch(distance) switch {
+        >= 0 and var exact => exact,
+        var insertion => ~insertion - 1,
+    };
+}
+
 public closed record Roll {
     public sealed record Line(int Arches) : Roll;
     public sealed record Inside(int Fixed, int Rolling) : Roll;

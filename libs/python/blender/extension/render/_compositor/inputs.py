@@ -404,15 +404,15 @@ def restored(identity: Identity, entry: bpy.types.SceneCompositorEffect, values:
     return joined(lambda inputs, keys: placed(inputs, keys[1]), inputs_of(entry), keyed(identity, entry))
 
 
-def defaulted(identity: Identity, entry: bpy.types.SceneCompositorEffect, prefix: Key = "") -> Outcome[bool]:
-    """Writes each group socket's interface default into the entry's inputs at the item keys under a prefix, every key while it is empty, answering whether any changed."""
+def defaulted(identity: Identity, entry: bpy.types.SceneCompositorEffect, prefix: Key = "", *, values: Mapping[Key, Value] | None = None, keep: frozenset[Key] = frozenset()) -> Outcome[bool]:
+    """Writes supplied values and native defaults to input keys under a prefix, keeping excluded keys."""
 
     def reset(group: bpy.types.NodeTree, keys: Mapping[Key, str]) -> Outcome[bool]:
         sockets = {socket.identifier: socket for socket in interface_sockets(group)}
         defaults = {
-            identifier: descriptor.read(sockets[identifier])
+            identifier: values[key] if values is not None and key in values else descriptor.read(sockets[identifier])
             for key, identifier in keys.items()
-            if _under(prefix, key) and identifier in sockets
+            if key not in keep and _under(prefix, key) and identifier in sockets
             for descriptor in Descriptor.resolve(sockets[identifier], ("default_value",), bpy.types.Property).to_option().to_list()
         }
         return accumulated(interface_input(entry, identifier).bind(lambda held: written(held, ("value",), value)).map(lambda wrote: wrote.is_some()) for identifier, value in defaults.items()).map(any)

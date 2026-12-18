@@ -41,8 +41,9 @@ Match `madvise` flags and huge-page behavior to each host kernel:
 - Check both reusable-page advice calls. Reinitialize reusable pages before reading, since they can retain their old contents or lose them
 - Hint for Linux transparent huge pages with `MADV_HUGEPAGE`. Use `MAP_HUGETLB` when provisioning an explicit huge-page pool
 - Size hugetlb mappings before use. `mremap` permits moves and shrinks at huge-page granularity and rejects growth
-- Expose mapped bytes. Before `std::start_lifetime_as_array<Record>`, verify alignment, length, byte order, layout, and value representations
-- Map immutable files. Use `read` or `pread` with short-read handling for files that can shrink, since a page past the new end can raise `SIGBUS`
+- Window a file at a page-aligned offset. Retain the aligned base and full mapped length for `munmap`, then expose the requested bytes as a borrowed slice. Prove the delta from the aligned offset plus the requested length fits before mapping
+- Map immutable files, including files published by replacing the directory entry while readers hold the previous file. A private mapping still observes the underlying file's size. Use `pread` with short-read handling when a writer can truncate that same file
+- Expose mapped bytes. Use `std::start_lifetime_as_array<Record>` only for validated native representations with established alignment, layout, byte order, and extent
 
 ## [02]-[NUMA_PLACEMENT]
 

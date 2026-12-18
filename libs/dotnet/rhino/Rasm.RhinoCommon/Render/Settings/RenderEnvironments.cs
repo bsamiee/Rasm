@@ -25,9 +25,12 @@ public static class RenderEnvironments {
             .Strict()));
 
     public static IO<Unit> Write(RenderSettingsSource source, params Seq<EnvironmentUse> uses)
-        => RenderSettingsSource.Edit(source, uses.Bind(static row => Seq(
-            Step.Write<RenderSettings>(settings => IO.lift(() => settings.SetRenderEnvironmentId(row.Usage, Conversions.Unset(row.Content)))),
-            Step.Write<RenderSettings>(settings => IO.lift(() => settings.SetRenderEnvironmentOverride(row.Usage, row.Overrides))))));
+        => RenderSettingsSource.Edit(source, uses.Map(static row => Step.Write<RenderSettings>(settings =>
+            from valid in IO.lift(Fault.Unless(Enum.IsDefined(row.Usage) && row.Content.ForAll(static id => id != Guid.Empty)
+                && (row.Usage is RenderSettings.EnvironmentUsage.Background || !row.Overrides || row.Content.IsSome), RhinoReason.Invalid, row))
+            from assigned in IO.lift(() => settings.SetRenderEnvironmentId(row.Usage, Conversions.Unset(row.Content)))
+            from enabled in IO.lift(() => settings.SetRenderEnvironmentOverride(row.Usage, row.Overrides))
+            select unit)));
 
     // --- [INTENSITY]
 
@@ -49,21 +52,31 @@ public static class RenderEnvironments {
     // --- [KEYS]
 
     public static IO<UInt128> Key(RhinoDoc doc)
-        => from sky in RenderSettingsSource.Read(doc, static settings => (
-               from sun in use(() => settings.Sun)
-               from skylight in use(() => settings.Skylight)
-               from environment in IO.lift(() => Optional(settings.RenderEnvironment(RenderSettings.EnvironmentUsage.Skylighting, RenderSettings.EnvironmentPurpose.ForRendering))
-                   .Map(static lit => lit.RenderHash))
-               select (Sun: sun.Hash, Skylight: skylight.Enabled, Shadow: skylight.ShadowIntensity, Environment: environment)).Bracket())
-           from lights in IO.lift(() => Conversions.Rows(doc.Lights).Filter(static row => !row.IsDeleted).Map(static row => (row.Id, Light: row.LightGeometry)).Strict())
-           select ContentKeys.Of("render-environment", stream => stream
-               .Rows(lights, static (held, row) => held
-                   .Id(row.Id).Integer((int)row.Light.LightStyle).Integer(Convert.ToInt32(row.Light.IsEnabled)).Integer(row.Light.Diffuse.ToArgb())
-                   .Number(row.Light.Intensity).Number(row.Light.PowerWatts).Number(row.Light.SpotAngleRadians).Number(row.Light.HotSpot).Number(row.Light.ShadowIntensity)
-                   .Rows(Seq(new Vector3d(row.Light.Location), row.Light.Direction, row.Light.Length, row.Light.Width, row.Light.AttenuationVector),
-                       static (axes, axis) => axes.Number(axis.X).Number(axis.Y).Number(axis.Z)))
-               .Integer(sky.Sun)
-               .Integer(Convert.ToInt32(sky.Skylight))
-               .Number(sky.Shadow)
-               .Rows(sky.Environment.ToSeq(), static (held, hash) => held.Integer(hash)));
+        => RenderSettingsSource.Read(doc, settings => (
+            from sun in use(() => settings.Sun)
+            from skylight in use(() => settings.Skylight)
+            from ground in use(() => settings.GroundPlane)
+            from workflow in use(() => settings.LinearWorkflow)
+            select ContentKeys.Of(nameof(RenderEnvironments), stream => stream
+                .Integer((int)settings.BackgroundStyle).Integer(workflow.Hash)
+                .Integer(sun.Hash).Integer(Convert.ToInt32(skylight.Enabled)).Number(skylight.ShadowIntensity)
+                .Integer(Convert.ToInt32(ground.Enabled)).Integer(Convert.ToInt32(ground.AutoAltitude))
+                .Integer(Convert.ToInt32(ground.ShadowOnly)).Integer(Convert.ToInt32(ground.ShowUnderside))
+                .Number(ground.Altitude).Id(ground.MaterialInstanceId).Number(ground.TextureRotation)
+                .Number(ground.TextureSize.X).Number(ground.TextureSize.Y).Number(ground.TextureOffset.X).Number(ground.TextureOffset.Y)
+                .Rows(Optional(doc.RenderMaterials.Find(ground.MaterialInstanceId)).ToSeq(), static (held, material) => held.Integer(material.RenderHash))
+                .Rows(toSeq(Enum.GetValues<RenderSettings.EnvironmentUsage>()), (held, usage) => held
+                    .Integer((int)usage).Id(settings.RenderEnvironmentId(usage, RenderSettings.EnvironmentPurpose.ForRendering))
+                    .Rows(Optional(settings.RenderEnvironment(usage, RenderSettings.EnvironmentPurpose.ForRendering)).ToSeq(),
+                        static (key, environment) => key.Integer(environment.RenderHash)))
+                .Rows(toSeq(Conversions.Rows(doc.Lights).AsEnumerable().Where(static row => !row.IsDeleted).OrderBy(static row => row.Id)),
+                    static (held, row) => {
+                        Light light = row.LightGeometry;
+                        return held.Id(row.Id).Integer((int)light.LightStyle).Integer(Convert.ToInt32(light.IsEnabled))
+                            .Integer(light.Diffuse.ToArgb()).Integer(light.Ambient.ToArgb()).Integer(light.Specular.ToArgb())
+                            .Number(light.Intensity).Number(light.PowerWatts).Number(light.Radius)
+                            .Number(light.SpotAngleRadians).Number(light.HotSpot).Number(light.ShadowIntensity)
+                            .Rows(Seq(new Vector3d(light.Location), light.Direction, light.Length, light.Width, light.AttenuationVector),
+                                static (axes, axis) => axes.Number(axis.X).Number(axis.Y).Number(axis.Z));
+                    }))).Bracket());
 }

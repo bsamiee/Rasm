@@ -69,7 +69,7 @@ const ProjectFile = Schema.Struct({
     'build-settings': BuildSettingsMap.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
 });
 const decodeProjectFile = Schema.decodeUnknownEffect(ProjectFile);
-const decodeTestPlan = Schema.decodeUnknownEffect(Schema.Struct({ testTargets: Schema.Array(Schema.Struct({ target: Schema.Struct({ containerPath: Schema.String, identifier: Schema.String }), enabled: Schema.optionalKey(Schema.Boolean) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }));
+const decodeTestPlan = Schema.decodeUnknownEffect(Schema.Struct({ testTargets: Schema.Array(Schema.Struct({ target: Schema.Struct({ containerPath: Schema.String, identifier: Schema.String }), enabled: Schema.optionalKey(Schema.Boolean), selectedTags: Schema.optionalKey(Schema.Struct({ tags: Schema.Array(Schema.String) })) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -127,7 +127,7 @@ const parseSchemes = Effect.fnUntraced(function* (workspaceRoot: string, contain
                         ? fs.readFileString(resolve(workspaceRoot, path)).pipe(
                               Effect.mapError(failWith(path, 'unreadable')),
                               Effect.flatMap((raw) => decodeJson5(path, raw, decodeTestPlan)),
-                              Effect.map(({ testTargets }) => testTargets.filter(({ enabled }) => enabled !== false).map(({ target }) => ({ container: place(target.containerPath), target: target.identifier }))),
+                              Effect.map(({ testTargets }) => testTargets.filter(({ enabled }) => enabled !== false).map(({ target, selectedTags }) => ({ container: place(target.containerPath), target: target.identifier, selected: selectedTags?.tags ?? [] }))),
                           )
                         : Effect.succeed([]),
                 ),

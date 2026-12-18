@@ -40,11 +40,13 @@ internal sealed unsafe class WidgetPeer<TState>(
     RhinoDoc document,
     IO<(Widget Widget, WidgetState<TState> State)> defined,
     Atom<Seq<CameraPicture>> pictures,
+    Atom<HashMap<CameraPicture.FrameKey, bool>> readiness,
+    Func<IO<Unit>, IO<Unit>> serialize,
     EnvIO scope) : WidgetPeer where TState : notnull {
 
     // --- [STATE]
 
-    private sealed record Definition(DisplayList List, Seq<CameraPicture> Pictures, HashSet<DisplayImage> Images);
+    private sealed record Definition(DisplayList List, Seq<CameraPicture> Pictures, HashSet<DisplayImage> Images, bool Keyframed);
 
     private readonly Atom<Option<Definition>> _shown = Atom(Option<Definition>.None);
     private readonly Atom<Option<DisplayList>> _spare = Atom(Option<DisplayList>.None);
@@ -60,6 +62,7 @@ internal sealed unsafe class WidgetPeer<TState>(
     internal ShownWidget Widget
         => new(Native.Call<BoundingBox>(typeof(TState), (session, bounds) => HostNative.rhino_display_list_bounds_read(session, _handle.Value, bounds)), WidgetNeeds.None) {
             Handle = _handle.Value,
+            IsAdopting = () => Volatile.Read(ref _pending) is not null,
             Targets = Shown.Map(static held => held.Targets),
             Pressed = (doc, _, _) => Native.Call<Unit>(typeof(TState), (session, _) => HostNative.rhino_display_list_drag(session, _handle.Value, doc.RuntimeSerialNumber))
                 | @catch(Declined, static _ => unitIO),
@@ -77,16 +80,15 @@ internal sealed unsafe class WidgetPeer<TState>(
            select Widget;
 
     internal IO<Unit> Refreshed
-        => (from fresh in Lowering
-            from prior in Shown
-            from defined in Listed(fresh.List, Native.Call<Unit>(typeof(TState), (session, _) => Define(session, fresh, prior)))
-            from retired in RetiredImages
-            from redrawn in Redrawn
-            select unit).OnMainThread;
+        => serialize((from fresh in Lowering
+                      from prior in Shown
+                      from defined in Listed(fresh.List, Native.Call<Unit>(typeof(TState), (session, _) => Define(session, fresh, prior)))
+                      select unit).Ensuring(RetiredImages).OnMainThread);
 
     private rhino_status Define(rhino_session* session, Definition fresh, DisplayList shown) {
         if (_pending is null && fresh.List.Shaped(shown)) {
-            rhino_status valued = fresh.List.Revalue(session, _handle.Value, shown, animate: _pressed.Value.IsEmpty);
+            bool animate = !fresh.Keyframed && !_shown.Value.Exists(static held => held.Keyframed) && _pressed.Value.IsEmpty;
+            rhino_status valued = fresh.List.Revalue(session, _handle.Value, shown, animate);
             return valued is rhino_status.done ? Publish(fresh) : valued;
         }
 
@@ -103,16 +105,31 @@ internal sealed unsafe class WidgetPeer<TState>(
     }
 
     internal override rhino_status Adopted(uint hovered)
-        => Interlocked.Exchange(ref _pending, value: null) is { } adopted ? Publish(adopted, Some(hovered)) : rhino_status.done;
+        => Interlocked.Exchange(ref _pending, value: null) is { } adopted ? Published(adopted, hovered) : rhino_status.done;
+
+    private rhino_status Published(Definition adopted, uint hovered) {
+        rhino_status status = Publish(adopted, source.Host is WidgetHost.Overlay ? None : Some(hovered));
+        ignore(MainLoop.Post(IO.lift(() => ignore(Session.StartAsync(serialize(RetiredImages.OnMainThread), nameof(WidgetPeer))))).RunSafe());
+        return status;
+    }
 
     private rhino_status Publish(Definition fresh, Option<uint> hovered = default) {
         Option<Definition> prior = _shown.Value;
         _shown.Swap(_ => Some(fresh));
-        pictures.Swap(_ => fresh.Pictures);
-        hovered.Map(fresh.List.Hovered).Filter(key => key != source.Hovered.Value).Iter(key => ignore(source.Hovered.Swap(_ => key)));
+        Seq<CameraPicture> exposed = pictures.Value;
+        if (exposed.Count != fresh.Pictures.Count || !exposed.Zip(fresh.Pictures).ForAll(static pair => pair.First.SamePlacement(pair.Second))) {
+            pictures.Swap(_ => fresh.Pictures);
+            Redraw redraw = (exposed + fresh.Pictures).Exists(static picture => picture.Projection is PictureProjection.Standing or PictureProjection.Worn)
+                ? new Redraw.AllViews() : new Redraw.Overlays();
+            ignore(MainLoop.Post(IO.lift(() => _handle.Value.pool != 0).Bind(active => when(active, Commits.Drawn(document, redraw, unitIO)).As())).RunSafe());
+        }
+        hovered.Map(fresh.List.Hovered).Iter(Pointed);
         prior.Map(static held => held.List.Cleared()).Iter(cleared => ignore(_spare.Swap(_ => Some(cleared))));
         return rhino_status.done;
     }
+
+    private Unit Pointed(Option<Key> key)
+        => key == source.ObservedHover.Value ? unit : ignore(source.ObservedHover.Swap(_ => key));
 
     private static IO<T> Listed<T>(DisplayList list, IO<T> sent)
         => sent.Catch(error =>
@@ -121,7 +138,8 @@ internal sealed unsafe class WidgetPeer<TState>(
             from failed in IO.fail<T>(error)
             select failed).As();
 
-    public override void Dispose() => ignore((Interlocked.Exchange(ref _pending, value: null), _shown.Swap(static _ => None), _spare.Swap(static _ => None), _environment.Swap(static _ => None)));
+    public override void Dispose() => ignore((Interlocked.Exchange(ref _pending, value: null), _shown.Swap(static _ => None), _spare.Swap(static _ => None),
+        _environment.Swap(static _ => None), _handle.Swap(static _ => default), pictures.Swap(static _ => [])));
 
     // --- [LOWERING]
 
@@ -130,7 +148,10 @@ internal sealed unsafe class WidgetPeer<TState>(
            from presence in source.Presence
            from environment in StyleEnvironment.Of(held.State.Theme, _environment.Value)
            from kept in _environment.SwapIO(_ => Some(environment))
-           from widget in Paintings.Mounted(held.Widget, held.State.Theme, source.Session.Value)
+           from available in readiness.ValueIO
+           let adopted = held.Widget.Pictures.Map(picture => picture.Adopted(available)).Strict()
+           let shown = held.Widget with { Parts = held.Widget.Parts.Bind(part => CameraPicture.WithPlaceholders(part, available)).Strict() }
+           from widget in Paintings.Mounted(shown, held.State.Theme, source.Session.Value)
            from shadows in StyleEnvironment.Rasters(widget.Styles, environment)
            let images = toHashSet(widget.Parts.Bind(static part => part.Primitives)
                .Choose(static primitive => Optional((primitive as Primitive.Image)?.Of ?? (primitive as Primitive.Inset.Pixels)?.Picture))
@@ -145,7 +166,7 @@ internal sealed unsafe class WidgetPeer<TState>(
            from taken in _spare.SwapIO(static _ => None)
            from lowered in IO.lift(list.Lowered(widget, presence, source.Host, Stated(held.State), renewed, document, source.Controls.Value,
                image => lookup.Find(image).IfNone(default(rhino_handle))))
-           select new Definition(list, held.Widget.Pictures.Strict(), images);
+           select new Definition(list, adopted, images, held.State.Transitions.Keyframed);
 
     private IO<Unit> RetiredImages
         => from live in IO.lift(() => _shown.Value.Map(static held => held.Images).IfNone(HashSet<DisplayImage>()))
@@ -171,13 +192,6 @@ internal sealed unsafe class WidgetPeer<TState>(
             WidgetHost.Overlay overlay when overlay.View is not ViewScope.Every || overlay.Viewports.IsSome => Viewed(overlay, static (_, viewport) => viewport.Id),
             WidgetHost.Overlay or WidgetHost.DocumentObject or WidgetHost.Unselectable or WidgetHost.Grips or WidgetHost.Drawn => IO.pure(Seq(Guid.Empty)),
         };
-
-    private IO<Unit> Redrawn => source.Host switch {
-        WidgetHost.Overlay overlay => Viewed(overlay, static (view, _) => view)
-            .Map(static views => views.Iter(static view => view.Redraw())),
-        WidgetHost.Drawn => unitIO,
-        WidgetHost.DocumentObject or WidgetHost.Unselectable or WidgetHost.Grips => IO.lift(document.Views.Redraw),
-    };
 
     private IO<Seq<T>> Viewed<T>(WidgetHost.Overlay overlay, Func<RhinoView, RhinoViewport, T> read) where T : notnull
         => overlay.View switch {
@@ -277,10 +291,7 @@ internal sealed unsafe class WidgetPeer<TState>(
                 *raised.scrubbed = value;
                 return rhino_status.done;
             }),
-            rhino_display_event_kind.hovered => from shown in Shown
-                                                let key = shown.Hovered(raised.held)
-                                                from pointed in source.Hovered.SwapIO(_ => key)
-                                                select rhino_status.done,
+            rhino_display_event_kind.hovered => Shown.Map(shown => Pointed(shown.Hovered(raised.held)).Return(rhino_status.done)),
             rhino_display_event_kind.moved => Written(ValuesOf(raised), raised.held, EditPhase.Preview),
             rhino_display_event_kind.dropped => Written(ValuesOf(raised), raised.held, EditPhase.Commit).Bind(status => Replaced(raised.replacement).Map(_ => status)),
             rhino_display_event_kind.ran => from shown in Shown

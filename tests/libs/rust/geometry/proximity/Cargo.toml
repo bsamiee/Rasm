@@ -10,6 +10,10 @@ edition.workspace = true
 name = "proximity"
 path = "main.rs"
 
+[[test]]
+name = "allocation"
+path = "allocation.rs"
+
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
@@ -22,6 +26,8 @@ proptest               = { workspace = true }
 proptest-state-machine = { workspace = true }
 rasm-proximity         = { workspace = true }
 rasm-stats             = { workspace = true }
+rasm-testing           = { workspace = true }
+rayon                  = { workspace = true }
 rstest                 = { workspace = true }
 thiserror              = { workspace = true }
 typed_floats           = { workspace = true }

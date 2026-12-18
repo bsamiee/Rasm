@@ -53,11 +53,13 @@ public static class Layouts {
     // --- [PAGES]
 
     public static IO<RhinoPageView> Ensure(RhinoDoc doc, LayoutSource source)
-        => source switch {
+        => (source switch {
             LayoutSource.Created { Sheet: var sheet } =>
                 from units in IO.lift(() => doc.PageUnits)
                 let size = sheet.Sheet.Extent
                 let extent = (Width: Quantities.As(size.Width, units), Height: Quantities.As(size.Height, units))
+                from valid in IO.lift(Fault.Unless(extent is { Width: > 0d and < double.PositiveInfinity, Height: > 0d and < double.PositiveInfinity },
+                    RhinoReason.OutOfRange, extent))
                 from page in Found(doc, sheet.Name, Calls.Of(() => doc.Views.AddPageView(sheet.Name, extent.Width, extent.Height, setActive: false)))
                 from held in SheetOf(doc, page, [sheet.Sheet.Size])
                 from written in EditStage.InPlace<RhinoPageView>().Apply(page,
@@ -83,13 +85,13 @@ public static class Layouts {
                         >> IO.lift(() => Conversions.Required(Find(doc, name), subject: name)))
                     | @catch(error => IO.lift(() => toSeq(doc.Views.GetPageViews()).Filter(held => !before.Contains(held.RuntimeSerialNumber)).Iter(static stray => stray.Close()))
                         >> IO.fail<RhinoPageView>(error)))),
-        };
+        }).OnMainThread;
 
     public static IO<Option<Sheet>> SheetOf(RhinoDoc doc, RhinoPageView page, Seq<SheetSize> sizes)
         => IO.lift(() => {
             LengthUnit units = doc.PageUnits;
             return Sheet.Match(sizes, Quantities.From(page.PageWidth, units), Quantities.From(page.PageHeight, units), Quantities.From(doc.PageAbsoluteTolerance, units));
-        });
+        }).OnMainThread;
 
     public static IO<Option<string>> Zone(RhinoDoc doc, RhinoObject placed, Seq<SheetSize> sizes)
         => IO.lift(() => placed.Attributes.Space is ActiveSpace.PageSpace && doc.Views.Find(placed.Attributes.ViewportId) is RhinoPageView page ? Some(page) : None)
@@ -101,13 +103,34 @@ public static class Layouts {
                 select zone));
 
     public static IO<Unit> Arrange(Seq<RhinoPageView> pages)
-        => from ordered in IO.lift(() => Conversions.Unique(pages, static page => page.RuntimeSerialNumber))
-           from local in IO.lift(Fault.Unless(ordered.Map(static page => page.Document.RuntimeSerialNumber).Distinct().Count <= 1, RhinoReason.Invalid, pages))
-           let start = ordered.Map(static page => page.PageNumber).Min(int.MaxValue)
-           from moved in ordered.Map((page, offset) => (Page: page, Number: start + offset)).MapM(static row =>
-               EditStage.InPlace<RhinoPageView>().Apply(row.Page,
-                   [Step.Set<RhinoPageView, int>(static view => view.PageNumber, static (view, number) => view.PageNumber = number, row.Number)]))
-           select unit;
+        => pages.Head.Match(Some: first => (from doc in Calls.Of(() => first.Document)
+                                            from ordered in IO.lift(() => Conversions.Unique(pages, static page => page.RuntimeSerialNumber))
+                                            from local in IO.lift(Fault.Unless(ordered.ForAll(page => Conversions.Serial(page.Document) == Some(doc.RuntimeSerialNumber)),
+                                                RhinoReason.Mismatched, ordered.Map(static page => page.RuntimeSerialNumber)))
+                                            from moved in Reorder(doc, ordered.Map(static page => page.MainViewport.Id),
+                                                ordered.Min(static page => page.PageNumber))
+                                            select moved).OnMainThread,
+            None: static () => unitIO);
+
+    public static IO<Unit> Reorder(RhinoDoc doc, Seq<Guid> layouts, int index)
+        => (from current in IO.lift(() => Viewports.Pages(doc.Views.GetPageViews()))
+            from ids in IO.lift(Conversions.Unique(layouts, identity))
+            let lookup = toHashMap(current.Map(static page => (page.MainViewport.Id, page)))
+            from moved in IO.lift(ids.Traverse(id => lookup.Find(id).ToFin(Fault.Of(RhinoReason.Missing, id))).As())
+            let chosen = toHashSet(ids)
+            let remaining = current.Filter(page => !chosen.Contains(page.MainViewport.Id))
+            from position in IO.lift(Fault.Unless(index >= 0 && index <= current.Count - moved.Count, RhinoReason.OutOfRange, index))
+            let order = remaining.Take(index) + moved + remaining.Skip(index)
+            from written in order == current ? unitIO : Commits.Commit(doc, nameof(Reorder),
+                doc.UndoRecordingEnabled ? UndoRecords.Write(doc, nameof(Reorder), IO.pure(current), Positioned, order)
+                    : Positioned(order)).Map(unit)
+            select written).OnMainThread;
+
+    private static IO<Unit> Positioned(Seq<RhinoPageView> pages)
+        => Calls.Each(pages.Map((page, index) => IO.lift(() => {
+            page.PageNumber = index;
+            return Fault.Unless(page.PageNumber == index, RhinoReason.Declined, page.RuntimeSerialNumber, index);
+        }))).Map(unit);
 
     private static IO<RhinoPageView> Found(RhinoDoc doc, LayoutName name, IO<RhinoPageView> made) => IO.lift(() => Find(doc, name)).Bind(found => found.Match(Some: IO.pure, None: () => made));
 

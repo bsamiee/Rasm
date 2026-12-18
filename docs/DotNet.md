@@ -21,7 +21,7 @@ Files of the .NET workspace and the change each owns:
 |  [11]   | `.config/dotnet/ClangSharp.NativeLibrary.cs`               | Native library resolver of projects binding a `LibraryPath` header         |
 |  [12]   | `.config/dotnet/RoslynComponent.props`                     | Roslyn components: `netstandard2.0`, Roslyn references, no pinning         |
 |  [13]   | `.config/dotnet/Analyzers.targets`                         | Taraz packages with fixes and lists, banned symbols, file-based apps       |
-|  [14]   | `PolySharp` in projects declaring `closed` or `union`      | Compiler types those declarations need on `net10.0`                        |
+|  [14]   | Direct `PolySharp` reference                              | Compiler support types required by a target's reference assemblies        |
 |  [15]   | `.config/licenses/sixlabors.lic`                           | ImageSharp license root props name for each project referencing ImageSharp |
 |  [16]   | `libs/dotnet/Directory.Build.props`                        | Libraries packable, `PackageTags` from category folder                     |
 |  [17]   | `libs/dotnet/rhino/Directory.Build.props`                  | `RhinoHost` on Rhino SDK libraries                                         |
@@ -136,9 +136,9 @@ Projects inherit `TargetFramework` and state one only where it departs from `Rep
 | [INDEX] | [PROJECT]                           | [TARGET_FRAMEWORK]                                                      |
 | :-----: | :---------------------------------- | :---------------------------------------------------------------------- |
 |  [01]   | Library or plug-in Rhino loads      | `$(RepoTargetFramework)` from root props                                |
-|  [02]   | Tool running on SDK's own runtime   | `$(BundledNETCoreAppTargetFramework)`                                   |
+|  [02]   | Standalone tool or server library  | `$(ToolTargetFramework)` when set by the project                        |
 |  [03]   | Roslyn component                    | `netstandard2.0` from `products/developer/roslyn`                       |
-|  [04]   | Metal or AppKit host, a macOS app   | `net11.0-macos` on `osx-arm64` SDK hosts from `MacOSHost.props`         |
+|  [04]   | Metal or AppKit host, a macOS app   | `net<DotNetRuntimeVersion major>.0-macos` from `MacOSHost.props`        |
 |  [05]   | In-process Rhino suite or benchmark | `$(RepoTargetFramework)` and its `-windows` form from `RhinoHost.props` |
 
 Project file rules:
@@ -148,6 +148,8 @@ Project file rules:
 - Build-only `ProjectReference` rows (`ReferenceOutputAssembly="false"`) to a project foreign to the host drop at build
 - Root targets grant internals to `$(AssemblyName).Tests`, `.Pure.Tests`, and `.Benchmarks`, and project files list no friend assembly
 - Root targets `Package Usings` key global usings on a direct `PackageReference`, `Workspace Usings` on a `ProjectReference`
+
+Compiler, reference assemblies, and host runtime are separate inputs. `LangVersion` selects syntax. A PolySharp reference supplies missing compiler support types to a target. Runtime APIs, including built-in union serialization, depend on the selected framework and serializer assemblies. Portable codecs shared with Rhino use the host-compatible contracts in `Rasm.Data`.
 
 Contracts the shared MSBuild files and `MsbuildAnalyzer` read:
 
@@ -296,13 +298,15 @@ Commands:
 
 Project kinds under `tests/` derive from names in `tests/Directory.Build.props`:
 - `*.Tests` projects are test applications (`Exe`, `IsTestApplication`, `IsTestProject`), `*.Benchmarks` projects are `Exe`, others are libraries
-- `tests/Directory.Build.targets` gives test applications the xunit runner and the TRX, hang dump, and crash dump extensions
-- Xunit suites fail on a skipped test or a warning, and configurations other than `Debug` write TRX reports and dumps
-- `DOTNET_TEST_RUNNER` overrides the `global.json` runner for one run
-- `test` passes `--minimum-expected-tests 1`, and results go to `.artifacts/dotnet/test/<project path>/<configuration>`
-- `tests/support/dotnet/Rasm.Testing` holds suite fixtures, and `Rasm.Benchmarking` the benchmark harness and its profiles
+- `tests/Directory.Build.targets` adds xUnit and the TRX, hang dump, and crash dump extensions. MSBuild copies `tests/testconfig.json` beside each test assembly as `$(AssemblyName).testconfig.json` so direct launches use the same policy as `dotnet test`
+- Suites fail on skips, warnings, or fewer than one test. TRX reports are enabled in every configuration, with dumps on a crash or hang
+- `test` and `test-host` seed xUnit from the task hash. `explore` prints a fresh seed for an uncached run. Pass `--seed=<n>` to the original target to replay xUnit’s ordering
+- Each run stages reports privately. On success or failure the SDK’s per-module results replace `.artifacts/dotnet/test/<project path>/<configuration>`
+- `tests/support/dotnet/Rasm.Testing` owns test scope and assertions, and `Rasm.Benchmarking` owns benchmark execution and profiles
 - Suites referencing a plug-in set `ReferenceOutputAssembly="false"`, `Private="false"`, and `OutputItemType="RhinoPlugIn"`
 - `ResolvePlugInBody="true"` on a plug-in `ProjectReference` references the plug-in's body assembly in place of its `.rhp`
+
+Register `Fixtures` as an xunit assembly fixture and take resources inside the test body. `TakeAsync` registers result-aware settlement and `OwnAsync` registers async disposal. The test scope settles resources in reverse registration order and attempts every settlement after cancellation or failure. Use `Expect.FailedReason` for an expected reason and `Expect.Close` for a numerical tolerance with its units and norm chosen by the case. Build image expectations from an independent sample function through `PixelSamples` so the implementation under test cannot generate its own oracle.
 
 Rhino host harness:
 - Harness kinds: in-process suite, in-process benchmark, and installed-app driver (`tests/e2e/rhino/`, `RhinoInProcess` false)
@@ -312,20 +316,19 @@ Rhino host harness:
 - Configurations are `Interface`, `Headless`, `Debug`, `guard-malloc` on macOS, and `xcode-asan` from root targets
 - Suites default to `Interface` and benchmarks to `Headless`, and `Optimize` holds for `Interface` and `Headless` alone
 - `Interface`, `Headless`, and `guard-malloc` build workspace libraries as `Release`, and host modes share one build of each library
-- `Headless` suites skip tests with trait `RhinoMode=Interface`, and `Interface` benchmarks run `--anyCategories Interface`
+- `Headless` suites filter out tests with trait `RhinoMode=Interface`, and `Interface` benchmarks run `--anyCategories Interface`
 - `xcode-asan` and `guard-malloc` insert their runtime libraries through `DYLD_INSERT_LIBRARIES` on macOS
 - `RhinoHost.props` alone resolves `RhinoApplication`: `~/Applications`, then `/Applications`, `Rhino <major>.app`, or the Windows registry
 - Hosts require the same major as `RhinoSdkLine` and a build at least as recent as its lower bound. Projects compile against SDK packages alone
-- Hosted macOS suites and benchmarks hold a scratch profile and share a lease with installed-app tests
-- Rhino waits up to 2 minutes for license readiness unless a debugger is attached. Stop the interactive Rhino instance before starting a leased host
-- Headless and Interface test runs collect a hang dump when a native call stops responding
+- On macOS the launcher passes the account’s Application Support directory in `HOST_APPLICATION_SUPPORT` before redirecting `HOME`. Each Rhino worker seeds its own profile from that directory and leaves interactive Rhino running
+- Rhino waits up to 2 minutes for license readiness unless a debugger is attached
 
 Other hosts and benchmarks:
 - Metal suite sets `TestHost` `metal` and Eto suite `appkit`, each importing `MacOSHost.props`
 - Eto suite sets `wpf` on Windows, where `WpfHost` runs the Eto WPF application on its own STA thread
-- `MacOSHost.props` builds an app on `osx-arm64` SDK hosts and a lock-free library elsewhere
+- `MacOSHost.props` builds a macOS app on the matching SDK host. Other hosts restore an empty library without reading the app lock
 - `MacOSTestHost` runs xunit in-process on a worker thread while the main thread pumps the run loop, and fixtures reach AppKit through the main queue
-- `MacOSHost.targets` drops the xunit check for a .NET app host, which Apple SDKs replace with the bundle launcher
+- `MacOSHost.targets` places the test configuration beside the managed assembly inside the app bundle. It drops the xUnit check for a .NET app host because the Apple SDK supplies the bundle launcher
 - Benchmarks sit at `tests/benchmarks/dotnet/<category>/<Assembly>/<Assembly>.Benchmarks.csproj`
 - Benchmark folder props add BenchmarkDotNet and `Rasm.Benchmarking`
 - BenchmarkDotNet writes `<benchmark>/.bdn/<id>/gen.csproj`, which the folder props release from lock files and documentation

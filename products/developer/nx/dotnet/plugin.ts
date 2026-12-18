@@ -1,7 +1,6 @@
 import { posix, resolve } from 'node:path';
 import { platform } from 'node:process';
 import { DependencyType, escapeGlob, type ProjectGraphExternalNode, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
-import { BenchGate } from '@rasm/benchmark/gate';
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
@@ -11,6 +10,8 @@ import { Array, Cause, Config, Effect, Option, Record, Result, Schema, String, S
 
 const PROJECTS: readonly string[] = ['.csproj', '.fsproj', '.vbproj'];
 const REQUIRE_GRAPH = 'NX_DOTNET_REQUIRE_PROJECT_GRAPH';
+const TEST_ENVIRONMENT = ['TESTINGPLATFORM_EXITCODE_IGNORE', 'TESTINGPLATFORM_EXIT_PROCESS_ON_UNHANDLED_EXCEPTION', 'TESTINGPLATFORM_DEADLINE', 'TESTINGPLATFORM_DEADLINE_STOP_MARGIN', 'TESTINGPLATFORM_DEADLINE_DUMP_MARGIN'];
+const SAMPLE_ENVIRONMENT = ['CsCheck_Iter', 'CsCheck_Time', 'CsCheck_Replay', 'CsCheck_Threads', 'CsCheck_Sigma', 'CsCheck_Timeout', 'CsCheck_Ulps', 'CsCheck_WhereLimit', 'CsCheck_SingleLimit', 'CsCheck_AllocAll', 'CsCheck_WarmUp'];
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -133,6 +134,7 @@ const plugin = Plugin({
                                 const build = node.publishable ? 'publish' : 'build';
                                 const hosted = node.testHost !== null;
                                 const runtimeHost = node.testHost ?? node.benchHost;
+                                const containers = node.packages.some(({ id }) => id === 'Testcontainers') ? { channels: ['containers'] as const } : {};
                                 const compilerDependencies = Record.keys(Record.filter(Array.groupBy(node.references, Struct.get('root')), (uses) => uses.every((reference) => !reference.linked && reference.namedOutput)));
                                 const baseInputs: NonNullable<TargetConfiguration['inputs']> = [
                                     ...[...(node.root === '.' ? [] : node.bases), ...(node.test ? [node.testResults] : [])]
@@ -228,14 +230,22 @@ const plugin = Plugin({
                                                     ? [
                                                           {
                                                               verb: hosted ? 'test-host' : 'test',
+                                                              sampling: { flags: ['--seed'] },
+                                                              ...containers,
                                                               target: {
                                                                   executor: context.executor('test'),
-                                                                  ...configure(({ configuration, testFrameworks }) => ({ project: node.file, configuration, resultsDirectory: node.testResults, frameworks: testFrameworks })),
+                                                                  ...configure(({ configuration }) => ({ project: node.file, configuration, resultsDirectory: posix.join(node.testResults, configuration) })),
                                                                   dependsOn: [buildName, ...(node.testPackages.length > 0 ? [{ projects: [...node.testPackages], target: packName }] : [])],
                                                                   cache: !hosted,
                                                                   parallelism: !hosted,
-                                                                  inputs: readInputs(node.testInputs, 'default', { dependentTasksOutputFiles: '**/*', transitive: true }, context.platformInput, { env: 'DOTNET_TEST_RUNNER' }),
-                                                                  outputs: [],
+                                                                  inputs: readInputs(
+                                                                      node.testInputs,
+                                                                      'default',
+                                                                      { dependentTasksOutputFiles: '**/*', transitive: true },
+                                                                      context.platformInput,
+                                                                      ...[...TEST_ENVIRONMENT, ...(locked.has('cscheck') ? SAMPLE_ENVIRONMENT : [])].map((env) => ({ env })),
+                                                                  ),
+                                                                  outputs: ['{options.resultsDirectory}'],
                                                                   metadata: { description: `Runs ${hosted ? `${node.testHost} host ` : ''}tests of ${node.name}` },
                                                               },
                                                           },
@@ -251,7 +261,8 @@ const plugin = Plugin({
                                                             suite: [node.name, suite].filter(String.isNonEmpty).join('.'),
                                                         });
                                                         const row = Plugin.bench(context, {
-                                                            dependsOn: prerequisites,
+                                                            ...containers,
+                                                            dependsOn: [buildName],
                                                             inputs: readInputs(inputs, 'default', '^default', context.platformInput),
                                                             options: {
                                                                 project: node.file,
@@ -260,15 +271,13 @@ const plugin = Plugin({
                                                                 ...(node.benchHost !== null && { benchHost: node.benchHost }),
                                                             },
                                                             configurations: {
-                                                                ...BenchGate.configurations,
-                                                                paired: { paired: true },
                                                                 ...Record.fromIterableWith(
                                                                     benchProfiles(node.benchHost ?? undefined).filter((profile) => profile !== 'default'),
                                                                     (profile) => [profile, { profile }] as const,
                                                                 ),
                                                                 ...Record.fromIterableWith(benchmarks, (benchmark) => [benchmark.configuration.toLowerCase(), configured(benchmark)] as const),
                                                             },
-                                                            description: `Runs BenchmarkDotNet benchmarks of ${node.name} gated by @rasm/benchmark`,
+                                                            description: `Compares BenchmarkDotNet benchmarks of ${node.name} with the merge base`,
                                                         });
                                                         return [{ ...row, target: { ...row.target, cache: false } }];
                                                     },

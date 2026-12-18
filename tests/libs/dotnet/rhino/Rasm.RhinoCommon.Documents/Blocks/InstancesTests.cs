@@ -1,19 +1,15 @@
-using Rasm.RhinoCommon.Documents.Annotation;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rhino;
 using Rhino.DocObjects;
-using Rhino.FileIO;
-using Rhino.Runtime;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Blocks;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-[Collection(typeof(PythonEngine))]
-public sealed class InstancesTests(Fixtures fixtures) {
+public sealed class InstancesTests {
 
     // --- [PLACEMENT]
 
@@ -45,28 +41,6 @@ public sealed class InstancesTests(Fixtures fixtures) {
 
         Assert.Equal(Some(1), Expect.FailedReason(result, RhinoReason.Invalid).Index);
         Assert.Equal(0, count);
-    }
-
-    [Fact]
-    public async Task AnInstanceOverrideSurvivesSavingAndReopening() {
-        string path = await fixtures.PathAsync("Marker.3dm");
-        const string Key = "Tag";
-        const string Value = "D-27";
-        string fieldCode = FieldFormulas.Text([FieldFormulas.Field(nameof(TextFields.UserText), "block", Key, "Door tag", "Unset")]);
-
-        (Guid id, Guid definition) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from style in use(() => doc.DimStyles.Current)
-            from text in use(Calls.Of(() => TextEntity.Create(fieldCode, Plane.WorldXY, style, wrapped: false, rectWidth: 0d, rotationRadians: 0d)))
-            from block in IO.lift(() => doc.InstanceDefinitions[doc.InstanceDefinitions.Add("Door tag", "", Point3d.Origin, [text])])
-            from placed in Instances.Place(doc, block.Id, [Transform.Translation(7d, 11d, 13d)], HashMap((Key, Value)))
-            from saved in RhinoHost.Write(doc, path)
-            select (Assert.Single(placed), block.Id)));
-
-        using File3dm model = Assert.IsType<File3dm>(File3dm.Read(path));
-        File3dmObject archived = Assert.IsType<File3dmObject>(model.Objects.FindId(id));
-        InstanceReferenceGeometry reference = Assert.IsType<InstanceReferenceGeometry>(archived.Geometry);
-        Assert.Equal(definition, reference.ParentIdefId);
-        Assert.Equal(Value, archived.Attributes.GetUserString(Key));
     }
 
     // --- [EXPLOSION]

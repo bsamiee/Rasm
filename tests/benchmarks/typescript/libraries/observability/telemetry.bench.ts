@@ -5,7 +5,7 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { Workload } from '@rasm/bench/workload';
 import { OtlpTelemetry } from '@rasm/telemetry/otlp';
 import { NodeTelemetry } from '@rasm/telemetry/sdk/node';
-import { Array, ByteSize, Chunk, ConfigProvider, Effect, FileSystem, identity, Layer, Number, Record, Ref } from 'effect';
+import { Array, ByteSize, Chunk, ConfigProvider, Effect, FileSystem, Layer, Number, Record, Ref } from 'effect';
 import { HttpClient, HttpClientResponse } from 'effect/http';
 import { OtlpExporter } from 'effect/observability';
 import { assert, describe, it } from 'vitest';
@@ -61,7 +61,6 @@ describe('@rasm/telemetry', () => {
                             assert.strictEqual(spanCount(requests), spans.length);
                         },
                         digest: spanCount,
-                        cost: identity,
                     }),
                 ]),
             );
@@ -97,7 +96,6 @@ describe('@rasm/telemetry', () => {
                                 records.slice(-10_000).map(({ request }) => request),
                             );
                         },
-                        cost: identity,
                     }),
                 ]),
             );

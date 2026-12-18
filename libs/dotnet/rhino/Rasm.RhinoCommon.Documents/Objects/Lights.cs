@@ -160,6 +160,19 @@ public sealed record LightSpec(
 
 public sealed record LightState(Guid Id, LightSpec Spec, bool Solo, string Description);
 
+public sealed record LightAim(Point3d Origin, Vector3d Direction) {
+    public static Option<LightAim> Of(Light light) => light.LightStyle switch {
+        LightStyle.WorldDirectional or LightStyle.WorldSpot => Some(new LightAim(light.Location, light.Direction)),
+        LightStyle.WorldRectangular => Some(new LightAim(light.Location + (light.Length + light.Width) / 2d, light.Direction)),
+        _ => None,
+    };
+
+    public Fin<Line> Toward(Point3d target, double tolerance)
+        => Fault.Unless(Origin.IsValid && target.IsValid && Origin.DistanceTo(target) > tolerance
+            && Direction.IsValid && !Direction.IsZero, RhinoReason.Invalid, target)
+            .Map(_ => new Line(Origin, target));
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Lights {
@@ -184,14 +197,16 @@ public static class Lights {
     public static IO<float> PreProcessGamma(RhinoDoc doc)
         => (from settings in use(() => doc.RenderSettings)
             from flow in use(() => settings.LinearWorkflow)
-            select flow.PreProcessColors ? flow.PreProcessGamma : 1f).Bracket().OnMainThread;
+            let gamma = flow.PreProcessColors && flow.PreProcessGammaOn ? flow.PreProcessGamma : 1f
+            from valid in IO.lift(Fault.Unless(gamma is > 0f and < float.PositiveInfinity, RhinoReason.OutOfRange, gamma))
+            select gamma).Bracket().OnMainThread;
 
     public static IO<Option<float>> PostProcessGamma(RhinoDoc doc)
         => (from settings in use(() => doc.RenderSettings)
             from flow in use(() => settings.LinearWorkflow)
             from effects in use(Calls.Of(() => settings.PostEffects))
-            from held in Scopes.Acquired(Calls.Many(() => effects, minimum: 0))
-            select Conversions.Present(held.Exists(static data => data.Id == PostEffectUuids.Gamma && data.On && data.Shown), flow.PostProcessGamma)).Bracket().OnMainThread;
+            from held in Scopes.Acquired(Calls.Maybe(() => effects.PostEffectDataFromId(PostEffectUuids.Gamma)))
+            select Conversions.Present(flow.PostProcessGammaOn && held.Exists(static data => data.On && data.Shown), flow.PostProcessGamma)).Bracket().OnMainThread;
 
     // --- [READS]
 
@@ -214,6 +229,24 @@ public static class Lights {
             .Choose(row => Conversions.Present(row.Attributes.GetUserString(key)).Map(slot => (Slot: slot, Light: row))).Strict();
 
     // --- [WRITES]
+
+    public static IO<RowChanges> AimAt(RhinoDoc doc, Guid id, Point3d target)
+        => (from row in IO.lift(() => Optional(doc.Lights.FindIndex(doc.Lights.Find(id, ignoreDeleted: true)))
+                .Filter(static found => !found.IsDeleted && !found.IsReference && !found.IsLocked)
+                .ToFin(Fault.Of(RhinoReason.Unwritable, id)))
+            from changed in Edited(doc, row, Step.Then<Light>(light => IO.lift(
+                from beam in LightAim.Of(light).ToFin(Fault.Of(RhinoReason.Unavailable, light.LightStyle))
+                from aimed in beam.Toward(target, doc.ModelAbsoluteTolerance)
+                from applied in light.LightStyle is LightStyle.WorldRectangular
+                    ? Fault.Unless(light.Transform(Transform.Rotation(beam.Direction, aimed.Direction, beam.Origin)), RhinoReason.Declined, id)
+                    : SetDirection(light, aimed.Direction)
+                select light)))
+            select changed).OnMainThread;
+
+    private static Fin<Unit> SetDirection(Light light, Vector3d direction) {
+        light.Direction = light.LightStyle is LightStyle.WorldSpot ? direction : direction / direction.Length * light.Direction.Length;
+        return unit;
+    }
 
     public static IO<Guid> Put(RhinoDoc doc, Option<Guid> id, LightSpec spec, Option<ObjectAttributes> attributes = default)
         => (from gamma in PreProcessGamma(doc)

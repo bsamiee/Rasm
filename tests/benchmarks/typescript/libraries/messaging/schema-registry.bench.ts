@@ -7,7 +7,7 @@ import { Workload } from '@rasm/bench/workload';
 import { SchemaRegistry } from '@rasm/schema-registry/client';
 import { AvroFormat } from '@rasm/schema-registry/formats/avro';
 import { ProtobufFormat } from '@rasm/schema-registry/formats/protobuf';
-import { Array, Effect, identity, Option, Schema } from 'effect';
+import { Array, Effect, Option, Schema } from 'effect';
 import { HttpClient } from 'effect/http';
 import { assert, describe, it } from 'vitest';
 
@@ -90,16 +90,14 @@ describe('@rasm/schema-registry', () => {
                         work: ({ records }) => run(Effect.forEach(records, (record) => avro.encode('avro', record))),
                         verify: (encoded, { records }) => assert.strictEqual(bodies(encoded), Buffer.concat(records.map(({ sku, count, warehouse }) => new BinaryWriter().sint32(sku.length).raw(Buffer.from(sku)).sint32(count).sint32(warehouse.length).raw(Buffer.from(warehouse)).finish())).toString('hex')),
                         digest: bodies,
-                        cost: identity,
                     }),
-                    workload('avroCodec.decode records', { work: ({ avroWire }) => run(Effect.forEach(avroWire, ({ payload, headers }) => avro.decode('avro', payload, headers))), verify: (decoded, { records }) => assert.deepStrictEqual(decoded, records), cost: identity }),
+                    workload('avroCodec.decode records', { work: ({ avroWire }) => run(Effect.forEach(avroWire, ({ payload, headers }) => avro.decode('avro', payload, headers))), verify: (decoded, { records }) => assert.deepStrictEqual(decoded, records) }),
                     workload('protobufCodec.encode records', {
                         work: ({ messages }) => run(Effect.forEach(messages, (message) => protobuf.encode('protobuf', message))),
                         verify: (encoded, { messages }) => assert.strictEqual(bodies(encoded), Buffer.concat(messages.flatMap((message) => [FIRST_MESSAGE, toBinary(StockMessage, message)])).toString('hex')),
                         digest: bodies,
-                        cost: identity,
                     }),
-                    workload('protobufCodec.decode records', { work: ({ protobufWire }) => run(Effect.forEach(protobufWire, ({ payload, headers }) => protobuf.decode('protobuf', payload, headers))), verify: (decoded, { messages }) => assert.deepStrictEqual(decoded, messages), cost: identity }),
+                    workload('protobufCodec.decode records', { work: ({ protobufWire }) => run(Effect.forEach(protobufWire, ({ payload, headers }) => protobuf.decode('protobuf', payload, headers))), verify: (decoded, { messages }) => assert.deepStrictEqual(decoded, messages) }),
                 ]),
             );
         }).pipe(Effect.scoped, Effect.runPromise));

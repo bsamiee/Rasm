@@ -1,28 +1,25 @@
 # [GRASSHOPPER_2]
 
-NuGet package `Grasshopper2` supplies references for `Grasshopper2.dll` and `GrasshopperIO.dll`, and the running Rhino host supplies both implementations.
+Use `rhino:host` for Grasshopper 2 component, archive and solution contracts.
 
 ## [01]-[DOCUMENT_TESTS]
 
 ### [01.1]-[DOCUMENTS]
 
-| [INDEX] | [MEMBER]                                                              | [RESULT]                                                |
-| :-----: | :-------------------------------------------------------------------- | :------------------------------------------------------ |
-|  [01]   | `Document.NewInertDocument()`                                         | Document with no display, the form for tests            |
-|  [02]   | `Document.NewInactiveDocument()`, `NewActiveDocument()`               | Documents an editor shows                               |
-|  [03]   | `new DocumentIO(null, false, false, false, false).Open(<path>)`       | `.ghz` read into `DocumentIO.Document`                  |
-|  [04]   | `new DocumentIO(<document>, false, false, false, false).Save(<path>)` | `.ghz` written                                          |
-|  [05]   | `Differences(Document a, Document b)`                                 | `Count`, `All`, `Some(DiffType)` per object, wire, data |
+| [INDEX] | [MEMBER]                                                | [RESULT]                                                |
+| :-----: | :------------------------------------------------------ | :------------------------------------------------------ |
+|  [01]   | `Document.NewInertDocument()`                           | Document with no display, the form for tests            |
+|  [02]   | `Document.NewInactiveDocument()`, `NewActiveDocument()` | Documents an editor shows                               |
+|  [03]   | `Differences(Document a, Document b)`                   | `Count`, `All`, `Some(DiffType)` per object, wire, data |
 
-- `DocumentIO` defaults `trackFiles`, `reportErrors`, and `resolvePlugins` to `true`, and `resolvePlugins` opens a modal dialog for a missing plug-in
 - Use `.ghz` fixtures with explicit plug-in requirements so a missing component fails before the solve
-- Write `.ghz` archives with `DocumentIO.Save` and reopen with `DocumentIO.Open`
+- Set `trackFiles: false` when a fixture must leave recent-file history alone
 - Keep `GrasshopperIO.IO.WriteNodeToByteArray` for binary nodes read by `ReadNodeFromByteArray`
 - `Differences` of a document and its reopened save holds no `Object`, `Data`, or `Wire` entry when components store their state
 
 ### [01.2]-[COMPONENTS]
 
-- Construct the plug-in's own component type (`new SlabVolumeComponent()`) and `document.Objects.Add(component)`
+- Construct the plug-in's component and add it through `document.Objects.Add(component)`
 - Components of other plug-ins come from `ObjectProxies.FindById(<ioId>).Emit()` after `PluginServer.LoadAllScopedPlugins()`
 - `document.Objects.FindComponent(<instanceId>)`, `FindParameter`, and `ActiveObjects` locate objects of an opened fixture
 - `Connections.Connect(<source>, <target>)` connects an output parameter to an input parameter
@@ -42,9 +39,8 @@ component.Parameters.Input(0).PersistentDataWeak = Garden.TreeFromList([outline]
 
 ### [01.4]-[SOLUTIONS]
 
-- `Solution.Start(<CancellationTokenSource>, SolutionMode.Headless)` starts on Rhino's main thread, and the test thread awaits its `Task<Solution>`
-- `Solution.Phase` ends `Completed`, `Cancelled`, or `Faulted`, and a new solution cancels the one running
-- Components run `Process` on worker threads in parallel by default (`ThreadingState.MultiThreaded`), so shared state fails under load alone
+- Start the inert document in `SolutionMode.Headless` and await the task without blocking the host dispatcher
+- Exercise a superseded or canceled solve after a successful solve when the consumer reads retained output
 
 ### [01.5]-[RESULTS]
 
@@ -62,19 +58,10 @@ Every document object exposes `State` (`ObjectSolutionState`) after a solution:
 - `IDataAccess.AddError`, `AddWarning`, `AddRemark`, and the `Verify*` and `Rectify*` members add messages with `Text` and `Level`
 - `.ghz` fixtures assert through `AssertParameter` objects of `G2ScriptComponents.rhp`: every item `true`, and no object above `MessageLevel.Remark`
 
-## [02]-[NAMED_INPUTS]
-
-Evaluate a saved graph with a duplicate inside a `Cluster` on a fresh inert document. Set `RelayMessages` and call `EnsureMaps` before binding inputs.
-
-- Pair each inner `Listen` and `Shout` with its outer parameter by index, gaps in both maps preserved
-- Use exact `UserName` values as keys and reject duplicates
-- Supply `ITree` values through the outer parameter's `PersistentDataWeak`. Check unknown inputs before mutating the document
-- Read the output parameter state only after the solution ends. Distinguish no mapped output, no tree, an empty branch and a null item
-- Exercise cancellation during a solve and release both documents on failure
-- Keep a fixture with reordered branches, which fails output code reading a branch index as part identity
-
-## [03]-[FIXTURES]
+## [02]-[FIXTURES]
 
 - Fixture files hold their scenario: inputs on named sliders or panels, assert components, and an outcome in the file name (`test_<case>_error.ghz`)
-- Keep each fixture small enough for `Differences` to identify the changed object, wire or data
-- Components that solve need an installed Rhino, and Rhino-free tests cover types outside RhinoCommon
+- Use sparse or reordered branch paths when the code maps logical items across trees. Include a null slot when it affects mapping
+- Use successive model documents when a solve depends on units, tolerances or a model binding
+- Inspect inner component diagnostics for a cluster fixture even when the outer output tree has values
+- Use a viewed fixture when the behavior needs drawing, pointer delivery or a presentation from a particular viewport

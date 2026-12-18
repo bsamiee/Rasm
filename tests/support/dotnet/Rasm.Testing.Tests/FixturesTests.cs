@@ -2,10 +2,21 @@ using CsCheck;
 using Xunit;
 using Xunit.v3;
 
+[assembly: AssemblyFixture(typeof(Rasm.Testing.Fixtures))]
+
 namespace Rasm.Testing.Tests;
 
-public sealed class FixturesTests {
+public sealed class FixturesTests(Fixtures fixtures) {
     private static IXunitTest Current => Assert.IsType<IXunitTest>(TestContext.Current.Test, exactMatch: false);
+
+    private sealed class Disposable(Func<ValueTask> dispose) : IAsyncDisposable {
+        public ValueTask DisposeAsync() => dispose();
+    }
+
+    [Fact]
+    public async Task TheRunnerPassesTheTestResultToItsFixtures()
+        => _ = await fixtures.TakeAsync(IO.pure(new Fixture<Unit>(unit, result =>
+            IO.lift(() => Assert.Equal(TestResult.Passed, result)))));
 
     [Fact]
     public Task FinishSettlesNewestFirstExactlyOnceAndRetainsEveryFailure()
@@ -27,32 +38,94 @@ public sealed class FixturesTests {
         });
 
     [Fact]
-    public async Task ACancelledTestSettlesItsFixturesBeyondTheRunnersCancellation() {
+    public async Task ACancelledTestWaitsForAsyncTeardownAndReportsItsFailure() {
+        IXunitTest test = Current;
+        CancellationToken runner = TestContext.Current.CancellationToken;
+        TestContext.SetForTest(test, TestEngineStatus.Running, runner);
+        using TestContext cancelled = Assert.IsType<TestContext>(TestContext.Current);
+        TaskCompletionSource<bool> settling = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource allowTeardown = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        FormatException refused = new("teardown failed after cancellation");
+        Fixtures own = new();
+        await own.OnTestStartingAsync(test);
+        await own.TakeAsync(IO.pure(new Fixture<Unit>(unit, _ => IO.liftAsync<Unit>(async environment => {
+            settling.SetResult(environment.Token.IsCancellationRequested);
+            await allowTeardown.Task;
+            throw refused;
+        }))));
+        cancelled.CancelCurrentTest();
+        Task finishing = own.OnTestFinishedAsync(test).AsTask();
+        try {
+            Assert.False(await settling.Task.WaitAsync(runner));
+            Assert.False(finishing.IsCompleted);
+        } finally {
+            allowTeardown.SetResult();
+            Assert.Same(refused, await Record.ExceptionAsync(() => finishing));
+        }
+    }
+
+    [Fact]
+    public async Task CancellationWhileOpeningStillDisposesTheReturnedResource() {
         IXunitTest test = Current;
         TestContext.SetForTest(test, TestEngineStatus.Running, TestContext.Current.CancellationToken);
         using TestContext cancelled = Assert.IsType<TestContext>(TestContext.Current);
-        TaskCompletionSource<bool> settled = new(TaskCreationOptions.RunContinuationsAsynchronously);
         Fixtures own = new();
         await own.OnTestStartingAsync(test);
-        await own.TakeAsync(IO.pure(new Fixture<Unit>(unit, _ => IO.lift(environment => ignore(settled.TrySetResult(environment.Token.IsCancellationRequested))))));
-        cancelled.CancelCurrentTest();
-        await own.OnTestFinishedAsync(test);
-        Assert.True(settled.Task.IsCompletedSuccessfully);
-        Assert.False(await settled.Task);
+        Atom<int> disposals = Atom(0);
+        TaskCompletionSource<Disposable> opened = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Disposable resource = new(() => {
+            _ = disposals.Swap(static count => count + 1);
+            return ValueTask.CompletedTask;
+        });
+
+        try {
+            Task<Disposable> taking = own.OwnAsync(token => {
+                Assert.Equal(cancelled.CancellationToken, token);
+                return new ValueTask<Disposable>(opened.Task);
+            }).AsTask();
+            cancelled.CancelCurrentTest();
+            opened.SetResult(resource);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => taking);
+        } finally {
+            await own.OnTestFinishedAsync(test);
+        }
+        Assert.Equal(1, disposals.Value);
+    }
+
+    [Fact]
+    public async Task ConcurrentActionsCanRendezvousAndKeepTheirInputOrder() {
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        TaskCompletionSource laterCompleted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        string[] order = await Fixtures.TogetherAsync(
+            async () => {
+                await laterCompleted.Task.WaitAsync(cancellation);
+                return "first";
+            },
+            () => {
+                laterCompleted.SetResult();
+                return Task.FromResult("second");
+            });
+
+        Assert.Equal(["first", "second"], order);
     }
 
     [Fact]
     public async Task OpeningThatFinishesAfterTheTestReleasesItsDirectory() {
         Fixtures own = new();
         TaskCompletionSource<Fixture<DirectoryInfo>> opened = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        await own.OnTestStartingAsync(Current);
+        IXunitTest test = Current;
+        await own.OnTestStartingAsync(test);
         CancellationToken cancellation = TestContext.Current.CancellationToken;
-        Task<DirectoryInfo> taking = own.TakeAsync(IO.liftAsync(() => opened.Task.WaitAsync(cancellation))).AsTask();
-        await own.OnTestFinishedAsync(Current);
+        Task<DirectoryInfo> taking = own.TakeAsync(token => new ValueTask<Fixture<DirectoryInfo>>(opened.Task.WaitAsync(token))).AsTask();
+        TestContext.SetForTest(test, TestEngineStatus.CleaningUp, cancellation, TestResultState.FromException(0, new FormatException()));
+        using TestContext cleanup = Assert.IsType<TestContext>(TestContext.Current);
+        await own.OnTestFinishedAsync(test);
 
-        Fixture<DirectoryInfo> folder = await Fixtures.Folder.RunAsync(TestContext.Current.CancellationToken);
+        Fixture<DirectoryInfo> folder = await Fixtures.Folder(cancellation);
         try {
-            opened.SetResult(folder);
+            opened.SetResult(folder with {
+                Settle = result => IO.lift(() => Assert.Equal(TestResult.Failed, result)) >> folder.Settle(result),
+            });
             await Assert.ThrowsAsync<InvalidOperationException>(() => taking.WaitAsync(cancellation));
             Assert.False(Directory.Exists(folder.Value.FullName));
         } finally {
@@ -74,5 +147,122 @@ public sealed class FixturesTests {
         } finally {
             await own.OnTestFinishedAsync(Current);
         }
+    }
+
+    [Fact]
+    public async Task ASettlementThatCancelsItsOwnEffectStillReleasesOlderFixtures() {
+        Fixtures own = new();
+        await own.OnTestStartingAsync(Current);
+        string path = await own.PathAsync(nameof(ASettlementThatCancelsItsOwnEffectStillReleasesOlderFixtures));
+        try {
+            await File.WriteAllTextAsync(path, nameof(path), TestContext.Current.CancellationToken);
+            await own.TakeAsync(IO.pure(new Fixture<Unit>(unit, static _ =>
+                IO.lift(static environment => {
+                    environment.Source.Cancel();
+                    return unit;
+                }) >> unitIO)));
+
+            ErrorException cancelled = await Assert.ThrowsAnyAsync<ErrorException>(() => own.OnTestFinishedAsync(Current).AsTask());
+            Assert.Equal(Errors.Cancelled.Code, cancelled.ToError().Code);
+            Assert.False(File.Exists(path));
+        } finally {
+            await own.OnTestFinishedAsync(Current);
+        }
+    }
+
+    [Fact]
+    public void TemporaryFolderRejectsInvalidPrefixCharactersBeforeCreatingTheDirectory() {
+        Assert.All(Path.GetInvalidFileNameChars(), character => Assert.Throws<ArgumentException>("prefix", () => {
+            using TemporaryFolder folder = new($"folder{character}prefix");
+        }));
+    }
+
+    [Fact]
+    public void TemporaryFoldersWithTheSamePrefixAreIndependent() {
+        const string Prefix = "模型-";
+        using TemporaryFolder first = new(Prefix);
+        using TemporaryFolder second = new(Prefix);
+        Assert.StartsWith(Prefix, first.Root.Name, StringComparison.Ordinal);
+        Assert.StartsWith(Prefix, second.Root.Name, StringComparison.Ordinal);
+
+        string marker = Path.Join(second.FullName, nameof(second));
+        File.WriteAllText(marker, nameof(second));
+        first.Dispose();
+
+        Assert.False(Path.Exists(first.FullName));
+        Assert.Equal(nameof(second), File.ReadAllText(marker), StringComparer.Ordinal);
+    }
+
+    [Fact]
+    public void AReplacementFileProducesADisposalFailureAndKeepsItsContents() {
+        using TemporaryFolder folder = new();
+        Directory.Delete(folder.FullName);
+        File.WriteAllText(folder.FullName, nameof(folder));
+        try {
+            Assert.ThrowsAny<IOException>(folder.Dispose);
+            Assert.Equal(nameof(folder), File.ReadAllText(folder.FullName), StringComparer.Ordinal);
+        } finally {
+            File.Delete(folder.FullName);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DisposingAgainLeavesTheNewOwnerAtTheReleasedPath(bool removedBeforeDisposal) {
+        using TemporaryFolder folder = new();
+        string root = folder.Root.FullName;
+        DirectoryInfo nested = Directory.CreateDirectory(Path.Join(root, "nested"));
+        File.WriteAllText(Path.Join(nested.FullName, "content"), "original");
+
+        if (removedBeforeDisposal)
+            Directory.Delete(root, recursive: true);
+
+        folder.Dispose();
+        Assert.False(Directory.Exists(root));
+
+        Directory.CreateDirectory(root);
+        try {
+            string replacement = Path.Join(root, "content");
+            File.WriteAllText(replacement, "replacement");
+            folder.Dispose();
+            Assert.Equal("replacement", File.ReadAllText(replacement), StringComparer.Ordinal);
+        } finally {
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(".")]
+    [InlineData("..")]
+    [InlineData("nested/file.ext")]
+    [InlineData("file\0.ext")]
+    public Task InvalidFileNamesAreRejectedBeforeTakingAFolder(string fileName)
+        => Assert.ThrowsAsync<ArgumentException>(nameof(fileName), () => new Fixtures().PathAsync(fileName).AsTask());
+
+    [Fact]
+    public async Task PathsWithTheSameNameAreIndependentAndReleasedAtTestEnd() {
+        Fixtures own = new();
+        await own.OnTestStartingAsync(Current);
+        string first;
+        string second;
+        try {
+            const string FileName = "模型.3dm";
+            first = await own.PathAsync(FileName);
+            second = await own.PathAsync(FileName);
+            Assert.Equal(FileName, Path.GetFileName(first), StringComparer.Ordinal);
+            Assert.Equal(FileName, Path.GetFileName(second), StringComparer.Ordinal);
+            CancellationToken cancellation = TestContext.Current.CancellationToken;
+            await File.WriteAllTextAsync(first, nameof(first), cancellation);
+            await File.WriteAllTextAsync(second, nameof(second), cancellation);
+            Assert.Equal(nameof(first), await File.ReadAllTextAsync(first, cancellation), StringComparer.Ordinal);
+            Assert.Equal(nameof(second), await File.ReadAllTextAsync(second, cancellation), StringComparer.Ordinal);
+        } finally {
+            await own.OnTestFinishedAsync(Current);
+        }
+        Assert.False(Directory.Exists(Path.GetDirectoryName(first)));
+        Assert.False(Directory.Exists(Path.GetDirectoryName(second)));
     }
 }

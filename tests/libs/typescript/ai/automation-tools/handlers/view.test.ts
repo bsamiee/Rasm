@@ -215,6 +215,7 @@ it.effect('captures a rectangle of the last image at its place on the screen', (
         assert.deepStrictEqual(yield* Ref.get(sources), [
             {
                 _tag: 'region',
+                window: window.number,
                 frame: [
                     [220, 280],
                     [120, 80],

@@ -155,11 +155,21 @@ def lighting(image: bpy.types.Image | None, config: PyOpenColorIO.Config) -> Out
 
 def filled(image: bpy.types.Image, plane: NDArray[numpy.float32]) -> Outcome[None]:
     """Writes associated plane into pixels, widening gray and padding channels."""
+    match plane.shape:
+        case (height, width, channels) if (width, height) == tuple(image.size) and 0 < channels <= image.channels:
+            pass
+        case _:
+            return Error(Fault.of(Reason.OUTSIDE, image, plane.shape, member="image pixel dimensions"))
     straight = unassociated(plane) if _straight(image) else plane
-    color = numpy.repeat(straight, 3, axis=-1) if straight.shape[2] == 1 else straight
-    padded = numpy.pad(color, ((0, 0), (0, 0), (0, image.channels - color.shape[2])))
-    numpy.copyto(padded[..., 3:4], 1.0, where=color.shape[2] < 4 and image.channels == 4)
-    return catch(image.pixels.foreach_set, exception=TypeError)(padded[::-1].reshape(-1)).map_error(partial(Fault.of, Refusal.REFUSED, image)).map(lambda _: image.update())
+    color = numpy.repeat(straight, 3, axis=-1) if channels == 1 and image.channels >= 3 else straight
+    channels = color.shape[2]
+    if image.channels == channels:
+        buffer = numpy.ascontiguousarray(color[::-1])
+    else:
+        buffer = numpy.zeros((height, width, image.channels), dtype=numpy.float32)
+        buffer[..., :channels] = color[::-1]
+        buffer[..., 3:4] = 1.0
+    return catch(image.pixels.foreach_set, exception=TypeError)(buffer.reshape(-1)).map_error(partial(Fault.of, Refusal.REFUSED, image)).map(lambda _: image.update())
 
 
 def _straight(image: bpy.types.Image) -> bool:

@@ -250,8 +250,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 compared(powers.iter().copied(), fixture.expected.iter().copied(), 1.0e-9, "band sums hold the floor and the known tone")?;
                 Ok(digest(powers.iter().map(|power| power.to_le_bytes())))
             },
-        )
-        .map(Case::concurrent),
+        ),
     )
     .chain(
         Case::new(
@@ -305,8 +304,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 )?;
                 Ok(digest(output.samples.iter().map(|sample| sample.to_le_bytes())))
             },
-        )
-        .map(Case::concurrent),
+        ),
     )
     .chain(
         Case::new(

@@ -114,12 +114,16 @@ public static unsafe class Histories {
 
     public static IO<ArrayBidirectionalGraph<Guid, SEquatableEdge<Guid>>> Graph(RhinoDoc doc, Guid id)
         => GraphSearch.Reach(
-                id,
+                [id],
                 vertex => IO.lift(() => Conversions.Required(doc.Objects.FindId(vertex), subject: vertex).Map(found =>
                     Conversions.Rows(found.HistoryParents()).Map(parent => new SEquatableEdge<Guid>(parent, vertex))
                     + Conversions.Rows(found.HistoryChildren()).Map(child => new SEquatableEdge<Guid>(vertex, child)))),
-                static edges => edges)
-            .Map(static reached => reached.Graph)
+                static (vertex, edges) => edges.Map(edge => edge.GetOtherVertex(vertex)))
+            .Map(static reached => {
+                ILookup<Guid, SEquatableEdge<Guid>> outgoing = reached.Vertices.Bind(vertex => reached.Readings[vertex].ToSeq().Bind(static edges => edges))
+                    .Distinct().ToLookup(static edge => edge.Source);
+                return reached.Vertices.ToBidirectionalGraph(vertex => outgoing[vertex]).ToArrayBidirectionalGraph();
+            })
             .OnMainThread;
 
     public static IO<(bool MissingAntecedents, bool Descendant, bool Antecedent)> Relation(RhinoDoc doc, Guid id, Guid other)

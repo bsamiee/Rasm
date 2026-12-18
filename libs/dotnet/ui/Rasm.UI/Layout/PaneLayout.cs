@@ -226,12 +226,13 @@ internal static class PaneLayout {
 
     private static Option<SKSize> Sized(PaneAsk ask, SolvedTheme theme, float room, float tall) {
         float Extent(Sizing sizing, float space, float content) => float.Min(space, sizing.Based(sizing.Stretches ? space : content, space, theme));
+        bool NeedsContent(Sizing sizing) => sizing is not (Sizing.Fixed or Sizing.Share) && !sizing.Stretches;
 
         return from available in Some(new SKSize(room, tall)).Filter(size => Fits(ask, theme, size))
-               let natural = ask.Fitted(available.Width)
-               let width = Extent(ask.Width, room, natural.Width)
-               let fit = width.CompareTo(natural.Width) is 0 || width.CompareTo(room) is 0 ? natural : ask.Fitted(width)
-               let height = Extent(ask.Height, tall, fit.Height)
+               let natural = NeedsContent(ask.Width) ? Some(ask.Fitted(available.Width)) : None
+               let width = Extent(ask.Width, available.Width, natural.Map(static fit => fit.Width).IfNone(0f))
+               let height = Extent(ask.Height, available.Height, NeedsContent(ask.Height)
+                   ? natural.Filter(_ => width == available.Width).IfNone(() => ask.Fitted(width)).Height : 0f)
                where width > 0f && height > 0f
                select new SKSize(width, height);
     }

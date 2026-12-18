@@ -125,7 +125,6 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         |stream| stream.values.iter().copied().collect::<Summary>(),
         Stream::sketched,
     )
-    .map(Case::concurrent)
     .chain(
         Case::new(
             SAMPLES,

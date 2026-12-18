@@ -156,14 +156,4 @@ let benchmarks: @Sendable () -> Void = {
     } setup: {
         frameTimes.map { time in CGPoint(x: displayBounds.midX + cos(time * 32) * (42 + 28 * time), y: displayBounds.midY + sin(time * 32) * (42 + 28 * time)) }
     }
-    Benchmark("StripDynamicsPolicy.spring", configuration: .init(tags: ["frames": "\(frameTimes.count)"])) { _, policy in
-        blackHole(frameTimes.map { time in policy.spring(displacement: -960, velocity: 240, at: time) })
-    } setup: {
-        StripDynamicsPolicy(response: 0.35, dampingRatio: 0.85)
-    }
-    Benchmark("StripDynamicsPolicy.rubberBand", configuration: .init(tags: ["frames": "\(frameTimes.count)"])) { _, policy in
-        blackHole(frameTimes.map { time in policy.rubberBand(time * 800 - 200, within: 0...1_200) })
-    } setup: {
-        StripDynamicsPolicy(response: 0.35, dampingRatio: 0.85)
-    }
 }

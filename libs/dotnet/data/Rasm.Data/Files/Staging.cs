@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using NodaTime;
+using Rasm.Traversals;
 
 namespace Rasm.Data.Files;
 
@@ -26,11 +27,21 @@ public closed record StageState {
 public sealed record StageManifest(Guid StageId, string StagePrefix, Seq<StageEntry> Entries, StageState State) {
     public static StoreCodec<StageManifest> Codec { get; } = StoreCodec.Json<StageManifest>(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver()));
 
+    [JsonIgnore]
+    public Seq<FileReceipt> Receipts => State switch {
+        StageState.Prepared => [],
+        StageState.Sealed { Receipts: var receipts } => receipts,
+        StageState.Committed { Receipts: var receipts } => receipts,
+    };
+
     public Operation<StageManifest> Seal(DigestKind digest) => Operation.Write(Replay.Idempotent, target => target.SealStage(StageId, StagePrefix, digest));
 
     public Operation<StageManifest> Commit(Option<Precondition> when = default) => Operation.Write(Replay.Idempotent, target => target.CommitStage(StageId, StagePrefix, when));
 
     public Operation<Unit> Discard() => Operation.Write(Replay.Idempotent, target => target.DiscardStage(StageId, StagePrefix));
+
+    public Operation<Option<StageManifest>> Recover(Option<Precondition> condition = default)
+        => StagedSet.Recover(StagePrefix, NodaTime.Duration.Zero, condition, Some(StageId)).Map(static manifests => manifests.Head);
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -133,7 +144,7 @@ public abstract class StageBackend {
                 : IO.fail<Unit>(Rejected(stageId, prefix, decision))),
         };
 
-    internal Fin<IO<IO<Seq<StageManifest>>>> Recover(string prefix, NodaTime.Duration staleAfter, Option<Precondition> when, IO<Instant> now) {
+    internal Fin<IO<IO<Seq<StageManifest>>>> Recover(string prefix, NodaTime.Duration staleAfter, Option<Precondition> when, IO<Instant> now, Option<Guid> stage) {
         return (Fault.Unless(staleAfter >= NodaTime.Duration.Zero, DataReason.Invalid, (Prefix: prefix, StaleAfter: staleAfter)),
                 Validate(Guid.Empty, prefix, []),
                 ValidateCondition(when))
@@ -144,7 +155,7 @@ public abstract class StageBackend {
             .As();
 
         IO<Seq<StageManifest>> Recover(Option<Instant> cutoff)
-            => DiscoverStale(prefix, cutoff)
+            => stage.Map(static id => IO.pure(Seq(id))).IfNone(() => DiscoverStale(prefix, cutoff))
                 .Bind(found => found.Map<K<IO, Option<StageManifest>>>(stageId => Recovered(stageId, prefix, cutoff, when)).PartitionFallible().As())
                 .Bind(static outcome => outcome.Fails.IsEmpty ? IO.pure(outcome.Succs.Somes()) : IO.fail<Seq<StageManifest>>(Error.Many(outcome.Fails)));
     }
@@ -206,6 +217,19 @@ public static class StagedSet {
     public static Operation<StageManifest> Prepare(Guid stageId, string prefix, Seq<(string RelativeName, string DestinationKey)> entries)
         => Operation.Write(Replay.Idempotent, target => target.PrepareStage(stageId, prefix, entries));
 
-    public static Operation<Seq<StageManifest>> Recover(string prefix, NodaTime.Duration staleAfter, Option<Precondition> when = default)
-        => Operation.Write(Replay.Idempotent, target => target.RecoverStages(prefix, staleAfter, when));
+    public static Operation<Seq<StageManifest>> Recover(string prefix, NodaTime.Duration staleAfter, Option<Precondition> when = default, Option<Guid> stage = default)
+        => Operation.Write(Replay.Idempotent, target => target.RecoverStages(prefix, staleAfter, when, stage));
+
+    public static IO<StageManifest> PublishFiles(Store store, FolderPath folder, Guid stageId, string prefix,
+        Seq<(FilePath Path, Func<FilePath, IO<Unit>> Write)> files, Func<StageManifest, IO<Unit>> checkpoint, Option<Precondition> condition = default)
+        => from prepared in store.Run(Prepare(stageId, prefix, files.Map(file =>
+               (Path.GetFileName(file.Path.To()), Path.GetRelativePath(folder.To(), file.Path.To())))))
+           from written in (checkpoint(prepared) >> files.Zip(prepared.Entries).MapM(row =>
+               IO.lift(FilePath.From(Path.Combine(folder.To(), row.Second.StagedKey))).Bind(row.First.Write)).Map(unit))
+               | @catch(error => store.Run(prepared.Discard()).Uninterrupted
+                   .MapFail(cleanup => error + cleanup) >> IO.fail<Unit>(error))
+           from sealedSet in store.Run(prepared.Seal(DigestKind.Xxh128))
+           from decided in checkpoint(sealedSet)
+           from committed in store.Run(sealedSet.Commit(condition))
+           select committed;
 }

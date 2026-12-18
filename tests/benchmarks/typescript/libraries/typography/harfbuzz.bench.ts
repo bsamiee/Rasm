@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { Workload } from '@rasm/bench/workload';
 import { Face } from '@rasm/typography/font/face';
-import { Array, Effect, identity, Layer, Order, Record, Struct } from 'effect';
+import { Array, Effect, Layer, Order, Record, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 import { Buffer, shape } from 'harfbuzzjs';
 import { assert, describe, it } from 'vitest';
@@ -45,7 +45,6 @@ describe('harfbuzzjs', () => {
                             assert.deepStrictEqual(clusters, clusters.toSorted(SCRIPTS[script].order));
                             assert.isTrue(clusters.includes(0) && clusters.every((cluster) => cluster < texts[script].length));
                         },
-                        cost: identity,
                     }),
                 ),
         );

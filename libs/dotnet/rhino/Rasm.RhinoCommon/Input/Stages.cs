@@ -22,16 +22,21 @@ public sealed record Stages<TState, T>(TState Start, Func<TState, Prompt<StageSt
     public Seq<Property<TState>> Properties { get; init; }
     public Option<Func<TState, Seq<Property<TState>>>> PropertiesAt { get; init; }
     public Seq<Command<TState>> Commands { get; init; }
+    public Func<TState, TState, TState> Rewind { get; init; } = static (_, earlier) => earlier;
     public Func<TState, Commit<TState>, IO<StageStep<TState, T>>> Changed { get; init; } =
         static (state, commit) => IO.lift(commit.Change(state)).Map(static StageStep<TState, T> (next) => new StageStep<TState, T>.Next(next) { Undoable = false });
+    public Func<TState, IO<StageStep<TState, T>>> Executed { get; init; } =
+        static state => IO.pure<StageStep<TState, T>>(new StageStep<TState, T>.Next(state) { Undoable = false });
 
     public IO<T> Ask(RhinoDoc doc) => Monad.recur<IO, (TState Current, Seq<TState> Earlier), T>((Start, []), trail => Staged(doc, trail)).As().OnMainThread;
 
     private IO<Next<(TState Current, Seq<TState> Earlier), T>> Staged(RhinoDoc doc, (TState Current, Seq<TState> Earlier) trail) {
         Prompt<StageStep<TState, T>> asked = Prompt(trail.Current);
-        Option<StageStep<TState, T>.Next> back = trail.Earlier.Head.Map(static earlier => new StageStep<TState, T>.Next(earlier) { Undoable = false });
+        Option<StageStep<TState, T>.Next> back = trail.Earlier.Head.Map(earlier =>
+            new StageStep<TState, T>.Next(Rewind(trail.Current, earlier)) { Undoable = false });
         Seq<Property<TState>> properties = PropertiesAt.Map(read => read(trail.Current)).IfNone(Properties);
-        PromptOptions<StageStep<TState, T>> options = PromptOptions.Of(properties, trail.Current, commit => Changed(trail.Current, commit), Commands);
+        PromptOptions<StageStep<TState, T>> options = PromptOptions.Of(properties, trail.Current, commit => Changed(trail.Current, commit),
+            Commands, afterOperation: Some(() => Executed(trail.Current)));
         return (asked with {
             Options = options.Rows.IsEmpty ? asked.Options : Some(options with { Rows = asked.Options.ToSeq().Bind(static held => held.Rows) + options.Rows }),
             Accepts = asked.Accepts with {

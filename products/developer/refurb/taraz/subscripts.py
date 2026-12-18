@@ -2,6 +2,7 @@
 
 from collections.abc import Iterable
 import ctypes
+from itertools import chain
 from typing import override, Self
 
 from mypy.nodes import AssignmentStmt, ClassDef, IndexExpr, NameExpr, RefExpr
@@ -41,20 +42,21 @@ class ErrorUnsubscriptableBuiltin(Rule):
     def found(cls, file: File, /) -> Iterable[Self]:
         """Reports each assigned value or base class subscripting such a class or an alias of one, under the name typeshed declares it by at the checked version."""
 
-        def declared(statement: AssignmentStmt) -> tuple[Edit, ...]:
-            match statement.lvalues:
-                case [NameExpr(name=name)]:
-                    return (Edit.of(statement, f"type {name} = {file.text(statement.rvalue)}"),)
+        def declared(value: IndexExpr, statement: AssignmentStmt | None) -> tuple[Edit, ...]:
+            match statement:
+                case AssignmentStmt(lvalues=[NameExpr(name=name)]):
+                    return (Edit.of(statement, f"type {name} = {file.text(value)}"),)
                 case _:
                     return ()
 
-        sites = (
-            ()
-            if file.version >= (3, 14)
-            else (*((statement.rvalue, declared(statement)) for statement in file.nodes(AssignmentStmt)), *((base, ()) for definition in file.nodes(ClassDef) for base in definition.base_type_exprs))
+        if file.version >= (3, 14):
+            return ()
+        sites = chain(
+            ((statement.rvalue, statement) for statement in file.nodes(AssignmentStmt)),
+            ((base, None) for definition in file.nodes(ClassDef) for base in definition.base_type_exprs),
         )
         return (
-            cls.at(value, f"`{name}` has no `__class_getitem__` before Python 3.14, declare a `type` alias or annotate it unsubscripted", edits)
-            for value, edits in sites
+            cls.at(value, f"`{name}` has no `__class_getitem__` before Python 3.14, declare a `type` alias or annotate it unsubscripted", declared(value, statement))
+            for value, statement in sites
             if isinstance(value, IndexExpr) and isinstance(value.base, RefExpr) and (name := info.fullname if (info := named(value.base.node)) is not None else value.base.fullname) in _UNSUBSCRIPTABLE
         )

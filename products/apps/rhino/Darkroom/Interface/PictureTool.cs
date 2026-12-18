@@ -28,17 +28,20 @@ namespace Darkroom.Interface;
 internal closed record CompareSide {
     internal sealed record Plain : CompareSide;
     internal sealed record Prior : CompareSide;
-    internal sealed record Model(Guid Mode) : CompareSide;
+    internal sealed record Model(Guid Mode, Guid Viewport) : CompareSide;
     internal sealed record Channel(RenderChannel Source) : CompareSide;
 }
 
 internal closed record PictureKind {
     internal sealed record Graded(EffectChain Stack) : PictureKind;
     internal sealed record Plain : PictureKind;
-    internal sealed record Stops(EffectChain Stack, Unicolour Above, float BurnStops = 3.4f, float Step = ScopeKind.ContourInterval) : PictureKind;
+    internal sealed record Stops(EffectChain Stack, Unicolour Above, float BurnStops = ScopeKind.BurnStops, float Step = ScopeKind.ContourInterval) : PictureKind;
     internal sealed record Keyed(EffectChain Stack, FrameKey Key, CompareSide Against) : PictureKind;
-    internal sealed record Isolated(EffectChain Stack, Coverage Mask, bool DimOutside, Unicolour Outline, Option<IsolationHatch> Hatch = default) : PictureKind;
+    internal sealed record Isolated(EffectChain Stack, Coverage Mask, bool DimOutside, Unicolour Outline, Option<IsolationHatch> Hatch = default) : PictureKind {
+        public Option<Guid> Effect { get; init; }
+    }
     internal sealed record Film(EffectChain Stack, Guid Effect, DifferenceGain Gain, bool LightTheme) : PictureKind;
+    internal sealed record Channel(RenderChannel Source) : PictureKind;
     internal sealed record ModelCapture(CameraView Camera, Guid Mode) : PictureKind;
 }
 
@@ -48,6 +51,7 @@ internal sealed partial class PartBy {
     public static readonly PartBy Object = new();
     public static readonly PartBy Light = new();
     public static readonly PartBy Distance = new();
+    public static readonly PartBy Hue = new();
 }
 
 [SmartEnum]
@@ -63,7 +67,10 @@ internal sealed partial class VaryBy {
 internal closed record PictureTool {
     internal sealed record Light : PictureTool;
     internal sealed record Strip(TestStrip Bands) : PictureTool;
-    internal sealed record Compare(FrameKey By, CompareSide Against) : PictureTool;
+    internal sealed record Compare(FrameKey By, CompareSide Against) : PictureTool {
+        internal static bool IsVertical(FrameKey.Line line)
+            => float.Abs(line.Across.To.Vector.Y - line.Across.From.Vector.Y) >= float.Abs(line.Across.To.Vector.X - line.Across.From.Vector.X);
+    }
     internal sealed record Stops : PictureTool;
     internal sealed record Frame(FrameRatio Ratio) : PictureTool {
         public bool SafeFrames { get; init; }
@@ -74,13 +81,26 @@ internal closed record PictureTool {
     internal sealed record Changes : PictureTool;
     internal sealed record Layers : PictureTool {
         public HashSet<Key> Hidden { get; init; }
+        public Option<RenderChannel> Channel { get; init; }
     }
 }
 
 internal closed record PicturePreview {
     internal sealed record Look(Guid Id) : PicturePreview;
-    internal sealed record Chain(EffectChain Stack, Option<Guid> Difference = default) : PicturePreview;
+    internal sealed record Chain(EffectChain Stack) : PicturePreview;
+    internal sealed record Layer(Guid Id, LayerProof Mode) : PicturePreview;
+
+    internal EffectChain Applied(EffectChain stack, LookLibrary looks)
+        => this switch {
+            Look look => looks.Resolve(Some(look.Id), stack),
+            Chain chain => chain.Stack,
+            Layer layer => stack.Find(layer.Id).Bind(effect => stack.Applied(new EffectEdit.Replace(effect with {
+                On = layer.Mode is not LayerProof.Bypassed,
+            })).ToOption()).IfNone(stack),
+        };
 }
+
+internal enum LayerProof { Enabled, Bypassed, Difference }
 
 internal closed record StripContent {
     internal sealed record Looks : StripContent;
@@ -108,6 +128,7 @@ internal sealed record TestBand(int Index, string Label, bool Current, Option<Ef
 
 internal sealed record TestStrip(StripSource Source, int StepZoom = 0,
     Option<(int Index, long Started)> Filling = default) {
+    internal object Session { get; } = new();
     public int Page { get; init; }
 
     internal int PageCount(DarkroomState room) => Source is StripSource.Looks ? ComparisonPage.Count(room.Looks.Stacks.Count) : 1;
@@ -159,32 +180,46 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0,
     private sealed record Strengths(TestStrip Strip, Key Setting, EffectChain Stack, QuantityFormat Format) : EffectReader<Seq<TestBand>> {
         public override Seq<TestBand> Read<T>(Effect<T> effect)
             => effect.Kind.Strength.Filter(main => main.Key == Setting).Match(
-                Some: main => main.Open(new Steps<Effect>(this, main, effect, identity)),
+                Some: main => main.Open(new Steps<Effect>(this, main, effect, static held => Some(held), static (_, held) => held)),
                 None: () => Property.Derived<T>().Find(member => member.Key == Setting)
-                    .Map(member => member.Open(new Steps<T>(this, member, effect.State, state => effect with { State = state }))).IfNone([]));
+                    .Map(member => member.Open(new Steps<T>(this, member, effect,
+                        static held => held is Effect<T> typed ? Some(typed.State) : None,
+                        static (held, state) => held is Effect<T> typed ? typed with { State = state } : Fault.Of(DarkroomReason.Missing, held.Id)))).IfNone([]));
     }
 
-    private sealed record Steps<TState>(Strengths Bands, Property<TState> Property, TState Current,
-        Func<TState, Effect> Make) : IShapeReader<Seq<TestBand>> where TState : notnull {
+    private sealed record Steps<TState>(Strengths Bands, Property<TState> Property, Effect Effect,
+        Func<Effect, Option<TState>> Project, Func<Effect, TState, Fin<Effect>> Replace) : IShapeReader<Seq<TestBand>> where TState : notnull {
         public Seq<TestBand> Read<T>() where T : notnull
-            => Property is Property<TState, T> member && member.Domain(Current) is Domain<T>.Measured { Scale: var scale }
-                && Bands.Strip.Step(scale) is > 0d and var step
-                ? member.Read(Current).Bind(static value => Domain.Number(value)).Map(center => {
-                    double low = double.Clamp(center - 2d * step, scale.Low.At, double.Max(scale.Low.At, scale.High.At - 4d * step));
-                    int nearest = int.CreateSaturating(double.Round((center - low) / step, MidpointRounding.ToEven));
-                    return toSeq(Range(0, 5)).Choose(index => Property.Changed(Current, _ => index == nearest ? center : low + index * step)
-                        .Bind(static changed => changed.ToOption()).Bind(value => {
-                            EffectEdit.Replace edit = new(Make(value));
-                            return Bands.Stack.Applied(edit).ToOption().Map(stack =>
-                                new TestBand(index, Property.Said(value, Bands.Format), index == nearest, Some(stack), state => state.Apply(edit)));
-                        }));
-                }).IfNone([])
-                : [];
+            => Property is Property<TState, T> member ? (from current in Project(Effect)
+                from range in member.Domain(current) is Domain<T>.Measured measured ? Some(measured.Scale) : None
+                let step = Bands.Strip.Step(range)
+                where double.IsFinite(step) && step > 0d
+                from center in member.Read(current).Bind(static value => Domain.Number(value))
+                select Around(range, center, step)).IfNone([]) : [];
+
+        private Seq<TestBand> Around(Scale scale, double center, double step) {
+            double low = double.Clamp(center - 2d * step, scale.Low.At, double.Max(scale.Low.At, scale.High.At - 4d * step));
+            int nearest = int.CreateSaturating(double.Round((center - low) / step, MidpointRounding.ToEven));
+            return toSeq(Range(0, 5)).Choose(index => {
+                double sample = index == nearest ? center : low + index * step;
+                Fin<EffectEdit.Replace> Edited(Effect held)
+                    => from state in Project(held).ToFin(Fault.Of(DarkroomReason.Missing, held.Id))
+                       from updated in Property.Changed(state, _ => sample).ToFin(Fault.Of(DarkroomReason.Missing, Property.Key)).Bind(identity)
+                       from changed in Replace(held, updated)
+                       select new EffectEdit.Replace(changed with { On = true });
+                return from edit in Edited(Effect).ToOption()
+                       from value in Project(edit.Effect)
+                       from stack in Bands.Stack.Applied(edit).ToOption()
+                       select new TestBand(index, Property.Said(value, Bands.Format), Effect.On && index == nearest, Some(stack),
+                           state => state.Stack.Find(Effect.Id).ToFin(Fault.Of(DarkroomReason.Missing, Effect.Id)).Bind(Edited).Map(state.Apply));
+            });
+        }
     }
 }
 
 internal closed record FrameRatio {
     internal sealed record Whole : FrameRatio;
+    internal sealed record Crop : FrameRatio;
     internal sealed record Proportion(int Wide, int Tall) : FrameRatio;
 
     internal sealed record Paper(SheetSize Size, SheetOrientation Orientation, double Dpi = 300d) : FrameRatio {
@@ -201,6 +236,13 @@ internal closed record FrameRatio {
         }
 
         public RenderSize.Fixed RenderSize => new(Pixels) { Print = Some((Dpi, PrintUnit)) };
+
+        internal Option<Factor> SheetAspect {
+            get {
+                (UnitsNet.Length width, UnitsNet.Length height) = Orientation.Extent(Size);
+                return Factor.Validated((float)(width.Meters.ToDouble() / height.Meters.ToDouble())).ToOption();
+            }
+        }
     }
 
     public static FrameRatio ThreeTwo { get; } = new Proportion(3, 2);
@@ -224,9 +266,9 @@ internal closed record FrameRatio {
 
     public Option<Factor> Aspect
         => this switch {
-            Whole => None,
+            Whole or Crop => None,
             Proportion ratio => Factor.Validated((float)ratio.Wide / ratio.Tall).ToOption(),
-            Paper { Pixels: var pixels } => Factor.Validated((float)pixels.Width / pixels.Height).ToOption(),
+            Paper paper => paper.SheetAspect,
         };
 
     public double AspectAt(Size view)
@@ -241,17 +283,21 @@ internal closed record FrameRatio {
             })
             .Map(static share => new UnitRect(UnitPoint.Clamped((Vector2.One - share) / 2f), UnitPoint.Clamped((Vector2.One + share) / 2f)));
 
-    public UnitRect Resized(UnitRect prior, UnitRect moved, Size view) {
-        Vector2 size = moved.High.Vector - moved.Low.Vector;
-        return size.X * view.Width < 1f || size.Y * view.Height < 1f
-            ? prior
-            : Area(view)
-                .Map(area => area.High.Vector - area.Low.Vector)
-                .Map(span => span * float.Min(size.X / span.X, size.Y / span.Y))
-                .Map(extent => prior.Low == moved.Low
-                    ? new UnitRect(prior.Low, UnitPoint.Clamped(prior.Low.Vector + extent))
-                    : new UnitRect(UnitPoint.Clamped(prior.High.Vector - extent), prior.High))
-                .IfNone(moved);
+    public UnitRect Resized(UnitRect prior, UnitRect moved, Size view)
+        => prior.Low == moved.Low ? Resized(prior, prior.Low, moved.High, view) : Resized(prior, prior.High, moved.Low, view);
+
+    public UnitRect Resized(UnitRect prior, UnitPoint fixedCorner, UnitPoint pointer, Size view) {
+        Vector2 anchored = fixedCorner.Vector;
+        Vector2 direction = new(fixedCorner.X == prior.Low.X ? 1f : -1f, fixedCorner.Y == prior.Low.Y ? 1f : -1f);
+        Vector2 requested = (pointer.Vector - anchored) * direction;
+        Vector2 extent = Area(view).Map(area => {
+            Vector2 span = area.High.Vector - area.Low.Vector;
+            return span * float.Min(requested.X / span.X, requested.Y / span.Y);
+        }).IfNone(requested);
+        Vector2 moved = anchored + extent * direction;
+        return requested.X * view.Width >= 1f && requested.Y * view.Height >= 1f
+            ? new UnitRect(UnitPoint.Clamped(Vector2.Min(anchored, moved)), UnitPoint.Clamped(Vector2.Max(anchored, moved)))
+            : prior;
     }
 }
 
@@ -260,6 +306,8 @@ internal sealed partial class ScopeKind {
     private static readonly Fin<PixelExtent> s_plot = PixelExtent.Validated(256, 256);
 
     internal const int ContourInterval = 2;
+    internal const float BurnStops = 3.4f;
+    internal const float HighlightQuantile = 0.995f;
 
     public static AxisRange Stops { get; } = AxisRange.Validated(-8f, 6f).ThrowIfFail();
 

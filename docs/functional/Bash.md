@@ -34,7 +34,7 @@ declare -A j="(${ jq -r '[to_entries[] | .key, "\(.value)"] | @sh' <<<"${json}";
 ```
 - One regex is the schema: its groups refine and split a line in one match, and `${f[*]/*/& %q}` zips producer field names with `BASH_REMATCH`
 - `[[ s =~ re ]]` returns 2 and prints the compile error for an invalid `re`, so a schema typo fails as a defect and never reads as no match
-- Ids decoded to their documented shape enter SQL, regexes, and paths unescaped, `^(.*)/runs/([[:xdigit:]-]{36})/` taking root and id from one path
+- Decode IDs once and pass them through the receiving tool's parameter mechanism. Use path components relative to a known root
 - Names read once go inline: a schema, a constant its flag names (`--revision <sha>`), or a function (`main` too) without arguments or a tested status
 - Every value is one string (a scalar, an `@Q` list, an `@K` record), and `REPLY`, array cells, and arguments nest as `ledger[${o[id]}]=${o[*]@K}`
 - `printf %q` quotes a word for reparsing, `%#q` always single-quotes it, and `%Q` cuts to a precision before quoting (`%.8Q` on an id)
@@ -122,10 +122,11 @@ Status is the result tag, `Fault` names sysexits codes, adapters map foreign sta
 trap 'printf "defect: %s exited %s (pipeline %s) at %s:%s in %s\n" "${BASH_COMMAND}" "$?" "${PIPESTATUS[*]}" \
     "${BASH_SOURCE[0]}" "${LINENO}" "${FUNCNAME[*]-main}" >&2' ERR
 trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
-declare -Ar Fault=([dataerr]=65 [noinput]=66 [unavailable]=69 [tempfail]=75)
-declare -Ar CurlFault=([6]=unavailable [7]=unavailable [22]=noinput [28]=tempfail)
-Http.get() { curl -fsS -- "$1" || return "${Fault[${CurlFault[$?]:?unmapped curl status}]}"; }
-body=${ Http.get "${url}" || case $? in "${Fault[noinput]}") echo null ;; *) return ;; esac;}
+declare -Ar Fault=([noinput]=66)
+body=${ rg --fixed-strings -- "${needle}" "${path}" || case $? in
+    1) return "${Fault[noinput]}" ;;
+    *) return ;;
+esac;}
 export -f Order.sync
 printf '%s\0' "${ids[@]}" | parallel -0 --halt now,fail=1 Order.sync
 ```
@@ -137,6 +138,7 @@ printf '%s\0' "${ids[@]}" | parallel -0 --halt now,fail=1 Order.sync
 - `parallel --halt now,fail=1` stops at the first failure, and `--halt never` exits with its failed-job count after every item
 - `wait -n -p pid "${!job[@]}"` names whichever job or process substitution finished, and a `job[$!]=item` map attributes each failure
 - Unmapped foreign statuses fail the `:?` expansion, an error fatal even inside a tested function
+- Read HTTP status separately when response codes affect behavior. Curl's status 22 groups server errors under `--fail`
 - Another program's database opens as `sqlite3 -ifexists <db> '.timeout <ms>'`, as `-readonly` refuses some WAL files and a lock reads as no row
 - `[[ -v m[${k}] ]]` tests presence, `${m[${k}]-d}` defaults absence, and `${x+set}` separates unset from empty
 - Script bodies and signal traps alone call `exit`, and `BASH_TRAPSIG` lets one trap serve every signal it lists with the conventional `128 + n`

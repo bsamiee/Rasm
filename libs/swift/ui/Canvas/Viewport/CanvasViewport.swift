@@ -25,6 +25,13 @@ public enum CanvasZoomAction: CaseIterable, Hashable, Sendable {
         }
     }
 
+    func isAvailable(in navigation: CanvasNavigation) -> Bool {
+        switch self {
+        case .zoomIn, .zoomOut, .fit: navigation.contains(.magnify)
+        case .resetRotation: navigation.contains(.rotate)
+        }
+    }
+
     public func applying(
         to viewport: CanvasViewport, in bounds: CGRect? = nil, content: CGRect? = nil, fit: CanvasFit = CanvasFit(), step: CGFloat = CanvasStyle.standard.zoomStepFactor
     ) -> CanvasViewport {
@@ -68,6 +75,8 @@ public struct CanvasZoomShortcuts: Sendable {
         self.window = window
         self.focused = focused
     }
+
+    func action(for press: KeyPress) -> CanvasZoomAction? { CanvasZoomAction.allCases.first { action in focused[action]?.contains { $0.key == press.key && $0.modifiers == press.modifiers } == true } }
 }
 
 public struct CanvasViewport: Equatable, Sendable {

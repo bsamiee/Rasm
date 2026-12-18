@@ -85,10 +85,15 @@ file sealed class DeclaredTable(string catalog, string name, Seq<(string Name, s
     // --- [STEPS]
 
     internal Seq<SchemaStep> Steps(HashMap<(string Database, string Name), SystemTable> tables, ILookup<(string Database, string Table), SystemColumn> columnsByTable,
-        (string Temporary, string Structure, string Clauses) target)
-        => (tables.Find((catalog, name)) || renamedFrom.Bind(former => tables.Find((catalog, former)))).Match(
-            Some: live => Altered(live, toSeq(columnsByTable[(catalog, live.Name)]), toSeq(columnsByTable[("", target.Temporary)]), target),
-            None: () => [new SchemaStep.Create(name, $"CREATE TABLE {ClickHouseTypes.Qualified(catalog, name)} ({_listed}) ENGINE = {layout.Clauses}")]);
+        (string Temporary, string Structure, string Clauses) target) {
+        Option<SystemTable> named = tables.Find((catalog, name));
+        Option<SystemTable> former = renamedFrom.Filter(previous => !string.Equals(previous, name, StringComparison.Ordinal))
+            .Bind(previous => tables.Find((catalog, previous)));
+        return named.Bind(_ => former.Map<Seq<SchemaStep>>(previous => [new SchemaStep.Hazard(name, $"both {previous.Name} and {name} exist")]))
+            .IfNone(() => (named || former).Match(
+                Some: live => Altered(live, toSeq(columnsByTable[(catalog, live.Name)]), toSeq(columnsByTable[("", target.Temporary)]), target),
+                None: () => [new SchemaStep.Create(name, $"CREATE TABLE {ClickHouseTypes.Qualified(catalog, name)} ({_listed}) ENGINE = {layout.Clauses}")]));
+    }
 
     private Seq<SchemaStep> Altered(SystemTable live, Seq<SystemColumn> current, Seq<SystemColumn> wanted, (string Temporary, string Structure, string Clauses) target) {
         string table = ClickHouseTypes.Qualified(catalog, name);
@@ -146,6 +151,17 @@ file sealed class DeclaredTable(string catalog, string name, Seq<(string Name, s
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
+
+file sealed class ServerColumns(FluentMappingBuilder mapping) : EntityReader<Unit> {
+    public override Unit Read<T>(Seq<SchemaSpec<T>> specs, Seq<Retirement<T>> retirements)
+        => specs.Choose(static spec => spec switch {
+            SchemaSpec<T>.Computed computed => Some(computed.Column),
+            SchemaSpec<T>.Stored stored => Some(stored.Column),
+            SchemaSpec<T>.Index or SchemaSpec<T>.Statistics or SchemaSpec<T>.Traffic or SchemaSpec<T>.Notices or SchemaSpec<T>.Partitioned
+                or SchemaSpec<T>.TemporalUnique or SchemaSpec<T>.Bm25 or SchemaSpec<T>.Vector or SchemaSpec<T>.Check or SchemaSpec<T>.Default
+                or SchemaSpec<T>.ForeignKey => None,
+        }).Iter(column => mapping.Entity<T>().Property(column.Selector).HasSkipOnInsert(skipOnInsert: true).HasSkipOnUpdate(skipOnUpdate: true));
+}
 
 file sealed class TableReader(ClickHouseDatabase database, string catalog, ISqlBuilder types) : EntityReader<Either<Seq<SchemaStep>, DeclaredTable>> {
     public override Either<Seq<SchemaStep>, DeclaredTable> Read<T>(Seq<SchemaSpec<T>> specs, Seq<Retirement<T>> retirements) {
@@ -289,6 +305,14 @@ internal static class ClickHouseTypes {
 }
 
 internal static class ClickHouseSchema {
+    internal static MappingSchema Mapped(StoreSchema schema) {
+        MappingSchema mapping = new(schema.Mapping, ClickHouseTypes.Schema);
+        FluentMappingBuilder fluent = new(mapping);
+        _ = schema.Entities(new ServerColumns(fluent)).Strict();
+        _ = fluent.Build();
+        return mapping;
+    }
+
     internal static IO<Seq<SchemaStep>> Reconcile(ClickHouseDatabase database, DataConnection session, SchemaMode mode) {
         IO<Unit> Execute(string statement) => IO.liftAsync(env => session.ExecuteAsync(statement, env.Token)).Map(static _ => unit);
 
@@ -297,16 +321,15 @@ internal static class ClickHouseSchema {
                 SchemaStep.Create create => Execute(create.Sql),
                 SchemaStep.Alter alter => Execute(alter.Sql),
                 SchemaStep.Rebuild { Sql: [var create, .., var drop] } rebuild =>
-                    Execute(create).Using(_ => rebuild.Sql.Tail.Init.MapM(Execute), _ => Execute(drop))
-                        .Map(static _ => unit),
-                SchemaStep.Rebuild rebuild => rebuild.Sql.MapM(Execute).Map(static _ => unit),
+                    Execute(create).Using(_ => rebuild.Sql.Tail.Init.IterM(Execute), _ => Execute(drop)),
+                SchemaStep.Rebuild rebuild => rebuild.Sql.IterM(Execute),
                 SchemaStep.Hazard => IO.fail<Unit>(Fault.Of(DataReason.SchemaBlocked, step)),
             };
 
         return from current in IO.liftAsync(env => session.ExecuteAsync<string>("SELECT currentDatabase()", env.Token))
                from steps in Planned(database, session, current)
                from gated in IO.lift(StoreSchema.Gate(mode, steps))
-               from applied in when(mode is not SchemaMode.PlanOnly, gated.MapM(Apply).Map(static _ => unit)).As()
+               from applied in when(mode is not SchemaMode.PlanOnly, gated.IterM(Apply)).As()
                select gated;
     }
 

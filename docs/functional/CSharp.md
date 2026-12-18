@@ -5,13 +5,15 @@ Functional, expression-oriented C# over LanguageExt, Thinktecture, Mapperly, and
 ## [01]-[SHAPES]
 
 Each concept has one owner type, a closed sum of its states over refined fields, and every other shape derives from it:
-- Types exist only for an enforced invariant, a matched case, or owned operations, so a type read once or a record carrying only arguments is a tuple
+- Name types that enforce an invariant, identify a case, or give fields stable public meaning. Use tuples for local intermediate values
 - Structs serve a native layout, a package contract, or a kernel the JIT specializes, and every other type is a sealed record, class, or union
-- Mirrors of an owner (DTO, Raw, Input, Patch, Options) go, as the owner binds through its generated converters and `with` states each patch
+- Derive codecs from the declaring type. Keep a separate representation when another system owns the schema or missing fields change update behavior
 - Siblings differing by a type become one generic (`Id<T>` never reads `T`), by payload one sum of cases, and by data one smart enum table
 - `DomainType<D, R>` gives each refinement a static `From` decoder and a `To` projection, so generic code decodes through `D.From` and no caller casts
-- `closed` bases refuse cases from other assemblies, so a `switch` naming every case needs no discard and a new case reports CS8509 where unhandled
-- PolySharp 1.17.1 supplies `closed` and `union` compiler types on `net10.0`. A `_` or `var` arm hides later cases from exhaustiveness checks
+- Seal terminal cases and match each case explicitly so a new case is visible to every consumer with case-dependent behavior
+- Decode the default state of a struct at the boundary. Arrays, generic buffers, and deserialization can produce it without a constructor call
+- Use a typed non-boxing access pattern for value cases when profiling identifies boxing. Keep the default and normal access patterns consistent
+- Choose wire tags from the data contract. A property name that disambiguates object cases can become optional or overlap after a schema change
 - Products multiply states where sums add them (`bool` beside `T?` holds 4), so each state holds only what it proves (`Placed` holds its `Draft`)
 - `Option<bool>` standing for leave, enable, or disable is a choice an enum or union names, and one `None` never stands for 2 reasons
 
@@ -46,13 +48,19 @@ Parameters run from configuration to policy to data, so one body serves partial 
 
 ```csharp
 public union Due(DateTimeOffset, TimeSpan) {
-    public DateTimeOffset From(DateTimeOffset now) => this switch { DateTimeOffset at => at, TimeSpan span => now + span };
+    public Fin<DateTimeOffset> From(DateTimeOffset now) => this switch {
+        DateTimeOffset at => at,
+        TimeSpan span => Try.lift(() => now + span).Run(),
+        null => new Rejected.Invalid<Due>(this),
+    };
 }
 public static class Orders {
     public static readonly Func<Tier, decimal, Order, decimal> Quote = static (tier, tax, order) => order.Total * (1m - tier.Rate) * (1m + tax);
     public static readonly Func<Order, decimal> Retail = par(Quote, Tier.Basic, 0.2m);
-    public static K<M, Order.Placed> Place<M>(Order.Draft draft, Due due, DateTimeOffset now) where M : Monad<M>, Fallible<M>
-        => guard<Error>(!draft.Lines.IsEmpty, () => new Rejected.Invalid<Order.Draft>(draft)).Bind(_ => M.Pure(new Order.Placed(draft, due.From(now))));
+    public static Fin<Order.Placed> Place(Order.Draft draft, Due due, DateTimeOffset now)
+        => from _ in guard<Error>(!draft.Lines.IsEmpty, () => new Rejected.Invalid<Order.Draft>(draft)).ToFin()
+           from at in due.From(now)
+           select new Order.Placed(draft, at);
 }
 ```
 
@@ -114,10 +122,10 @@ Iteration is a named traversal taking its seed, step, and stop condition as argu
 - Fixed points seed a frontier beside the visited set in a lazy `Generate`, each step expands only new nodes, and `First` ends at an empty frontier
 - `FoldWhile` and `FoldUntil` test `(State, Value)` before each step, and `TakeUntil` keeps the element ending it
 - `FoldM` over a step returning `Fin` stops at the first failure, so its state holds no error field
-- For sequential `IO` over a `Seq`, the local `MapM` uses `Foldable.foldM` and `Seq.Add`. `TraverseM` builds a nested chain of binds
+- Sequence dependent effects with `FoldM`. Collect results only when the caller consumes them, and keep provider queries deferred through projection
 - When overload resolution repeatedly binds a nested query or lambda (CS9236), move the per-item body to a method
 - `ScanBy`, `AggregateBy`, `CountBy`, and `Index()` replace accumulators, `Zip(Tail, f)` and `Segment` read pairs and runs, `TraverseDepthFirst` trees
-- Running totals are one `Scan` zipped onto its source at construction (`items.Zip(items.Scan(zero, step).Tail, pair)`), each read a `Find`
+- Pair items and running totals in a single `Scan` state. Zipping a sequence with its scan uses two enumerators and can repeat effects or provider work
 - Callers holding a derived value pass it to the function taking it, so each traversal runs once per result
 
 ```csharp
@@ -142,7 +150,7 @@ public static class Traversals {
 ## [05]-[FAILURE]
 
 Expected failures are cases of one error union rooted in `Expected`, and each composition step picks short-circuit or accumulation:
-- Tuple `Apply`, `*`, and `Traverse` join every error into `ManyErrors`, `>>` and `MapM` stop at the first, `Validation<F, A>` takes any monoid
+- Combine independent checks under an accumulating applicative. Use a monadic bind when the next check needs the successful value
 - `a | b` returns its first success or last failure, `a + b` its first success or every failure, and `@catch(predicate, f)` recovers one class
 - `IsType<E>` and `Filter<E>` find typed leaves inside `ManyErrors`, where a type pattern on the `Error` misses every accumulated failure
 - `ChronicleT<Ch, M, A>` keeps a value beside non-fatal records: `dictate` adds a record, `confess` ends the run, and `condemn` fails on any record
@@ -165,19 +173,21 @@ public static class Checkout {
 
 Pure functions decide, `IO` and `Eff` describe, dependencies arrive as values, and the host runs each effect once:
 - One record of `Func` and `IO` fields (`Now` in place of `TimeProvider`) holds what its member workflow reads, `Has<Eff<RT>, T>` serves many readers
-- `Traverse`, tuple `Apply`, and `*` start every `IO.liftAsync` effect before awaiting any, while `from`, `>>`, and `MapM` run in order
+- Use applicative composition for independent effects and bind for dependencies. Decide ordering and concurrency from the chosen interpreter
 - `Atom.Swap` and `atomic` over `Ref` rerun their update after a conflicting write, so each update stays pure
-- Updates calling the host run once under `lock`, as a rerun would repeat the call
+- Execute host effects on their owning dispatcher or transaction. Publish an update only when its source revision is still current
+- Give independent effects a degree of parallelism derived from the resource. Pass cancellation through to the operation that can stop it
+- Retry a write when its operation is idempotent or its commit has failed conclusively. Preserve the same operation identity across attempts
 - `memo` holds results weakly and a collection empties it, so it removes repeats inside one computation, and a result kept longer has an owner
 
 ```csharp
-public sealed record Fulfilment(Func<Id<Order>, IO<Option<Order.Draft>>> Draft, Func<Order, IO<Unit>> Save, IO<DateTimeOffset> Now) {
+public sealed record Fulfilment(Func<Id<Order>, IO<Option<Order.Draft>>> Draft, Func<Order.Placed, IO<Unit>> Commit, IO<DateTimeOffset> Now) {
     public IO<Order.Placed> Place(Id<Order> id, Due due)
         => from found in Draft(id)
            from draft in IO.lift(found.ToFin(new Rejected.Missing<Order>(id)))
            from now in Now
-           from placed in Orders.Place<IO>(draft, due, now).As()
-           from _ in Save(placed).Retry(Schedule.exponential(TimeSpan.FromMilliseconds(50)) | Schedule.recurs(3))
+           from placed in IO.lift(Orders.Place(draft, due, now))
+           from _ in Commit(placed)
            select placed;
 }
 ```

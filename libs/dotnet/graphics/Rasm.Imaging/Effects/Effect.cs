@@ -39,6 +39,7 @@ public sealed record EffectLook<T>(string Name, T State) where T : class, IEffec
     public Option<float> Exposure { get; init; }
     public BlendingMode Blend { get; init; } = BlendingMode.Normal;
     public Coverage Where { get; init; } = Coverage.Whole;
+    public Coverage Modulation { get; init; } = Coverage.Whole;
     public Seq<Motion> Motions { get; init; }
 }
 
@@ -61,7 +62,10 @@ public closed record EffectResult {
     public static Option<EffectResult> Graded(PixelPass input, Option<ColorTransform> transform) => transform.Map(EffectResult (grade) => new Picture(new PixelPass.Point(input, grade)));
 
     internal Fin<PixelPass> Joined(PixelPass input, Effect effect, EffectContext context)
-        => effect.Where.Masks(input, context).Bind(masks => this switch {
+        => effect.Where.Masks(input, context, effect.Modulation).Bind(masks => this switch {
+            Picture { Pass: PixelPass.Point { Transform: ColorTransform.Affine affine } point }
+                when effect.Blend == BlendingMode.Normal && masks.IsEmpty && ReferenceEquals(point.Input, input) && effect.Mixed is > 0f and < 1f
+                => input.Graded(new ColorTransform.Affine(affine.Matrix * Matrix4x4.CreateScale(float.Exp2(effect.Exposure))), effect.Mixed),
             Picture { Pass: var pass } => effect.Blend.Mixed(input, pass.Exposed(effect.Exposure), effect.Mixed, masks).IfNone(input),
             Layer { Pass: var pass, Backdrop: var backdrop } => effect.Blend.Radiated(
                 backdrop.Bind(ground => BlendingMode.Normal.Mixed(input, ground, effect.Mixed, masks)).IfNone(input),
@@ -223,6 +227,7 @@ public sealed record EffectKind<T>(Guid Id, EffectStage Stage, EffectFamily Fami
             Exposure = (look.Exposure || Exposure).IfNone(0f),
             Blend = look.Blend,
             Where = look.Where.Layers.IsEmpty ? Where : look.Where,
+            Modulation = look.Modulation,
             Motions = look.Motions,
         }));
 
@@ -250,6 +255,8 @@ public abstract record Effect(Guid Id) : IDomains<Effect> {
     [Description("Stops of light a drawn layer gains before it joins the picture")] public float Exposure { get; init; }
     public BlendingMode Blend { get; init; } = BlendingMode.Normal;
     public Coverage Where { get; init; } = Coverage.Whole;
+    [Description("Spatial variation of the contribution within the placement")]
+    public Coverage Modulation { get; init; } = Coverage.Whole;
     public Seq<Motion> Motions { get; init; }
 
     public Effect Replacing(Effect held)
@@ -259,9 +266,11 @@ public abstract record Effect(Guid Id) : IDomains<Effect> {
             Mix = held.Mix,
             Blend = held.Blend == BlendingMode.Normal ? Blend : held.Blend,
             Where = held.Where.Layers.IsEmpty ? Where : held.Where,
+            Modulation = held.Modulation.Layers.IsEmpty ? Modulation : held.Modulation,
         };
 
-    public bool Plain => Blend == BlendingMode.Normal && Where.Layers.IsEmpty && Motions.IsEmpty;
+    public bool Plain => Blend == BlendingMode.Normal && !Spatial && Motions.IsEmpty;
+    private protected bool Spatial => !Where.Layers.IsEmpty || !Modulation.Layers.IsEmpty;
     public bool Runs => On && Mix is not 0f;
     internal float Mixed => Kind.Mixes ? Mix : 1f;
     internal Fin<Effect> Supported => Fault.Unless((Kind.Mixes || Plain) && (Kind.Exposure.IsSome || Exposure is 0f), ImagingReason.Unsupported, Kind.Id).Map(_ => this);
@@ -274,8 +283,10 @@ public abstract record Effect(Guid Id) : IDomains<Effect> {
 
     internal abstract Fin<Option<EffectStep>> Stepped(PixelPass input, EffectContext context);
 
-    public static Property<Effect, TValue> Setting<T, TValue>(Expression<Func<T, TValue>> member) where T : class, IEffect<T> where TValue : notnull {
-        Property<T, TValue> setting = Property.Of(member);
+    public static Property<Effect, TValue> Setting<T, TValue>(Expression<Func<T, TValue>> member) where T : class, IEffect<T> where TValue : notnull
+        => Setting(Property.Of(member));
+
+    public static Property<Effect, TValue> Setting<T, TValue>(Property<T, TValue> setting) where T : class, IEffect<T> where TValue : notnull {
         Property<Effect, TValue> lifted = setting.Under<Effect>(
             static effect => effect is Effect<T> held ? Some(held.State) : None,
             static (effect, state) => ((Effect<T>)effect) with { State = state });
@@ -297,7 +308,7 @@ public sealed record Effect<T>(Guid Id, EffectKind<T> Of, T State) : Effect(Id) 
         => Runs
             ? State.Cons(toSeq(Motions.Bind(static motion => motion.Curve is MotionCurve.Keys { Points: var keys } ? keys.Map(static key => key.Time) : []).Distinct())
                     .Choose(time => Motions.FoldM(State, (held, motion) => motion.Moved(held, time)).As().ToOption()))
-                .Fold(Where.Needs, static (needs, state) => needs + state.Needs + EffectNeeds.FromLeaves(state))
+                .Fold(Where.Needs + Modulation.Needs, static (needs, state) => needs + state.Needs + EffectNeeds.FromLeaves(state))
                 + Motions.Fold(EffectNeeds.None, static (needs, motion) => needs + motion.Clock.Needs)
             : EffectNeeds.None;
 
@@ -307,6 +318,9 @@ public sealed record Effect<T>(Guid Id, EffectKind<T> Of, T State) : Effect(Id) 
         => from state in Motions.FoldM(State, (held, motion) => motion.Moved(held, context)).As()
            from found in state.Pass(input, context)
            from step in found.Traverse(result => result.Joined(input, this, context).Map(mixed => new EffectStep(
-               this, input, result, ReferenceEquals(mixed, input) ? mixed : new PixelPass.Retained(mixed), Where.Layers.IsEmpty ? state.After(Mixed, context) : context))).As()
+               this, input, result,
+               ReferenceEquals(input, mixed) || (Kind.Stage == EffectStage.SceneLight && mixed is PixelPass.Point { Transform.Statistics.IsEmpty: true })
+                   ? mixed : new PixelPass.Retained(mixed),
+               Spatial ? context : state.After(Mixed, context)))).As()
            select step;
 }

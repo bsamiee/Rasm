@@ -41,6 +41,33 @@ public sealed record CurveEvents(Seq<CurveEvent> Events) {
                     CurveEvent.Overlap overlap => double.Min(overlap.OnCurve.Start.DistanceToSquared(to), overlap.OnCurve.End.DistanceToSquared(to)),
                 }))
             .ToFin(Fault.Of(RhinoReason.Missing, (to, within))));
+
+    public Fin<(double Parameter, Point3d Point)> Nearest(Curve source, Point3d to, Option<Interval> within = default)
+        => from valid in Fault.Unless(to.IsValid, RhinoReason.Invalid, to)
+           let domain = within.Match(Some: interval => Interval.FromIntersection(source.Domain, interval), None: () => source.Domain)
+           from nearest in Events.Fold(Option<(double Parameter, Point3d Point)>.None, (held, found) =>
+               Witness(source, found, domain, to)
+                   .Filter(next => held.ForAll(best => next.Point.DistanceToSquared(to) < best.Point.DistanceToSquared(to))) | held)
+               .ToFin(Fault.Of(RhinoReason.Missing, (to, within)))
+           select nearest;
+
+    private static Option<(double Parameter, Point3d Point)> Witness(Curve source, CurveEvent found, Interval domain, Point3d to)
+        => found switch {
+            CurveEvent.Touch touch => Conversions.Present(domain.IsValid && domain.IncludesParameter(touch.Parameter), (touch.Parameter, touch.OnCurve)),
+            CurveEvent.Overlap overlap => Interval.FromIntersection(domain, overlap.Domain) switch {
+                { IsIncreasing: true } span => OnOverlap(source, span, to),
+                { IsSingleton: true } station => Some((station.T0, source.PointAt(station.T0))),
+                _ => None,
+            },
+        };
+
+    private static Option<(double Parameter, Point3d Point)> OnOverlap(Curve source, Interval span, Point3d to) {
+        using Curve? piece = span == source.Domain ? null : source.Trim(span);
+        Curve? overlap = span == source.Domain ? source : piece;
+        return overlap is not null && overlap.ClosestPoint(to, out double at) && span.IncludesParameter(at)
+            ? Some((at, source.PointAt(at)))
+            : None;
+    }
 }
 
 public closed record CurveCrossing {

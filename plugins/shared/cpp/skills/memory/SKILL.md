@@ -20,13 +20,13 @@ description: "Use when writing or reviewing memory-sensitive C++, covering data 
 
 - Order fields by alignment for private records and assert size and offsets where an ABI defines the layout
 - Derive SoA storage and views from the same field set. Keep columns private to one owner that preserves equal lengths across insertions and erasures
-- Reserve columns before appending. Roll back inserted fields on failure. An earlier reserve can invalidate views even if a later one fails
+- Reserve each column before appending. Publish the new row count only when every column contains the row. Roll back partially inserted fields on failure and scope borrows to intervals without structural edits because a failed insert can still move storage
 - Use contiguous storage for columns exposed as spans. A packed `std::vector<bool>` cannot supply a span of `bool`
 - Check cache-set conflicts at strides of `2^k`. Vary column alignment or tile as AoSoA if conflicts dominate
 - Split cold metadata into a parallel dense array indexed by the same slot index only when hot passes skip the cold table completely
 - Use generational handles for stable identity when entities can move. Validate the generation and occupancy before using the slot's dense index
 - Swap-erase with nonthrowing move assignment, update the moved row's slot, and skip the move when erasing the last row
-- Derive handle index and generation widths from capacity and reuse limits. Retire slots before generation wrap
+- Derive handle index and generation widths from capacity and reuse limits. Retire slots before generation wrap. Include owner identity when a consumer can mix handles from different tables
 - Group concrete types in homogeneous arrays when traversals benefit from static dispatch
 
 ## [02]-[CONTAINERS]
@@ -72,7 +72,8 @@ Select contiguous and open-addressing containers by capacity bound, lookup order
 - Reuse a scratch vector with `clear()`, which keeps its capacity. Destroy arena-backed containers before `release()`
 - Release oversized `thread_local` buffers after bursts
 - Propagate the allocator into nested elements with allocator-aware types (`std::pmr::vector<std::pmr::string>`) or uses-allocator constructors
-- Pass the destination PMR allocator when copying. With unequal allocators, move assignment moves elements and swap is invalid
+- Pass the destination PMR allocator when copying. Move assignment across unequal resources moves elements. Keep both resources equal when swapping container storage
+- Keep the resource and its upstream alive through destruction of every container backed by them. A resource reset frees storage before the elements can use it in a destructor
 - Use `__asan_poison_memory_region` on released custom arena storage and `__asan_unpoison_memory_region` on reused allocations
 - Check `mi_heap_new()` before use. Destroy heap-backed objects before `mi_heap_destroy` releases their storage
 - Use `mi_heap_delete` to preserve live blocks, which callers still release with `mi_free`
@@ -90,14 +91,14 @@ Select contiguous and open-addressing containers by capacity bound, lookup order
 - Keep owners and elements alive through the last use. Rebuild views after reallocation or element invalidation
 - Refresh a span to include appended elements even when the vector kept its storage
 - Shape N-D views with `std::mdspan` over `std::dims<N>`
-- Use `layout_stride` for an external pitch in elements. `layout_right_padded<P>` rounds row pitch up in units of `P` elements
-- Validate arithmetic before constructing a mapping. Give `layout_stride` positive strides that separate dimensions, such as pitch ≥ width
-- Check `required_span_size()` against storage before binding a view
+- Convert external byte pitches to element strides only if they divide exactly by the element size. Use `layout_stride` for an external pitch and `layout_right_padded<P>` when the layout itself rounds row pitch to a multiple of `P` elements
+- Check mapping preconditions before construction. Strides must be positive and permit an ordering of axes in which each next stride covers the preceding axis's stride times its extent. For a row-major plane with unit column stride, row pitch must cover its width
+- For a nonempty row-major plane, the accessible extent is `(height - 1) * pitch + width`. Guard both arithmetic operations and fit the result in the mapping's index type before construction. Compare `required_span_size()` to backing storage before binding the view. An empty plane requires no elements
 - Slice with `std::submdspan` using `std::full_extent` for a whole axis, an index to remove one, or `std::range_slice` for a half-open range
-- In `std::extent_slice{.offset = first, .extent = count, .stride = step}`, check `first` even when `count == 0`
-- For nonempty slices, prove `first + (count - 1) * step` stays in bounds without overflow. Require `step > 0` when `count > 1`
+- In `std::extent_slice{.offset = first, .extent = count, .stride = step}`, `count` is the number of selected elements. For an empty slice, permit `first == axis_size`. For a nonempty slice, require `first < axis_size`, a positive step and `count - 1 <= (axis_size - 1 - first) / step` after validating signs
+- Check the resulting stride product and mapping when downsampling an inner axis. Independently valid slices can produce a `layout_stride` mapping whose new inner stride times extent exceeds the inherited pitch. In that case, map individual selected indices into the source or use a layout that represents them
 - Use `std::aligned_accessor<T, N>` after proving the base meets `std::is_sufficiently_aligned<N>(base)`
-- With `aligned_accessor`, `submdspan` falls back to `default_accessor`. Restore the alignment guarantee only after checking the offset base
+- Slice through `default_accessor` when an empty result can start one past the buffer. `aligned_accessor::offset` requires an accessible element at the offset even though the result of `submdspan` uses the default accessor. Restore alignment only after checking the resulting base of a nonempty slice
 - For aligned row starts, prove the base alignment and that the row stride in bytes is a multiple of `N`
 - Use `__restrict` only on kernel pointer parameters whose accessed objects satisfy the compiler's non-aliasing contract
 

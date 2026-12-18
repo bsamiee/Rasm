@@ -1,7 +1,7 @@
 {
     "name": "@rasm/benchmark",
     "version": "0.1.0",
-    "description": "Statistical benchmark suites, paired ABBA gates, baseline ratchets, and harness decoders",
+    "description": "Statistical benchmark suites, interleaved merge-base comparisons, and harness decoders",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -17,7 +17,6 @@
         "./hyperfine": "./hyperfine.ts",
         "./policy": "./policy.ts",
         "./pytest": "./pytest.ts",
-        "./ratchet": "./ratchet.ts",
         "./sample": "./sample.ts",
         "./suite": "./suite.ts",
         "./package.json": "./package.json"

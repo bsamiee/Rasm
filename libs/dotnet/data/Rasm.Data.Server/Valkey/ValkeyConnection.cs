@@ -19,9 +19,11 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
 
     private readonly Option<IDisposable> _traced;
     private readonly string _keyPrefix;
+    private readonly string _channelPrefix;
 
-    private ValkeyConnection(ConnectionMultiplexer multiplexer, Option<IDisposable> traced, string keyPrefix)
-        => (Multiplexer, Database, _traced, _keyPrefix) = (multiplexer, multiplexer.GetDatabase().WithKeyPrefix(keyPrefix), traced, keyPrefix);
+    private ValkeyConnection(ConnectionMultiplexer multiplexer, Option<IDisposable> traced, string keyPrefix, RedisChannel channelPrefix)
+        => (Multiplexer, Database, _traced, _keyPrefix, _channelPrefix) = (
+            multiplexer, multiplexer.GetDatabase().WithKeyPrefix(keyPrefix), traced, keyPrefix, channelPrefix.ToString());
 
     internal ConnectionMultiplexer Multiplexer { get; }
 
@@ -29,10 +31,15 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
 
     internal static IO<ValkeyConnection> Open(string configuration, Action<ConfigurationOptions> configure,
         Option<(StackExchangeRedisInstrumentation Tracing, ILoggerFactory Loggers)> telemetry, string keyPrefix = "")
-        => IO.liftAsync(() => ConnectionMultiplexer.ConnectAsync(configuration, options => {
-            configure(options);
-            _ = telemetry.Iter(stated => options.LoggerFactory = stated.Loggers);
-        })).Transferring(connection => IO.lift(() => new ValkeyConnection(connection, telemetry.Map(stated => stated.Tracing.AddConnection(connection)), keyPrefix)));
+        => from options in IO.lift(() => ConfigurationOptions.Parse(configuration))
+           from configured in IO.lift(() => {
+               configure(options);
+               _ = telemetry.Iter(stated => options.LoggerFactory = stated.Loggers);
+           })
+           from opened in IO.liftAsync(() => ConnectionMultiplexer.ConnectAsync(options))
+               .Transferring(connection => IO.lift(() => new ValkeyConnection(
+                   connection, telemetry.Map(stated => stated.Tracing.AddConnection(connection)), keyPrefix, options.ChannelPrefix)))
+           select opened;
 
     public ValueTask DisposeAsync() => _traced.Iter(static held => held.Dispose()).Return(Multiplexer.DisposeAsync);
 
@@ -42,12 +49,13 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
         => from batch in IO.lift(() => new CommandScope.Batch(Database.CreateBatch()))
            from read in IO.lift(() => plan(batch)).Flatten()
            from sent in IO.lift(batch.Pending.Execute).MapFail(Faulted)
-           from completed in batch.Completions.Value.Map<K<IO, Unit>>(static effect => effect).PartitionFallible().As()
-           from settled in (completed.Fails.IsEmpty ? IO.pure(unit) : IO.fail<Unit>(Error.Many(completed.Fails))).MapFail(Faulted)
+           from settled in IO.liftAsync(env => Task.WhenAll(batch.Writes.Value).WaitAsync(env.Token).ToUnit()).MapFail(Faulted)
            from result in read
            select result;
 
     // --- [NOTICES]
+
+    internal string WireChannel(string name) => _channelPrefix + _keyPrefix + name;
 
     internal static IO<IO<Option<long>>> Publish(IRespKeyspaceTarget target, string channel, string message) {
         string payload = NoticePayload.Encoded(message, ChangeKind.Channel);

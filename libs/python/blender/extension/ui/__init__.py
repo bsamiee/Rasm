@@ -1,6 +1,6 @@
 """Interface: drawing, registered elements, image editor views, layout rows and sections, icons and themes, and screens."""
 
-from ._drawing.canvas import Align, Blend, Canvas, captured, DrawType, FontStyle, Program, Rect, Shadow, viewed
+from ._drawing.canvas import Align, Blend, Canvas, captured, DrawType, FontStyle, Program, Rect, Shadow, viewed, viewport_texture
 from ._drawing.charts import Chart, chromaticity, GRID, histogram, Label, Layer, ruled, TRACE
 from ._drawing.handlers import Cursor, draw_handler, DrawCallback, Drawing, DrawingPart, HandlerRefresh, Overlay, Part, Refresh, Signal
 from ._elements.gizmos import Gizmo, GizmoGroup, Shape, TargetHandler
@@ -9,6 +9,7 @@ from ._elements.panels import Beside, Child, EditorRegion, FixedPlacement, Panel
 from ._elements.shelves import Shelf
 from ._elements.tools import Tool, Tools
 from ._images.compare import Compare, CompareView, Mode, Showing
+from ._images.slices import SlicePicture, SliceView
 from ._images.views import coverage, FrameRegion, image_type, Masks, overlaid, Picked, picking, RenderView, RESULT, revealed
 from ._layout.members import At, LocatedMembers, Member, Reach, ResolvedMember
 from ._layout.rows import aligned, ConditionalRow, ContextMember, even, Iconed, Keywords, Layout, Opens, OperatorButton, Property, Row, RowContent, RowDraw, Separator
@@ -20,7 +21,7 @@ from ._resources.icons import Icon, Icons, Widget
 from ._resources.interface_theme import Adjust, Closest, Composite, Filter, Harmony, installed, Legible, Mix, Ramp
 from ._resources.previews import Texture
 from ._resources.theme import Checker, Color, Metrics, Shade, Spacing, Theme
-from ._screens.areas import AreaQuery, areas, flipped, Located, quadded, to_view
+from ._screens.areas import AreaQuery, areas, Arrangement, EditorState, flipped, Located, quadded, to_view
 from ._screens.workspaces import WorkspaceSetup
 
 # --- [EXPORTS] --------------------------------------------------------------------------
@@ -33,6 +34,7 @@ __all__ = [
     "Align",
     "Append",
     "AreaQuery",
+    "Arrangement",
     "At",
     "Beside",
     "Blend",
@@ -57,6 +59,7 @@ __all__ = [
     "DrawingPart",
     "Dropdown",
     "EditorRegion",
+    "EditorState",
     "Filter",
     "FixedPlacement",
     "FontStyle",
@@ -120,6 +123,8 @@ __all__ = [
     "Showing",
     "Sidebar",
     "Signal",
+    "SlicePicture",
+    "SliceView",
     "Spacing",
     "Store",
     "StoreCommand",
@@ -151,4 +156,5 @@ __all__ = [
     "show_preferences",
     "to_view",
     "viewed",
+    "viewport_texture",
 ]

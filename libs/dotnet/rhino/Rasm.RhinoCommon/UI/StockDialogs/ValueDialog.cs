@@ -28,6 +28,7 @@ namespace Rasm.RhinoCommon.UI.StockDialogs;
 public closed record ValueKind<T> where T : notnull {
     public sealed record File(FileRules Rules, Func<T, Option<FilePath>> Current, Func<Seq<FilePath>, Fin<T>> Made) : ValueKind<T> {
         public bool MultiSelect { get; init; }
+        public Option<FolderPath> InitialFolder { get; init; }
     }
 
     public sealed record Range(Func<T, DocumentUnits, (double Min, double Max)> Read, Func<(double Min, double Max), DocumentUnits, T> Made) : ValueKind<T> {
@@ -189,14 +190,14 @@ public sealed record ValueDialog<T>(LocalizeStringPair Title, ValueKind<T> Kind)
             let parent = StockDialog.Parent(owner)
             let initial = Conversions.Unset(Initial.Bind(file.Current).Map(static path => path.To()))
             from chosen in file.Rules.Choice.Switch(
-                (kinds, parent, initial, Title: Title.Local, Many: file.MultiSelect),
-                open: static state => Filtered(state.kinds, () => new Eto.Forms.OpenFileDialog { Title = state.Title, MultiSelect = state.Many, FileName = state.initial })
+                (kinds, parent, initial, Title: Title.Local, Many: file.MultiSelect, Folder: file.InitialFolder),
+                open: static state => Filtered(state.kinds, () => new Eto.Forms.OpenFileDialog { Title = state.Title, MultiSelect = state.Many, FileName = state.initial }, state.Folder)
                     .Bind(dialog => StockDialog.Answered(() => dialog.ShowDialog(state.parent) is Eto.Forms.DialogResult.Ok ? Some(toSeq(dialog.Filenames).Strict()) : None)),
-                save: static state => Filtered(state.kinds, () => new Eto.Forms.SaveFileDialog { Title = state.Title, FileName = state.initial })
+                save: static state => Filtered(state.kinds, () => new Eto.Forms.SaveFileDialog { Title = state.Title, FileName = state.initial }, state.Folder)
                     .Bind(dialog => StockDialog.Answered(() => dialog.ShowDialog(state.parent) is Eto.Forms.DialogResult.Ok
                         ? Optional(dialog.FileName).Map(static filename => Seq(filename))
                         : None)),
-                folder: static state => use(() => new Eto.Forms.SelectFolderDialog { Title = state.Title, Directory = state.initial })
+                folder: static state => use(() => new Eto.Forms.SelectFolderDialog { Title = state.Title, Directory = state.Folder.Map(static path => path.To()).IfNone(state.initial) })
                     .Bind(dialog => StockDialog.Answered(() => dialog.ShowDialog(state.parent) is Eto.Forms.DialogResult.Ok
                         ? Optional(dialog.Directory).Map(static filename => Seq(filename))
                         : None)))
@@ -208,8 +209,9 @@ public sealed record ValueDialog<T>(LocalizeStringPair Title, ValueKind<T> Kind)
     private static Fin<FileTypeRow> Row((string Name, Seq<string> Extensions) kind)
         => kind.Extensions.Traverse(FileExtension.From).As().Map(extensions => new FileTypeRow(None, kind.Name, extensions));
 
-    private static IO<TDialog> Filtered<TDialog>(Seq<FileTypeRow> kinds, Func<TDialog> make) where TDialog : Eto.Forms.FileDialog
+    private static IO<TDialog> Filtered<TDialog>(Seq<FileTypeRow> kinds, Func<TDialog> make, Option<FolderPath> folder) where TDialog : Eto.Forms.FileDialog
         => from dialog in use(make)
+           from located in IO.lift(() => folder.Iter(path => dialog.Directory = new Uri(path.To())))
            from filtered in IO.lift(() => kinds.Iter(kind =>
                dialog.Filters.Add(new Eto.Forms.FileFilter(kind.Description, [.. kind.Extensions.Map(static extension => extension.To())]))))
            select dialog;

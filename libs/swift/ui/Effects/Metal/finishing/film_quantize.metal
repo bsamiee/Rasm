@@ -41,10 +41,14 @@ struct Film_damage {
         const float2 position = site.position + float2(record.weave);
         const uint2 pixel = media_pixel(swiftui_normalized_uv(position, site.bounds), extent);
         const float4 color = site.linear(at.clamped(position));
-        const float4 scratched = film_damage(color, pixel, float2(extent), record.marks, [&](const Spot_parameters spot, const uint index, const float2 offset) {
+        const float4 window = float4(record.marks.window);
+        const float2 canvas = window.z > 0.0F ? window.zw : float2(extent);
+        const float2 origin = window.xy - canvas * 0.5F;
+        const float4 scratched = film_damage(color, float2(pixel) + 0.5F + origin, canvas, record.marks, [&](const Spot_parameters spot, const uint index, const float2 offset) {
             const shader_scatter placement = index == 0U ? record.specks : index == 1U ? record.dirt : record.blotches;
-            const auto read = scatter_reader(placement, site.place(), [&](const float2 sample) { return at.clamped(sample); });
-            return spots(spot, placement.elements, offset, float2(extent), read);
+            const auto read = scatter_reader(placement, site.place(), [&](const float2 sample) { return at.clamped(sample); }, site.bounds.xy - origin * site.pixel,
+                metal::min(canvas.x, canvas.y) * site.pixel);
+            return spots(spot, placement.elements, offset, canvas, read);
         });
         return site.shown(record.flutter.depth > 0.0F ? flicker(scratched, record.flutter) : scratched);
     }
@@ -302,11 +306,3 @@ INSTANTIATE_KERNEL("image_dither_blue", image_effect, Dither<Threshold::blue>);
 INSTANTIATE_KERNEL("image_halftone_screen", image_effect, Halftone_screen);
 INSTANTIATE_KERNEL("image_mosaic", image_effect, Mosaic);
 INSTANTIATE_KERNEL("image_glyph_mosaic", image_effect, Glyph_mosaic);
-
-[[kernel]] void media_transfer(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const metal::texture2d<float, metal::access::read> input [[texture(1)]],
-    constant metal_display_encoding& source [[buffer(0)]],
-    constant metal_display_encoding& destination [[buffer(1)]],
-    const uint2 pixel [[thread_position_in_grid]]) {
-    output.write(display_encoded_premultiplied(display_decoded_premultiplied(input.read(pixel), source), destination), pixel);
-}

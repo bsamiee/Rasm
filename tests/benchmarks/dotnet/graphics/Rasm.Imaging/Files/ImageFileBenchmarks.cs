@@ -1,3 +1,4 @@
+using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using BenchmarkDotNet.Attributes;
@@ -7,7 +8,6 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
-using Rasm.Testing;
 
 namespace Rasm.Imaging.Benchmarks.Files;
 
@@ -37,40 +37,54 @@ public class ImageFileBenchmarks : CodecBenchmarks<ImageFile, PixelFrame> {
         get {
             PixelExtent extent = Plates.Extent(Size);
             ColorEncoding linear = new(Gamut.Acescg, new Transfer.Linear());
+            Option<Rectangle> guideWindow = Format switch {
+                DeliveryFormat.ExrGuidesZip => new Rectangle(0, 0, extent.Width, extent.Height),
+                DeliveryFormat.ExrMultipartZip => new Rectangle(-extent.Width / 8, extent.Height / 4, extent.Width, extent.Height / 2),
+                _ => None,
+            };
             return Format switch {
                 DeliveryFormat.Png16 => new ImageFile.Raster(
-                    Plates.Frame(extent, new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb)), Alpha: true, new RasterCodec.Png(Wide: true)),
-                DeliveryFormat.FloatTiff => new ImageFile.Tiff(Plates.Frame(extent, new PixelContent.Colors(AlphaConvention.Straight, linear)), OutputDepth.Float32, Alpha: true),
-                DeliveryFormat.ExrBeautyZip or DeliveryFormat.ExrGuidesZip or DeliveryFormat.ExrMultipartZip => Render(Plates.Render(extent)),
+                    Plates.Hdr(extent, new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb)), Alpha: true, new RasterCodec.Png(Wide: true)),
+                DeliveryFormat.FloatTiff => new ImageFile.Tiff(Plates.Hdr(extent, new PixelContent.Colors(AlphaConvention.Straight, linear)), OutputDepth.Float32, Alpha: true),
+                DeliveryFormat.ExrBeautyZip or DeliveryFormat.ExrGuidesZip or DeliveryFormat.ExrMultipartZip => new ImageFile.Exr(
+                    Plates.Render(extent, linear.Gamut, guideWindow), OutputDepth.Float16, ExrCompression.Zip,
+                    Multipart: Format is DeliveryFormat.ExrMultipartZip),
             };
-
-            ImageFile.Exr Render(RenderPlates plates) {
-                PixelContent.Colors colors = new(AlphaConvention.Associated, linear);
-                ExrLayer<PixelFrame> beauty = new(
-                    nameof(plates.Beauty), new PixelFrame(default, extent, extent, colors, PixelSamples.Fill(plates.Beauty.AsMemory())), ExrChannels.Rgba);
-                return new ImageFile.Exr(Format is DeliveryFormat.ExrBeautyZip ? [beauty] : [
-                    beauty,
-                    new(nameof(plates.Albedo), new PixelFrame(default, extent, extent, colors, PixelSamples.Fill(plates.Albedo.AsMemory())), ExrChannels.Rgb),
-                    new(nameof(plates.Normal), new PixelFrame(default, extent, extent, new PixelContent.Values(), PixelSamples.Fill(plates.Normal.AsMemory())), ExrChannels.Xyz),
-                ], OutputDepth.Float16, ExrCompression.Zip, Multipart: Format is DeliveryFormat.ExrMultipartZip);
-            }
         }
     }
 
     [Benchmark]
-    public override PixelFrame Read() => ImageFile.Read(SavedPath, Format is DeliveryFormat.Png16 or DeliveryFormat.FloatTiff ? None : Some(nameof(RenderPlates.Beauty))).Run();
+    public override PixelFrame Read() => ImageFile.Read(SavedPath, Format is DeliveryFormat.Png16 or DeliveryFormat.FloatTiff ? None : Some(Plates.Beauty)).Run();
 
     // --- [VERIFICATION]
 
-    private protected override void Validate(ImageFile image, PixelFrame decoded)
-        => DigestValidator.Require(nameof(Read), image switch {
-            ImageFile.Raster raster => Holds(raster.Frame, decoded, OutputDepth.UInt16),
-            ImageFile.Tiff tiff => Holds(tiff.Frame, decoded, OutputDepth.Float32),
-            ImageFile.Exr exr => Holds(exr.Layers[0].Pixels, decoded, OutputDepth.Float16)
-                && exr.Layers.Tail.ForAll(layer => Holds(layer.Pixels, ImageFile.Read(SavedPath, layer.Name).Run(),
-                    layer.Channels == ExrChannels.Xyz ? OutputDepth.Float32 : OutputDepth.Float16)),
-            ImageFile.Dng or ImageFile.Document => false,
+    private protected override void Validate(ImageFile image, PixelFrame decoded) {
+        switch (image) {
+            case ImageFile.Raster raster:
+                DigestValidator.Require($"{Format} samples", Holds(raster.Frame, decoded, OutputDepth.UInt16));
+                break;
+            case ImageFile.Tiff tiff:
+                DigestValidator.Require($"{Format} samples", Holds(tiff.Frame, decoded, OutputDepth.Float32));
+                break;
+            case ImageFile.Exr exr:
+                ValidateLayers(exr, decoded);
+                break;
+            case ImageFile.Dng or ImageFile.Document:
+                throw new InvalidOperationException($"Unexpected codec fixture for {Format}.");
+        }
+    }
+
+    private void ValidateLayers(ImageFile.Exr image, PixelFrame beauty) {
+        DigestValidator.Require($"{Format} layer names", ImageFile.Layers(SavedPath).Run().Order(StringComparer.Ordinal)
+            .SequenceEqual(image.Layers.Choose(static layer => layer.Name).Order(StringComparer.Ordinal)));
+        _ = image.Layers.Iter(layer => {
+            PixelFrame decoded = layer.Name == Some(Plates.Beauty) ? beauty : ImageFile.Read(SavedPath, layer.Name).Run();
+            string label = $"{Format} {layer.Name.IfNone(string.Empty)}";
+            DigestValidator.Require($"{label} content", layer.Pixels.Content == decoded.Content);
+            DigestValidator.Require($"{label} samples", Holds(layer.Pixels, decoded,
+                layer.Pixels.Content is PixelContent.Values ? OutputDepth.Float32 : image.Depth));
         });
+    }
 
     private protected override ulong Digest(PixelFrame decoded) => Plates.Digest(nameof(Read), MemoryMarshal.Cast<float, Vector4>(decoded.Block));
 }

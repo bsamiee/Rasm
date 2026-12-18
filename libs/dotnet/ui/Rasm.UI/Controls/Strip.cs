@@ -90,7 +90,7 @@ public sealed record Strip<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State
                 Member.IfNone(() => new Property<TState, Unit>(change.Key.IfNone(Editing.Key.Slot.Handle), change.Name.IfNone(nameof(Update<>)), static _ => None)),
                 new Edit<TState>(EditPhase.Commit, change.Apply))));
 
-        public override Fin<Option<IO<Unit>>> Read(Operation<TState> effect) => State.Targets.Traverse(effect.Effect).As().Map(static runs => Some(runs.MapM(identity).Map(static _ => unit)));
+        public override Fin<Option<IO<Unit>>> Read(Operation<TState> effect) => State.Targets.Traverse(effect.Effect).As().Map(static runs => Some(runs.IterM(identity)));
 
         public override Fin<Option<IO<Unit>>> Read<T>(Offer<TState, T> offer) => State.Targets.Traverse(offer.Ready).As().Map(static _ => Option<IO<Unit>>.None);
     }

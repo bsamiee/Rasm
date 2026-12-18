@@ -138,14 +138,14 @@ public sealed record SolvedTheme {
 public sealed record SolvedType(TextFace Face, float Size, Ink Ink, float Tracking, TextCase Case, bool Tabular) {
     internal Fin<float> Stem(Shaping shaping)
         => Face.Family.ToFin(Fault.Of(UIReason.Missing, Face)).Bind(family =>
-            Measured(shaping.Typeface(family, Face.Weight.IfNone(SKFontStyleWeight.Normal), Face.Width.IfNone(SKFontStyleWidth.Normal), Face.Italic.Exists(identity)))
-                .Filter(static width => width > 0f)
-                .ToFin(Fault.Of(UIReason.Missing, family)));
+            Measured(shaping).ToFin(Fault.Of(UIReason.Missing, family)));
 
-    private Option<float> Measured(SKTypeface typeface) {
-        using SKFont font = new(typeface, Size);
-        using SKPath? outline = font.GetGlyphPath(font.GetGlyph('l'));
-        return Optional(outline).Map(static path => path.TightBounds.Width);
+    private Option<float> Measured(Shaping shaping) {
+        TextStyle style = Typesetting.Face(shaping, Face, Size, Tracking);
+        using SKFont font = new(shaping.Instance(shaping.Typeface(style), style), style.FontSize);
+        using SKPath? outline = font.GetGlyph('l') is > 0 and var stem ? font.GetGlyphPath(stem) : null;
+        return (Optional(outline).Map(static path => path.TightBounds.Width) || Optional(font.Metrics.UnderlineThickness))
+            .Filter(static width => width is > 0f and < float.PositiveInfinity);
     }
 }
 

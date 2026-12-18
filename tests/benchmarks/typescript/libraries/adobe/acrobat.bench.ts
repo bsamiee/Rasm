@@ -2,7 +2,7 @@ import { compileFunction } from 'node:vm';
 import { suppressDialogs } from '@rasm/acrobat/suppress-dialogs.es5';
 import { Workload } from '@rasm/bench/workload';
 import { ExtendScriptHost } from '@rasm/extendscript/host.es5';
-import { Array, identity, Schema } from 'effect';
+import { Array, Schema } from 'effect';
 import { assert, describe, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -44,7 +44,6 @@ describe('@rasm/acrobat', () => {
                         return encodeURIComponent(ExtendScriptHost.reply(() => Reflect.apply(readFields, undefined, [root, wrap(doc)]), { replace: unwrap }));
                     },
                     verify: (reply, { fields }) => assert.deepStrictEqual(decodeReply(decodeURIComponent(reply)), { _tag: 'Value', value: { result: { alert: 3, fields } } }),
-                    cost: identity,
                 }),
             ],
         );

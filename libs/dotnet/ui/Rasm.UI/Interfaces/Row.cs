@@ -37,17 +37,20 @@ public closed record Row<TState> where TState : notnull {
     public Option<Arrangement> Arrangement { get; init; }
     public Func<TState, bool> Shown { get; init; } = static _ => true;
 
-    public Option<Key> Key
-        => this switch {
+    public Option<Key> Key {
+        get => this switch {
             Field<TState> held => held.Property.Key,
-            Command<TState> or Display<TState> or Group<TState> => Name.Map(static name => (Key)new Key.Named(name)),
+            Command<TState> or Display<TState> or Group<TState> => field || Name.Map(static name => (Key)new Key.Named(name)),
         };
+        init;
+    }
 
     // --- [LIFTING]
 
     private protected static TRow Lifted<TOuter, TRow>(Row<TState> row, TRow lifted, Func<TOuter, Option<TState>> read) where TOuter : notnull where TRow : Row<TOuter>
         => (TRow)(((Row<TOuter>)lifted) with {
             Name = row.Name,
+            Key = row.Key,
             Terms = row.Terms,
             Help = row.Help,
             Icon = row.Icon,

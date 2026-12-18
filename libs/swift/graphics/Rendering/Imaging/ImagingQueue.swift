@@ -1,6 +1,7 @@
 internal import Concurrency
 public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
+internal import CoreImage.CIFilterBuiltins
 @unsafe @preconcurrency public import CoreVideo
 public import Foundation
 internal import Host
@@ -196,8 +197,29 @@ public final class ImagingQueue: Sendable {
         dithered: Bool = true, highlights: HighlightMapping? = nil
     ) async throws(RenderingError) {
         try await waitForInput(producer, gpuWaits: gpuWaits)
-        let output = try highlights.map { mode throws(RenderingError) in try colorContract.mapHighlights(image, using: mode) } ?? image
+        let output = try colorContract.outputImage(image, for: role, highlights: highlights)
         try await commit(renderCommandBuffer(output, to: destinationTexture, bounds: bounds, role: role, dithered: dithered))
+    }
+
+    public func toneMappedForDisplay(_ image: CIImage, displayHeadroom: Float? = nil, preferredDynamicRange: CIDynamicRangeOption? = nil) throws(RenderingError) -> CIImage {
+        let headroom = displayHeadroom ?? colorContract.dynamicRange.effectiveHeadroom
+        let supported: ClosedRange<Float> = 1...Float.greatestFiniteMagnitude
+        try RenderingError.require(supported.contains(headroom), .headroom(supported))
+        let measured: CIImage? = switch (image.contentHeadroom, image.contentAverageLightLevel) {
+        case (supported, let mean) where mean > 0 && mean.isFinite: image
+        default: ciContext.calculateHDRStats(for: image)
+        }
+        let filter = CIFilter.systemToneMap()
+        filter.inputImage = switch measured {
+        case let source?: source
+        case nil: throw RenderingError(.unmet(.region))
+        }
+        filter.displayHeadroom = headroom
+        filter.preferredDynamicRange = preferredDynamicRange ?? (colorContract.dynamicRange.isExtended ? .high : .standard)
+        return switch filter.outputImage {
+        case let mapped?: mapped
+        case nil: throw RenderingError(.renderFailed(nil))
+        }
     }
 
     fileprivate func waitForInput(_ producer: GPUSubmission?, gpuWaits: [QueueEventWait]) async throws(RenderingError) {
@@ -274,15 +296,15 @@ public final class ImagingQueue: Sendable {
 
     public func createCGImage(from image: CIImage, bounds: CGRect? = nil, role: ColorRole = .working, highlights: HighlightMapping? = nil) throws(RenderingError) -> CGImage {
         let extent = try (bounds ?? image.extent).finitePixelExtent()
-        let mapping: HighlightMapping? = highlights ?? (role == .drawable && !colorContract.dynamicRange.isExtended ? .clip() : nil)
-        let output = try mapping.map { mode throws(RenderingError) in try colorContract.mapHighlights(image, using: mode) } ?? image
+        let output = try colorContract.outputImage(image, for: role, highlights: highlights)
         switch role {
         case .mask: return try maskImage(output, bounds: extent.integral, width: extent.width, height: extent.height)
         case .working, .intermediate, .drawable:
             let space = try colorContract.colorSpace(for: role)
             let format = colorContract.ciFormat(for: role)
             let bitmapFormat = format == .RGB10 && colorContract.alphaMode(for: role) != .none ? CIFormat.RGBA16 : format
-            return switch ciContext.createCGImage(output, from: extent.integral, format: bitmapFormat, colorSpace: space) {
+            let hdr = role == .drawable ? colorContract.dynamicRange.isExtended : colorContract.dynamicRange.isExtended || image.contentHeadroom > 1
+            return switch ciContext.createCGImage(output, from: extent.integral, format: bitmapFormat, colorSpace: space, deferred: false, calculateHDRStats: hdr) {
             case let image?: image
             case nil: throw .init(.renderFailed(nil))
             }

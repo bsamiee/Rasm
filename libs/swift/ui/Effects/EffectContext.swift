@@ -1,3 +1,4 @@
+internal import Color
 public import CoreGraphics
 public import Interface
 @unsafe @preconcurrency internal import Metal
@@ -27,7 +28,8 @@ public struct EffectContext: Equatable, Sendable {
 
         init(_ color: Color.ResolvedHDR) {
             sRGB = SIMD4(color.linearRed, color.linearGreen, color.linearBlue, color.opacity)
-            displayP3 = EffectContext.convert(sRGB, from: EffectContext.linearSRGB, to: EffectContext.linearDisplayP3)
+            let rgb = SIMD3(Double(color.linearRed), Double(color.linearGreen), Double(color.linearBlue))
+            displayP3 = SIMD4(SIMD3<Float>(ColorGamut.sRGB.convertLinear(rgb, to: .displayP3)), color.opacity)
         }
     }
 
@@ -46,7 +48,6 @@ public struct EffectContext: Equatable, Sendable {
     }
 
     public static let idle = Self()
-    private static let linearSRGB = PixelColorSpace.extendedLinearSRGB.cgColorSpace
     private static let linearDisplayP3 = PixelColorSpace.extendedLinearDisplayP3.cgColorSpace
 
     public let interaction: SurfaceInteraction
@@ -122,15 +123,11 @@ public struct EffectContext: Equatable, Sendable {
     internal static func color(inLinearDisplayP3 rgba: SIMD4<Float>) -> Color { cgColor(rgba, in: linearDisplayP3).map(Color.init(cgColor:)) ?? .clear }
 
     internal static func convertLinearDisplayP3(_ rgba: SIMD4<Float>, to destination: PixelColorSpace) -> SIMD4<Float> {
-        destination == .extendedLinearDisplayP3 ? rgba : convert(rgba, from: linearDisplayP3, to: destination.cgColorSpace)
-    }
-
-    private static func convert(_ rgba: SIMD4<Float>, from source: CGColorSpace?, to destination: CGColorSpace?) -> SIMD4<Float> {
-        let components = destination.flatMap { space in cgColor(rgba, in: source)?.converted(to: space, intent: .relativeColorimetric, options: nil)?.components }
-        return switch components {
-        case let values? where values.count == 4: SIMD4(Float(values[0]), Float(values[1]), Float(values[2]), Float(values[3]))
-        default: rgba
-        }
+        let gamut: ColorGamut = destination.linear == .extendedLinearDisplayP3 ? .displayP3 : .sRGB
+        let input = SIMD3(Double(rgba.x), Double(rgba.y), Double(rgba.z))
+        let linear = ColorGamut.displayP3.convertLinear(input, to: gamut)
+        let output = destination == destination.linear ? linear : gamut.encodeTransfer(linear)
+        return SIMD4(SIMD3<Float>(output), rgba.w)
     }
 
     private static func cgColor(_ rgba: SIMD4<Float>, in space: CGColorSpace?) -> CGColor? {

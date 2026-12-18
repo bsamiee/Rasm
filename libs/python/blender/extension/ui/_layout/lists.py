@@ -134,11 +134,7 @@ class ItemList(ConditionalRow, Generic[_T_co, _O_contra], frozen=True, kw_only=T
         found.map(lambda _: None).default_with(lambda: absent(layout, holder, context))
         match found, selection.at(holder, context):
             case Some(listing), Some(picking):
-                paths = (
-                    tuple(path for member in (listing, picking) for path in context_path(*member).to_list())
-                    if collection.descriptor.prop.is_runtime and self.move.is_none()
-                    else ()
-                )
+                paths = tuple(path for member in (listing, picking) for path in context_path(*member).to_list()) if collection.descriptor.prop.is_runtime and self.move.is_none() else ()
                 match paths:
                     case (items, index) if "rows" not in keywords:
                         column: bpy.types.UILayout = draw_ui_list(layout, context, name, unique_id=owner_key(listing[0]), list_path=items, active_index_path=index, **keywords)  # ty: ignore[invalid-argument-type]
@@ -149,7 +145,7 @@ class ItemList(ConditionalRow, Generic[_T_co, _O_contra], frozen=True, kw_only=T
                         column = row.column(align=True)
                         match paths:
                             case (items, index):
-                                _entry_buttons(identity, column, items, index, bool(getattr(*listing)), keywords)
+                                _entry_buttons(identity, column, items, index, keywords, occupied=bool(getattr(*listing)))
                             case _:
                                 pass
                 side(column, holder, context)
@@ -279,10 +275,14 @@ class ItemList(ConditionalRow, Generic[_T_co, _O_contra], frozen=True, kw_only=T
                     case _:
                         raise TypeError(items)
                 flag, held, where = ui.bitflag_filter_item, identity.reports.reported(_held), self.where.to_optional()
-                named = label.map(lambda member: bpy.types.UI_UL_list.filter_items_by_name(ui.filter_name, flag, items, member, reverse=ui.use_filter_invert)).default_value(list[int]()) or [
-                    flag
-                ] * len(items)
-                flags = [kept if where is None or held(where, context, ui, item) == Some(True) else ui.bitflag_item_never_show for kept, item in zip(named, items)]
+                named = label.map(lambda member: bpy.types.UI_UL_list.filter_items_by_name(ui.filter_name, flag, items, member, reverse=ui.use_filter_invert)).default_value([]) or []
+                match where:
+                    case None:
+                        flags = named
+                    case _:
+                        accepted = named or [flag] * len(items)
+                        hidden = ui.bitflag_item_never_show
+                        flags = [kept if kept and held(where, context, ui, item) == Some(True) else hidden for kept, item in zip(accepted, items, strict=True)]
                 match order, label:
                     case _ if ui.use_filter_sort_lock:
                         return flags, []
@@ -341,7 +341,7 @@ class _Drag(msgspec.Struct, frozen=True, kw_only=True):
 # --- [DRAWING]
 
 
-def _entry_buttons(identity: Identity, column: bpy.types.UILayout, items: str, index: str, occupied: bool, keywords: Keywords, /) -> None:
+def _entry_buttons(identity: Identity, column: bpy.types.UILayout, items: str, index: str, keywords: Keywords, /, *, occupied: bool) -> None:
     values = {"list_path": items, "active_index_path": index}
 
     def button(layout: bpy.types.UILayout, operation: Operation, icon: str, **properties: str) -> None:
@@ -358,17 +358,15 @@ def _entry_buttons(identity: Identity, column: bpy.types.UILayout, items: str, i
         column.menu(name, text="", icon="DOWNARROW_HLT")
         column.separator()
 
-    seq.iter(lambda draw: draw())(
-        (
-            *((insertion,) if keywords.get("insertion_operators", True) else ()),
-            *(partial(menu, name) for name in (keywords.get("menu_class_name"),) if isinstance(name, str) and name),
-            *(
-                partial(button, column, bpy.ops.uilist.entry_move, icon, direction=direction)
-                for direction, icon in (("UP", "TRIA_UP"), ("DOWN", "TRIA_DOWN"))
-                if occupied and keywords.get("move_operators", True)
-            ),
-        )
-    )
+    seq.iter(lambda draw: draw())((
+        *((insertion,) if keywords.get("insertion_operators", True) else ()),
+        *(partial(menu, name) for name in (keywords.get("menu_class_name"),) if isinstance(name, str) and name),
+        *(
+            partial(button, column, bpy.ops.uilist.entry_move, icon, direction=direction)
+            for direction, icon in (("UP", "TRIA_UP"), ("DOWN", "TRIA_DOWN"))
+            if occupied and keywords.get("move_operators", True)
+        ),
+    ))
 
 
 # --- [RESOLUTION]

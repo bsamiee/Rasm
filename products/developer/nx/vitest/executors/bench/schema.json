@@ -6,11 +6,8 @@
         "config": { "type": "string", "description": "Vitest configuration relative to the workspace root, its folder the working directory" },
         "projects": { "type": "array", "description": "Names of Vitest projects to run", "items": { "type": "string" } },
         "attachmentsDir": { "type": "string", "description": "Folder of test attachments, relative to the workspace root" },
-        "outputDir": { "type": "string", "minLength": 1, "description": "Directory relative to the workspace root where benchmark JSON output is written" },
-        "ecosystem": { "type": "string", "minLength": 1, "description": "Ecosystem key under the baselines folder (typescript or metadata.host such as adobe)", "default": "typescript" },
-        "rounds": { "type": "integer", "maximum": 9007199254740991, "exclusiveMinimum": 0, "description": "Number of fresh-process Vitest rounds merged into the sample distribution", "default": 3 },
-        "updateBaseline": { "type": "boolean", "description": "Writes candidate baseline through git show HEAD: ratchet validation when no regression is detected", "default": false },
-        "forceBaselineReset": { "type": "boolean", "description": "Overrides ratchet validation during baseline updates", "default": false },
+        "outputDir": { "type": "string", "minLength": 1, "description": "Directory relative to the workspace root where the benchmark report is written" },
+        "ecosystem": { "type": "string", "minLength": 1, "description": "Ecosystem the report names (typescript or metadata.host such as adobe)", "default": "typescript" },
         "instructionMinDeltaRatio": { "type": "number", "minimum": 0, "description": "Maximum tolerated relative rise in retired instructions" },
         "allocToleranceBytes": { "type": "number", "minimum": 0, "description": "Additional absolute tolerance for sampled byte counts" },
         "alpha": { "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1, "description": "Two-sided significance level after Benjamini-Hochberg adjustment", "default": 0.05 },
@@ -18,13 +15,11 @@
         "noiseFloorNs": { "type": "number", "minimum": 0, "description": "Absolute nanosecond noise floor for paired time metrics", "default": 500 },
         "tailRatio": { "type": "number", "minimum": 0, "description": "Maximum tolerated relative rise in paired P90", "default": 0.1 },
         "allocTolerance": { "type": "number", "minimum": 0, "description": "Relative tolerance for sampled counts", "default": 0.05 },
-        "smoke": { "type": "boolean", "description": "Runs a single smoke round with BENCH_SMOKE=1 without baseline gating or updates", "default": false },
-        "paired": { "type": "boolean", "description": "Alternates merge-base and head rounds in ABBA order and compares the two sides, recording ledger rows and no baseline", "default": false },
-        "pairs": { "type": "integer", "minimum": 6, "maximum": 9007199254740991, "description": "Round pairs, at least the statistical minimum computed from measured metric coverage" },
-        "baseRef": { "type": "string", "minLength": 1, "description": "Ref whose merge base with HEAD a paired run measures as its base, defaulting to the nx.json base" },
+        "smoke": { "type": "boolean", "description": "Runs each benchmark once under BENCH_SMOKE=1 and writes the report with no comparison", "default": false },
+        "base": { "type": "string", "minLength": 1, "description": "Ref whose merge base with HEAD the run measures against, defaulting to the nx.json base" },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
     "required": ["config", "projects"],
     "additionalProperties": true,
-    "description": "Runs Vitest 5 benchmarks with raw sample retention, fresh-process round isolation, paired merge-base comparison, and @rasm/benchmark statistical gating"
+    "description": "Runs Vitest 5 benchmarks in alternating merge-base and head rounds and compares the two sides with @rasm/benchmark statistics"
 }

@@ -19,7 +19,7 @@ const runCommands = executor(
         const perform = (entry: (typeof commands)[number]) => executor.Step.perform(entry, { ...options, root: context.root, context });
         yield* Effect.forEach(Array.dedupe(directories), (dir) => (options.dryRun ? Console.log(`would create: ${dir}`) : fs.makeDirectory(resolve(context.root, dir), { recursive: true })), { concurrency: 'unbounded', discard: true });
         const order = { concurrency: parallel ? 'unbounded' : 1, discard: true } as const;
-        yield* keepGoing ? Effect.validate(commands, perform, order) : Effect.forEach(commands, perform, order);
+        yield* keepGoing || context.launch?.channels !== undefined ? Effect.validate(commands, perform, order) : Effect.forEach(commands, perform, order);
     },
 );
 

@@ -307,7 +307,6 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 .process_results(|encoded| digest(encoded))
         },
     )
-    .map(Case::concurrent)
     .chain(
         Case::new(
             iproduct!(Spans::VARIANTS, [256, 65_536]),

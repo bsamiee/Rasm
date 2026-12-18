@@ -6,26 +6,32 @@ namespace Rasm.Hosting;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static partial class ProcessUsage {
-    public static IO<(int ProcessId, long PeakBytes, long ResidentBytes, Option<long> FootprintBytes, NodaTime.Duration User, NodaTime.Duration System)> Read(
-        Option<int> processId = default)
+public sealed partial record ProcessUsage(
+    int ProcessId, long ResidentBytes, Option<long> PeakResidentBytes, Option<(long Bytes, long PeakBytes)> Footprint, NodaTime.Duration User, NodaTime.Duration System) {
+    public static IO<ProcessUsage> Read(Option<int> processId = default)
         => IO.lift(() => {
             int id = processId.IfNone(static () => Environment.ProcessId);
-            if (!OperatingSystem.IsMacOS()) {
-                using Process process = Process.GetProcessById(id);
-                return Fin.Succ((
-                    id, process.PeakWorkingSet64, process.WorkingSet64, Option<long>.None, process.UserProcessorTime.ToDuration(), process.PrivilegedProcessorTime.ToDuration()));
-            }
-
-            return proc_pid_rusage(id, ResourceUsage.Version, out ResourceUsage usage) switch {
-                0 => Timebase.Clock.Map(clock => (
-                    id, long.CreateSaturating(usage.LifetimeMaxFootprint), long.CreateSaturating(usage.ResidentSize), Some(long.CreateSaturating(usage.Footprint)),
-                    clock.Elapsed(usage.UserTime), clock.Elapsed(usage.SystemTime))),
-                _ => HostingReason.Refusal(nameof(proc_pid_rusage)),
-            };
+            return OperatingSystem.IsMacOS() ? Darwin(id) : Managed(id);
         });
 
+    private static ProcessUsage Managed(int processId) {
+        using Process process = Process.GetProcessById(processId);
+        (TimeSpan user, TimeSpan system) = processId == Environment.ProcessId && Environment.CpuUsage is var cpu
+            ? (cpu.UserTime, cpu.PrivilegedTime)
+            : (process.UserProcessorTime, process.PrivilegedProcessorTime);
+        return new(processId, process.WorkingSet64, Some(process.PeakWorkingSet64), None, user.ToDuration(), system.ToDuration());
+    }
+
     // --- [DARWIN]
+
+    [SupportedOSPlatform("macos")]
+    private static Fin<ProcessUsage> Darwin(int processId)
+        => proc_pid_rusage(processId, ResourceUsage.Version, out ResourceUsage usage) switch {
+            0 => Timebase.Clock.Map(clock => new ProcessUsage(processId, long.CreateSaturating(usage.ResidentSize), None,
+                Some((long.CreateSaturating(usage.Footprint), long.CreateSaturating(usage.LifetimeMaxFootprint))),
+                clock.Elapsed(usage.UserTime), clock.Elapsed(usage.SystemTime))),
+            _ => HostingReason.Refusal(nameof(proc_pid_rusage)),
+        };
 
     private readonly record struct Timebase(uint Numerator, uint Denominator) {
         [SupportedOSPlatform("macos")]

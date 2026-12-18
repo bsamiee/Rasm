@@ -446,22 +446,6 @@ internal static partial class ParameterMaps {
     [MapProperty(nameof(PrimaryCorrection.ClampWhite), nameof(Primary_parameters.clamp_white))]
     internal static partial Primary_parameters Map(PrimaryCorrection source);
 
-    [MapperIgnoreTarget(nameof(Film_parameters.has_black_point), Justification = "Derived from BlackPoint option in ShaderCalls")]
-    [MapperIgnoreTarget(nameof(Film_parameters.black_point), Justification = "Derived from BlackPoint option in ShaderCalls")]
-    [MapperIgnoreTarget(nameof(Film_parameters.extension), Justification = "Supplied by ColorTransform.Film in ShaderCalls")]
-    [MapperIgnoreTarget(nameof(Film_parameters.back), Justification = "Supplied by ColorTransform.Film in ShaderCalls")]
-    [MapProperty(nameof(FilmStock.PreExposure), nameof(Film_parameters.pre_exposure))]
-    [MapProperty(nameof(FilmStock.PreFilter), nameof(Film_parameters.pre_filter))]
-    [MapProperty(nameof(FilmStock.LogRange), nameof(Film_parameters.log_range))]
-    [MapProperty(nameof(FilmStock.NegativeExposure), nameof(Film_parameters.negative_exposure))]
-    [MapProperty(nameof(FilmStock.NegativeDensity), nameof(Film_parameters.negative_density))]
-    [MapProperty(nameof(FilmStock.PrintExposure), nameof(Film_parameters.print_exposure))]
-    [MapProperty(nameof(FilmStock.PrintDensity), nameof(Film_parameters.print_density))]
-    [MapProperty(nameof(FilmStock.PostFilter), nameof(Film_parameters.post_filter))]
-    [MapProperty(nameof(FilmStock.MidtoneSaturation), nameof(Film_parameters.midtone_saturation))]
-    [MapProperty(nameof(FilmStock.MidtoneWindow), nameof(Film_parameters.midtone_window))]
-    internal static partial Film_parameters Map(FilmStock source);
-
     [MapperIgnoreTarget(nameof(Tone_curve_segmented_parameters.tone_curve), Justification = "Supplied by ToneCurve in ShaderCalls")]
     internal static partial Tone_curve_segmented_parameters Map(ToneCurveShape.Segmented source);
 

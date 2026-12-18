@@ -14,9 +14,7 @@ namespace Rasm.Metal.Benchmarks.Passes;
 
 public enum SortingRegime {
     HorizontalSpans,
-    VerticalSpans,
     TailQuantiles,
-    InteriorQuantiles,
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -28,21 +26,18 @@ public class SortingBenchmarks : FramePassBenchmarks {
     [ParamsAllValues]
     public SortingRegime Regime { get; init; }
 
-    private protected override PixelExtent Output => Regime is SortingRegime.TailQuantiles or SortingRegime.InteriorQuantiles ? s_bounds : Extent;
+    private protected override PixelExtent Output => Regime is SortingRegime.TailQuantiles ? s_bounds : Extent;
 
     private protected override int ExpectedStages
         => Regime switch {
             SortingRegime.HorizontalSpans => 2,
-            SortingRegime.VerticalSpans => 4,
-            SortingRegime.TailQuantiles or SortingRegime.InteriorQuantiles => 3,
+            SortingRegime.TailQuantiles => 3,
         };
 
     private protected override PixelPass PassAt(int slot)
         => Regime switch {
             SortingRegime.HorizontalSpans => Spans(SortDirection.Right),
-            SortingRegime.VerticalSpans => Spans(SortDirection.Down),
             SortingRegime.TailQuantiles => new PixelPass.Measured(new PixelPass.Frame(), new Measurement.Percentiles(0.00005f, 0.99995f, Gamut.Acescg)),
-            SortingRegime.InteriorQuantiles => new PixelPass.Measured(new PixelPass.Frame(), new Measurement.Percentiles(0.01f, 0.99f, Gamut.Acescg)),
         };
 
     [Benchmark]
@@ -53,9 +48,7 @@ public class SortingBenchmarks : FramePassBenchmarks {
     private protected override void RequireResult(FrameTextures frame, Vector4[] pixels)
         => DigestValidator.Require(nameof(Sort), Regime switch {
             SortingRegime.HorizontalSpans => SpansConserved(frame, pixels, SortDirection.Right),
-            SortingRegime.VerticalSpans => SpansConserved(frame, pixels, SortDirection.Down),
             SortingRegime.TailQuantiles => QuantilesMatched(frame, pixels, 0.00005f, 0.99995f),
-            SortingRegime.InteriorQuantiles => QuantilesMatched(frame, pixels, 0.01f, 0.99f),
         });
 
     private static double Luminance(Vector4 pixel) {

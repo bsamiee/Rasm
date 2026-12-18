@@ -11,7 +11,7 @@ import { Master } from '@rasm/iconography/source/master';
 import { SpriteSheet } from '@rasm/iconography/sprite/sheet';
 import { Path } from '@rasm/vector/path';
 import { Region } from '@rasm/vector/region';
-import { Array, Effect, FileSystem, identity, Layer, Number, Option, Order, Record, Schema, Struct } from 'effect';
+import { Array, Effect, FileSystem, Layer, Number, Option, Order, Record, Schema, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 import { decode } from 'fast-png';
 import { assert, describe, it } from 'vitest';
@@ -59,7 +59,6 @@ describe('@rasm/iconography', () => {
                             assert.isTrue(Array.zipWith(optimized, symbols, (output, { master, covered }) => output.source.length <= master.source.length && Math.abs(coverage(output) - covered) < 1e-4).every(Boolean));
                         },
                         digest: (optimized) => optimized.map(Struct.get('source')),
-                        cost: identity,
                     }),
                     workload('SpriteSheet.build symbols', {
                         work: (symbols) =>
@@ -71,7 +70,6 @@ describe('@rasm/iconography', () => {
                             ),
                         verify: ({ svg }, symbols) => assert.isTrue(symbols.every(({ name, master }) => svg.includes(`id="ic-${name}"`) && svg.includes(outline(master.source)))),
                         digest: Struct.get('svg'),
-                        cost: identity,
                     }),
                     workload('renderer.png symbols', {
                         work: (symbols) => run(Renderer.use((renderer) => Effect.forEach(symbols, ({ icon }) => renderer.png(icon, { theme, frame: FRAME })))),
@@ -90,7 +88,6 @@ describe('@rasm/iconography', () => {
                                 }).every(Boolean),
                             );
                         },
-                        cost: identity,
                     }),
                 ]),
             );
@@ -115,7 +112,6 @@ describe('@rasm/iconography', () => {
                                     types.map((type) => Option.some({ width: APPLE_ICON_PIXELS[type], height: APPLE_ICON_PIXELS[type] })),
                                 );
                             },
-                            cost: identity,
                         }),
                     ],
                 ),

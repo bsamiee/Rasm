@@ -69,10 +69,7 @@ public closed partial record Part {
         public Option<Bound<TextSelection>> Selection { get; init; }
         public Option<Func<string, IO<Unit>>> Submitted { get; init; }
 
-        internal Reply Opened(HitTarget aim) {
-            TextSelection current = Current;
-            return Session(aim, current, [Text.Write(EditPhase.Begin, current.Text)]);
-        }
+        internal Reply Opened(HitTarget aim) => Session(aim, Current, []);
 
         internal Option<Reply> Edited(Gesture gesture, HitTarget aim)
             => gesture switch {
@@ -86,7 +83,7 @@ public closed partial record Part {
                         ? Some(held.Enter.Inserted(held.Aim, "\n"))
                         : Some(new Reply([held.Enter.Text.Write(EditPhase.Commit, held.Enter.Current.Text)
                             >> held.Enter.Submitted.Map(submit => submit(held.Enter.Current.Text)).IfNone(unitIO)], None)),
-                    cancel: static held => Some(new Reply([held.Enter.Text.Write(EditPhase.Cancel, held.Enter.Current.Text)], None)),
+                    cancel: static _ => Some(new Reply([], None)),
                     selectAll: static held => {
                         TextSelection current = held.Enter.Current;
                         return Some(held.Enter.Session(held.Aim, current with { Anchor = 0, Focus = current.Text.Length }, []));
@@ -108,9 +105,10 @@ public closed partial record Part {
 
         private Reply Session(HitTarget aim, TextSelection selection, Seq<IO<Unit>> effects)
             => new(effects + Selection.Map(bound => bound.Write(EditPhase.Preview, selection)).ToSeq(),
-                Some(new Track(_ => Session(aim, selection, []), static _ => [], () => [Text.Write(EditPhase.Commit, selection.Text)]) {
+                Some(new Track(_ => Session(aim, selection, []), static _ => [], static () => []) {
                     Cursor = CursorShape.Text,
                     Entering = new TextSession(aim.Tree.Pane, new Key.Path(aim.Owner.Path), selection, Rules) {
+                        Cancelled = Text.Write(EditPhase.Cancel, selection.Text),
                         Bounds = (start, end) => aim.Owner.Layout.TextNode
                             .Map(text => NodePlace.Absolute(SKRect.Union(text.Typeset.Caret(start), text.Typeset.Caret(end)),
                                 aim.Owner.Bounds.Location + text.Origin)).IfNone(aim.Owner.Bounds),

@@ -47,6 +47,14 @@ struct Part {
     friend auto operator==(const Part&, const Part&) -> bool = default;
 };
 
+struct Pointer_hit {
+    Part target;
+    std::uint64_t defined;
+    ON_3dPoint station;
+
+    auto part() const noexcept -> Part { return target; }
+};
+
 template <typename Element>
 struct Held_row {
     std::shared_ptr<scene::List> list;
@@ -79,6 +87,10 @@ struct Pointer_position {
     unsigned int viewport;
     ON_2fPoint at;
     ON_2fPoint device;
+
+    static auto of(const CRhinoViewport& viewport, const CRhinoMouseEventArgs& mouse) -> Pointer_position {
+        return {.viewport = viewport.RuntimeSerialNumber(), .at = mouse.MousePositionLP(), .device = mouse.MousePositionDP()};
+    }
 };
 
 // --- [GESTURES]
@@ -110,11 +122,13 @@ struct Waiting : std::variant<Dragging, Committing, Raising> {
 
 struct Pressing {
     Part part;
+    std::uint64_t defined;
+    unsigned int viewport;
     gestures::Pointer down;
 
-    auto definition(const scene::List& list) const noexcept -> std::optional<std::uint64_t> {
+    auto current(const scene::List& list) const noexcept -> bool {
         const auto& pressed = list.interaction.pressed;
-        return !list.pending && pressed && pressed->part == part.part ? std::optional{list.defined} : std::nullopt;
+        return list.current(defined) && pressed && pressed->part == part.part;
     }
 };
 
@@ -123,7 +137,8 @@ struct Running {};
 struct Solving {
     gestures::Hold held;
     std::unique_ptr<gestures::Resolver> solver;
-    ON_2dPoint start{};
+    std::uint64_t defined;
+    Pointer_position down;
     std::optional<ON_2dVector> axis{};
     ON_2dVector offset{ON_2dVector::ZeroVector};
     bool moved{};
@@ -132,7 +147,9 @@ struct Solving {
 struct Stepping {
     gestures::Hold held;
     CRhinoMouseEventArgs mouse;
+    unsigned int viewport;
     double steps{};
+    bool moved{};
 };
 
 struct Gesture : std::variant<std::monostate, Waiting, Running, Pressing, Solving, Stepping> {
@@ -253,19 +270,21 @@ auto vacate(Overlay& overlay, scene::Clock::time_point now) -> std::expected<voi
 
 auto waits(const Overlay& overlay, const scene::List& list, const CRhinoViewport& viewport) -> bool;
 
-auto locate_in(const Overlay& overlay, const CRhinoViewport& viewport, ON_2dPoint pixel, scene::Clock::time_point now) -> std::optional<Part>;
+auto locate_in(const Overlay& overlay, const CRhinoViewport& viewport, ON_2dPoint pixel, scene::Clock::time_point now) -> std::optional<Pointer_hit>;
 
-auto approach(const Overlay& overlay, const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now) -> void;
+auto approach(const Overlay& overlay, const Pointer_position& pointer, scene::Clock::time_point now) -> void;
 
-auto hover_in(Overlay& overlay, Hover_state& hovered, std::optional<Part> hit, scene::Clock::time_point now) -> std::optional<Hover>;
+auto hover_in(Overlay& overlay, Hover_state& hovered, std::optional<Pointer_hit> hit, scene::Clock::time_point now) -> std::optional<Hover>;
 
 auto take_focus(Overlay& overlay, CRhinoDoc& document, Part part, CRhinoUserInterfaceObject::FocusReason reason, scene::Clock::time_point now) -> void;
 
-auto handle_mouse_down(Overlay& overlay, CRhinoDoc& document, const CRhinoViewport& viewport, const CRhinoMouseEventArgs& mouse, std::optional<Part> hit, scene::Clock::time_point now) -> void;
+auto handle_mouse_down(Overlay& overlay, CRhinoDoc& document, const CRhinoViewport& viewport, const CRhinoMouseEventArgs& mouse, const Pointer_position& pointer,
+    std::optional<Pointer_hit> hit, scene::Clock::time_point now) -> void;
 
-auto handle_mouse_move(Overlay& overlay, Hover_state& hovered, const CRhinoMouseEventArgs& mouse, std::optional<Part> hit, scene::Clock::time_point now) -> std::optional<Hover>;
+auto handle_mouse_move(Overlay& overlay, Hover_state& hovered, const CRhinoMouseEventArgs& mouse, const Pointer_position& pointer, std::optional<Pointer_hit> hit, scene::Clock::time_point now)
+    -> std::optional<Hover>;
 
-auto handle_mouse_up(Overlay& overlay, const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now) -> void;
+auto handle_mouse_up(Overlay& overlay, const CRhinoMouseEventArgs& mouse, const Pointer_position& pointer, std::optional<Pointer_hit> hit, scene::Clock::time_point now) -> void;
 
 auto handle_double_click(Overlay& overlay, const CRhinoMouseEventArgs& mouse, Part hit, scene::Clock::time_point now) -> bool;
 

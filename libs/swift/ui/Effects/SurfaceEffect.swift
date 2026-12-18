@@ -4,6 +4,7 @@ public import Interface
 @unsafe @preconcurrency public import Metal
 @unsafe @preconcurrency public import QuartzCore
 public import Rendering
+public import ShadingLayout
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -166,31 +167,69 @@ internal struct ResolvedEffectPass: Identifiable, Sendable {
     public func encode(
         source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
+        try encode(source: source, encodedAs: PixelEncoding(space: context.destination), destination: destination, context: context, budget: budget, session: session, into: &graph)
+    }
+
+    public func encode(
+        source: any MTLTexture, encodedAs sourceColor: PixelEncoding, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession,
+        highlights: HighlightMapping? = nil, into graph: inout PassGraph
+    ) throws(RenderingError) {
         let active = effects.enumerated().filter { $0.element.isEnabled(context: context, budget: budget) }
-        switch active.count {
-        case 0 where source.canCopy(to: destination): try graph.encode(.copy(from: source, to: destination))
-        case 0:
-            try destination.validateWrite(inputs: [source], device: graph.commandQueue.device)
-            try EffectLibrary.encode([EffectLibrary.pass("field_copy", textures: [destination, source])], into: &graph)
+        let finalColor = PixelEncoding(space: context.destination)
+        let workingColor = PixelEncoding(space: context.destination.linear)
+        let input = sourceColor.stored(in: source.pixelFormat)
+        let output = finalColor.stored(in: destination.pixelFormat)
+        let aliases = StorageIdentity.overlaps(source, destination)
+        let renderOnly = destination.isFramebufferOnly || destination.usage.contains(.renderTarget) && !destination.usage.contains(.shaderWrite)
+        try RenderingError.require(source.device === graph.commandQueue.device && destination.device === source.device && session.device === source.device, .sameDevice)
+        try RenderingError.require(source.width == destination.width && source.height == destination.height, .matchingExtent)
+
+        switch active.isEmpty {
+        case true where source === destination && input.encoding == output.encoding && input.alpha == output.alpha && highlights == nil: return
+        case true where source.canCopy(to: destination) && input.encoding == output.encoding && input.alpha == output.alpha && highlights == nil: try graph.encode(.copy(from: source, to: destination))
+        case true where !aliases:
+            let mapping = ImagePresentation.ColorMapping(from: sourceColor, to: finalColor, highlights: highlights)
+            try graph.encode(Self.transfer(source, into: destination, color: mapping, renderOnly: renderOnly))
         default:
-            let (width, height) = (destination.width, destination.height)
-            let format: MTLPixelFormat = destination.pixelFormat == .rgba32Float ? .rgba32Float : .rgba16Float
-            let count = min(active.count - 1, 2)
-            let links =
-                count == 0
-                ? []
-                : try session.resources(of: Self.self, for: (width, height, format, count), in: graph) { () throws(RenderingError) in
-                    try (0..<count).map { index throws(RenderingError) in
-                        try session.makeTexture(width: width, height: height, pixelFormat: format, label: "Effects.Chain.\(index)", usage: [.shaderRead, .shaderWrite, .renderTarget])
+            let prepare = active.isEmpty || input.encoding != workingColor.encoding || input.alpha != workingColor.alpha
+            let finish = active.isEmpty || output.encoding != workingColor.encoding || highlights != nil || renderOnly || aliases && !prepare && active.count == 1
+            let count = min(active.count + (prepare ? 1 : 0) + (finish ? 1 : 0) - 1, 2)
+            let width = destination.width
+            let height = destination.height
+            let format: MTLPixelFormat = destination.pixelFormat == .rgba32Float && destination.device.supports32BitFloatFiltering ? .rgba32Float : .rgba16Float
+            let links: [any MTLTexture] =
+                switch count {
+                case 0: []
+                default:
+                    try session.resources(of: Self.self, for: (width, height, format, count), in: graph) { () throws(RenderingError) in
+                        try (0..<count).map { index throws(RenderingError) in
+                            try session.makeTexture(width: width, height: height, pixelFormat: format, label: "Effects.Chain.\(index)", usage: [.shaderRead, .shaderWrite, .renderTarget])
+                        }
                     }
                 }
-            let working = context.withTime(context.time, destination: context.destination.stored(in: destination.pixelFormat))
-            _ = try active.enumerated().map { index, entry throws(RenderingError) in
-                try entry.element.encode(
-                    source: index == 0 ? source : links[(index - 1) % count], destination: index == active.count - 1 ? destination : links[index % count], context: working, budget: budget,
-                    session: session.instance(entry.offset), into: &graph)
+            let working = context.withTime(context.time, destination: context.destination.linear)
+            let firstEffect = prepare ? 1 : 0
+            let lastEffect = firstEffect + active.count - 1
+            if prepare {
+                let mapping = ImagePresentation.ColorMapping(from: sourceColor, to: workingColor)
+                try graph.encode(ImagePresentation.copy(source, into: links[0], color: mapping))
+            }
+            for (index, entry) in active.enumerated() {
+                let step = firstEffect + index
+                let from = step == 0 ? source : links[(step - 1) % count]
+                let to = step == lastEffect && !finish ? destination : links[step % count]
+                try entry.element.encode(source: from, destination: to, context: working, budget: budget, session: session.instance(entry.offset), into: &graph)
+            }
+            if finish {
+                let mapping = ImagePresentation.ColorMapping(from: workingColor, to: finalColor, highlights: highlights)
+                let resolved = links[max(0, lastEffect) % count]
+                try graph.encode(Self.transfer(resolved, into: destination, color: mapping, renderOnly: renderOnly))
             }
         }
+    }
+
+    private static func transfer(_ source: any MTLTexture, into target: any MTLTexture, color: ImagePresentation.ColorMapping, renderOnly: Bool) throws(RenderingError) -> Pass {
+        try renderOnly ? ImagePresentation(blend: .disabled).pass(source, into: target, color: color) : ImagePresentation.copy(source, into: target, color: color)
     }
 
     public static func buildExpression(_ effect: some ComputeEffect) -> Self { effect as? Self ?? Self([effect]) }

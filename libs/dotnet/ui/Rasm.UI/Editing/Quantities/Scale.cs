@@ -1,5 +1,6 @@
 using MathNet.Numerics;
 using Rasm.UI.Editing.Values;
+using Rasm.UI.Interfaces;
 using UnitsNet.Units;
 
 namespace Rasm.UI.Editing.Quantities;
@@ -108,6 +109,7 @@ public sealed record Scale(Notation Notation) {
     internal bool Endless => Usual.IsNone && !(double.IsFinite(Stated.Low) && double.IsFinite(Stated.High));
 
     internal (double Low, double High) Ends => Grasped.IfNone(Stated);
+    internal (double Low, double High) Limits => Stated;
 
     internal Scale Over(Seq<double> values)
         => this with {
@@ -165,9 +167,12 @@ public sealed record Scale(Notation Notation) {
     }
 
     public double Nudged(double value, int steps, Gear gear) {
-        double grid = Grain(value) * gear.Factor;
-        return Settled(value + steps * grid, grid);
+        double stride = Grain(value) * gear.Factor;
+        double grid = Grain(value) * double.Min(1d, gear.Factor);
+        return Settled(value + steps * stride, grid);
     }
+
+    internal bool HasStep => Step is > 0d and < double.PositiveInfinity || Endless;
 
     public Fin<(int Lane, Limit Value)> Scrubbed(double anchor, double travel, double rise, Factor pitch, Factor spacing, Seq<Factor> steps) {
         int lane = int.Clamp(int.CreateSaturating(double.Floor(rise / (float)spacing)), 0, int.Max(0, steps.Count - 1));
@@ -186,6 +191,14 @@ public sealed record Scale(Notation Notation) {
         };
     }
 
+    internal double AtShare(double share) {
+        (double low, double high) = Ends;
+        return Curve.Unwarped(double.Lerp(Curve.Warped(low), Curve.Warped(high), share));
+    }
+
+    internal double Positioned(double share, Gear gear)
+        => Settled(AtShare(share), Grain(Ends.Low) * (Endless ? Gear.Fine.Factor : 1d) * gear.Factor);
+
     private double Settled(double value, double grid)
         => Bounded(double.Clamp(grid switch {
             > 0d and < double.PositiveInfinity => Origin + double.Round((value - Origin) / grid, MidpointRounding.ToEven) * grid,
@@ -196,7 +209,7 @@ public sealed record Scale(Notation Notation) {
 }
 
 public closed record ScaleCurve {
-    internal double Warped(double value)
+    public double Warped(double value)
         => this switch {
             Linear or Periodic => value,
             Log { Base: var radix } => double.Log(value, radix),
@@ -204,7 +217,7 @@ public closed record ScaleCurve {
             Power { Exponent: var exponent } => double.CopySign(double.Pow(double.Abs(value), exponent), value),
         };
 
-    internal double Unwarped(double warped)
+    public double Unwarped(double warped)
         => this switch {
             Linear or Periodic => warped,
             Log { Base: var radix } => double.Pow(radix, warped),
@@ -230,4 +243,8 @@ public sealed partial class Gear {
     public static readonly Gear Coarse = new(factor: 10d);
 
     public double Factor { get; }
+
+    internal static Gear Adjusting(KeyModifiers modifiers)
+        => modifiers.HasFlag(KeyModifiers.Option) ? Fine
+            : modifiers.HasFlag(KeyModifiers.Shift) ? Coarse : Normal;
 }

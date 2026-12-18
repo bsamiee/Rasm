@@ -145,6 +145,7 @@ Nx plugins infer every target from project manifests, projects hold no `project.
 - `check` reports and `fix` applies checker diagnostics, and root project `rasm` runs workspace-wide checkers under both
 - `build` compiles or bundles outputs, `archive` writes Xcode app archives, and `pack` writes release archives
 - `test` runs portable suites, `test-host` runs suites inside a host application, and `bench` runs benchmarks
+- `explore` runs generated tests without caching and prints a fresh seed. Pass `--seed=<number>` to `test` or `test-host` to replay it on runners that support seeding
 - `configure` writes CMake preset trees and compile databases, and `restore` resolves .NET packages once per solution ahead of every build
 - `typegen` writes declarations, and `codegen` generates SDKs, bindings, and Icon Composer documents
 - `serve` and `preview` run local servers and DevTools workbenches
@@ -169,7 +170,7 @@ Suites under `tests/` separate unit and integration suites, end-to-end suites, b
 
 Host prerequisites:
 - Blender suites install the built ZIP in an isolated profile. Use the Linux host from the Blender shell or set `BLENDER_BIN` to an installed host
-- Close interactive Rhino before licensed suites (`RhinoCore` owns main thread); pass `-c headless` for windowless Rhino cases
+- Pass `-c headless` for windowless Rhino cases
 - Use the same Rhino major and at least the build at the lower bound of `RhinoSdkLine` in [Directory.Build.props](Directory.Build.props)
 - Metal tests and benchmarks run on Apple silicon alone as `metal` host projects
 - .NET Metal projects build as `net11.0-macos` apps after `dev-setup workloads` installs the pinned macOS workload
@@ -181,8 +182,8 @@ Host prerequisites:
 
 Benchmarks sit under `tests/benchmarks/<lang>/` and run locally alone, without caching or parallelism. List projects with `nx show projects --withTarget=bench`.
 
-- `nx bench <project>` compares counts with a stored baseline, and `-c paired` compares time with the merge base
-- Use `docs/benchmarks/gate.md` for configurations, baselines, and the decision ledger
+- `nx bench <project>` compares the working tree with the merge base of `HEAD` and `defaultBase` (`--base=<ref>` for another ref), and `-c smoke` runs each case once
+- Use `docs/benchmarks/gate.md` for comparison regimes, reports, and metric names
 
 ## [07]-[DELIVERY]
 
@@ -218,7 +219,7 @@ Build and test `refurb-taraz` in a separate uv workspace before consumers pin th
 ## [08]-[MACHINES]
 
 Pulumi programs in `infra/` declare repository settings, cloud resources, and local containers with untracked generated SDKs, and Forge declares the NixOS hosts:
-- `docker:serve` checks the engine Docker clients reach by default, Forge's Linux builder VM on macOS and Docker Engine on Linux
-- Projects depending on a Docker client package (`testcontainers`, `@pulumi/docker`) take `test` and `install` dependencies on `docker:serve` when it starts a Colima VM. A client's own connection starts the default engine's socket
+- Docker clients connect directly to Docker Engine on Linux. On macOS, the first connection starts Forge's Linux builder VM
+- Tests that depend on a Docker client receive `DOCKER_*` and `TESTCONTAINERS_*` through the `containers` channel. If `COLIMA_HOME` points inside the workspace, `nx serve docker` starts that VM and `nx upgrade docker` starts it before updating it
 - Use `docs/Infrastructure.md` for machine roles, secrets, networking, and reinstall procedures
 - Use `docs/Automation.md` for Rasad and Atelier architecture, and `docs/Icons.md` for iconography standards

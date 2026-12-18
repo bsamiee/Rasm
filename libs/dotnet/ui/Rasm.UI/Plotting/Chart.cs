@@ -139,11 +139,13 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
     public Option<ColorAxis> Color { get; init; }
     public bool ShowLegend { get; init; } = true;
     public UnitPoint LegendAlign { get; init; } = UnitPoint.TopTrailing;
+    public Seq<Pinned> Annotations { get; init; }
     public Option<Brush> Brush { get; init; }
     public Option<Part> Interaction { get; init; }
     public Option<Bound<PlotPlane>> Navigation { get; init; }
     public Option<Func<Option<Vector2>, IO<Unit>>> Hovered { get; init; }
     public Option<Func<Option<Nearest>, IO<Unit>>> Pointed { get; init; }
+    public Option<Func<PlotPlane, Nearest, View>> Probe { get; init; }
     public Option<Selection> Shown { get; init; }
     public Option<Func<Edit<Selection>, IO<Unit>>> Toggled { get; init; }
     public Selection Selection { get; init; } = Selection.Unselected;
@@ -178,13 +180,14 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
         PlotPlane plane = navigation.Bind(static navigable => navigable.Plane.Value).IfNone(fitted);
         Selection visible = swatches.Visible;
         string title = context.Format.Culture.TextInfo.Listed(Series.Map(static held => held.Label));
-        Seq<Key> keys = arranged.Map(static held => held.Key);
-        Seq<Pinned> marks = arranged.Map((held, ordinal) => new Pinned(plane.Center, Marked(held, ordinal, visible.Holds(held.Key)))).Strict();
-        Seq<Pinned> interior = Selected.Map(selected => Seq(new Pinned(plane.Center, new Plotted(plane, marks) {
+        Seq<Key> keys = arranged.Filter(held => Shows(held, visible)).Map(static held => held.Key).Strict();
+        Seq<Pinned> marks = arranged.Map((held, ordinal) => new Pinned(plane.Center, Marked(held, ordinal, Shows(held, visible)))).Strict();
+        Seq<Pinned> interior = Annotations + Selected.Map(selected => Seq(new Pinned(plane.Center, new Plotted(plane, marks) {
             Behavior = Behavior.None with { Part = new Part.Choose(keys, new Bound<Selection>(new Key.Path(keys), title, Selection, selected)) },
         }.Grown()))).IfNone(marks)
             + arranged.Choose(static held => held.LabelAt.Map(at => new Pinned(at, new Text(held.Label) { Role = TypeRole.Label }) { Align = UnitPoint.Center }))
             + Brush.Map(brush => new Pinned(plane.Center, brush.Drawn(plane))).ToSeq();
+        Seq<Guide> guides = Guides.IfNone(() => plane.Dimensions.Map(static held => new Guide(held.Along)));
         Option<Part.Drag> drag = Interaction.Bind(static part => part is Part.Drag held ? Some(held) : None);
         View plot = new Plotted(plane, drag.Map(held => Seq(new Pinned(plane.Center, held.Drawn(plane, new Plotted(plane, interior).Grown()).Grown())))
             .IfNone(interior)) {
@@ -195,41 +198,52 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
                     Plane = navigable.Plane with { Value = Some(plane), Default = navigable.Plane.Default || Some(fitted) },
                 }),
             },
-            Spoken = Accessible.Derived with { Role = AccessRole.Image, Label = title, Chart = Described(plane, arranged, title) },
-            Guides = Guides.IfNone(() => plane.Dimensions.Map(static held => new Guide(held.Along))),
+            Spoken = Accessible.Derived with { Role = AccessRole.Image, Label = title, Chart = Described(plane, arranged.Filter(held => Shows(held, visible)), guides, title) },
+            Guides = guides,
             Hovered = Hovered,
             Pointed = Pointed,
-            Crosshair = Some<Func<Nearest, View>>(nearest => Crossed(plane, arranged, nearest, context.Format)),
+            Crosshair = Probe.Map<Func<Nearest, View>>(probe => nearest => probe(plane, nearest))
+                || Some<Func<Nearest, View>>(nearest => Crossed(plane, arranged, nearest, context.Format)),
         };
         return Legend.Of(Color, Some(swatches).Filter(_ => Series.Count > 1 || Toggled.IsSome)).Filter(_ => ShowLegend)
             .Map(legend => (View)new Layers(plot, new Flex(PhysicalAxis.Vertical, legend) { Align = LegendAlign }.Grown()))
             .IfNone(plot);
     }
 
+    private bool Shows(Series series, Selection visible) => visible.Holds(series.Key) && ColorAxis.Shows(Color, series.Value);
+
     private Mark Marked(Series series, int ordinal, bool shown)
         => new(series.Figure) {
             Key = series.Key,
+            Inspect = shown,
+            Spoken = Accessible.Derived with { Label = series.Label },
             Style = new(series.Role | Some(StyleRole.Series)) {
                 Series = ColorAxis.Series(Color, (uint)ordinal, series.Color, series.Value),
-                States = shown && ColorAxis.Shows(Color, series.Value) ? [] : [StyleState.Muted],
+                States = shown ? [] : [StyleState.Muted],
             },
         };
 
     private static View Crossed(PlotPlane plane, Seq<Series> arranged, Nearest nearest, QuantityFormat format) {
-        AxisRange across = plane.Ruler(PhysicalAxis.Vertical).Domain;
         Seq<(Series Series, (int Index, Vector2 Value) Datum)> read = arranged.Choose(held => nearest.Data.Find(held.Key).Map(datum => (Series: held, Datum: datum))).Strict();
-        return new Plotted(plane,
-            read.Map(static held => held.Datum.Value.X).Distinct().Map(at =>
-                new Pinned(plane.Center, new Mark(new Figure.Path([new Vector2(at, across.From), new Vector2(at, across.To)])) { Style = new(StyleRole.Crosshair) }))
-            + read.Head.Map(first => new Pinned(first.Datum.Value, new Flex(PhysicalAxis.Vertical, read.Map(held => (View)new Flex(PhysicalAxis.Horizontal,
+        return read.Head.Map<View>(first => {
+            Axis axis = plane.Ruler(PhysicalAxis.Horizontal);
+            float x = first.Datum.Value.X;
+            bool trailing = axis.Fraction(x) < 0.5f;
+            Vector2 corner = new(axis.Value(trailing ? 0.98f : 0.02f), plane.Value(PhysicalAxis.Vertical, 0.96f));
+            return new Plotted(plane, new Pinned(plane.Center, new Mark(new Figure.Grid(PhysicalAxis.Horizontal) { Ticks = Seq((Value: x, Major: true)) }) {
+                Style = new(StyleRole.Crosshair),
+            }), new Pinned(corner, new Flex(PhysicalAxis.Vertical, read.Map(held => (View)new Flex(PhysicalAxis.Horizontal,
                 new Text(held.Series.Label) { Role = TypeRole.Label },
-                new Text(plane.Spoken(held.Datum.Value, format))))) { Style = new(StyleRole.Readout) })).ToSeq()).Grown();
+                new Text(held.Series.Figure.Spoken(plane, held.Datum, format)) { Role = TypeRole.Value }) { Baseline = Baseline.Cap })) {
+                Style = new(StyleRole.Readout),
+            }) { Align = trailing ? UnitPoint.TopTrailing : UnitPoint.Start }).Grown();
+        }).IfNone(static () => new Layers());
     }
 
-    private ChartDescription Described(PlotPlane plane, Seq<Series> arranged, string title)
+    private static ChartDescription Described(PlotPlane plane, Seq<Series> arranged, Seq<Guide> guides, string title)
         => new(title,
-            plane.Dimensions.Map(held => new AxisDescription(Guides.ToSeq().Flatten()
-                .Filter(guide => guide.Along == held.Along).Choose(static guide => guide.Title).Head, held.Axis)),
+            plane.Dimensions.Map(held => new AxisDescription(guides
+                .Filter(guide => guide.Along == held.Along).Choose(static guide => guide.Title).Head, held.Axis) { Along = held.Along }),
             arranged.Map(static held => new SeriesDescription(held.Label, held.Figure)));
 }
 

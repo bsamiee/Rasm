@@ -143,22 +143,7 @@ internal static class TiffFiles {
         => from layout in IO.lift(TiffLayout.Of(tiff, path))
            let format = (SampleFormat)tiff.GetFieldDefaulted(TiffTag.SAMPLEFORMAT)[0].ToInt()
            let bits = tiff.GetFieldDefaulted(TiffTag.BITSPERSAMPLE)[0].ToInt()
-           let encoding = (tiff.GetField(TiffTag.ICCPROFILE), (Photometric)tiff.GetFieldDefaulted(TiffTag.PHOTOMETRIC)[0].ToInt()) switch {
-               ([_, var bytes], _) => ColorEncoding.Of(new IccProfile(bytes.GetBytes())),
-               (_, (Photometric)TiffPhotometricInterpretation.LinearRaw)
-                   => (tiff.GetField(TiffTag.COLORMATRIX1), tiff.GetField(TiffTag.ASSHOTNEUTRAL), tiff.GetField(TiffTag.CALIBRATIONILLUMINANT1)) switch {
-                       ([_, var stated], [_, var neutral], [var illuminant]) when illuminant.ToShort() == CalibrationD65
-                           && stated.ToFloatArray() is [var a, var b, var c, var d, var e, var f, var g, var h, var i] && neutral.ToFloatArray() is [var red, var green, var blue]
-                           && Matrix4x4.Invert(new Matrix4x4(a, d, g, 0f, b, e, h, 0f, c, f, i, 0f, 0f, 0f, 0f, 1f), out Matrix4x4 camera)
-                           && Seq(new Vector3(camera.M11, camera.M12, camera.M13), new Vector3(camera.M21, camera.M22, camera.M23), new Vector3(camera.M31, camera.M32, camera.M33),
-                               Vector3.Transform(new Vector3(red, green, blue), camera)).Map(static xyz => new Unicolour(ColourSpace.Xyz, xyz.X, xyz.Y, xyz.Z).Chromaticity)
-                               is [var redAxis, var greenAxis, var blueAxis, var white]
-                           => Gamut.Of(redAxis, greenAxis, blueAxis, new WhitePoint(white.X, white.Y)).ToOption()
-                               .Map(static gamut => new ColorEncoding(gamut, new Transfer.Linear())),
-                       _ => None,
-                   },
-               _ => Some(format is SampleFormat.IEEEFP ? new ColorEncoding(Gamut.StandardRgb, new Transfer.Linear()) : ColorEncoding.Srgb),
-           }
+           let encoding = EncodingOf(tiff)
            from frame in encoding.Traverse(held => PixelFrame.Filled(layout.Extent, new PixelContent.Colors(layout.Alpha, Some(held)), canvas =>
                (format, bits) switch {
                    (SampleFormat.UINT, 8) => Blocks<byte>(tiff, layout, canvas, byte.MaxValue),
@@ -170,6 +155,24 @@ internal static class TiffFiles {
                })).As()
            from oriented in frame.Traverse(held => Oriented(held, (ushort)tiff.GetFieldDefaulted(TiffTag.ORIENTATION)[0].ToInt())).As()
            select oriented;
+
+    internal static Option<ColorEncoding> EncodingOf(Tiff tiff)
+        => (tiff.GetField(TiffTag.ICCPROFILE), (Photometric)tiff.GetFieldDefaulted(TiffTag.PHOTOMETRIC)[0].ToInt()) switch {
+            ([_, var bytes], _) => ColorEncoding.Of(new IccProfile(bytes.GetBytes())),
+            (_, (Photometric)TiffPhotometricInterpretation.LinearRaw)
+                => (tiff.GetField(TiffTag.COLORMATRIX1), tiff.GetField(TiffTag.ASSHOTNEUTRAL), tiff.GetField(TiffTag.CALIBRATIONILLUMINANT1)) switch {
+                    ([_, var stated], [_, var neutral], [var illuminant]) when illuminant.ToShort() == CalibrationD65
+                        && stated.ToFloatArray() is [var a, var b, var c, var d, var e, var f, var g, var h, var i] && neutral.ToFloatArray() is [var red, var green, var blue]
+                        && Matrix4x4.Invert(new Matrix4x4(a, d, g, 0f, b, e, h, 0f, c, f, i, 0f, 0f, 0f, 0f, 1f), out Matrix4x4 camera)
+                        && Seq(new Vector3(camera.M11, camera.M12, camera.M13), new Vector3(camera.M21, camera.M22, camera.M23), new Vector3(camera.M31, camera.M32, camera.M33),
+                            Vector3.Transform(new Vector3(red, green, blue), camera)).Map(static xyz => new Unicolour(ColourSpace.Xyz, xyz.X, xyz.Y, xyz.Z).Chromaticity)
+                            is [var redAxis, var greenAxis, var blueAxis, var white]
+                        => Gamut.Of(redAxis, greenAxis, blueAxis, new WhitePoint(white.X, white.Y)).ToOption()
+                            .Map(static gamut => new ColorEncoding(gamut, new Transfer.Linear())),
+                    _ => None,
+                },
+            _ => Some((SampleFormat)tiff.GetFieldDefaulted(TiffTag.SAMPLEFORMAT)[0].ToInt() is SampleFormat.IEEEFP ? new ColorEncoding(Gamut.StandardRgb, new Transfer.Linear()) : ColorEncoding.Srgb),
+        };
 
     private static IO<PixelFrame> Oriented(PixelFrame frame, ushort orientation)
         => orientation is ExifOrientationMode.Unknown or ExifOrientationMode.TopLeft

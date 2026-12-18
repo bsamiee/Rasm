@@ -86,7 +86,7 @@ public class ComponentSolveBenchmarks {
         _alternateDigest = ExpectedDigest([.. primaryBays.Select(static bay => BayForces.Of(bay with { Load = bay.Load * AlternateLoadFactor }))]);
         DigestValidator.Require(nameof(Solve), _primaryDigest != _alternateDigest);
 
-        ((_document, _component, _loadInput), _scope) = RhinoBenchHost.OpenSession(
+        _scope = RhinoBenchHost.OpenSession(
             GrasshopperHost.Inert.Bind(document => IO.lift(() => {
                 ModularComponent component = Dispatch switch {
                     SolveDispatch.PerItem => new ModularHost<PerItemBay>(),
@@ -100,19 +100,18 @@ public class ComponentSolveBenchmarks {
                 IParameter loadInput = component.Parameters.Input(2);
                 loadInput.PersistentDataWeak = _primaryLoads;
                 return (document, component, loadInput);
-            }).OnMainThread));
-        try {
-            _useAlternate = false;
-            _ = ValidateRun(Solve());
-            _ = ValidateRun(Solve());
-        } catch {
-            _ = Optional(Interlocked.Exchange(ref _scope, value: null)).Map(static scope => RhinoBenchHost.OnMainThread(scope.Dispose));
-            throw;
-        }
+            }).OnMainThread), (prepared, cancellation) => {
+                (_document, _component, _loadInput) = prepared;
+                _useAlternate = false;
+                _ = ValidateRun(Solve(cancellation), cancellation);
+                _ = ValidateRun(Solve(cancellation), cancellation);
+            }).Scope;
     }
 
     [Benchmark]
-    public SolutionReport Solve() {
+    public SolutionReport Solve() => Solve(DigestValidator.Required(_scope).Token);
+
+    private SolutionReport Solve(CancellationToken cancellation) {
         Document document = DigestValidator.Required(_document);
         ModularComponent component = DigestValidator.Required(_component);
         IParameter loadInput = DigestValidator.Required(_loadInput);
@@ -124,26 +123,22 @@ public class ComponentSolveBenchmarks {
                 loadInput.Expire();
                 component.Expire();
             }).OnMainThread
-            >> Solutions.Solve(document, SolutionMode.Headless));
+            >> Solutions.Solve(document, SolutionMode.Headless), cancellation);
     }
 
     [GlobalCleanup]
-    public void Verify() {
-        try {
+    public void Verify()
+        => RhinoBenchHost.CloseSession(ref _scope, IO.lift(() => {
             SolutionReport report = DigestValidator.Required(_report);
-            double component = ValidateRun(report).TotalMilliseconds;
+            double component = ValidateRun(report, CancellationToken.None).TotalMilliseconds;
             double elapsed = report.Age.TotalMilliseconds;
             Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
                 $"Grasshopper last solve ({Dispatch}, {Items} items, {Branches} branches): {component:F3} ms component, {elapsed - component:F3} ms remaining"));
-        } finally {
-            _ = Optional(Interlocked.Exchange(ref _scope, value: null)).Map(static scope => RhinoBenchHost.OnMainThread(scope.Dispose));
-        }
-    }
+        }));
 
-    private TimeSpan ValidateRun(SolutionReport report) {
+    private TimeSpan ValidateRun(SolutionReport report, CancellationToken token) {
         _ = report.Valid.ThrowIfFail();
         ModularComponent component = DigestValidator.Required(_component);
-        CancellationToken token = DigestValidator.Required(_scope).Token;
         (SolutionData data, Tree<double>[] outputs) = RhinoBenchHost.OnMainThread(() => (
             DigestValidator.Required(component.State.Data),
             Enumerable.Range(0, component.Parameters.OutputCount)

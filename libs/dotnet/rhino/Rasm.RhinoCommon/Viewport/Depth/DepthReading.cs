@@ -5,15 +5,16 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.Display;
+using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Viewport.Depth;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed class DepthReading {
-    private readonly Rectangle _area;
     private readonly Func<Seq<System.Drawing.Point>, IO<Seq<(System.Drawing.Point Pixel, double Depth, Point3d World)>>> _samples;
 
+    public Rectangle Area { get; }
     public IO<Option<(int Hits, double Near, double Far)>> Range { get; }
     public IO<ReadOnlyMemory2D<double>> Depths { get; }
     public IO<Option<ReadOnlyMemory2D<uint>>> Ids { get; }
@@ -23,7 +24,7 @@ public sealed class DepthReading {
     // --- [SOURCES]
 
     internal DepthReading(ZBufferCapture capture, Size size) {
-        _area = new Rectangle(System.Drawing.Point.Empty, size);
+        Area = new Rectangle(System.Drawing.Point.Empty, size);
         _samples = pixels => IO.lift(() => pixels.Map(pixel =>
             (Pixel: pixel, Depth: (double)capture.ZValueAt(pixel.X, pixel.Y), World: capture.WorldPointAt(pixel.X, pixel.Y))).Strict()).OnMainThread;
         Lazy<Option<(int Hits, double Near, double Far)>> range = new(() => capture.HitCount() switch {
@@ -42,8 +43,8 @@ public sealed class DepthReading {
 
     internal DepthReading(
         Rectangle area, double[] depths, Func<double, bool> hit, Func<System.Drawing.Point, double, Point3d> world,
-        Option<ReadOnlyMemory2D<uint>> ids = default, Option<Bitmap> color = default, Option<(double Near, double Far)> limits = default) {
-        _area = area;
+        Option<ReadOnlyMemory2D<uint>> ids = default, Option<Bitmap> color = default) {
+        Area = area;
         ReadOnlyMemory2D<double> grid = new(depths, area.Height, area.Width);
         _samples = pixels => IO.lift(() => pixels.Map(pixel => {
             double depth = grid.Span[pixel.Y - area.Y, pixel.X - area.X];
@@ -52,17 +53,12 @@ public sealed class DepthReading {
         Depths = IO.pure(grid);
         Ids = IO.pure(ids);
         Picture = IO.pure(color);
-        Lazy<Option<(int Hits, double Near, double Far)>> range = new(() => limits.Match(
-            Some: bounds => depths.Count(hit) switch {
-                0 => Option<(int Hits, double Near, double Far)>.None,
-                var hits => Some((hits, bounds.Near, bounds.Far)),
-            },
-            None: () => depths.Where(hit).Aggregate(
-                (Hits: 0, Near: double.PositiveInfinity, Far: double.NegativeInfinity),
-                static (held, depth) => (held.Hits + 1, double.Min(held.Near, depth), double.Max(held.Far, depth))) switch {
-                    { Hits: 0 } => None,
-                    var found => Some(found),
-                }));
+        Lazy<Option<(int Hits, double Near, double Far)>> range = new(() => depths.Aggregate(
+            (Hits: 0, Near: double.PositiveInfinity, Far: double.NegativeInfinity),
+            (held, depth) => hit(depth) ? (held.Hits + 1, double.Min(held.Near, depth), double.Max(held.Far, depth)) : held) switch {
+                { Hits: 0 } => None,
+                var found => Some(found),
+            });
         Range = IO.lift(() => range.Value);
         Grayscale = Range.Bind(found => {
             (double far, double span) = found.Map(static row => (row.Far, row.Far - row.Near)).IfNone((0d, 0d));
@@ -90,8 +86,15 @@ public sealed class DepthReading {
 
     public static IO<T> Read<T>(RhinoDoc doc, DepthSource source, Func<DepthReading, IO<T>> body) => source.Open(doc).Bind(body).Bracket();
 
+    public static unsafe IO<Option<double>> AtClient(RhinoViewport viewport, System.Drawing.Point pixel)
+        => IO.lift(() => Native.Value<float>(pixel,
+            depth => HostNative.rhino_depth_client_read((void*)Interop.NativeNonConstPointer(viewport), pixel, depth), viewport)
+            .Map(static depth => Conversions.Present(DrawnHit(depth), (double)depth))).OnMainThread;
+
+    internal static bool DrawnHit(double depth) => depth is >= 0d and < 1d;
+
     public IO<Seq<(System.Drawing.Point Pixel, double Depth, Point3d World)>> Samples(Seq<System.Drawing.Point> pixels)
         => IO.lift(() => pixels.Map((pixel, index) => (Pixel: pixel, Index: index))
-                .TraverseM(row => Fault.Unless(_area.Contains(row.Pixel), RhinoReason.OutOfRange, row.Pixel, row.Index).Map(_ => row.Pixel)).As())
+                .TraverseM(row => Fault.Unless(Area.Contains(row.Pixel), RhinoReason.OutOfRange, row.Pixel, row.Index).Map(_ => row.Pixel)).As())
             .Bind(_samples);
 }

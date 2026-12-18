@@ -1,6 +1,6 @@
 # [TYPESCRIPT_BENCHMARKS]
 
-Guide to TypeScript benchmarks under `tests/benchmarks/typescript/`: packages, layout, workloads, measurements, Nx integration, and patterns.
+Vitest suites under `tests/benchmarks/typescript/` measure TypeScript libraries, products, and hosts. Use `docs/benchmarks/gate.md` for commands, the report, regimes, and metric names.
 
 ## [01]-[PACKAGES]
 
@@ -16,9 +16,7 @@ Vitest registers and reports benchmarks, and Rasm's provider measures them:
 |  [06]   | `@typescript/native`     | Type-check cost           | `tsc --extendedDiagnostics` with a fresh `--tsBuildInfoFile`              |
 |  [07]   | `effect`                 | Programs under measure    | `Layer.build`, `Effect.runPromiseWith`, `Effect.runSyncWith`              |
 
-Vitest runs `bench(name, options, fn)` registrations inside an `it` body and hands each group to the module named by `benchmark.provider`, which returns one tinybench-shaped `BenchResult` per registration. `BenchmarkProvider` is experimental, and it is the one seam that adds counters, allocation profiles, output digests, and host facts to every result.
-
-Tinybench samples until both `time` and `iterations` are met, subtracts a calibrated timer overhead per sample, and exports `classifyTimerSaturation` (`zero-dominated`, `low-distinct`, `zero-mad`) for a provider to call on its samples. `setup(task, mode)` runs before warmup with `'warmup'` and before sampling with `'run'`, and a function returning `{ overriddenDuration }` reports a duration measured elsewhere.
+Vitest runs `bench(name, options, fn)` registrations inside an `it` body and hands each group to the module named by `benchmark.provider`, which returns one tinybench-shaped `BenchResult` per registration. `BenchmarkProvider` is the one place that adds counters, allocation profiles, output digests, and host facts to every result.
 
 ## [02]-[LAYOUT]
 
@@ -40,12 +38,12 @@ tests/benchmarks/typescript/
   atelier/                    @rasm/bench-atelier, Adobe host benchmarks with metadata.host set to adobe
 tests/support/typescript/bench/  @rasm/bench, the harness every benchmark project imports
   vitest.ts                   benchConfig: Node and Chromium benchmark projects over @rasm/testing/vitest discovery
-  workload.ts                 Workload.measure: registers, runs, verifies, and judges a list of workloads
+  workload.ts                 Workload.measure: registers, runs, and verifies a list of workloads
   sampler.ts                  sample: batch calibration, timing, probe passes, and digests of one group
   provider.ts                 nodeProvider: heap counters and host record, with an optional counter probe
   provider.config.ts          Portable Node provider
   browser-provider.ts         Chromium provider reading layout, style, and script durations over CDP
-  runner.ts                   runBenchmarks: gate command of harnesses outside Vitest
+  runner.ts                   runBenchmarks: merge-base comparison command of harnesses outside Vitest
   subprocess.ts               measureCommands: hyperfine rows over a scratch folder and fixed environment
 ```
 
@@ -75,9 +73,7 @@ Code members take one spelling across projects:
 |  [03]   | Measured call | `work(input)`                           | One public operation, returning a value or a promise      |
 |  [04]   | Oracle        | `verify(output, input)`                 | Assertion on the output the timed function kept           |
 |  [05]   | Digest        | `digest(output, input)`                 | Stable part of an output that changes between calls       |
-|  [06]   | Growth        | `cost(size)`                            | Expected cost of a size, any positive function of it      |
-|  [07]   | Speed claim   | `faster: { than, by }`                  | Workload this one beats, and the least factor at a size   |
-|  [08]   | Hooks         | `beforeEach`, `afterEach`               | Vitest's own options, beside `work`, at a batch size of 1 |
+|  [06]   | Hooks         | `beforeEach`, `afterEach`               | Vitest's own options, beside `work`, at a batch size of 1 |
 
 ## [03]-[WORKLOADS]
 
@@ -87,11 +83,8 @@ Benchmarks measure public Rasm operations over inputs shaped like production dat
 - Fixtures come from pinned `fixtures/` corpora (stylesheets, ICC profiles), catalog packages (Material Symbols, fonts), or domain-shaped generators
 - Corpora read from the live tree (`git ls-files`) change with every commit, so a refresh copies them into `fixtures/` and starts a new series
 - Benchmark config sets `seed: 'bench'`. Generators split the `random` fixture per input with `random.fork(<label>)`
-- Each family runs at least 2 sizes a decade apart, and states its growth in `cost` (`identity` for linear, `(n) => n * Math.log2(n)`)
-- Between neighboring sizes the expected ratio is `cost(large) / cost(small)`, allowed a factor of `sqrt(large / small)` to each side
-- `Sample.ratioTo` gives the measured ratio's interval, and a run fails where that interval leaves the allowed range
-- `faster` measures its rival in the same run and fails where the interval reaches below `by(size)`
-- Failures of one `measure` call are raised together, each naming its workloads, measured ratio, interval, and allowed range
+- Each family runs at least 2 sizes a decade apart, so fixed cost and growth show apart
+- Growth bounds a count can state are assertions in the subject's cached `test` suite, and drift between revisions is the paired comparison's job
 - Regimes that change an algorithm's path (Latin against Nastaliq shaping, holes against no holes) take separate families
 
 Results stay observable so V8 keeps the work:
@@ -156,51 +149,48 @@ Measurement rules:
 
 ## [05]-[INTEGRATION]
 
-Use `docs/benchmarks/gate.md` for configurations, baselines, and metric names.
-
 `@rasm/nx-vitest` infers `bench` on any project holding `*.bench.ts`, with executor `@rasm/nx-vitest:bench`, `cache: false`, `parallelism: false`, and tag `bench:host` where `metadata.host` is set, else `bench:headless`:
 
-| [INDEX] | [RUN]                                | [EFFECT]                                                        | [RECORDS]   |
-| :-----: | :----------------------------------- | :-------------------------------------------------------------- | :---------- |
-|  [01]   | `nx bench <project>`                 | Fresh-process rounds, counts compared with the stored baseline  | Ledger rows |
-|  [02]   | `-c smoke`                           | 1 round under `BENCH_SMOKE=1`, each case once with its oracle   | Nothing     |
-|  [03]   | `-c update`                          | Count rounds recorded after ratchet checks against `HEAD`       | Baseline    |
-|  [04]   | `-c update-force`                    | Baseline update without the ratchet                             | Baseline    |
-|  [05]   | `nx bench <project> -c smoke -- <f>` | Filtered run, refused outside smoke under a `benchmarks` folder | Nothing     |
-|  [06]   | `-c paired`                          | Merge-base and head rounds alternating in fresh processes       | Ledger rows |
+| [INDEX] | [RUN]                             | [EFFECT]                                                               | [REPORT]                 |
+| :-----: | :-------------------------------- | :--------------------------------------------------------------------- | :----------------------- |
+|  [01]   | `nx bench <project>`              | Fresh Vitest processes alternating merge base and head in ABBA pairs   | `head`, `base`, and rows |
+|  [02]   | `nx bench <project> --base=<ref>` | Merge base of `HEAD` and `<ref>` in place of `nx.json` `defaultBase`   | `head`, `base`, and rows |
+|  [03]   | `-c smoke`                        | One process under `BENCH_SMOKE=1`, each case once with its oracle      | `head` alone             |
+|  [04]   | `nx bench <project> -- <filter>`  | Vitest filter both sides run alike, so the comparison covers its cases | As its run               |
 
-Default runs compare the [04] counts by class and leave `wall_ns` to `-c paired`:
-- Type-check counts are exact, one round deciding them
-- Heap-profile counts, `instructions`, and `resident_peak_bytes` are sampled, with r rounds per side where `2 / C(2r, r) < alpha / m`
-- Executor computes r from the case list before measuring, as 3 rounds give a smallest p of 0.1 and decide nothing
+Harness targets run `node cli.ts` through `nx:run-commands`, and `runBenchmarks` reads these flags:
+- `--suite` selects one suite, every suite running by default
+- `--mode` takes `compare` by default, `smoke`, or an exported profile mode, and modes other than `compare` run once with no verdict
+- `--base` names the ref whose merge base with `HEAD` the comparison measures, `nx.json` `defaultBase` by default
+- `nx` and `commands` export `profile`, writing Nx task profiles or Python import times under `.artifacts/bench/<ecosystem>/profiles`
 
 Raw samples reach the gate through one path:
 - Provider writes `{ host, benchmarks: { <name>: { digest, metrics } } }` into `test.meta`, and Vitest returns tinybench results with samples
 - `@rasm/nx-vitest:run` reads each `TestCase`, converts tinybench latency from milliseconds to nanoseconds, and merges provider metrics by name
-- `Suite.forGate` keeps throughput, rate, and ratio metrics out of the comparison
+- `Suite.comparable` keeps throughput, rate, and ratio metrics out of the comparison
 - `Suite.merge` keeps each round's series per metric, refusing rounds with different coverage, digest, or unit
-- `BenchGate` writes the `Suite` (`ecosystem: typescript`, `suite: <project>`) to `outputDir` and calls the gate
-- Vitest's `writeResult` and `bench.from()` baselines stay unused, as stored baselines hold counts alone
+- Vitest reports go to `outputDir`, and harness reports to `.artifacts/bench/<ecosystem>/<suite>.json`
+- Vitest's `writeResult` and `bench.from()` baselines stay unused, as the merge base is the one reference
 - Harnesses outside Vitest hand `runBenchmarks` one function per suite returning `Suite` rows, which the gate merges by round
 
-Paired configuration:
-- Paired runs read the active store with `pnpm store path` in the current workspace. They install the merge base once with `--offline --frozen-lockfile --frozen-store --store-dir <path>`, so the store must already contain the locked packages. The temporary tree and its dependencies go away when the run ends.
-- Linking head `node_modules` into the base tree is refused, as pnpm's relative workspace links resolve back into head sources
+Merge-base side:
+- Harnesses outside Vitest build the base task graph from Nx's `NX_TASK_TARGET_*` variables
+- Base checkouts install their own `node_modules`, as pnpm's relative workspace links in head's resolve back into head sources
 - One round is one fresh Vitest process per side over the project's cases, each case's value the median of its tinybench samples
-- Rounds run in ABBA order, and pairs with differing case lists, iteration counts, or batch size `k` are refused
+- Pairs with differing case lists, iteration counts, or batch size `k` are refused
 - `nx` and `adobe` pair one hyperfine call or host session per side per round, under the gate's process floor
 
 Harnesses pass no thresholds, as the gate holds them and its process floor covers hyperfine and host rows.
 
 ## [06]-[PATTERNS]
 
-One `Workload.measure` call registers every workload at every size, runs them, and judges each stated cost. `plan(rooms)` stands for a fixture generator of the file:
+One `Workload.measure` call registers every workload at every size, runs them, and verifies each output. `plan(rooms)` stands for a fixture generator of the file:
 
 ```ts
 import { Workload } from '@rasm/bench/workload';
 import { Path } from '@rasm/vector/path';
 import { PathMeasure } from '@rasm/vector/queries/path-measure';
-import { identity, Schema } from 'effect';
+import { Schema } from 'effect';
 import { assert, describe, it } from 'vitest';
 
 describe('@rasm/vector', () => {
@@ -213,7 +203,6 @@ describe('@rasm/vector', () => {
                 workload('path.svg-parse+measure rooms', {
                     work: ({ source }) => PathMeasure.of(Schema.decodeSync(Path.Svg)(source)).length,
                     verify: (length, { rooms }) => assert.closeTo(length, unit * rooms, 1e-5),
-                    cost: identity,
                 }),
             ],
         );
@@ -233,7 +222,6 @@ it('store writes across row counts', ({ bench }) =>
                 workload('store.put rows', {
                     work: (rows) => run(Store.use((store) => store.put(rows))),
                     verify: (written, rows) => assert.strictEqual(written, rows.length),
-                    cost: identity,
                 }),
             ]),
         );
@@ -241,14 +229,62 @@ it('store writes across row counts', ({ bench }) =>
 );
 ```
 
-Workloads that replace a slower one name it in `faster`, which measures both in the same run:
-
-```ts
-workload('index.search boxes', {
-    work: ({ index }) => index.search(query),
-    verify: (hits, { boxes }) => assert.deepStrictEqual(hits.toSorted(Number.Order), scan(boxes, query)),
-    faster: { than: workload('scan boxes', { work: ({ boxes }) => scan(boxes, query), verify: (hits) => assert.isNotEmpty(hits) }), by: () => 1 },
-});
-```
-
 Pass a generic function to `work` through an arrow (`(program) => run(program)`), as TypeScript infers no output type from the function alone.
+
+## [07]-[BREAKS]
+
+Each suite or case group names the production change that turns it red and the metric that change moves:
+
+- `bench-adobe` `@rasm/acrobat` form fields: work per field added to the `suppressDialogs` proxies or to `ExtendScriptHost.reply` decoding (`wall_ns`, `alloc_bytes`)
+- `bench-adobe` `@rasm/extendscript` lowering and bundling: pass or plugin added to `ExtendScript.lower`, `wrap`, or `bundleScript` (`wall_ns`, `alloc_bytes`)
+- `bench-adobe` `@rasm/object-model` paths and encoding: `containment.reference` or `resolve` walking the tree past its index, or `encode` copying each node (`wall_ns`, `alloc_bytes`)
+- `bench-adobe` Illustrator, InDesign, and Photoshop shortcuts: preference or shortcut files read or decoded more than once per read (`wall_ns`, `alloc_bytes`)
+- `bench-ai` `@rasm/automation-tools` locate and recall: `InterfaceIndex.locate` or `recall` scanning every element of a capture (`wall_ns`, `alloc_bytes`)
+- `bench-ai` `@rasm/mcp` tool calls: decode, encode, or queueing added per call to server dispatch (`wall_ns`, `alloc_bytes`)
+- `bench-data` `@rasm/database` index plans: `Catalog.plan` comparing more of each table than the new index reads (`wall_ns`)
+- `bench-data` `@rasm/database` insert and range select: statement prepared per row in `Table.insert`, or rows decoded twice in `Table.select` (`wall_ns`, `alloc_bytes`)
+- `bench-data` `@rasm/format`: formatter built per call in place of once per locale and option set (`wall_ns`, `alloc_bytes`)
+- `bench-data` `@rasm/object-storage`: extra copy of object bytes in `put` or `get`, or a read per key in `list` (`wall_ns`, `alloc_bytes`)
+- `bench-data` `@rasm/quran`: slower row decoding in `Corpus.decode`, or text rebuilt per ayah in `corpus.text` (`wall_ns`, `alloc_bytes`)
+- `bench-data` `@rasm/search`: index build or match doing more work per name or tab (a second pass, a copy of the index) (`wall_ns`, `alloc_bytes`)
+- `bench-documents` `@rasm/pdf` imposition and assembly: page trees copied per page in `Imposition.impose` or `Assembly.merge` (`wall_ns`, `alloc_bytes`)
+- `bench-documents` `@rasm/pdf` signing: document digested more than once in `Signatures.sign` or `verify` (`wall_ns`)
+- `bench-documents` `@rasm/pdf` PDF/A: unchanged streams re-encoded in conversion, or objects parsed twice in `Validation.validate` (`wall_ns`, `alloc_bytes`)
+- `bench-documents` `@rasm/pdf` page content and structure: content streams parsed more than once per page, or structure nodes serialized per write (`wall_ns`, `alloc_bytes`)
+- `bench-graphics` `@rasm/color` rasters and LUTs: pixel loops allocating per pixel, or a transform rebuilt per call (`wall_ns`, `alloc_bytes`)
+- `bench-graphics` `@rasm/color` gamut, palettes, ICC, and pigments: more samples, solver steps, or tag decoding per call than the result needs (`wall_ns`, `alloc_bytes`)
+- `bench-graphics` `@rasm/color` schemes, glass, and ASE: contrast solving or swatch encoding repeated per color (`wall_ns`, `alloc_bytes`)
+- `bench-graphics` `@rasm/iconography`: symbol optimization, sprite packing, or rasterizing repeated per symbol or size (`wall_ns`, `alloc_bytes`)
+- `bench-graphics` `@rasm/vector` paths and measure: curve walks splitting or allocating per segment in bounds, transform, flatten, or measure (`wall_ns`, `alloc_bytes`)
+- `bench-graphics` `@rasm/vector` booleans, strokes, and offsets: sweep testing more segment pairs, or offsets flattening curves the result keeps (`wall_ns`, `alloc_bytes`)
+- `bench-graphics` `@rasm/vector` triangulation, medial axis, and spatial index: work per vertex or box beyond the algorithm, or `SpatialIndex.search` visiting nodes its box excludes (`wall_ns`, `alloc_bytes`)
+- `bench-macos` `@rasm/macos-automation` interface map: `interfaceMap.observe` matching each control against every known control (`wall_ns`, `instructions`)
+- `bench-macos` `@rasm/darwin`: extra system calls per record, process, or interface, or a slower polling interval in Vision recognition (`wall_ns`, `instructions`)
+- `bench-messaging` `@rasm/cloudevents`: batch codecs encoding or decoding an event more than once, or the stream decoder buffering whole input (`wall_ns`, `alloc_bytes`)
+- `bench-messaging` `@rasm/schema-registry`: schema looked up or compiled per record in the Avro or Protobuf codec (`wall_ns`, `alloc_bytes`)
+- `bench-messaging` `@rasm/webhooks`: signature or body decoded more than once in `receiver.verify` (`wall_ns`, `alloc_bytes`)
+- `bench-network` `@rasm/http`: signature base or content digest rebuilt per component, or `EventSource.parse` copying chunks (`wall_ns`, `alloc_bytes`)
+- `bench-network` `@rasm/rpc`: per-call framing, serialization, or serial queueing added to the duplex client (`wall_ns`, `alloc_bytes`)
+- `bench-network` `@rasm/ssh`: smaller SFTP request windows or an extra copy per chunk (`wall_ns`)
+- `bench-observability` `@rasm/telemetry`: span encoding repeated per export, or file writes flushed per record (`wall_ns`, `alloc_bytes`)
+- `bench-system` `@rasm/shell`: parse, resolution, or expansion doing work per line or word beyond one pass (`wall_ns`, `alloc_bytes`)
+- `bench-system` `@rasm/tui`: list search or cursor travel recomputing the whole viewport per step (`wall_ns`, `alloc_bytes`)
+- `bench-typography` `harfbuzzjs`: build of `@rasm/harfbuzz` slowing module load or `shape` (optimization level, added features) (`wall_ns`, `alloc_bytes`)
+- `bench-typography` `icu`: build or baked data of `@rasm/icu` slowing load, segmentation, reordering, or case mapping (`wall_ns`, `alloc_bytes`)
+- `bench-typography` `@rasm/typography` shaping, paragraphs, and kerning: shaping, line breaking, or kerning repeated per run, line, or glyph (`wall_ns`, `alloc_bytes`)
+- `bench-typography` `@rasm/typography` faces and subsets: wOFF2 decoding or subsetting done more than once per face (`wall_ns`, `alloc_bytes`)
+- `bench-web` `@rasm/web-hosting`: `Renderer.render` doing work per row beyond writing it (`wall_ns`, `alloc_bytes`)
+- `bench-web` `@rasm/web-media`: image probe decoding more of the file than its header and placeholder need (`wall_ns`)
+- `bench-web` `@rasm/web-ui`: `FocusStrip` placement per step, or listbox mount and keyed reorder touching more nodes (`wall_ns`, layout and style durations)
+- `bench-oxlint` `oxlint-plugin-taraz`: rule visiting more nodes or building a matcher per file (`wall_ns`)
+- `bench-stylelint` `stylelint-taraz`: entry importing more modules at load, or a rule doing more per declaration (`wall_ns`, `alloc_bytes`)
+- `bench-varaq` `@rasm/varaq` ranking: `Rank.recent`, `Rank.index`, or `Rank.query` sorting or scanning beyond its order (`wall_ns`, `alloc_bytes`)
+- `bench-nx` `graph`: `createNodes` of an `@rasm/nx-*` plugin reading more files or missing its node cache (`wall_ns`)
+- `bench-nx` `affected`: target inputs widened, or a plugin graph step rehashing unchanged files (`wall_ns`)
+- `bench-nx` `sync`: sync generator of an `@rasm/nx-*` plugin doing work per project it leaves unchanged (`wall_ns`)
+- `bench-nx` `conformance`: rule in `tools/conformance/` walking the graph or files more than once (`wall_ns` of each rule)
+- `bench-nx` `cache`: target outputs or inputs widened, or an executor run the cache cannot restore (`wall_ns`)
+- `bench-nx` `batch`: batch implementation of an `@rasm/nx-*` executor doing setup per task (`wall_ns`)
+- `bench-nx` `hk`: step added or widened in `.config/hk.pkl`, or a step cache missing on unchanged files (`wall_ns`, `step_<name>_ns`)
+- `bench-atelier` Photoshop, InDesign, Illustrator, and Acrobat: work added to Atelier's `execute_script` path (checks, peer transport, result decoding) or its `view` render (`wall_ns` against `host_ns`)
+- `bench-typecheck` `typecheck`: type in a `libs/typescript` program raising compiler work (`type_instantiations`, `type_count`, `symbol_count`)

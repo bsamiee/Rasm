@@ -105,9 +105,7 @@ internal static partial class ShaderCalls {
             ColorTransform.NegativeDesaturation desaturation => [Parameters.NoArguments.Called(Named(desaturation))],
             ColorTransform.PbrNeutral neutral => [Parameters.NoArguments.Called(Named(neutral))],
             ColorTransform.Photoreceptor receptor => [Adapted(receptor, input).Called(Named(receptor))],
-            ColorTransform.Film film => [Parameters.Of(ParameterMaps.Map(film.Stock) with {
-                has_black_point = film.Stock.BlackPoint.IsSome.Flag, black_point = film.Stock.BlackPoint.IfNone(0f), extension = film.Extension, back = film.Back,
-            }).Called(Named(film))],
+            ColorTransform.Film film => [Parameters.Of(Developed(film)).Called(Named(film))],
             ColorTransform.Sequence sequence => sequence.Steps.Bind(step => Color(step, input)),
         };
 
@@ -214,6 +212,7 @@ internal static partial class ShaderCalls {
                 scratch_run = damage.Run, wander = damage.Wander, opacity = damage.Opacity,
                 hairs = ParameterMaps.Map(damage.Hairs), hair_count = damage.HairCount, hair_width = damage.HairWidth, hair_length = damage.HairLength, gate = damage.Gate,
                 hair_curl = damage.HairCurl, hair_drift = damage.HairDrift, strand_octaves = damage.CurlOctaves.Parameters,
+                window = damage.Window.Map(static window => new Vector4(window.Origin.X, window.Origin.Y, window.Extent.Width, window.Extent.Height)).IfNone(Vector4.Zero),
             }).Called(Named(damage)),
             PositionalOperation.FlickerGain flicker => Parameters.Of(new Flicker_gain {
                 depth = flicker.Depth, position = flicker.Position, octaves = flicker.Flutter.Parameters, seed = flicker.Seed.Parameters,
@@ -907,6 +906,19 @@ internal static partial class ShaderCalls {
             log_maximum = Read(receptor, FrameStatistic.LogMaximum, input, bind),
             log_minimum = Read(receptor, FrameStatistic.LogMinimum, input, bind), mean_color = Read(receptor, FrameStatistic.MeanColor, input, bind),
         });
+
+    private static Film_parameters Developed(ColorTransform.Film film)
+        => new() {
+            negative = Developed(film.Negative), print = Developed(film.Print), backlight = film.Backlight, print_scale = film.PrintScale,
+            weights = film.Weights, black_point = film.BlackPoint, midtone_saturation = film.MidtoneSaturation, midtone_window = film.MidtoneWindow,
+            exposure = film.Exposure, returned = film.Return,
+        };
+
+    private static Film_density_parameters Developed(FilmDensity film)
+        => new() {
+            fog = film.Fog, log_floor = film.LogFloor, inverse_latitude = film.InverseLatitude, toe = film.Toe, shoulder = film.Shoulder,
+            toe_power = film.ToePower, shoulder_power = film.ShoulderPower, slope = film.Slope, density = film.Density,
+        };
 
     private static Parameters Shaped(ColorTransform.ToneCurve curve, PixelPass input)
         => (curve.Shape, new Tone_curve_parameters { preserve_hue = curve.PreserveHue }, input) switch {

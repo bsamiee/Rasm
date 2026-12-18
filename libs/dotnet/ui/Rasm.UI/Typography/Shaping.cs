@@ -14,6 +14,10 @@ using Topten.RichTextKit;
 
 namespace Rasm.UI.Typography;
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+public sealed record TextMetrics(SKSize Advance, SKRect InkBounds, Seq<float> Baselines);
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed class Shaping : IDisposable {
@@ -43,9 +47,11 @@ public sealed class Shaping : IDisposable {
             .Build();
     private readonly ConcurrentDictionary<CultureInfo, Lazy<Language>> _languages = new();
     private readonly Seq<SKTypeface> _embedded;
+    private readonly Lazy<SKFontManager> _fonts;
 
-    public Shaping(Seq<SKTypeface> embedded = default) {
+    public Shaping(Seq<SKTypeface> embedded = default, SKFontManager? fonts = null) {
         _embedded = embedded;
+        _fonts = new(() => fonts ?? SKFontManager.Default);
         Mapper = new FontMapping(this);
     }
 
@@ -62,10 +68,18 @@ public sealed class Shaping : IDisposable {
     public float Width(string text, string family, float size, SKFontStyleWeight weight, CultureInfo culture)
         => Width(text, new TextFace { Family = family, Weight = weight }, size, culture);
 
-    public float Width(string text, TextFace face, float size, CultureInfo culture) {
+    public float Width(string text, TextFace face, float size, CultureInfo culture)
+        => Set(text, face, size, culture).Size.Width;
+
+    public TextMetrics Measure(string text, TextFace face, float size, CultureInfo culture, Option<float> lineWidth = default) {
+        Typeset set = Set(text, face, size, culture, lineWidth);
+        return new(set.Size, set.InkBounds, set.Lines.Map(static line => line.Y + line.Metrics.Baseline).Strict());
+    }
+
+    private Typeset Set(string text, TextFace face, float size, CultureInfo culture, Option<float> lineWidth = default) {
         TextStyle style = Typesetting.Face(this, face, size, 0f);
-        return new Paragraph(new Passage(this, culture, style, [(text, style)], TextAlignment.Auto, None, None, Fraction.MaxValue)).Natural.Lines
-            .Map(static line => line.Width).Max(0f);
+        Paragraph paragraph = new(new Passage(this, culture, style, [(text, style)], TextAlignment.Auto, None, None, Fraction.MaxValue));
+        return lineWidth.Map(paragraph.At).IfNone(() => paragraph.Natural);
     }
 
     internal Language LanguageOf(CultureInfo culture) => _languages.GetOrAdd(culture, static key => new Lazy<Language>(() => new Language(key.IetfLanguageTag))).Value;
@@ -76,6 +90,9 @@ public sealed class Shaping : IDisposable {
         => _mapped.GetOrAdd((family, weight, width, italic), static (key, owner) => new Lazy<SKTypeface>(() =>
             owner.Matching(key.Family, key.Weight, key.Width, Slant(key.Italic), fallback: true).IfNone(static () => SKTypeface.Default)), this).Value;
 
+    internal SKTypeface Typeface(TextStyle style)
+        => style.Fallback.IfNone(() => Typeface(style.FontFamily, (SKFontStyleWeight)style.FontWeight, style.FontWidth, style.FontItalic));
+
     internal Option<SKTypeface> Matching(string family, SKFontStyleWeight weight, SKFontStyleWidth width, SKFontStyleSlant slant, bool fallback = false) {
         return Optional(_embedded
                 .Filter(face => string.Equals(face.FamilyName, family, StringComparison.OrdinalIgnoreCase))
@@ -84,14 +101,14 @@ public sealed class Shaping : IDisposable {
 
         Option<SKTypeface> Matched() {
             using SKFontStyle style = new(weight, width, slant);
-            return Optional(SKFontManager.Default.MatchFamily(family, style))
-                || (fallback ? Optional(SKFontManager.Default.MatchFamily(familyName: null, style)) : None);
+            return Optional(_fonts.Value.MatchFamily(family, style))
+                || (fallback ? Optional(_fonts.Value.MatchFamily(familyName: null, style)) : None);
         }
     }
 
     internal Option<SKTypeface> Covering(TextStyle style, string tag, int point)
         => _fallbacks.GetOrAdd((style.FontFamily, style.FontWeight, style.FontWidth, style.FontItalic, tag, point),
-            static key => Optional(SKFontManager.Default.MatchCharacter(key.Family, key.Weight, (int)key.Width, Slant(key.Italic), [key.Tag], key.Point)));
+            key => Optional(_fonts.Value.MatchCharacter(key.Family, key.Weight, (int)key.Width, Slant(key.Italic), [key.Tag], key.Point)));
 
     internal Font HarfBuzzFont(SKTypeface typeface) => Held(typeface).Font.Value;
 
@@ -128,10 +145,7 @@ public sealed class Shaping : IDisposable {
     }
 
     private sealed class FontMapping(Shaping shaping) : FontMapper {
-        public override SKTypeface TypefaceFromStyle(IStyle style, bool ignoreFontVariants) {
-            TextStyle stated = (TextStyle)style;
-            return stated.Fallback.IfNone(() => shaping.Typeface(stated.FontFamily, (SKFontStyleWeight)stated.FontWeight, stated.FontWidth, stated.FontItalic));
-        }
+        public override SKTypeface TypefaceFromStyle(IStyle style, bool ignoreFontVariants) => shaping.Typeface((TextStyle)style);
     }
 
     private sealed class Instanced : IDisposable {

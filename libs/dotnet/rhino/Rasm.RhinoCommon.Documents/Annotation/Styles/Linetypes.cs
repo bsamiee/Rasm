@@ -100,11 +100,13 @@ public sealed class Linetypes : CurrentTable<Linetype> {
 
     // --- [STANDARD]
 
-    public static string Name(LineType type, LineWidth width) => StyleSets.Sized($"ISO 128 {type.Key}", width);
+    public static string Name(StrokeStyle style)
+        => StyleSets.Sized(style.Cap.Map(butt: $"ISO 128 {style.Type.Key}", round: $"ISO 128 {style.Type.Key} Round"), style.Width);
 
-    public static RowSpec<Linetype> Standard(LineType type, LineWidth width, LineCap cap)
-        => new(Name(type, width), [SetPattern(toSeq(type.Pattern(width, cap))), Step.Write<Linetype>(row => IO.lift(() => {
-            (row.Width, row.WidthUnits, row.LineCapStyle) = (width.Width.Millimeters.ToDouble(), UnitSystem.Millimeters, cap.Map(butt: LineCapStyle.Flat, round: LineCapStyle.Round));
+    public static RowSpec<Linetype> Standard(StrokeStyle style)
+        => new(Name(style), [SetPattern(toSeq(style.Pattern)), Step.Write<Linetype>(row => IO.lift(() => {
+            (row.Width, row.WidthUnits, row.LineCapStyle) =
+                (style.Width.Width.Millimeters.ToDouble(), UnitSystem.Millimeters, style.Cap.Map(butt: LineCapStyle.Flat, round: LineCapStyle.Round));
             row.RemoveTaper();
             row.RemoveAllShapes();
             row.DeleteAllUserStrings();

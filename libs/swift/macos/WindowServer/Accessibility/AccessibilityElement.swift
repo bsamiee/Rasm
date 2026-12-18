@@ -40,9 +40,6 @@ extension AXError: AXValueContent { package static var valueType: AXValueType { 
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-package let kAXSelectTextActivity = "AXSelectTextActivity"
-package let kAXSelectTextActivityFindAndReplace = "AXSelectTextActivityFindAndReplace"
-package let kAXSelectTextReplacementString = "AXSelectTextReplacementString"
 package let kAXSelectTextSearchStrings = "AXSelectTextSearchStrings"
 package let kAXVisibleOnlyKey = "AXVisibleOnly"
 

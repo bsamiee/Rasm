@@ -13,6 +13,9 @@ Declare types and ownership for all callers. The header uses Clang's nullability
 
 #ifdef __cplusplus
 extern "C" {
+#define IMAGE_NOEXCEPT noexcept
+#else
+#define IMAGE_NOEXCEPT
 #endif
 #pragma clang assume_nonnull begin
 
@@ -27,20 +30,19 @@ typedef struct image_options {
 
 typedef void (*image_changed)(void* _Nullable context, uint64_t generation);
 typedef void (*image_context_released)(void* _Nullable context);
-[[gnu::nothrow]] image_status
-image_create(const image_options* options, const uint8_t* _Nullable bytes, size_t count, image* _Nullable* _Nonnull out_image);
-[[gnu::nothrow]] void image_retain(image* handle);
-[[gnu::nothrow]] void image_release(image* handle);
-[[gnu::nothrow]] image_status
-image_observe(image* handle, image_changed changed, image_context_released released, void* _Nullable context, uint64_t* token);
-[[gnu::nothrow]] image_status image_unobserve(image* handle, uint64_t token);
+image_status image_create(const void* options, const uint8_t* _Nullable bytes, size_t count, image* _Nullable* _Nonnull out_image) IMAGE_NOEXCEPT;
+void image_retain(image* handle) IMAGE_NOEXCEPT;
+void image_release(image* handle) IMAGE_NOEXCEPT;
+image_status image_observe(image* handle, image_changed changed, image_context_released released, void* _Nullable context, uint64_t* token) IMAGE_NOEXCEPT;
+image_status image_unobserve(image* handle, uint64_t token) IMAGE_NOEXCEPT;
 #pragma clang assume_nonnull end
+#undef IMAGE_NOEXCEPT
 #ifdef __cplusplus
 }
 #endif
 ```
 
-`image_create` transfers a reference through `out_image` on success. `image_retain` adds a reference and `image_release` ends one. `image_observe` adopts a non-null `context` on success and calls `released` once after all `changed` calls using that context finish. A null context needs no release.
+`image_create` transfers a reference through `out_image` on success. `image_observe` adopts a nonnull context on success. The registration owns it until delivery has finished, then calls `released` once. The caller keeps ownership when registration fails.
 
 - Invoke accepted one-shot completions exactly once, including cancellation. The completion ends ownership of its context
 - Return detailed errors through an optional out parameter with a documented release operation. Thread-local diagnostics belong to the calling thread
@@ -50,23 +52,24 @@ image_observe(image* handle, image_changed changed, image_context_released relea
 
 ## [02]-[IMPLEMENTATION]
 
-Decode size-prefixed options from bytes over defaults. The caller supplies a readable size field at offset zero and storage for the advertised extent.
+Decode size-prefixed options from bytes over defaults. The caller supplies a readable size field at offset zero and storage for the advertised extent. Keep the parameter type stable for every supported extent.
 
 ```cpp
 auto options_of(const void* raw) noexcept -> std::expected<image_options, image_status> {
     std::uint32_t size{};
     std::memcpy(&size, raw, sizeof(size));
-    constexpr auto minimum = offsetof(image_options, height);
-    return require(size == minimum || size >= sizeof(image_options), image_status_invalid_argument)
+    constexpr auto width_end = offsetof(image_options, width) + sizeof(image_options::width);
+    constexpr auto height_end = offsetof(image_options, height) + sizeof(image_options::height);
+    return require(size >= width_end && (size <= offsetof(image_options, height) || size >= height_end), image_status_invalid_argument)
         .transform([&] {
-            image_options held{.size = 0, .width = 0, .height = 1};
+            image_options held{.size = size, .width = 0, .height = 1};
             std::memcpy(&held, raw, std::min<std::size_t>(size, sizeof(held)));
             return held;
         });
 }
 ```
 
-`minimum` is the supported older size, which ends at `width`. Reject incomplete fields and add new fields beyond all bytes of an older layout, including tail padding. Read through byte copies because an old caller can allocate less than the current aggregate. Use `boost::intrusive_ref_counter` for counted handles.
+The shortest accepted prefix includes `width`. Intermediate sizes inside `height` fail. Append fields beyond the full previously published object size, including its padding. Treat the decoded object as a local value and normalize it before passing values to the core.
 
 ```cpp
 struct Observer {
@@ -119,11 +122,11 @@ extern "C" auto image_unobserve(image* handle, std::uint64_t token) noexcept -> 
 }
 ```
 
-- Copy observer references under the lock and invoke them unlocked. Callbacks can remove themselves and must contain exceptions before returning
-- Concurrent emitters can call the same observer. A prior snapshot can deliver after `image_unobserve` succeeds, even for self-removal
-- Callers free context only through `released`, which runs on the thread dropping the final observer reference
-- Retain the handle across delivery, since a callback can release the last external reference. Releasing a context supplies no borrow of the handle
-- Keep worker storage alive until completion and join from an owner outside the worker. Reserve any storage required by teardown at creation
+- Snapshot owning observer references under the lock and invoke them unlocked. The callback may run before registration returns, so the caller initializes its context before registering
+- This removal prevents future snapshots. Earlier snapshots may still deliver concurrently, including after self-removal. The final reference drop invokes `released` on that thread for a nonnull context
+- Keep caller-side context disposal in `released`. Retain the library handle across delivery since a callback can release the last external reference. A context release supplies no borrow of the handle
+- Make callbacks nonthrowing at their source runtime. If a caller reevaluates registration state from a callback, publish that state before invoking foreign code
+- If the API promises a drain, signal it once after all snapshots and callbacks finish. A callback may request its own removal and observe a separate drain asynchronously. Waiting for its own drain deadlocks
 - Validate caller enum values against supported cases before converting them into domain types
 
 ## [03]-[VERSIONS]

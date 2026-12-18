@@ -145,16 +145,37 @@ struct MetalPipelineUnitTests {
 }
 
 @Suite(.metal4, .serialized) struct MetalPipelineHardwareTests {
-    @Test func reflectsShaderLayoutsAcrossComputeKernels() async throws {
+    @Test func reflectsEveryVectorResolveBufferAtItsShaderIndex() async throws {
         let device = try MetalDevice.current
         let library = try PipelineLibrary.loadEffectsLibrary(device: device)
         let pipelineLibrary = try PipelineLibrary(device: device, library: library)
 
         let vectorResolve = try await pipelineLibrary.reflectComputeBindings(functionName: "vector_resolve_compute")
-        try vectorResolve.expectBuffer(VectorTileUniforms.self, at: 0)
-        try vectorResolve.expectBuffer(VectorPrimitive.self, at: 1)
+        try vectorResolve.expectBuffer(VectorTileUniforms.self, at: 0, fields: [\.backgroundColor, \.viewportWidth, \.viewportHeight, \.tileSize, \.primitiveCount])
+        try vectorResolve.expectBuffer(VectorPrimitive.self, at: 1, fields: [\.bounds, \.fillColor, \.strokeColor, \.moleculeOffset, \.quadCount, \.strokeWidth, \.fillRule, \.blendMode])
+        try vectorResolve.expectBuffer(UInt32.self, at: 2)
+        try vectorResolve.expectBuffer(VectorTileBin.self, at: 3, fields: [\.offset, \.count])
+        try vectorResolve.expectBuffer(UInt32.self, at: 4)
         try vectorResolve.expectBuffer(VectorClipSpan.self, at: 5, fields: [\.offset, \.count])
         try vectorResolve.expectBuffer(VectorClipRecord.self, at: 6, fields: [\.bounds, \.moleculeOffset, \.quadCount, \.opacity, \.fillRule])
+    }
+
+    @Test func readsCroppedTexelsFromSelectedMipLevel() throws {
+        let device = try MetalDevice.current
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 9, height: 7, mipmapped: true)
+        descriptor.storageMode = .shared
+        let texture = try #require(device.makeTexture(descriptor: descriptor))
+        let mip = MTLRegionMake2D(0, 0, 4, 3)
+        let pixels = (1...12).map { SIMD4<UInt8>(UInt8($0), 17, 29, 255) }
+        pixels.withUnsafeBytes { bytes in
+            unsafe texture.replace(region: mip, mipmapLevel: 1, withBytes: bytes.baseAddress.unsafelyUnwrapped, bytesPerRow: 16)
+        }
+
+        expectNoDifference(try texture.texels(mipmapLevel: 1), pixels)
+        let crop = MTLRegionMake2D(1, 1, 2, 2)
+        let cropped = try texture.texels(in: crop, mipmapLevel: 1)
+        expectNoDifference(cropped.map(\.x), [6, 7, 10, 11])
+        expectNoDifference(try texture.texel(2, 2, mipmapLevel: 1), SIMD4<UInt8>(11, 17, 29, 255))
     }
 
     @Test func scratchArenaAlignsNonPowerOfTwoGrowsAndResetsWithoutShrinking() throws {
@@ -478,7 +499,8 @@ struct MetalPipelineUnitTests {
                 pass.dispatchThreads(MTLSize(width: width, height: height, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
             }
         }
-        _ = try await ring.awaitCompletion(ticket)
+        let completion = try await ring.awaitCompletion(ticket)
+        try #require(completion.error == nil)
         let expected: [SIMD4<UInt8>] = (0..<(width * height)).map { index in
             let x = index % width
             let y = index / width
@@ -490,9 +512,13 @@ struct MetalPipelineUnitTests {
         let renderTarget = try device.makeTexture(width: width, height: height, usage: .renderTarget)
         let renderer = try Renderer.shared(for: device)
         _ = try await renderer.run { Pass.vector(scene, into: renderTarget) }
-        try [texture, renderTarget].forEach { target in
+        try [("compute", texture), ("render", renderTarget)].forEach { pass, target in
             let pixels = try target.texels()
-            #expect(pixels.elementsEqual(expected) { actual, target in actual.maximumDifference(from: target) <= 2 })
+            try #require(pixels.count == expected.count, "\(pass) readback")
+            let mismatch = pixels.indices.first { pixels[$0].maximumDifference(from: expected[$0]) > 2 }
+            if let mismatch {
+                #expect(pixels[mismatch] == expected[mismatch], "\(pass) first out-of-tolerance texel at (\(mismatch % width), \(mismatch / width))")
+            }
         }
     }
 
@@ -586,8 +612,8 @@ struct MetalPipelineUnitTests {
         acquired.forEach(pool.release)
     }
 
-    @Test(.metal("Requires MetalFX spatial upscaling") { MTLFXSpatialScalerDescriptor.supportsMetal4FX($0) }) func metalFXReadsNewInputAndMakesScaledPixelsVisibleToNextPass() async throws {
-        let device = try MetalDevice.current
+    @Test func metalFXReadsNewInputAndMakesScaledPixelsVisibleToNextPass() async throws {
+        let device = try MetalDevice.supporting(MTLFXSpatialScalerDescriptor.supportsMetal4FX)
         let ring = try FrameRing(device: device)
         let descriptor = MTLFXSpatialScalerDescriptor()
         descriptor.colorTextureFormat = .rgba8Unorm
@@ -600,7 +626,8 @@ struct MetalPipelineUnitTests {
         let compiler = try device.makeCompiler(descriptor: MTL4CompilerDescriptor())
         let scaler = try #require(descriptor.makeSpatialScaler(device: device, compiler: compiler))
 
-        let source = try device.makeTexture(width: 32, height: 32, usage: .shaderRead) { _, _ in SIMD4<UInt8>(51, 153, 204, 255) }
+        let uniform = SIMD4<UInt8>(51, 153, 204, 255)
+        let source = try device.makeTexture(width: descriptor.inputWidth, height: descriptor.inputHeight, usage: .shaderRead) { _, _ in uniform }
         let input = try device.makeTexture(width: source.width, height: source.height, usage: scaler.colorTextureUsage, storageMode: .private)
         let output = try device.makeTexture(width: descriptor.outputWidth, height: descriptor.outputHeight, usage: scaler.outputTextureUsage, storageMode: .private)
         let readback = try device.makeTexture(width: output.width, height: output.height, usage: [.shaderRead, .shaderWrite])
@@ -617,10 +644,13 @@ struct MetalPipelineUnitTests {
             try graph.encode(scaler)
             try graph.computePass(usages: [PassResourceUsage(resource: output, access: .read(stages: .blit))]) { pass in pass.copy(from: output, to: readback) }
         }
-        _ = try await ring.awaitCompletion(ticket)
+        let completion = try await ring.awaitCompletion(ticket)
+        try #require(completion.error == nil)
         let pixels = try readback.texels()
-        let uniform = try source.texel(0, 0)
-        #expect(pixels.allSatisfy { $0.maximumDifference(from: uniform) <= 3 })
+        let mismatch = pixels.enumerated().first { $0.element.maximumDifference(from: uniform) > 3 }
+        if let (index, actual) = mismatch {
+            #expect(actual == uniform, "First out-of-tolerance scaled texel at (\(index % readback.width), \(index / readback.width))")
+        }
     }
 }
 

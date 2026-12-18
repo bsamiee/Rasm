@@ -39,18 +39,28 @@ public closed record CaptureDestination {
 
 [SupportedOSPlatform("macos")]
 public sealed record ViewportCapture(ViewportTarget Target, CameraView Camera, Guid Mode) {
-    public IO<T> Read<T>(RhinoDoc doc, Func<PixelView, T> read) => Read(doc, read, draft: null);
+    public IO<T> Read<T>(RhinoDoc doc, Func<PixelView, T> read) => Read(doc, read, draft: null, None);
+
+    public IO<T> Read<T>(RhinoDoc doc, DisplayModeDefinition definition, Func<PixelView, T> read)
+        => ModeStore.Preview(Mode, definition, basis: None, draft => Read(doc, read, draft, None));
+
+    public IO<T> Read<T>(RhinoDoc doc, Guid owner, DisplayModeDefinition definition, Func<PixelView, T> read)
+        => DisplayModes.Preview(owner, definition, draft => Read(doc, read, draft, None));
 
     public IO<T> Read<T>(RhinoDoc doc, DisplayModeDefinition definition, ModeTable basis, Func<PixelView, T> read)
-        => ModeStore.Preview(Mode, definition, basis, draft => Read(doc, read, draft));
+        => ModeStore.Preview(Mode, definition, basis, draft => Read(doc, read, draft, None));
 
-    private unsafe IO<T> Read<T>(RhinoDoc doc, Func<PixelView, T> read, DisplayModeDescription? draft)
+    public IO<T> Read<T>(RhinoDoc doc, FrameMask mask, Func<PixelView, T> read) => Read(doc, read, draft: null, Some(mask));
+
+    public IO<T> Read<T>(RhinoDoc doc, DisplayModeDefinition definition, FrameMask mask, Func<PixelView, T> read)
+        => ModeStore.Preview(Mode, definition, basis: None, draft => Read(doc, read, draft, Some(mask)));
+
+    private unsafe IO<T> Read<T>(RhinoDoc doc, Func<PixelView, T> read, DisplayModeDescription? draft, Option<FrameMask> mask)
         => Viewports.With<T>(doc, Target, row => use(IO.lift(() => Camera.In(Viewports.Units(doc, row.Viewport)).Projection()))
-            .Bind(projection => IO.lift(() => Native.Rows<rhino_pixels, Fin<T>>(this, pixels => PixelView.Read(pixels, read), rows => {
-                void* camera = (void*)Interop.NativeNonConstPointer(projection);
-                return draft is null ? HostNative.rhino_viewport_capture(doc.RuntimeSerialNumber, row.Viewport.Id, camera, Mode, *rows)
-                    : HostNative.rhino_viewport_capture_draft(doc.RuntimeSerialNumber, row.Viewport.Id, camera, Mode, (void*)ModeStore.Pointer(draft), *rows);
-            }, projection, draft)
+            .Bind(projection => IO.lift(() => Native.Sent(mask.Map(static pass => pass.NativeRequest), request =>
+                Native.Rows<rhino_pixels, Fin<T>>(this, pixels => PixelView.Read(pixels, read), rows =>
+                    HostNative.rhino_viewport_capture_image(doc.RuntimeSerialNumber, row.Viewport.Id, (void*)Interop.NativeNonConstPointer(projection), Mode,
+                        draft is null ? null : (void*)ModeStore.Pointer(draft), request, *rows), projection, draft))
                 .Bind(captured => captured.Head.ToFin(Fault.Of(RhinoReason.Missing, this))).Bind(static image => image)))).OnMainThread;
 }
 

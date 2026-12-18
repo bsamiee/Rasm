@@ -89,22 +89,30 @@ internal enum PipelineSuite {
     internal static func register() {
         let measurement = Measurement.current
 
-        let passMetrics = ["clear", "accumulate", "resolve", "hillshade"].map(MetalMetrics.passNs)
+        let passMetrics = [
+            "Buffer fill": MetalMetrics.passNs("clear"), "density_accumulate": MetalMetrics.passNs("accumulate"), "density_resolve": MetalMetrics.passNs("resolve"),
+            "hillshade": MetalMetrics.passNs("hillshade")
+        ]
+        let expectedPasses = Set(passMetrics.keys)
+        let metrics = [MetalMetrics.gpuNs, MetalMetrics.gpuBytes, MetalMetrics.gpuPasses] + passMetrics.sorted { $0.key < $1.key }.map(\.value)
         Resolution.hdOnly.forEach { resolution in
             let last = Mutex<(scene: PassTimingScene, frame: Int)?>(nil)
-            let metrics = [MetalMetrics.gpuNs, MetalMetrics.gpuBytes, MetalMetrics.gpuPasses] + passMetrics
             Benchmark("Pipeline.passTimings", configuration: measurement.configuration(tags: ["resolution": resolution.label], timing: metrics)) { (benchmark: Benchmark, scene: PassTimingScene) in
                 let frame = benchmark.currentIteration % scene.frames.count
                 let result = try await scene.renderer.run(scene.frames[frame], bundle: EffectLibrary.bundle, measurePasses: true)
                 benchmark.stopMeasurement()
                 last.withLock { held in held = (scene, frame) }
-                let durations =
-                    switch result.passTimings.compactMap(\.duration) {
-                    case let values where values.count == passMetrics.count && values.count == result.passTimings.count: values
-                    case let values: throw WorkloadFailure.intervalMissing("\(values.count) durations for \(result.passTimings.count) passes, expected \(passMetrics.count)")
+                try requireWorkload(
+                    result.passTimings.count == expectedPasses.count && Set(result.passTimings.lazy.map(\.label)) == expectedPasses,
+                    or: .intervalMissing("\(benchmark.name): expected \(expectedPasses.sorted()), received \(result.passTimings.map(\.label))"))
+                try result.passTimings.forEach { timing throws(WorkloadFailure) in
+                    let nanoseconds = timing.duration.flatMap { Int(exactly: ($0 / .nanoseconds(1)).rounded(.towardZero)) }
+                    switch (passMetrics[timing.label], nanoseconds) {
+                    case let (metric?, value?) where value > 0: benchmark.measurement(metric, value)
+                    default: throw .intervalMissing("\(benchmark.name): invalid duration for \(timing.label), \(timing.sample.elapsedTicks) ticks at \(timing.timestampFrequency) Hz")
                     }
-                zip(passMetrics, durations).forEach { metric, duration in benchmark.measurement(metric, elapsedNanoseconds(duration)) }
-                benchmark.measurement(MetalMetrics.gpuNs, Int(((result.gpuEndTime - result.gpuStartTime) * 1e9).rounded()))
+                }
+                benchmark.measurement(MetalMetrics.gpuNs, try gpuNanoseconds(result, for: benchmark.name))
                 benchmark.measurement(MetalMetrics.gpuBytes, scene.bytes)
                 benchmark.measurement(MetalMetrics.gpuPasses, result.passTimings.count)
             } setup: {

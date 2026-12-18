@@ -2,10 +2,11 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
-using Rasm.Traversals;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Hosts;
+using Rasm.Traversals;
 using Rasm.UI.Editing;
 using Rhino;
 using Rhino.ApplicationSettings;
@@ -45,8 +46,8 @@ public closed record GumballDirections {
 
     internal Seq<Option<Vector3d>> Axes
         => this switch {
-            Compass held => Seq(Some(held.East), Some(held.West), Some(held.North), Some(held.South), Some(held.Normal)),
-            Edges held => Seq(Option<Vector3d>.None, None, None, None, Some(held.Normal)) + held.Along.Map(Some),
+            Compass held => Seq(held.East, held.West, held.North, held.South, held.Normal).Map(static axis => Conversions.Present(Usable(axis), axis)),
+            Edges held => Seq(Option<Vector3d>.None, None, None, None, Some(held.Normal)) + held.Along.Map(static axis => Conversions.Present(Usable(axis), axis)),
         };
 
     public static Option<GumballDirections> Of(GripObject grip)
@@ -60,15 +61,28 @@ public closed record GumballDirections {
             : None;
 
     private static Vector3d Toward(GripObject grip, int r, int s, Vector3d tangent)
-        => (Optional(grip.NeighborGrip(r, s, 0, wrap: false)).Map(next => next.CurrentLocation - grip.CurrentLocation)
-            || Optional(grip.NeighborGrip(-r, -s, 0, wrap: false)).Map(opposite => grip.CurrentLocation - opposite.CurrentLocation)).IfNone(tangent);
+        => (Optional(grip.NeighborGrip(r, s, 0, wrap: false)).Map(next => next.CurrentLocation - grip.CurrentLocation).Filter(Usable)
+            || Optional(grip.NeighborGrip(-r, -s, 0, wrap: false)).Map(opposite => grip.CurrentLocation - opposite.CurrentLocation).Filter(Usable)).IfNone(tangent);
+
+    internal Plane At(Point3d point)
+        => Axes.Choose(static axis => axis).Map(along => Vector3d.CrossProduct(Normal, along))
+            .Choose(cross => Conversions.Present(Usable(cross), new Plane(point, Vector3d.CrossProduct(cross, Normal), cross)))
+            .Find(static plane => plane.IsValid).IfNone(() => new Plane(point, Normal));
+
+    private static bool Usable(Vector3d direction) => direction.IsValid && !direction.IsZero;
 }
 
 public sealed record GumballSnap {
     public Option<UnitsNet.Length> Step { get; init; }
     public Option<Angle> Turn { get; init; }
+    public Option<double> ScaleStep { get; init; }
+    public Option<bool> Objects { get; init; }
+    public bool PreferGeometry { get; init; }
 
-    internal Fin<Unit> Checked => (Positive(Step), Positive(Turn)).Apply(static (_, _) => unit).As();
+    internal bool IsConfigured => Step.IsSome || Turn.IsSome || ScaleStep.IsSome || Objects.IsSome || PreferGeometry;
+
+    internal Fin<Unit> Checked => (Positive(Step), Positive(Turn), ScaleStep.Traverse(static step =>
+        Fault.Unless(double.IsFinite(step) && step > 0d, RhinoReason.OutOfRange, step)).As()).Apply(static (_, _, _) => unit).As();
 
     private static Fin<Option<Unit>> Positive<TQuantity>(Option<TQuantity> stated) where TQuantity : IQuantity
         => stated.Traverse(static step => Fault.Unless(QuantityValue.IsFinite(step.Value) && QuantityValue.IsPositive(step.Value), RhinoReason.OutOfRange, step)).As();
@@ -159,32 +173,38 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
     public static IO<GumballRequest> ForGrip(GripObject grip)
         => IO.lift(() =>
             from directions in GumballDirections.Of(grip).ToFin(Fault.Of(RhinoReason.Unsupported, (grip.OwnerId, grip.Index)))
-            let plane = new Plane(grip.CurrentLocation, directions.Normal)
+            let plane = directions.At(grip.CurrentLocation)
             from valid in Fault.Unless(plane.IsValid, RhinoReason.Invalid, plane)
             select new GumballRequest(new GumballFrame { Plane = plane }, []) { Directions = Some(directions) }).OnMainThread;
 
+    public static IO<GumballRequest> ForGrip(RhinoDoc doc, GripReference grip) => grip.Find(doc).Bind(ForGrip);
+
     internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<GumballMove, IO<T>> answered)
         => (from steps in IO.lift(Snap.Checked)
-            let stepped = Directions.IsSome || Snap.Step.IsSome || Snap.Turn.IsSome
-            let native = Whole || stepped || Menu is not GumballMenu.None || Appearance.RequiresNative
+            let stepped = Directions.IsSome || Snap.IsConfigured
+            let requiresNative = Whole || stepped || Menu is not GumballMenu.None || Appearance.RequiresNative
             from paired in IO.lift(Fault.Unless(!Whole || (!stepped && Menu is GumballMenu.None), RhinoReason.Invalid, (nameof(Whole), Directions, Snap, Menu)))
+            from accepted in IO.lift(Fault.Unless(!requiresNative || asked.Bare, RhinoReason.Unsupported, asked.Text))
             from framed in IO.lift(Fault.Unless(Frame.Plane.IsValid && Frame.ScaleGripDistance.IsValid && Enum.IsDefined(Frame.ScaleMode), RhinoReason.Invalid, Frame))
             from placed in IO.lift(Fault.Unless(PreTransform.ForAll(static transform => transform.IsValid), RhinoReason.Invalid, PreTransform))
             from interactive in IO.lift(() => Fault.Unless(!doc.IsHeadless, RhinoReason.Unsupported, doc.RuntimeSerialNumber))
-            from answer in native
-                ? asked.Refused(Dragged(doc, asked.Shown).Bind(answered))
-                : Conducted(doc, asked, answered)
+            from objects in toSeq(Objects.Distinct()).MapM(id => IO.lift(() => Conversions.Required(doc.Objects.FindId(id), subject: id)))
+            let space = objects.Head.Map(static held => held.Attributes.Space).IfNone(() => doc.ActiveSpace)
+            from compatible in IO.lift(Fault.Unless(objects.ForAll(held => held.Attributes.Space == space), RhinoReason.Mismatched, Objects))
+            from answer in requiresNative || (asked.Bare && Native.Available)
+                ? asked.Refused(Dragged(doc, asked.Shown, space, objects.Map(static held => held.Id)).Bind(answered))
+                : Conducted(doc, asked, answered, space, objects)
             select answer).OnMainThread;
 
     // --- [NATIVE]
 
-    private unsafe IO<GumballMove> Dragged(RhinoDoc doc, string prompt)
+    private unsafe IO<GumballMove> Dragged(RhinoDoc doc, string prompt, ActiveSpace space, Seq<Guid> objects)
         => (from available in IO.lift(() => Fault.Unless(Native.Available, RhinoReason.Unavailable, doc.RuntimeSerialNumber))
-            from units in DocumentUnits.Read(doc)
+            from units in DocumentUnits.Read(doc, space is ActiveSpace.PageSpace ? Space.Page : Space.Model)
             let axes = Directions.Map(static held => held.Axes.Strict()).IfNone(Seq<Option<Vector3d>>())
             from canvas in Preview.Traverse(draw => Canvas.Open(doc, draw, axes)).As()
             from drag in IO.lift(() => Native.Rows<rhino_gumball_drag, rhino_text, string>(
-                (doc.RuntimeSerialNumber, Objects), Native.Text, (moved, rows) => Run(doc, units, prompt, axes, canvas, moved, rows), doc))
+                (doc.RuntimeSerialNumber, objects), Native.Text, (moved, rows) => Run(doc, units, prompt, axes, objects, canvas, moved, rows), doc))
             select Raised(drag.Value, axes) with {
                 Command = drag.Rows.Head.Bind(Conversions.Present),
             }).Bracket();
@@ -195,33 +215,37 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
             Relocating = move.relocating is not 0u,
         };
 
-    private unsafe rhino_status Run(RhinoDoc doc, DocumentUnits units, string prompt, Seq<Option<Vector3d>> axes, Option<Canvas> canvas, rhino_gumball_drag* moved, rhino_rows command)
+    private unsafe rhino_status Run(RhinoDoc doc, DocumentUnits units, string prompt, Seq<Option<Vector3d>> axes, Seq<Guid> objects, Option<Canvas> canvas, rhino_gumball_drag* moved, rhino_rows command)
         => Native.Sent(PreTransform, pre => Native.Sent(prompt, text =>
-            canvas.Match(Some: held => Drawn(held, feedback => Send(doc, units, axes, pre, text, feedback, moved, command)),
-                None: () => Send(doc, units, axes, pre, text, default, moved, command))));
+            canvas.Match(Some: held => Drawn(held, feedback => Send(doc, units, axes, objects, pre, text, feedback, moved, command)),
+                None: () => Send(doc, units, axes, objects, pre, text, default, moved, command))));
 
     private static unsafe rhino_status Drawn(Canvas canvas, Func<rhino_gumball_preview, rhino_status> drag) {
         using GCHandle<object> held = new(canvas);
         return drag(new() { draw = &Painted, context = (void*)GCHandle<object>.ToIntPtr(held) });
     }
 
-    private unsafe rhino_status Send(RhinoDoc doc, DocumentUnits units, Seq<Option<Vector3d>> axes, Transform* placed, rhino_text prompt, rhino_gumball_preview preview, rhino_gumball_drag* moved, rhino_rows command) {
-        ReadOnlySpan<Guid> objects = toSeq(Objects.Distinct()).AsSpan();
+    private unsafe rhino_status Send(RhinoDoc doc, DocumentUnits units, Seq<Option<Vector3d>> axes, Seq<Guid> objects, Transform* placed, rhino_text prompt, rhino_gumball_preview preview, rhino_gumball_drag* moved, rhino_rows command) {
+        ReadOnlySpan<Guid> targets = objects.AsSpan();
         ReadOnlySpan<Vector3d> directions = axes.Map(Conversions.Unset).AsSpan();
-        fixed (Guid* ids = objects)
+        fixed (Guid* ids = targets)
         fixed (Vector3d* vectors = directions) {
             rhino_gumball gumball = new() {
                 frame = GumballFrames.Lowered(Frame),
                 appearance = Appearance.Lowered,
                 objects = ids,
                 directions = vectors,
-                object_count = (nuint)objects.Length,
+                object_count = (nuint)targets.Length,
                 direction_count = (nuint)directions.Length,
                 move_step = Snap.Step.Map(step => Quantities.As(step, units.Length)).IfNone(0d),
                 turn_step = Snap.Turn.Map(static turn => turn.Radians.ToDouble()).IfNone(0d),
+                scale_step = Snap.ScaleStep.IfNone(0d),
                 document = doc.RuntimeSerialNumber,
                 menu = (rhino_gumball_menu_flags)Menu,
                 kind = Whole ? rhino_gumball_drag_kind.whole : rhino_gumball_drag_kind.stepped,
+                object_snap = Snap.Objects.Map(static enabled => enabled ? rhino_gumball_object_snap.on : rhino_gumball_object_snap.off)
+                    .IfNone(rhino_gumball_object_snap.host),
+                prefer_geometry = Snap.PreferGeometry,
                 preview = preview,
                 pre_transform = placed,
                 prompt = prompt,
@@ -236,11 +260,8 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
 
     // --- [MANAGED]
 
-    private IO<T> Conducted<T>(RhinoDoc doc, Asked<T> asked, Func<GumballMove, IO<T>> answered)
-        => (from objects in toSeq(Objects.Distinct()).MapM(id => IO.lift(() => Conversions.Required(doc.Objects.FindId(id), subject: id)))
-            let space = objects.Head.Map(static held => held.Attributes.Space).IfNone(() => doc.ActiveSpace)
-            from valid in IO.lift(Fault.Unless(objects.ForAll(held => held.Attributes.Space == space), RhinoReason.Mismatched, Objects))
-            from redraw in Scopes.Released(IO.lift(doc.Views.Redraw))
+    private IO<T> Conducted<T>(RhinoDoc doc, Asked<T> asked, Func<GumballMove, IO<T>> answered, ActiveSpace space, Seq<RhinoObject> objects)
+        => (from redraw in Scopes.Released(IO.lift(doc.Views.Redraw))
             from gumball in use(static () => new GumballObject())
             from framed in IO.lift(() => gumball.Frame = Frame)
             from conduit in use(() => new GumballDisplayConduit(space))
@@ -272,7 +293,7 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
             .Bind(_ => answered(Move(conduit)));
         return objects.IsEmpty
             ? request.Ask(doc, asked, _ => Finished())
-            : request.Asked(doc, asked, () => new TransformGetter(doc, request.Guide, (_, _) => ObjectTransform(conduit)),
+            : request.Asked(doc, asked, hovered => new TransformGetter(doc, request.Guide, (_, _) => ObjectTransform(conduit), hovered),
                 (getter, release) => IO.lift(() => {
                     getter.ObjectList.DisplayFeedbackEnabled = true;
                     objects.Iter(getter.ObjectList.Add);

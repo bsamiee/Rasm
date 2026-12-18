@@ -48,11 +48,12 @@ public sealed class HatchPatterns : CurrentTable<HatchPattern> {
 
     // --- [STANDARD]
 
-    public static string Name(LineGroup lines) => StyleSets.Sized("ISO 128-50", lines.Width(LineRole.Hatching.Weight));
+    public static string Name(LineGroup lines) => StyleSets.Sized("ISO 128-50", lines.Stroke(LineRole.Hatching).Width);
 
     public static RowSpec<HatchPattern> Standard(LineGroup lines)
         => new(Name(lines), [Step.Write<HatchPattern>(pattern =>
-            (from line in use(() => new HatchLine { Angle = lines.Hatching.Angle.Radians.ToDouble(), Offset = new Vector2d(0d, lines.Hatching.Spacing.Millimeters.ToDouble()) })
+            (from hatch in IO.pure(lines.Hatching)
+             from line in use(() => new HatchLine { Angle = hatch.Angle.Radians.ToDouble(), Offset = new Vector2d(0d, hatch.Spacing.Millimeters.ToDouble()) })
              from stated in IO.lift(() => {
                  (pattern.FillType, pattern.PatternUnitSystem, pattern.AlwaysModelDistances, pattern.Description) = (HatchPatternFillType.Lines, UnitSystem.Millimeters, false, "");
                  pattern.DeleteAllUserStrings();

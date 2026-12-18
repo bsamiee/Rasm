@@ -41,6 +41,34 @@ internal import Testing
     expectNoDifference(rejected.state, .finished(.replacementUnavailable))
 }
 
+@MainActor @Test func staleRemovalFromPreviousMountCannotDrainTheRemountedQueue() throws {
+    let controller = OverlayController(defaultQueue: .oneByOneWaitFinish, panelHost: .headless())
+    let originalMount = UUID()
+    let currentMount = UUID()
+    controller.attach(originalMount, active: true)
+    let descriptor = OverlayDescriptor<Void>(lane: .sheet, backend: .inWindow, queue: .oneByOneWaitFinish)
+    let first = controller.present(descriptor) { Text("First") }
+    let originalEntry = try #require(controller.entry(for: first.id))
+    controller.install(originalEntry, mountID: originalMount)
+    controller.didPresent(originalEntry, mountID: originalMount)
+    let next = controller.present(descriptor) { Text("Next") }
+    #expect(next.state == .queued)
+
+    controller.detach(originalMount)
+    controller.attach(currentMount, active: true)
+    let remountedEntry = try #require(controller.entry(for: first.id))
+    controller.install(remountedEntry, mountID: currentMount)
+    controller.didPresent(remountedEntry, mountID: currentMount)
+    first.dismiss()
+    controller.didRemove(originalEntry, mountID: originalMount)
+    #expect(first.state == .dismissing(.dismissed))
+    #expect(next.state == .queued)
+
+    controller.didRemove(remountedEntry, mountID: currentMount)
+    #expect(first.state == .finished(.dismissed))
+    #expect(next.state == .presenting)
+}
+
 @MainActor @Test func priorityClaimsPreemptEntireSlotsWhileAReplacementIsInstalling() throws {
     let controller = OverlayController(panelHost: .headless())
     let mount = UUID()

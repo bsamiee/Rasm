@@ -5,7 +5,6 @@ using Rasm.Benchmarking;
 using Rasm.Graphics.Benchmarks;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
-using Rasm.Testing;
 
 namespace Rasm.Metal.Benchmarks.Passes;
 
@@ -38,9 +37,8 @@ public class QuantizationBenchmarks : FramePassBenchmarks {
         }, 1f));
 
     private protected override FramePixels Source(uint seed)
-        => new PixelFrame(default, Extent, Extent, new PixelContent.Colors(AlphaConvention.Associated), PixelSamples.Fill(Plates.Hdr(Extent, seed)
-            .Select(static pixel => new Vector4(Vector3.Clamp(pixel.AsVector3() / (Vector3.One + pixel.AsVector3()), Vector3.Zero, Vector3.One), 1f))
-            .ToArray()));
+        => Plates.Hdr(Extent, new PixelContent.Colors(AlphaConvention.Associated), seed,
+            static pixel => new Vector4(Vector3.Clamp(pixel.AsVector3() / (Vector3.One + pixel.AsVector3()), Vector3.Zero, Vector3.One), 1f));
 
     [Benchmark]
     public MTLCommandBufferStatus Quantize() => SubmitNextFrame();

@@ -1,13 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { Suite } from '@rasm/benchmark/suite';
 import blender from '@rasm/nx-blender';
 import { testHost } from '@rasm/nx-blender/executors/test-host/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Formatter, Record } from 'effect';
+import { Formatter, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 vi.mock(import('node:process'), async (actual) => ({ ...(await actual()), platform: 'darwin' as const, arch: 'arm64' as const }));
@@ -31,11 +30,11 @@ const SESSION = [
 const manifest = (version: string, extra = '') => `schema_version = "1.0.0"\nid = "marker_tools"\nversion = "${version}"\n${extra}`;
 const pyproject = (name: string) => `[project]\nname = "${name}"\nversion = "1.2.3"\nrequires-python = "==3.13.*"\n`;
 
-const measured = ({ pCoreRatio = VERDICT.pcore_ratio, seconds = 0.01, peakBytes = 134_742_016 } = {}) => ({
+const measured = ({ pCoreRatio = VERDICT.pcore_ratio } = {}) => ({
     'session/verdict.json': Formatter.formatJson({ ...VERDICT, pcore_ratio: pCoreRatio }),
-    'session/metrics.json': Formatter.formatJson({ render: { test_render: [{ render_ns: 420_000_000, render_sample_ns: 10_000_000, render_peak_bytes: peakBytes }] } }),
+    'session/metrics.json': Formatter.formatJson({ render: { test_render: [{ render_ns: 420_000_000, render_sample_ns: 10_000_000, render_peak_bytes: 134_742_016 }] } }),
     'session/pytest.xml': PASSED,
-    'session/benchmark.json': Formatter.formatJson({ benchmarks: [{ name: 'test_render', stats: { data: globalThis.Array.from({ length: 15 }, (_, index) => seconds + index * 0.0001) } }] }),
+    'session/benchmark.json': Formatter.formatJson({ benchmarks: [{ name: 'test_render', stats: { data: globalThis.Array.from({ length: 15 }, (_, index) => 0.01 + index * 0.0001) } }] }),
 });
 
 const test = Workspace.it.extend('suites', async ({ workspace }) => {
@@ -137,42 +136,28 @@ describe('verdict', () => {
     });
 });
 
-describe('benchmark gate', () => {
-    const baseline = Suite.resolvePath({ directory: 'tests/benchmarks/baselines', ecosystem: 'blender', suite: 'marker-suite', platform: 'darwin', arch: 'arm64', gpu: 'metal', cpuCores: availableParallelism(), toolchain: `${VERDICT.blender_version}-${VERDICT.blender_build_hash}` });
-
-    test.beforeEach(async ({ workspace, suites }) => {
+describe('benchmark smoke', () => {
+    test('reports one round of the workspace with its render metrics and no base', async ({ workspace, suites }) => {
         workspace.write(measured());
-        await suites.run('bench', 'gpu', { updateBaseline: true });
-        workspace.committed();
-    });
-
-    test('keeps one baseline per Blender build and GPU, which slower renders on the same counts pass', async ({ workspace, suites }) => {
-        expect(existsSync(join(workspace.root, baseline))).toBe(true);
-
-        workspace.write(measured({ seconds: 0.03 }));
-
-        await expect(suites.run('bench', 'gpu')).resolves.toStrictEqual({ success: true });
-    });
-
-    test.for([
-        { case: 'twice the render memory', change: { peakBytes: 2 * 134_742_016 }, refusal: /render_peak_bytes.*median-regression/v },
-        { case: 'less than 98% of its time on performance cores', change: { pCoreRatio: 0.979 }, refusal: /P-core residency below 98%/v },
-    ])('fails a run with $case', async ({ change, refusal }, { workspace, suites }) => {
-        workspace.write(measured(change));
-
-        await expect(suites.run('bench', 'gpu')).rejects.toSatisfy(matchError(refusal));
-    });
-
-    test('takes a run with exactly 98% of its time on performance cores', async ({ workspace, suites }) => {
-        workspace.write(measured({ pCoreRatio: 0.98 }));
-
-        await expect(suites.run('bench', 'gpu')).resolves.toStrictEqual({ success: true });
-    });
-
-    test('is skipped by a smoke run, which measures nothing', async ({ workspace, suites }) => {
-        workspace.write({ ...measured(), 'session/benchmark.json': null, 'session/metrics.json': null });
 
         await expect(suites.run('bench', 'smoke')).resolves.toStrictEqual({ success: true });
-        expect(suites.received().pytest).toContain('--benchmark-disable');
+
+        const report = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ head: Suite, base: Schema.optionalKey(Suite) })))(readFileSync(join(workspace.root, '.artifacts/blender/marker-suite/bench/suite.json'), 'utf-8'));
+
+        expect(report).not.toHaveProperty('base');
+        expect(report.head.benchmarks.find(({ name }) => name === 'test_render')?.metrics).toHaveProperty('render_peak_bytes');
+        expect(suites.received().pytest).toContain('--benchmark-min-rounds=1');
+    });
+
+    test('fails a round with less than 98% of its time on performance cores', async ({ workspace, suites }) => {
+        workspace.write(measured({ pCoreRatio: 0.979 }));
+
+        await expect(suites.run('bench', 'smoke')).rejects.toSatisfy(matchError(/P-core residency below 98%/v));
+    });
+
+    test('takes a round with exactly 98% of its time on performance cores', async ({ workspace, suites }) => {
+        workspace.write(measured({ pCoreRatio: 0.98 }));
+
+        await expect(suites.run('bench', 'smoke')).resolves.toStrictEqual({ success: true });
     });
 });

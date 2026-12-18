@@ -49,6 +49,7 @@ struct Frame {
 struct Motion_start {
     Frame frame;
     ON_Xform inverse;
+    ON_3dPoint station;
     std::shared_ptr<const ON_Curve> rail{};
     std::optional<double> length{};
 };

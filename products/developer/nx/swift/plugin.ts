@@ -2,7 +2,6 @@ import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve 
 import { platform } from 'node:process';
 import { pathToFileURL } from 'node:url';
 import { DependencyType, escapeGlob, getOutputsForTargetAndConfiguration, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
-import { BenchGate } from '@rasm/benchmark/gate';
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
@@ -65,6 +64,7 @@ const decodeBuildFiles = Schema.decodeUnknownOption(Schema.Struct({ buildFiles: 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isPackagePath = (at: string) => extname(at) !== '.xcodeproj';
+const hostOf = (tags: readonly string[]) => tags.find((tag): tag is typeof METAL_HOST => tag === METAL_HOST);
 const isNativeTarget = (moduleType: string) => moduleType === 'SystemLibraryTarget' || moduleType === 'ClangTarget';
 const usesPlugin = (pluginUsages: SwiftPackage['targets'][number]['pluginUsages'], name: string) => pluginUsages.some(({ plugin }) => plugin?.[0] === name);
 const findProductTargets = ({ products, targets }: DescribedPackage, names: readonly string[]) => targets.filter(({ name }) => products.some((product) => names.includes(product.name) && product.targets.includes(name)));
@@ -199,7 +199,12 @@ const plugin = Plugin({
             ? Effect.gen(function* () {
                   const { options, workspaceRoot, configFiles, glob, relativize, executor, targetName, resolveOutput, publish, upgrade, cacheRoot } = context;
                   const fs = yield* FileSystem.FileSystem;
-                  const runTarget = (technology: ProjectPart['technology'], verb: string, target: TargetConfiguration): TargetRow => ({ verb, technology, target: { executor: executor('run'), cache: true, ...target } });
+                  const runTarget = (technology: ProjectPart['technology'], verb: string, target: TargetConfiguration, suites?: readonly PackageGraphNode[]): TargetRow => ({
+                      verb,
+                      technology,
+                      ...(suites?.some((member) => 'type' in member && member.type === 'test' && member.uses.some(({ used }) => used === 'PropertyBased')) && { sampling: {} }),
+                      target: { executor: executor('run'), cache: true, ...target },
+                  });
                   const allFiles = new Set(configFiles);
                   const manifests = configFiles.filter((file) => basename(file) === 'Package.swift').toSorted();
                   const legacyProjects = configFiles.filter((file) => basename(file) === 'project.pbxproj' && !allFiles.has(join(dirname(file), 'project.xcproj')));
@@ -425,7 +430,7 @@ const plugin = Plugin({
                                                 inputs: testInputs,
                                                 options: { runs: [['swift', 'test', '--parallel', ...pin(scratch), ...targets.flatMap(({ name: hostedName, host }) => (host === undefined ? [] : ['--skip', `^${RegExp.escape(hostedName)}\\.`]))]] },
                                                 metadata: { help: Plugin.help('swift test --help', '--filter', tested) },
-                                            }),
+                                            }, targets.filter(({ host }) => host === undefined)),
                                         ),
                                     ]),
                               upgrade({
@@ -476,8 +481,9 @@ const plugin = Plugin({
                           };
                           const mainTarget = targets.find((t) => t.name === title);
                           const modules = isBenchmarkPackage ? [] : targets.filter((t) => t.type !== 'test' && t.name !== title && ownsNativeCheck(t)).map((t) => ({ name: t.name, root: t.at, target: t, rows: tidyTargets(t), clean: undefined }));
-                          const hosted = (built ? [] : targets).flatMap(({ name: hostedName, at, host }): readonly ProjectPart[] =>
-                              host === undefined
+                          const hosted = (built ? [] : targets).flatMap((member): readonly ProjectPart[] => {
+                              const { name: hostedName, at, host } = member;
+                              return host === undefined
                                   ? []
                                   : [
                                         {
@@ -493,28 +499,25 @@ const plugin = Plugin({
                                                     inputs: testInputs,
                                                     options: { runs: [['swift', 'test', ...pin(scratch), '--filter', `^${RegExp.escape(hostedName)}\\.`]] },
                                                     metadata: { description: `Runs ${host} host tests of ${hostedName} through ${title}`, help: Plugin.help('swift test --help', '--verbose') },
-                                                }),
+                                                }, [member]),
                                             ],
                                         },
-                                    ],
-                          );
+                                    ];
+                          });
                           const suites = (built ? [] : targets).flatMap((target): readonly ProjectPart[] =>
                               UndefinedOr.match(target.bench, {
                                   onUndefined: () => [],
                                   onDefined: ({ gated, linked }) => {
                                       const suiteInputs = Array.dedupe([...inputs, ...reach([target]).flatMap((n) => [...inputsOf(n), ...('at' in n ? (targetManifests.get(n) ?? []) : [])]), ...resolvedLock]);
-                                      const buildRuns = (traits: readonly string[]) => {
-                                          const traited = SwiftPackage.traited(scratch, traits);
-                                          return [['swift', 'build', ...pin(traited.scratch, ...traited.flags), '--configuration', 'release', '--product', target.name]] as const;
-                                      };
+                                      const traited = SwiftPackage.traited(scratch, bench.modes.timed.traits);
                                       const outputDir = UndefinedOr.map(options.outputPath, (tpl) => resolveOutput(tpl, target.at, target.name));
                                       const benchRow: TargetRow = gated
                                           ? Plugin.bench(context, {
                                                 technology: 'swift',
                                                 inputs: suiteInputs,
                                                 options: { packagePath: folder, target: target.name, buildCachePath: casPath, ...(outputDir !== undefined && { outputDir }) },
-                                                configurations: { ...BenchGate.configurations, paired: { mode: 'paired' }, smoke: { mode: 'smoke' }, stacks: { mode: 'stacks' } },
-                                                description: `Runs Release benchmark target ${target.name} of ${title} via ordo-one/benchmark, gating it against its committed baseline`,
+                                                configurations: { smoke: { mode: 'smoke' }, stacks: { mode: 'stacks' } },
+                                                description: `Runs Release benchmark target ${target.name} of ${title} via ordo-one/benchmark, comparing it with the merge base`,
                                                 help: 'swift package benchmark --help',
                                             })
                                           : {
@@ -540,9 +543,8 @@ const plugin = Plugin({
                                                       parallelism: false,
                                                       inputs: suiteInputs,
                                                       outputs: [],
-                                                      options: { runs: buildRuns(bench.modes.timed.traits) },
-                                                      ...(gated && { configurations: { counted: { runs: buildRuns(bench.modes.counted.traits) } } }),
-                                                      metadata: { description: `Builds benchmark target ${target.name} of ${title} in release${gated ? ', or with AllocationCounting under configuration counted' : ''}`, help: Plugin.help('swift build --help', '--jobs', '4') },
+                                                      options: { runs: [['swift', 'build', ...pin(traited.scratch, ...traited.flags), '--configuration', 'release', '--product', target.name]] },
+                                                      metadata: { description: `Builds benchmark target ${target.name} of ${title} in release`, help: Plugin.help('swift build --help', '--jobs', '4') },
                                                   }),
                                                   benchRow,
                                               ],
@@ -629,7 +631,12 @@ const plugin = Plugin({
                           const buildScope = scopeOf('build');
                           const checkScope = scopeOf('analyze');
                           const testScope = scopeOf('test', schemes.filter(Struct.get('tests')));
-                          const hostedSuites = testScope.packageMembers.flatMap((m) => ('type' in m && m.host !== undefined ? [{ member: m, host: m.host }] : []));
+                          const hostedSuites = Array.dedupeWith(
+                              schemes.filter(Struct.get('tests')).flatMap(({ plans }) =>
+                                  plans.flatMap(({ entries }) => entries.flatMap(({ container: at, target, selected }) => Array.fromNullishOr(hostOf(selected)).flatMap((host) => packageAt(at).flatMap(({ targets }) => targets.filter(({ name: held }) => held === target).map((member) => ({ member, host })))))),
+                              ),
+                              (a, b) => a.member === b.member && a.host === b.host,
+                          );
                           const archiveScope = scopeOf(
                               'archive',
                               schemes.filter(({ archive }) => archive !== undefined),
@@ -663,16 +670,15 @@ const plugin = Plugin({
                               };
                           });
                           const debugged = Array.groupBy(installable.flatMap(Struct.get('launched')), ({ configuration }) => configuration.toLowerCase());
-                          const hostedOf = ({ container: at, target }: AnalyzedScheme['testables'][number]) => hostedSuites.filter(({ member }) => member.name === target && packageAt(at).some(({ targets }) => targets.some((held) => held === member)));
                           const tests = schemes
                               .filter(Struct.get('tests'))
-                              .flatMap(({ name: scheme, plans, testables }) => Array.match(plans, { onEmpty: () => [{ default: true, scheme, plan: Array.empty<string>(), entries: testables }], onNonEmpty: Array.map((p) => ({ default: p.default, scheme, plan: [p.name], entries: p.entries })) }))
+                              .flatMap(({ name: scheme, plans, testables }) => Array.match(plans, { onEmpty: () => [{ default: true, scheme, plan: Array.empty<string>(), entries: testables.map((entry) => ({ ...entry, selected: Array.empty<string>() })) }], onNonEmpty: Array.map((p) => ({ default: p.default, scheme, plan: [p.name], entries: p.entries })) }))
                               .map(({ default: selected, scheme, plan, entries }) => ({
                                   default: selected,
                                   plan,
                                   bundle: [scheme, ...plan],
-                                  hosted: Array.dedupe(entries.flatMap(hostedOf).map(({ member }) => member.name)),
-                                  portable: entries.some((entry) => hostedOf(entry).length === 0),
+                                  hosted: Array.dedupe(entries.filter(({ selected: tags }) => hostOf(tags) !== undefined).map(Struct.get('target'))),
+                                  portable: entries.some(({ selected: tags }) => hostOf(tags) === undefined),
                                   run: invoke('test', scheme, ...destination, ...plan.flatMap((p) => ['-testPlan', p])),
                               }));
                           const portable = (rows: readonly (typeof tests)[number][]) =>
@@ -840,7 +846,7 @@ const plugin = Plugin({
                                             configurations: { ...Record.mapEntries({ ...configured, ...SANITIZERS }, (added, variant) => [variant.toLowerCase(), configureTests(portableDefaults, added, variant)]), ...Record.map(plans, (rows) => configureTests(rows)) },
                                             ...launched,
                                             metadata: { description: 'Tests the default test plan of each shared scheme, or a non-default plan under the configuration of its lowercase name', help: Plugin.help('xcodebuild test -help', '-quiet') },
-                                        }),
+                                        }, testScope.packageMembers.filter((member) => 'type' in member && member.host === undefined)),
                                     ]
                                   : []),
                               ...(installable.length > 0
@@ -896,11 +902,12 @@ const plugin = Plugin({
                                   .map((suite) => {
                                       const eligible = tests.filter(({ hosted }) => hosted.includes(suite.member.name));
                                       const primary = eligible.filter(Struct.get('default'));
+                                      const hosting = primary.length > 0 ? primary : eligible;
                                       const variants = Array.groupBy(
-                                          eligible.filter((row) => !row.default),
+                                          eligible.filter((row) => !hosting.includes(row)),
                                           ({ plan }) => plan.join('').toLowerCase(),
                                       );
-                                      return { ...suite, hosting: primary.length > 0 ? primary : eligible, variants };
+                                      return { ...suite, hosting, variants };
                                   })
                                   .filter(({ hosting }) => Array.isReadonlyArrayNonEmpty(hosting))
                                   .map(({ member, host, hosting, variants }): ProjectPart => {
@@ -928,7 +935,7 @@ const plugin = Plugin({
                                                   ...(!Record.isEmptyReadonlyRecord(variants) && { configurations: Record.map(variants, selected) }),
                                                   ...(resolvedOutput !== undefined && { outputs: Array.makeBy(outputs, (i) => `{options.results.${i}}`) }),
                                                   metadata: { description: `Runs ${host} host tests of ${member.name} through the test plans of ${name}`, help: Plugin.help('xcodebuild test -help', '-quiet') },
-                                              }),
+                                              }, [member]),
                                           ],
                                       };
                                   }),

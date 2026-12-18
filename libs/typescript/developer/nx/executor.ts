@@ -3,19 +3,25 @@ import { relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { ExecutorContext, ProjectGraphProjectNode, TaskGraph } from '@nx/devkit';
 import { type BatchExecutorTaskResult, createTaskId, getExecutorInformation, parseExecutor } from '@nx/devkit/internal';
-import { Array, Cause, Config, ConfigProvider, Console, Effect, FileSystem, Function, type Layer, Option, Path, PathFilter, Predicate, Pull, Record, Result, Schema, SchemaAST, SchemaTransformation, Stream, String, Struct } from 'effect';
-import { CommandLine } from 'effect/process';
+import { Array, Cause, Config, Console, Effect, FileSystem, Function, type Layer, Option, Path, PathFilter, Predicate, Pull, Record, Result, Schema, SchemaAST, SchemaTransformation, Stream, String, Struct } from 'effect';
+import { ChildProcessSpawner, CommandLine } from 'effect/process';
 import { combineOptionsForExecutor } from 'nx/src/devkit-internals';
+import { cacheDirectoryForWorkspace, sharedDataDirectory } from 'nx/src/utils/cache-directory';
+import { Launch } from '#/launch';
 import { Runtime } from '#/runtime';
 import { NxWorkspace } from '#/workspace';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type ExecutorOptions = Schema.Decoder<object> & { readonly fields: Record.ReadonlyRecord<string, Schema.Top> };
+type TaskContext = ExecutorContext & { readonly launch?: Effect.Success<ReturnType<typeof Launch.prepare>> };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Run = Schema.Struct({ dryRun: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Config.Boolean('NX_DRY_RUN').pipe(Config.withDefault(false), Effect.orDie))), __unparsed__: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))) });
+const Run = Schema.Struct({
+    dryRun: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Config.Boolean('NX_DRY_RUN').pipe(Config.withDefault(false), Effect.orDie))),
+    __unparsed__: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))),
+});
 type RunState = typeof Run.Type;
 
 class Command extends Schema.Opaque<Command>()(
@@ -53,8 +59,11 @@ class Step extends Schema.Opaque<Step>()(Schema.Struct({ executor: Schema.NonEmp
         const { implementationFactory, schema } = getExecutorInformation(provider, name, context.root, context.projectsConfigurations.projects);
         const combined = yield* decodeStepOptions(combineOptionsForExecutor(dryRun ? { dryRun: true } : {}, undefined, { options: stated.options }, schema, context.projectName ?? null, relative(context.root, context.cwd), context.isVerbose));
         const forwarded = (stated.forwardAllArgs ?? true) && Array.isReadonlyArrayNonEmpty(__unparsed__) ? { ...combined, __unparsed__: [...__unparsed__] } : combined;
-        const produced = yield* Effect.sync(() => implementationFactory()(forwarded, { ...context, target: { ...context.target, executor: stated.executor, options: forwarded } }));
-        const outcomes = Symbol.asyncIterator in produced ? yield* Stream.runCollect(Stream.fromAsyncIterable(produced, (cause) => new Cause.UnknownError(cause))) : [yield* Effect.promise(() => produced)];
+        const produced = yield* Effect.try({
+            try: () => implementationFactory()(forwarded, { ...context, target: { ...context.target, executor: stated.executor, options: forwarded } }),
+            catch: Runtime.normalizeError,
+        });
+        const outcomes = Symbol.asyncIterator in produced ? yield* Stream.runCollect(Stream.fromAsyncIterable(produced, Runtime.normalizeError)) : [yield* Effect.tryPromise({ try: () => produced, catch: Runtime.normalizeError })];
         return outcomes.every(({ success }) => success) ? undefined : yield* new Cause.UnknownError(undefined, `${stated.executor} failed for ${context.projectName ?? context.root}`);
     });
     static readonly Entry = Schema.Union([Command.Entry, Step]);
@@ -77,15 +86,31 @@ class Folder extends Schema.Opaque<Folder>()(Schema.Struct({ variable: Schema.St
             Config.option(Config.NonEmptyString(variable)).pipe(Config.map(Option.match({ onSome: (base) => path.resolveWithin(base, directory), onNone: () => Option.flatMap(Option.fromUndefinedOr(home), (rel) => path.resolveWithin(homedir(), rel)) }))),
         );
         const owned = new Set([
+            cacheDirectoryForWorkspace(root),
             NxWorkspace.dataDirectory(root),
+            sharedDataDirectory(root, 'cache'),
+            sharedDataDirectory(root, 'workspace-data'),
             ...Record.values(projectGraph.nodes)
                 .filter(({ name }) => name !== project.name)
                 .map(({ data }) => path.resolve(root, data.root)),
         ]);
-        const ownedAncestors = new Set(Array.fromIterable(owned).flatMap(NxWorkspace.ancestorsOrSelf));
-        const [listed, unread] = yield* Effect.partition(Array.dedupe(Array.getSomes(named)), (folder) => fs.glob(PathFilter.select('*', { dot: true }), { root: folder }).pipe(Effect.map(Array.map((e) => path.join(folder, e)))), { concurrency: 'unbounded' });
-        const contents = listed.flat().filter((e) => !ownedAncestors.has(e) && NxWorkspace.ancestors(e).every((a) => !owned.has(a)));
-        return [...unread, ...(yield* Folder.remove(contents, { root, dryRun }))];
+        const requested = new Set(Array.getSomes(named));
+        const roots = [...requested].filter((folder) => !owned.has(folder) && NxWorkspace.ancestors(folder).every((at) => !owned.has(at) && !requested.has(at)));
+        const kept = new Set([...owned].flatMap(NxWorkspace.ancestorsOrSelf));
+        const contents = (folder: string) => {
+            const absolute = (entry: string) => path.join(folder, entry);
+            const descend = (at: string) => at === folder || (kept.has(at) && !owned.has(at));
+            const entries = PathFilter.include({
+                match: (entry) => {
+                    const at = absolute(entry);
+                    return !kept.has(at) && descend(path.dirname(at));
+                },
+                matchesBelow: (directory) => descend(absolute(directory)),
+            });
+            return fs.glob(PathFilter.select([entries]), { root: folder }).pipe(Effect.map(Array.map(absolute)));
+        };
+        const [listed, unread] = yield* Effect.partition(roots, contents, { concurrency: 'unbounded' });
+        return [...unread, ...(yield* Folder.remove(listed.flat(), { root, dryRun }))];
     });
 }
 
@@ -104,11 +129,16 @@ const decodeOptions = <S extends ExecutorOptions>(options: S) => {
     const decode = Schema.decodeUnknownEffect(options);
     const entries = Record.toEntries({ ...Run.fields, ...options.fields }).filter(([k]) => k !== '__unparsed__');
     const flags = Record.fromEntries(entries.flatMap(([k, s]) => [k, String.kebabCase(k)].map((name) => [name, { type: isBooleanAst(SchemaAST.toEncoded(s.ast)) ? ('boolean' as const) : ('string' as const) }] as const)));
-    return Effect.fnUntraced(function* (raw: unknown) {
-        const [stated, base] = yield* Effect.all([decode(raw), decodeRun(raw)]);
-        const { tokens } = parseArgs({ args: [...base.__unparsed__], options: flags, strict: false, allowNegative: true, tokens: true });
-        const consumed = new Set(Array.filterMap(tokens, (t) => (t.kind === 'option' && Object.hasOwn(flags, t.name) ? Result.succeed(t) : Result.failVoid)).flatMap(({ index, inlineValue }) => (inlineValue === false ? [index, index + 1] : [index])));
-        return { ...stated, dryRun: base.dryRun, __unparsed__: base.__unparsed__.filter((_, index) => !consumed.has(index)) };
+    return Effect.fnUntraced(function* (raw: unknown, context: TaskContext, name: string, target: string, id: string) {
+        const [stated, base, project] = yield* Effect.all([decode(raw), decodeRun(raw), Effect.fromNullishOr(context.projectGraph.nodes[name])]);
+        const recognized = { ...flags, seed: { type: 'string' as const } };
+        const { tokens, values } = parseArgs({ args: [...base.__unparsed__], options: recognized, strict: false, allowNegative: true, tokens: true });
+        const launch = context.launch ?? (yield* Launch.prepare(context, project, target, id, Predicate.hasProperty(raw, 'seed') ? raw.seed : values.seed));
+        const known = context.launch === undefined && launch.seed !== undefined ? recognized : flags;
+        const consumed = new Set(Array.filterMap(tokens, (t) => (t.kind === 'option' && Object.hasOwn(known, t.name) ? Result.succeed(t) : Result.failVoid)).flatMap(({ index, inlineValue }) => (inlineValue === false ? [index, index + 1] : [index])));
+        const forwarded = base.__unparsed__.filter((_, index) => !consumed.has(index));
+        const __unparsed__ = context.launch === undefined ? [...launch.flags, ...forwarded] : forwarded;
+        return { project, launch, seed: launch.seed, options: { ...stated, dryRun: base.dryRun, __unparsed__ } };
     });
 };
 
@@ -121,11 +151,12 @@ const executor = Object.assign(
         options: S,
         body: (
             stated: S['Type'] & RunState,
-            context: ExecutorContext & {
+            context: TaskContext & {
                 readonly project: ProjectGraphProjectNode;
                 readonly files: Effect.Effect<readonly string[], Cause.NoSuchElementError>;
                 readonly sources: Effect.Effect<readonly string[], Cause.NoSuchElementError>;
                 readonly outputs: (target: string) => Effect.Effect<readonly string[], Cause.NoSuchElementError>;
+                readonly seed: number | undefined;
             },
         ) => Effect.fn.Return<unknown, Error | readonly Error[] | Cause.Done<string>, Runtime['Services']>,
     ) => {
@@ -133,9 +164,10 @@ const executor = Object.assign(
         const operate = Effect.fnUntraced(body);
         return Object.assign(
             Effect.fnUntraced(
-                function* (raw: unknown, context: ExecutorContext) {
-                    const { configurationName, projectGraph, root } = context;
-                    const [decoded, project, target] = yield* Effect.all([decode(raw), Effect.fromNullishOr(projectGraph.nodes[context.projectName ?? '']), Effect.fromNullishOr(context.targetName)]);
+                function* (raw: unknown, context: TaskContext) {
+                    const { configurationName, projectGraph, root, projectName = '' } = context;
+                    const target = yield* Effect.fromNullishOr(context.targetName);
+                    const { project, launch, seed, options: decoded } = yield* decode(raw, context, projectName, target, createTaskId(projectName, target, configurationName));
                     const inspector = yield* Effect.cached(
                         Effect.gen(function* () {
                             const { HashPlanInspector } = yield* Effect.promise(() => import('nx/src/hasher/hash-plan-inspector'));
@@ -158,7 +190,8 @@ const executor = Object.assign(
                             return ((yield* Effect.promise(() => createProjectFileMapUsingProjectGraph(projectGraph)))[project.name] ?? []).map(Struct.get('file'));
                         }),
                     );
-                    yield* Pull.catchDone(operate(decoded, { ...context, project, files, sources, outputs }), Console.log);
+                    const operated = operate(decoded, { ...context, project, files, sources, outputs, launch, seed });
+                    yield* Pull.catchDone(Effect.provideService(operated, ChildProcessSpawner.ChildProcessSpawner, launch.spawner), Console.log);
                     return { success: true };
                 },
                 (effect) => Runtime(effect),
@@ -169,26 +202,34 @@ const executor = Object.assign(
     {
         batch: <S extends ExecutorOptions>(
             options: S,
-            body: (tasks: readonly { readonly id: string; readonly target: string; readonly options: S['Type'] & RunState; readonly project: ProjectGraphProjectNode }[], context: ExecutorContext) => Stream.Stream<BatchExecutorTaskResult, Error | readonly Error[], Layer.Success<typeof Runtime.layer>>,
+            body: (
+                tasks: readonly { readonly id: string; readonly target: string; readonly options: S['Type'] & RunState; readonly project: ProjectGraphProjectNode; readonly launch: NonNullable<TaskContext['launch']>; readonly seed: number | undefined }[],
+                context: ExecutorContext,
+            ) => Stream.Stream<BatchExecutorTaskResult, Error | readonly Error[], Layer.Success<typeof Runtime.layer>>,
         ) => {
             const decode = decodeOptions(options);
             return Object.assign(
                 (...call: readonly [raw: unknown, context: ExecutorContext] | readonly [graph: TaskGraph, raw: Record.ReadonlyRecord<string, unknown>, overrides: unknown, context: ExecutorContext]) => {
                     const singleTask = call.length === 2;
-                    const context = call.length === 2 ? call[1] : call[3];
-                    const { projectName = '', targetName = '', configurationName, projectGraph } = context;
+                    const context = call.length === 2 ? call[1] : { ...call[3], taskGraph: call[0] };
+                    const { projectName = '', targetName = '', configurationName } = context;
                     const stated = call.length === 2 ? [[createTaskId(projectName, targetName, configurationName), projectName, targetName, call[0]] as const] : Record.values(call[0].tasks).map(({ id, target }) => [id, target.project, target.target, call[1][id]] as const);
-                    const tasksEffect = Effect.forEach(stated, ([id, name, target, raw]) => Effect.map(Effect.all([decode(raw), Effect.fromNullishOr(projectGraph.nodes[name])]), ([decoded, project]) => ({ id, target, options: decoded, project })));
+                    const tasksEffect = Effect.forEach(
+                        stated,
+                        Effect.fnUntraced(function* ([id, name, target, raw]) {
+                            return { id, target, ...(yield* decode(raw, context, name, target, id)) };
+                        }),
+                    );
                     return tasksEffect
                         .pipe(
-                            Effect.map((tasks) => body(tasks, call.length === 2 ? context : { ...context, taskGraph: call[0] })),
+                            Effect.map((tasks) => {
+                                const results = body(tasks, context);
+                                return Predicate.isTupleOf(tasks, 1) ? Stream.provideService(results, ChildProcessSpawner.ChildProcessSpawner, tasks[0].launch.spawner) : results;
+                            }),
                             Stream.unwrap,
                             Stream.tap(({ result }) => (singleTask && String.isNonEmpty(result.terminalOutput) ? Console.log(result.terminalOutput) : Effect.void)),
                             Stream.map(({ task, result }) => ({ task, result, success: result.success })),
-                            Stream.mapError(Runtime.normalizeError),
-                            Stream.provide(Runtime.layer),
-                            Stream.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv()),
-                            Stream.toReadableStream(),
+                            Runtime.batch,
                         )
                         .values();
                 },

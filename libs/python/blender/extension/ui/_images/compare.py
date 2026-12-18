@@ -95,14 +95,19 @@ class _CompareLayout(msgspec.Struct, frozen=True, kw_only=True):
                 return cls(plate=beside, clip=beside, rule=NOTHING, captions=captions)
             case Mode.VERTICAL_WIPE:
                 at = frame.x + compare.split * frame.width
-                clip = msgspec.structs.replace(bounds, x=at, width=max(right - at, 0.0)) if compare.swapped else msgspec.structs.replace(bounds, width=max(at - bounds.x, 0.0))
+                cut = min(max(at, bounds.x), right)
+                clip = msgspec.structs.replace(bounds, x=cut, width=right - cut) if compare.swapped else msgspec.structs.replace(bounds, width=cut - bounds.x)
                 captions = ((first, at - inset, high - inset - text, Align.END), (last, at + inset, high - inset - text, Align.START))
-                return cls(plate=plate, clip=clip, rule=Some(Rect(x=at, y=low, width=0.0, height=high - low)), captions=captions)
+                rule = Some(Rect(x=at, y=low, width=0.0, height=high - low)) if bounds.x <= at < right and high > low else NOTHING
+                return cls(plate=plate, clip=clip, rule=rule, captions=captions if rule.is_some() else ())
             case Mode.HORIZONTAL_WIPE:
                 at = frame.y + (1.0 - compare.split) * frame.height
-                clip = msgspec.structs.replace(bounds, height=max(at - bounds.y, 0.0)) if compare.swapped else msgspec.structs.replace(bounds, y=at, height=max(top - at, 0.0))
+                cut = min(max(at, bounds.y), top)
+                clip = msgspec.structs.replace(bounds, height=cut - bounds.y) if compare.swapped else msgspec.structs.replace(bounds, y=cut, height=top - cut)
                 captions = ((first, left + inset, at + inset, Align.START), (last, left + inset, at - inset - text, Align.START))
-                return cls(plate=plate, clip=clip, rule=Some(Rect(x=left, y=at, width=min(frame.x + frame.width, right) - left, height=0.0)), captions=captions)
+                length = min(frame.right, right) - left
+                rule = Some(Rect(x=left, y=at, width=length, height=0.0)) if bounds.y <= at < top and length > 0.0 else NOTHING
+                return cls(plate=plate, clip=clip, rule=rule, captions=captions if rule.is_some() else ())
             case Mode.OFF:
                 return cls(plate=plate, clip=bounds, rule=NOTHING, captions=())
 
@@ -126,7 +131,7 @@ class _CompareOverlay(msgspec.Struct, frozen=True, kw_only=True):
                 case "COLOR":
                     Canvas.picture(texture, plate, blend="NONE")
                 case "COLOR_ALPHA":
-                    canvas.checkered(plate, metrics.checker())
+                    Canvas.checkered(plate, metrics.checker())
                     Canvas.picture(texture, plate, blend="ALPHA_PREMULT")
                 case channel if (shown := {"RED": 0, "GREEN": 1, "BLUE": 2, "ALPHA": 3}.get(channel)) is not None:
                     shader, quad = _channeled()
@@ -245,7 +250,11 @@ class CompareView(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             self
             .compared(attached, context)
             .filter(lambda held: Mode[held.mode] is not Mode.SIDE_BY_SIDE)
-            .bind(lambda held: root_in(bpy.types.Region, context).map(lambda region: measured(held, region, framed(region))))
+            .bind(
+                lambda held: root_in(bpy.types.Region, context).bind(
+                    lambda region: Some(framed(region)).filter(lambda frame: frame.width > 0.0 and frame.height > 0.0).map(partial(measured, held, region))
+                )
+            )
         )
 
     @staticmethod

@@ -139,7 +139,7 @@ static inline auto proxy_phase(const float progress, const float2 interval) -> f
         }
     }();
     const half opacity = overlay_effective_alpha(half(metal::saturate(inst.opacity)), reduce_transparency);
-    const half active_mask = mode_mask * opacity;
+    const bool visible = mode_mask > 0.0H && opacity > 0.0H;
     const auto proxy_fill = [&] {
         constexpr metal::sampler linear(metal::filter::linear, metal::address::clamp_to_edge);
         const float2 inset = metal::min(0.5F / float2(texture_extent(proxy_texture)), 0.5F * inst.uv_bounds.zw);
@@ -147,18 +147,17 @@ static inline auto proxy_phase(const float progress, const float2 interval) -> f
             const float2 atlas_uv = inst.uv_bounds.xy + metal::clamp(at * inst.uv_bounds.zw, inset, inst.uv_bounds.zw - inset);
             return proxy_texture.sample(linear, atlas_uv, metal::level(0.0F));
         };
-        const half4 source = captured(sample_uv);
         const half blend = half(p * (2.0F - p));
-        const half4 color = active_mode == overlay_window_proxy_mode_pixelate && p > 0.0F ? metal::mix(captured(uv), source, blend) : source;
-        return color * clip_mask * active_mask;
+        const auto pixelated = [&] { return blend == 0.0H ? captured(uv) : blend == 1.0H ? captured(sample_uv) : metal::mix(captured(uv), captured(sample_uv), blend); };
+        return active_mode == overlay_window_proxy_mode_pixelate ? pixelated() : captured(sample_uv);
     };
     const half hdr = metal::select(1.0H, half(1.0F + uniforms.hdr_boost), active_mode == overlay_window_proxy_mode_burn);
-    const half4 accent = premultiply(half4(half3(uniforms.burn_color.rgb) * hdr, half(uniforms.burn_color.a)), accent_mask * clip_mask * opacity);
-    const half4 proxy_premul = blend_normal_premul(textured && clip_mask > 0.0H && active_mask > 0.0H ? proxy_fill() : half4(0.0H), accent);
+    const half4 accent = premultiply(half4(half3(uniforms.burn_color.rgb) * hdr, half(uniforms.burn_color.a)), accent_mask);
+    const half4 proxy_premul = clip_mask * blend_normal_premul(textured && clip_mask > 0.0H && visible ? proxy_fill() * mode_mask : half4(0.0H), accent);
 
-    const half4 rim_premul = premultiply(half4(uniforms.rim_color), rim_mask * active_mask);
-    const bool shadowed = uniforms.shadow_color.a > 0.0F && clip_mask < 1.0H && active_mask > 0.0H;
-    const half shadow_mask = shadowed ? half(sdf_analytic_shadow(distance(proxy_local - uniforms.shadow_offset), uniforms.shadow_feather)) * (1.0H - clip_mask) * active_mask : 0.0H;
+    const half4 rim_premul = premultiply(half4(uniforms.rim_color), rim_mask * mode_mask);
+    const bool shadowed = uniforms.shadow_color.a > 0.0F && clip_mask < 1.0H && visible;
+    const half shadow_mask = shadowed ? half(sdf_analytic_shadow(distance(proxy_local - uniforms.shadow_offset), uniforms.shadow_feather)) * (1.0H - clip_mask) * mode_mask : 0.0H;
     const half4 shadow_premul = premultiply(half4(uniforms.shadow_color), shadow_mask);
-    return blend_normal_premul(blend_normal_premul(shadow_premul, proxy_premul), rim_premul);
+    return opacity * blend_normal_premul(blend_normal_premul(shadow_premul, proxy_premul), rim_premul);
 }

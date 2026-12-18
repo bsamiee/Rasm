@@ -3,7 +3,7 @@ import { Workload } from '@rasm/bench/workload';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { Element } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
-import { Array, HashMap, identity, Option, Record, Schema } from 'effect';
+import { Array, HashMap, Option, Record, Schema } from 'effect';
 import { assert, describe, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -59,7 +59,6 @@ describe('@rasm/automation-tools', () => {
                             [[true, count + 1, pathOf(OPENED.title, count - 1)]],
                         ),
                     digest: (nodes) => nodes.map(({ path }) => Option.getOrNull(path)),
-                    cost: identity,
                 }),
                 workload('InterfaceIndex.recall elements', {
                     work: ({ captured }) => InterfaceIndex.recall(new InterfaceIndex(captured), CLOSED.locator),
@@ -69,7 +68,6 @@ describe('@rasm/automation-tools', () => {
                             Array.makeBy(count, (index) => [false, pathOf(CLOSED.title, index)]),
                         ),
                     digest: (nodes) => nodes.map(({ token }) => Option.getOrNull(token)),
-                    cost: identity,
                 }),
             ],
         );

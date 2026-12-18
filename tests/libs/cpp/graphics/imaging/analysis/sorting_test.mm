@@ -2,17 +2,18 @@
 #error "Objective-C++ sources compile with -fobjc-arc"
 #endif
 
-#import <Foundation/Foundation.h>
-#import <Metal/Metal.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <ranges>
+#include <span>
+#include <utility>
 #include <vector>
 
 #include "../image.hpp"
@@ -86,41 +87,49 @@ TEST_CASE("Luminance sorting recovers straight light but excludes hidden colors"
 
 TEST_CASE("Row sorting orders each span by seam phase then key, holds gaps, and sorts whole rows by a signed channel", "[gpu][analysis]") {
     @autoreleasepool {
-        const auto [channel, order] =
-            GENERATE(table<int, std::array<float, 11>>({{0, {0, 2, 1, 3, 4, 5, 7, 6, 8, 9, 10}}, {1, {8, 6, 1, 4, 5, 0, 9, 10, 3, 7, 2}}, {-1, {2, 7, 3, 9, 10, 0, 4, 5, 1, 6, 8}}}));
-        CAPTURE(channel);
-        constexpr std::array<std::array<float, 4>, 11> keys{
-            {{0.5F, 1, 0, 0}, {0.2F, 1, 1, 0}, {0.9F, 1, 0, 0}, {0.7F, 0, 0, 0}, {0.3F, 1, 0, 0}, {0.3F, 1, 0, 0}, {0.1F, 1, 1, 0}, {0.8F, 1, 0, 0}, {-0.4F, 0, 0, 0}, {0.6F, 1, 0, 0}, {0.6F, 1, 0, 0}}
+        const auto width = GENERATE(1UZ, 11UZ, 65UZ);
+        const auto channel = GENERATE(0, 1, -1, 3);
+        CAPTURE(width, channel);
+        constexpr std::array<std::array<float, 4>, 11> pattern{
+            {{0.5F, 1, 0, 0}, {0.2F, 1, 1, 0}, {0.9F, 1, 0, 0}, {0.7F, 0, 0, 0}, {0.3F, 1, 0, 0}, {0.3F, 1, 0, 0},
+                {0.1F, 1, 1, 0}, {0.8F, 1, 0, 0}, {-0.4F, 0, 0, 0}, {-0.0F, 1, 0, 0}, {0.0F, 1, 0, 0}}
         };
-        constexpr NSUInteger network = 16;
-        const Image image{.extent = MTLSizeMake(keys.size(), 1, 1)};
-        const auto columns =
-            std::views::indices(keys.size()) | std::views::transform([](std::size_t column) { return std::array{static_cast<float>(column), 0.0F, 0.0F, 1.0F}; }) | std::ranges::to<std::vector>();
-        const auto target = checked(image.gpu.texture(image.extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderWrite));
-        const auto device = image.gpu.device();
-        NSError* error = nil;
-        const auto library = [device newLibraryWithURL:[NSURL fileURLWithPath:test::metal::ns_string(TEST_METALLIB)] error:&error];
-        REQUIRE(library != nil);
-        const auto function = checked(test::metal::present([library newFunctionWithName:@"sort_rows"], test::metal::Compute_failure::function, "Row sort function"));
-        const auto made = [device newComputePipelineStateWithFunction:function error:&error];
-        const auto pipeline = checked(test::metal::present(made, test::metal::Compute_failure::pipeline, "Row sort pipeline", error));
-        const auto queue = [device newCommandQueue];
-        const auto command = [queue commandBuffer];
-        const auto encoder = [command computeCommandEncoder];
-        REQUIRE(encoder != nil);
-        [encoder setComputePipelineState:pipeline];
-        [encoder setTexture:target atIndex:0];
-        [encoder setTexture:image.plane(columns, keys.size()) atIndex:1];
-        [encoder setTexture:image.plane(keys, keys.size()) atIndex:2];
-        [encoder setBytes:&channel length:sizeof(channel) atIndex:0];
-        [encoder setThreadgroupMemoryLength:network * 2 * sizeof(std::uint32_t) atIndex:0];
-        [encoder dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(network / 2, 1, 1)];
-        [encoder endEncoding];
-        [command commit];
-        [command waitUntilCompleted];
-        REQUIRE(command.status == MTLCommandBufferStatusCompleted);
-        const auto sorted = checked(image.gpu.read_texture<std::array<float, 4>>(target)) | std::views::transform([](const auto& texel) { return texel[0]; });
-        CHECK_THAT(sorted, Catch::Matchers::RangeEquals(order));
+        constexpr auto rows = 3UZ;
+        const auto pixels = std::views::indices(width * rows);
+        const auto keys = pixels | std::views::transform([&](std::size_t pixel) {
+            return pattern[(pixel % width + (pixel / width) * 3) % pattern.size()];
+        }) | std::ranges::to<std::vector>();
+        const auto input = pixels | std::views::transform([=](std::size_t pixel) {
+            return std::array{static_cast<float>(pixel % width), static_cast<float>(pixel / width), -static_cast<float>(pixel), 0.5F};
+        }) | std::ranges::to<std::vector>();
+        const Image image{.extent = MTLSizeMake(width, rows, 1)};
+        const auto network = std::bit_ceil(std::max(2UZ, width));
+        const auto actual = test::metal::rgba32f_pass(image.gpu,
+            {.entry = "sort_rows",
+                .grid = image.extent,
+                .buffers = {{.index = 0, .buffer = checked(image.gpu.upload(std::array{channel}))}},
+                .textures = {{.index = 1, .texture = image.plane(input, width)}, {.index = 2, .texture = image.plane(keys, width)}},
+                .threadgroup_memory = {{.index = 0, .length = network * 2 * sizeof(std::uint32_t)}},
+                .threadgroup = MTLSizeMake(network / 2, 1, 1),
+                .threadgroups = MTLSizeMake(1, rows, 1)});
+        REQUIRE(actual.size() == input.size());
+        std::ranges::for_each(std::views::indices(rows), [&](std::size_t row) {
+            CAPTURE(row);
+            const auto offset = row * width;
+            auto order = std::views::iota(offset, offset + width) | std::ranges::to<std::vector>();
+            if (channel == 0) {
+                const auto member = [&](std::size_t pixel) { return keys[pixel][1] != 0; };
+                auto spans = order | std::views::chunk_by([&](std::size_t left, std::size_t right) { return member(left) && member(right); });
+                std::ranges::for_each(spans, [&](auto span) {
+                    std::ranges::stable_sort(span, {}, [&](std::size_t pixel) { return std::pair{keys[pixel][2], keys[pixel][0]}; });
+                });
+            } else {
+                const auto lane = static_cast<std::size_t>(channel < 0 ? -channel - 1 : channel - 1);
+                std::ranges::stable_sort(order, {}, [&](std::size_t pixel) { return channel < 0 ? -keys[pixel][lane] : keys[pixel][lane]; });
+            }
+            const auto expected = order | std::views::transform([&](std::size_t pixel) { return input[pixel]; });
+            CHECK_THAT(std::span{actual}.subspan(offset, width), Catch::Matchers::RangeEquals(expected));
+        });
     }
 }
 

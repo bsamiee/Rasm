@@ -12,6 +12,7 @@ namespace Rasm.Grasshopper.Benchmarks.Documents;
 
 [BenchmarkCategory("Documents")]
 public class BakeBenchmarks {
+    private EnvIO? _scope;
     private ImmutableArray<Point3d> _anchors;
     private ImmutableArray<Point3d> _shifted;
     private RhinoDoc? _document;
@@ -38,11 +39,10 @@ public class BakeBenchmarks {
         _shifted = [.. _anchors.Select(static point => point + Vector3d.YAxis)];
         Bake first = Bake.Named(nameof(Anchors), Garden.TreeFromList(_shifted));
         Bake revision = first with { Values = Garden.TreeFromList(_anchors) };
-        RhinoDoc document = RhinoBenchHost.OpenHeadlessDocument();
-        _document = document;
-        try {
+        _scope = RhinoBenchHost.OpenSession(RhinoBenchHost.HeadlessDocument, (document, cancellation) => {
+            _document = document;
             _ = RhinoBenchHost.OnMainThread(() => DeterministicFixtures.PopulateScene(document, new SceneSpec(CurveCount: UnrelatedCurves)));
-            _original = RhinoBenchHost.Run(first.Into(document));
+            _original = RhinoBenchHost.Run(first.Into(document), cancellation);
             _toRevision = revision.Into(document);
             _toFirst = first.Into(document);
             _useFirst = false;
@@ -50,11 +50,7 @@ public class BakeBenchmarks {
             ValidateAndPurge();
             _ = Update();
             ValidateAndPurge();
-        } catch {
-            _ = RhinoBenchHost.CloseDocument(document);
-            _document = null;
-            throw;
-        }
+        }).Scope;
     }
 
     [Benchmark]
@@ -68,7 +64,7 @@ public class BakeBenchmarks {
     public void Cleanup() => ValidateAndPurge();
 
     [GlobalCleanup]
-    public void Close() => ignore(Optional(Interlocked.Exchange(ref _document, value: null)).Map(RhinoBenchHost.CloseDocument));
+    public void Close() => RhinoBenchHost.CloseSession(ref _scope);
 
     private void ValidateAndPurge() {
         RhinoDoc document = DigestValidator.Required(_document);

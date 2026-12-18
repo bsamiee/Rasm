@@ -47,7 +47,7 @@ find_package(unordered_dense CONFIG REQUIRED GLOBAL)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-add_library(rasm-rhino-values OBJECT callbacks.mm)
+add_library(rasm-rhino-values OBJECT callbacks.mm pixels.mm)
 set_target_properties(rasm-rhino-values PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_sources(
     rasm-rhino-values

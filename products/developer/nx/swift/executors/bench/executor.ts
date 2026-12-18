@@ -7,8 +7,9 @@ import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { spawn } from '@rasm/process/child/spawn';
-import { Array, Cause, Config, Console, Effect, FileSystem, Function, Iterable, Match, Number, Option, Record, Schema, SchemaTransformation, Stream, String, Struct } from 'effect';
+import { Array, Cause, Config, Console, Effect, FileSystem, Iterable, Match, Option, Record, Schema, SchemaTransformation, Stream, String, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
+import { getBaseRef } from 'nx/src/utils/command-line-utils';
 import { runSanitized } from '#/run-sanitized';
 import { SwiftPackage } from '#/swift-package';
 
@@ -152,23 +153,23 @@ const bench = Object.assign(
     executor(
         Schema.Struct({
             packagePath: Schema.NonEmptyString.annotate({ description: 'Swift package directory relative to the workspace root' }),
-            mode: executor.defaulted(Schema.Literals(['bench', 'paired', 'smoke', 'stacks', 'executable']), 'bench', 'Count gate, paired timing, one smoke iteration per case, allocation stacks, or a companion executable'),
-            target: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Regular expression selecting benchmark targets, each target a complete gated suite' }),
+            mode: executor.defaulted(Schema.Literals(['bench', 'smoke', 'stacks', 'executable']), 'bench', 'Merge-base comparison, one smoke iteration per case, allocation stacks, or a companion executable'),
+            target: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Regular expression selecting benchmark targets' }),
             executable: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Companion executable target run in release mode when mode is executable' }),
             buildCachePath: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Workspace-relative SwiftPM CAS compilation cache directory shared across benchmark builds' }),
-            outputDir: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Directory relative to the workspace root receiving one histogram sample folder per run and measured Suite JSON, a scoped temporary folder without it' }),
-            rounds: executor.defaulted(Schema.Int.check(Schema.isGreaterThan(0)), 5, 'Timing rounds when running without a baseline directory'),
-            baseRef: executor.defaulted(Schema.NonEmptyString, 'origin/main', 'Ref whose merge base with HEAD a paired run measures'),
+            outputDir: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Directory relative to the workspace root where the suite report is written' }),
+            base: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Ref whose merge base with HEAD the run measures against, defaulting to the nx.json base' }),
             dryRun: executor.dryRun,
             ...BenchGate.options({ alpha: 0.01, minDeltaRatio: 0.05, instructionMinDeltaRatio: 0.01, noiseFloorNs: 50, tailRatio: 0.1, allocTolerance: 0.01 }),
-        }).annotate({ description: 'Measures Swift Release benchmarks in isolated process rounds and gates count and paired timing regressions' }),
-        function* ({ packagePath, mode, target, executable, buildCachePath, outputDir, rounds, baseRef, dryRun, __unparsed__: words, ...gating }, { root, project }) {
+        }).annotate({ description: 'Measures Swift Release benchmarks in interleaved merge-base and head rounds of instruction, allocation, and timing phases and compares the two sides with @rasm/benchmark statistics' }),
+        function* ({ packagePath, mode, target, executable, buildCachePath, outputDir, base, dryRun, __unparsed__: words, ...gating }, context) {
+            const { root, project, nxJsonConfiguration } = context;
             const cwd = join(root, packagePath);
             const scratch = resolve(root, SwiftPackage.scratch(yield* SwiftPackage.cacheRoot)(packagePath));
             const buildCache = buildCachePath === undefined ? Array.empty<string>() : (yield* SwiftPackage.buildCache(root))(resolve(root, buildCachePath));
             const fs = yield* FileSystem.FileSystem;
-            const gate = (suite: string, host: { readonly gpu?: string | undefined; readonly toolchain?: string | undefined } = {}) =>
-                BenchGate.open({ root, project: project.data.root, ecosystem: 'swift', suite, ...host, diagnostic: mode !== 'bench', words, ...(outputDir !== undefined && { artifact: resolve(root, outputDir, `${suite}.json`) }), ...gating });
+            const report = outputDir === undefined ? undefined : resolve(root, outputDir);
+            const open = (host: { readonly gpu?: string | undefined; readonly toolchain?: string | undefined } = {}) => BenchGate.open({ ecosystem: 'swift', suite: project.name, ...host, ...(report !== undefined && { artifact: join(report, `${project.name}.json`) }), ...gating });
             const execute = Effect.fnUntraced(function* (argv: readonly [string, ...string[]], environment: string, directory: string) {
                 const handle = yield* spawn(argv, { cwd: directory, env: yield* runSanitized.env({ BENCHMARK_MODE: environment }), stdin: 'inherit' });
                 const lines = (stream: typeof handle.stdout, echo: (line: string) => Effect.Effect<void>) => stream.pipe(Stream.decodeText, Stream.splitLines, Stream.tap(echo), Stream.runCollect);
@@ -196,6 +197,15 @@ const bench = Object.assign(
                         ),
                     ),
                 );
+            const suite = (runs: Array.NonEmptyReadonlyArray<Effect.Success<ReturnType<typeof decodeRun>>>) =>
+                Effect.map(decodeRuns(runs), (suites) => new Suite({ ecosystem: 'swift', suite: project.name, benchmarks: suites.flatMap((measured) => (measured.suite === project.name ? measured.benchmarks : measured.benchmarks.map((entry) => ({ ...entry, name: `${measured.suite}/${entry.name}` })))) }));
+            const measure = (phases: readonly (keyof typeof MODES)[], at = head) =>
+                Effect.fnUntraced(function* (prefix: string) {
+                    const runs = Array.getSomes(yield* Effect.forEach(phases, (phase) => record(phase, `${prefix}-${phase}`, at)));
+                    return Array.isReadonlyArrayNonEmpty(runs) ? Option.some(yield* suite(runs)) : Option.none<Suite>();
+                });
+            const scratchFolder = fs.makeTempDirectoryScoped({ prefix: 'bench-swift-' });
+            yield* dryRun || report === undefined ? Effect.void : fs.remove(report, { recursive: true, force: true });
             return yield* Match.value(mode).pipe(
                 Match.when('executable', () =>
                     Effect.fromNullishOr(executable).pipe(
@@ -206,77 +216,35 @@ const bench = Object.assign(
                         }),
                     ),
                 ),
-                Match.when(Match.is('bench', 'paired'), (measured) =>
+                Match.when('bench', () =>
                     Effect.gen(function* () {
-                        yield* measured === 'paired' && Array.isReadonlyArrayNonEmpty(words) ? Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: 'paired benchmarking requires a complete suite', findings: words }, project.name)) : Effect.void;
                         const activeInst = yield* instrumentation;
                         yield* Array.isReadonlyArrayNonEmpty(activeInst) ? Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: 'Metal validation, capture, or HUD variables distort a measured run', findings: activeInst }, project.name)) : Effect.void;
-                        const gpu = !dryRun && project.data.metadata?.['host'] === 'metal' ? yield* gpuIdentity : undefined;
-                        const toolchain = dryRun ? undefined : yield* runSanitized(['swift', '--version'], { cwd }).pipe(Effect.flatMap(({ stdout }) => Effect.fromOption(Iterable.head(String.linesIterator(stdout.trim())), () => NxError.of({ _tag: 'Unavailable' }, 'Swift compiler version'))));
-                        const host = { gpu, toolchain };
-                        const opened = yield* gate(project.name, host);
-                        const folder = outputDir === undefined ? yield* fs.makeTempDirectoryScoped() : resolve(root, outputDir, 'samples');
-                        yield* dryRun ? Effect.void : fs.remove(folder, { recursive: true, force: true });
-                        return yield* Match.value({ measured, dryRun }).pipe(
-                            Match.when({ measured: 'paired', dryRun: true }, () => Console.log(`would compare Swift timing at HEAD and its merge base with ${baseRef}`)),
-                            Match.when({ measured: 'paired' }, () =>
-                                Effect.gen(function* () {
-                                    const { sha, tree } = yield* BenchGate.base({ root, ref: baseRef });
-                                    const base = { cwd: join(tree, packagePath), scratch: join(tree, '.cache', packagePath, basename(scratch)) };
-                                    const seen = { base: new Map<number, readonly string[]>(), head: new Map<number, readonly string[]>() };
-                                    const capture = (side: 'base' | 'head', index: number, at: typeof head) =>
-                                        record('timed', join(folder, `${side}-${index + 1}`), at).pipe(
-                                            Effect.flatMap((recorded) => recorded.pipe(Option.toArray, decodeRuns)),
-                                            Effect.flatMap((suites) => {
-                                                const names = suites.map(Struct.get('suite'));
-                                                seen[side].set(index, names);
-                                                const other = seen[side === 'head' ? 'base' : 'head'].get(index) ?? names;
-                                                const [baseNames, headNames] = side === 'base' ? [names, other] : [other, names];
-                                                const findings = [...Array.difference(baseNames, headNames).map((s) => `target disappeared from the candidate run: ${s}`), ...Array.difference(headNames, baseNames).map((s) => `target missing from the merge base: ${s}`)];
-                                                const sole = suites.length === 1 ? suites[0] : undefined;
-                                                return Array.isReadonlyArrayNonEmpty(findings)
-                                                    ? Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: 'Swift timing targets differ', findings }, project.name))
-                                                    : Effect.succeed(sole ?? new Suite({ ecosystem: 'swift', suite: project.name, benchmarks: suites.flatMap((s) => s.benchmarks.map((e) => ({ ...e, name: `${s.suite}/${e.name}` }))) }));
-                                            }),
-                                        );
-                                    const { base: mergedBase, head: mergedHead } = yield* BenchGate.paired({ base: (i) => capture('base', i, base), head: (i) => capture('head', i, head), required: (round) => opened.required(round, 'paired'), baseCommit: sha });
-                                    const suiteNames = Array.dedupe(seen.head.get(0) ?? []);
-                                    const split = (merged: Suite, name: string) => new Suite({ ...merged, suite: name, benchmarks: merged.benchmarks.flatMap((e) => (e.name.startsWith(`${name}/`) ? [{ ...e, name: e.name.slice(name.length + 1) }] : [])) });
-                                    yield* Effect.validate(
-                                        suiteNames.length <= 1 ? [mergedHead.suite] : suiteNames,
-                                        (name) => Effect.flatMap(name === project.name ? Effect.succeed(opened) : gate(name, host), (c) => c.compare(suiteNames.length <= 1 ? mergedBase : split(mergedBase, name), suiteNames.length <= 1 ? mergedHead : split(mergedHead, name))),
-                                        { discard: true },
-                                    );
-                                }),
-                            ),
-                            Match.orElse(() =>
-                                Effect.gen(function* () {
-                                    const counts = (index: number) =>
-                                        Effect.map(
-                                            Effect.forEach(['instructions', 'counted'] as const, (phase) => record(phase, join(folder, index === 0 ? phase : `${phase}-${index + 1}`))),
-                                            Array.getSomes,
-                                        );
-                                    const first = yield* counts(0);
-                                    const stored = Option.isSome(BenchGate.layout(project.data.root));
-                                    const previews = stored && Array.isReadonlyArrayNonEmpty(first) ? yield* decodeRuns(first) : [];
-                                    const rest = stored
-                                        ? yield* Effect.forEach(Array.makeBy(Array.max([1, ...previews.map((s) => opened.required(s, 'stored'))], Number.Order), Function.identity).slice(1), counts)
-                                        : [Array.getSomes(yield* Effect.forEach(Array.makeBy(rounds, Number.increment), (round) => record('timed', join(folder, `timed-${round}`))))];
-                                    const runs = [...first, ...rest.flat()];
-                                    yield* Array.isReadonlyArrayNonEmpty(runs) ? decodeRuns(runs).pipe(Effect.flatMap((suites) => Effect.validate(suites, (s) => Effect.flatMap(s.suite === project.name ? Effect.succeed(opened) : gate(s.suite, host), (c) => c.check(s)), { discard: true }))) : Effect.void;
-                                }),
-                            ),
-                        );
+                        const ref = base ?? getBaseRef(nxJsonConfiguration);
+                        const phases = ['instructions', 'counted', 'timed'] as const;
+                        const folder = yield* scratchFolder;
+                        return yield* dryRun
+                            ? Effect.andThen(measure(phases)(join(folder, 'head')), Console.log(`would compare Swift benchmarks at HEAD and its merge base with ${ref}`))
+                            : Effect.gen(function* () {
+                                  const gpu = project.data.metadata?.['host'] === 'metal' ? yield* gpuIdentity : undefined;
+                                  const toolchain = yield* runSanitized(['swift', '--version'], { cwd }).pipe(Effect.flatMap(({ stdout }) => Effect.fromOption(Iterable.head(String.linesIterator(stdout.trim())), () => NxError.of({ _tag: 'Unavailable' }, 'Swift compiler version'))));
+                                  const gate = yield* open({ gpu, toolchain });
+                                  const { sha, tree } = yield* BenchGate.base({ root, ref, prepare: NxWorkspace.restore(context) });
+                                  const prior = { cwd: join(tree, packagePath), scratch: join(tree, '.cache', packagePath, basename(scratch)) };
+                                  const side = (label: string, at: typeof head) => (index: number) =>
+                                      measure(phases, at)(join(folder, `${label}-${index + 1}`)).pipe(Effect.flatMap(Option.match({ onNone: () => Effect.fail(BenchmarkError.of({ _tag: 'Missing', expected: 'histogramSamples exports' }, label)), onSome: Effect.succeed })));
+                                  yield* gate.paired({ base: side('base', prior), head: side('head', head), baseCommit: sha });
+                              });
                     }).pipe(Effect.scoped),
                 ),
                 Match.when('smoke', () =>
                     Effect.gen(function* () {
-                        yield* gate(project.name);
-                        const smoked = Option.toArray(yield* record('smoke', yield* fs.makeTempDirectoryScoped()));
-                        yield* Array.isReadonlyArrayNonEmpty(smoked) ? decodeRuns(smoked) : Effect.void;
+                        const gate = yield* open();
+                        const smoked = yield* measure(['smoke'])(join(yield* scratchFolder, 'head'));
+                        yield* Option.match(smoked, { onNone: () => Effect.void, onSome: gate.smoke });
                     }).pipe(Effect.scoped),
                 ),
-                Match.when('stacks', () => Effect.andThen(gate(project.name), Effect.asVoid(invoke('stacks', [])))),
+                Match.when('stacks', () => Effect.asVoid(invoke('stacks', []))),
                 Match.exhaustive,
             );
         },

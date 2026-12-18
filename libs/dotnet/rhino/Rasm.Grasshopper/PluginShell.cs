@@ -6,6 +6,7 @@ using Grasshopper2.UI.Icon;
 using Rasm.Grasshopper.Canvases;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Objects;
+using Rasm.Grasshopper.Styling;
 using Rasm.Grasshopper.Types;
 using Rasm.Grasshopper.Widgets;
 using Rasm.RhinoCommon.Documents;
@@ -74,7 +75,7 @@ public static class PluginShell {
         HostedAssembly harvested = new(body, () => Session.Run(Harvested(body, declared, hosted)).IfFail(static error => Session.Failed(error).Return(Seq<Type>())));
         return new(
             () => ignore(Session.StartAsync((Owned(host, harvested) >> Opened(definition)).Scoped())),
-            definition.Icon.IfNone(() => Optional(AbstractIcon.FromResource(IconResource.Mark, body)).IfNone(() => StandardIcons.LetterDisc(host.Name))),
+            definition.Icon.IfNone(() => ComponentIcons.Conventional(body, IconResource.Mark).IfNone(() => StandardIcons.LetterDisc(host.Name))),
             () => [body, harvested]) {
             LicenceDescription = definition.Licence.Map(static licence => licence.Description).ValueUnsafe(),
             LicenceAgreement = definition.Licence.Map(static licence => licence.Agreement).ValueUnsafe(),

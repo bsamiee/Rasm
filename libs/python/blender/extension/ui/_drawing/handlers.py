@@ -166,7 +166,7 @@ class Signal:
 
     def fired(self, *, changed: bool = True) -> Outcome[None]:
         """Refreshes every following drawing once its state `changed`, accumulating failures."""
-        return accumulated(refresh() for refresh in self.refreshes if changed).map(lambda _: None)
+        return accumulated(refresh() for refresh in tuple(self.refreshes)).map(lambda _: None) if changed else Ok(None)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

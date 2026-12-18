@@ -10,8 +10,7 @@ Rhino units compile with the settings `Base.xcconfig`, `Debug.xcconfig`, and `Re
 - Defines come from `GCC_PREPROCESSOR_DEFINITIONS`, where `Debug` adds `_DEBUG=1` and `ON__DEBUG` and `Release` adds `NDEBUG=1`
 - `rhinoSdkStdafxPreamble.h`, `rhinoSdk.h`, `RhRdkHeaders.h`, and `rhinoSdkChecks.h` precede every other include in that order, precompiled
 - Targets with `DISABLE_PRECOMPILE_HEADERS` on, header set verification targets among them, take the headers as `-include` options
-- SDK tags spell the last version field in five digits (`v9.0.26300.09401`), where NuGet drops leading zeros (`9.0.26300.9401`)
-- Compile managed code against the host's build or an older one. nuget.org holds no dailies, and a daily's installer holds its assemblies
+- Match native headers, link exports and host compatibility independently. Managed package numbers can omit leading zeros in a build field
 - Libraries link the `.tbd` stub in `lib/` of each framework with types they name, and a member no stub exports fails the link
 
 Rhino loads a `.rhp` built against its exact SDK version and a service release at most its own:
@@ -99,7 +98,7 @@ Transfers and lifetimes follow each signature:
 - Functions writing a heap object through their last parameter (`RhinoSwapMeshEdge`) take `std::out_ptr`
 - `BeginUndoRecordEx` returns 0 while a record is open or undo is off, and the outer record then holds every edit
 - `CullUndoRecords(int, size_t)` returns 0 whatever it removes, so the culled count is `UndoRecordCount()` before less after
-- Processes loading the SDK without the Rhino application never load RDK. `RhRdkIsAvailable()` returns false, and an untested RDK call crashes
+- Call `RhRdkIsAvailable()` before RDK operations. Geometry and archive access can work in a host without a loaded RDK
 - `CRhinoObject::FromRuntimeSerialNumber` and `FromId` lend a `const CRhinoObject*` its document owns, held for the call that looked it up
 - `FromRuntimeSerialNumber` finds deleted objects and `FromId` misses them, so a lookup by serial tests `IsDeleted()`
 - Documents and objects kept past a call are runtime serials, with `NullRuntimeSerialNumber` for none

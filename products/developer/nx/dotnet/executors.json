@@ -7,7 +7,7 @@
             "schema": "./executors/build/schema.json",
             "description": "Runs a dotnet verb, or the MSBuild target -t names, over batched projects of one command in one MSBuild run, each decided by the binary log"
         },
-        "test": { "implementation": "./dist/executors/test/executor#runTests", "schema": "./executors/test/schema.json", "description": "Runs the project's tests, validates TRX outcomes, and cleans passing run directories" },
-        "bench": { "implementation": "./dist/executors/bench/executor#bench", "schema": "./executors/bench/schema.json", "description": "Runs BenchmarkDotNet with full reports, iteration samples, stored count baselines, and paired timing comparisons" }
+        "test": { "implementation": "./dist/executors/test/executor#runTests", "schema": "./executors/test/schema.json", "description": "Runs the project's Microsoft.Testing.Platform suites seeded from the task, replacing the reports in its results directory" },
+        "bench": { "implementation": "./dist/executors/bench/executor#bench", "schema": "./executors/bench/schema.json", "description": "Runs BenchmarkDotNet with full reports and iteration samples, comparing the default profile with the merge base in interleaved rounds" }
     }
 }

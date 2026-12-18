@@ -55,17 +55,22 @@ extension ActionStep {
             let keyRepeat = host.delay > .zero && host.interval > .zero ? (host.delay, host.interval) : nil
             var generator = SystemRandomNumberGenerator()
             let chunks = try inputs.map { input throws(AutomationError) in
-                (
+                let events = try input.timeline(
+                    doubleClick: host.doubleClick, keyRepeat: keyRepeat, frame: { at throws(AutomationError) in try frame(at: at, intervals: host.frames) },
+                    layout: { character, modifiers in host.keyboard?.strokes(typing: character, holding: modifiers) }, clickState: clickState, using: &generator, source: source,
+                    timing: policy.inputTiming)
+                let dwell = input.stationaryHover && (input.modifiers.isEmpty || !input.edges.contains(.up)) ? input.hold : .zero
+                return (
                     input: input,
-                    events: try input.timeline(
-                        doubleClick: host.doubleClick, keyRepeat: keyRepeat, frame: { at throws(AutomationError) in try frame(at: at, intervals: host.frames) },
-                        layout: { character, modifiers in host.keyboard?.strokes(typing: character, holding: modifiers) }, clickState: clickState, using: &generator, source: source,
-                        timing: policy.inputTiming)
+                    events: events,
+                    dwell: dwell
                 )
             }
-            let shifts = chunks.reductions(Duration.zero) { shift, chunk in shift + (chunk.events.last?.offset ?? .zero) + (chunk.events.isEmpty ? .zero : policy.inputTiming.textStrokeSpacing) }
+            let shifts = chunks.reductions(Duration.zero) { shift, chunk in
+                shift + (chunk.events.last?.offset ?? .zero) + chunk.dwell + (chunk.events.isEmpty ? .zero : policy.inputTiming.textStrokeSpacing)
+            }
             let partials = chunks.indexed().compactMap { index, chunk -> (index: Int, edge: ActionStep.Edge, clickState: Int64)? in
-                let (input, events) = chunk
+                let (input, events, _) = chunk
                 let lastClick = events.last { sample in
                     switch sample.transition {
                     case .press(.button), .release(.button), .update(.button): true
@@ -77,7 +82,7 @@ extension ActionStep {
             let events = zip(chunks, shifts).flatMap { chunk, shift in
                 chunk.events.map { sample in Input.TimedEvent(offset: shift + sample.offset, event: sample.event, transition: sample.transition) }
             }
-            return Input.Timeline(source: source, events: events, partials: partials)
+            return Input.Timeline(source: source, events: events, partials: partials, dwellAfterLastEvent: chunks.last?.dwell ?? .zero)
         }
 
         private func frame(at: SIMD2<Double>, intervals: [CGDirectDisplayID: Duration]) throws(AutomationError) -> Duration {

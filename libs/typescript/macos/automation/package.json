@@ -23,6 +23,7 @@
         "./interface/description": "./interface/description.ts",
         "./interface/element": "./interface/element.ts",
         "./interface/map.node": "./interface/map.node.ts",
+        "./interface/query": "./interface/query.ts",
         "./omit-default": "./omit-default.ts",
         "./package.json": "./package.json"
     },

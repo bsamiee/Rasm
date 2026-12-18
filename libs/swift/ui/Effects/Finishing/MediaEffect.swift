@@ -38,6 +38,20 @@ internal enum MediaFunction: String, EffectFunction {
 // --- [MODELS] --------------------------------------------------------------------------
 
 public enum MediaEffect: DrawnEffect {
+    public struct FilmWindow: Equatable, Sendable {
+        public let extent: SIMD2<Int>
+        public let origin: SIMD2<Int>
+
+        public init(extent: SIMD2<Int>, origin: SIMD2<Int> = .zero) throws(RenderingError) {
+            try RenderingError.require((0..<2).allSatisfy { extent[$0] > 0 && origin[$0] >= 0 && origin[$0] < extent[$0] }, .region)
+            self.extent = extent
+            self.origin = origin
+        }
+
+        fileprivate var shortSide: Float { Float(min(extent.x, extent.y)) }
+        fileprivate var centerOffset: SIMD2<Float> { SIMD2<Float>(origin) - 0.5 * SIMD2<Float>(extent) }
+    }
+
     public enum DitherMode: CaseIterable, Sendable {
         case bayer4x4
         case interleavedGradientNoise
@@ -54,14 +68,14 @@ public enum MediaEffect: DrawnEffect {
 
     case grain(
         amount: CGFloat = 0.08, grainSize: CGFloat = 1, chromatic: CGFloat = 0.35, seed: UInt32 = 0, rate: Double = 24, layers: SIMD3<Float> = SIMD3(0.75, 0.85, 1.15),
-        weights: SIMD3<Float> = SIMD3(1, 0.8, 0.35), shadowEdge: Float = 0.09, midtoneSpan: Float = 0.41, highlightSpan: Float = 0.5)
+        weights: SIMD3<Float> = SIMD3(1, 0.8, 0.35), shadowEdge: Float = 0.09, midtoneSpan: Float = 0.41, highlightSpan: Float = 0.5, window: FilmWindow? = nil)
     case damage(
         gateWeave: CGFloat = 0.0006, flicker: CGFloat = 0.03, scratches: CGFloat = 1, seed: UInt32 = 0, rate: Double = 18, flickerRate: Double = 12, weaveRate: Double = 3,
         scratchWidth: CGFloat = 1.25 / 1080, scratchWander: CGFloat = 0.002, scratchRun: Double = 2, scratchRate: Double = 1.2, scratchOpacity: CGFloat = 0.22, hairCount: CGFloat = 0,
         hairWidth: CGFloat = 2 / 1080, hairLength: CGFloat = 150 / 1080, hairCurl: CGFloat = 1, hairRate: Double = 2.4, gate: CGFloat = 0.12,
         specks: Scatter = .init(spacing: 0.035, size: 0.0012, density: 0.004, brightness: -0.5, growth: 0.8, life: 1 / 24),
         dirt: Scatter = .init(spacing: 0.09, size: 0.003, density: 0.012, brightness: -1, growth: 1, life: 0.18, seed: 1),
-        blotches: Scatter = .init(spacing: 0.4, size: 0.02, density: 0.12, brightness: -2, growth: 1, life: 0.6, seed: 2))
+        blotches: Scatter = .init(spacing: 0.4, size: 0.02, density: 0.12, brightness: -2, growth: 1, life: 0.6, seed: 2), window: FilmWindow? = nil)
     case crtRaster(
         curvature: CGFloat = 0, scanlineStrength: CGFloat = 0.55, maskStrength: CGFloat = 0.22, scanlineCount: CGFloat = 480, triads: Int? = nil, fade: CGFloat = 0, sweepRate: Double = 60_000 / 1001,
         misalignment: SIMD3<Float> = .zero)
@@ -81,7 +95,7 @@ public enum MediaEffect: DrawnEffect {
 
     public var drivers: EffectDriver {
         switch self {
-        case .grain(_, _, _, _, let rate, _, _, _, _, _): rate > 0 ? .clock : []
+        case .grain(_, _, _, _, let rate, _, _, _, _, _, _): rate > 0 ? .clock : []
         case .damage, .vhsStatic, .blockGlitch: .clock
         case .crtRaster(_, _, _, _, _, let fade, let rate, _): fade > 0 && rate > 0 ? .clock : []
         case .dither(_, _, _, _, let rate, _): rate > 0 ? .clock : []
@@ -109,7 +123,7 @@ public enum MediaEffect: DrawnEffect {
         let period = { (rate: Double) in Self.period(at: time, rate: rate) }
         let square: (Float) -> CGSize = { side in CGSize(width: CGFloat(side), height: CGFloat(side)) }
         switch self {
-        case .grain(let amount, let grainSize, let chromatic, let seed, let rate, let layers, let weights, let shadowEdge, let midtoneSpan, let highlightSpan):
+        case .grain(let amount, let grainSize, let chromatic, let seed, let rate, let layers, let weights, let shadowEdge, let midtoneSpan, let highlightSpan, let window):
             let deviation = Float(max(0, amount))
             let chroma = Self.unit(chromatic)
             let separate = deviation * chroma.squareRoot()
@@ -119,11 +133,11 @@ public enum MediaEffect: DrawnEffect {
                 draws: .init(), mix: SIMD4(separate, separate, separate, deviation * (1 - chroma).squareRoot()), luminance: .init(x: luma.x, y: luma.y, z: luma.z),
                 shadows: weights.x, midtones: weights.y, highlights: weights.z, slopes: SIMD2(1 / max(shadowEdge, .ulpOfOne), 1 / max(highlightSpan, .ulpOfOne)), onset: shadowEdge + midtoneSpan,
                 sizes: .init(x: radii.x, y: radii.y, z: radii.z), seed: .init(seed: Int32(bitPattern: seed), period: period(rate), stream: SeedStream.filmGrain.rawValue),
-                window: .init())
+                window: window.map { .init(start: $0.centerOffset, shortSide: $0.shortSide) } ?? .init())
             return EffectDraw(MediaFunction.grain, record)
         case .damage(
             let gateWeave, let flicker, let scratches, let seed, let rate, let flickerRate, let weaveRate, let scratchWidth, let scratchWander, let scratchRun, let scratchRate, let scratchOpacity,
-            let hairCount, let hairWidth, let hairLength, let hairCurl, let hairRate, let gate, let specks, let dirt, let blotches):
+            let hairCount, let hairWidth, let hairLength, let hairCurl, let hairRate, let gate, let specks, let dirt, let blotches, let window):
             let markPeriod = period(4)
             let mark = { (white: Float) in
                 FilmMarkParameters(likelihood: 1, white: white, seed: SeedParameters(seed: Int32(bitPattern: seed), period: markPeriod, stream: SeedStream.filmMarks.rawValue))
@@ -138,12 +152,14 @@ public enum MediaEffect: DrawnEffect {
             let (dust, dirtMarks) = spots(dirt, 0, 0.3)
             let (large, blotchMarks) = spots(blotches, 0, 0.85)
             let fine = NoiseOctaves(detail: 1, roughness: 0.5, lacunarity: 2)
+            let filmPixels = window?.shortSide ?? pixels
             let marks = FilmDamageMarks(
-                specks: speckMarks, dirt: dirtMarks, blotches: blotchMarks, scratches: mark(0.7), scratchCount: Float(max(0, scratches)), scratchWidth: Float(max(0, scratchWidth)) * pixels,
-                scratchDrift: Float(time * max(0, scratchRate)), hairs: mark(0), hairCount: Float(max(0, hairCount)), hairWidth: Float(max(0, hairWidth)) * pixels,
-                hairLength: Float(max(0, hairLength)) * pixels, hairCurl: Float(hairCurl), hairDrift: Float(time * max(0, hairRate)), strandOctaves: fine,
-                wander: Float(max(0, scratchWander)) * pixels, scratchRun: Float(time / max(0.001, scratchRun)), opacity: Self.unit(scratchOpacity), gate: Float(max(0, gate)) * pixels)
-            let motion = max(0, gateWeave) * CGFloat(shortSide)
+                specks: speckMarks, dirt: dirtMarks, blotches: blotchMarks, scratches: mark(0.7), scratchCount: Float(max(0, scratches)), scratchWidth: Float(max(0, scratchWidth)) * filmPixels,
+                scratchDrift: Float(time * max(0, scratchRate)), hairs: mark(0), hairCount: Float(max(0, hairCount)), hairWidth: Float(max(0, hairWidth)) * filmPixels,
+                hairLength: Float(max(0, hairLength)) * filmPixels, hairCurl: Float(hairCurl), hairDrift: Float(time * max(0, hairRate)), strandOctaves: fine,
+                wander: Float(max(0, scratchWander)) * filmPixels, scratchRun: Float(time / max(0.001, scratchRun)), opacity: Self.unit(scratchOpacity), gate: Float(max(0, gate)) * filmPixels,
+                window: window.map { SIMD4(Float($0.origin.x), Float($0.origin.y), Float($0.extent.x), Float($0.extent.y)) } ?? .zero)
+            let motion = max(0, gateWeave) * CGFloat(filmPixels * pixel)
             let turn = time * max(0, weaveRate)
             let offset = Float(motion) * SIMD2(Float(sin(turn + Double(seed))), Float(sin(turn * 0.73 - Double(seed))) / 2)
             let flutter = FlickerGain(
@@ -244,11 +260,10 @@ public enum MediaEffect: DrawnEffect {
             }
             let stored = stages[0] ?? source
             let decoded = stages[1] ?? destination
-            let convert = { (source: any MTLTexture, target: any MTLTexture, from: DisplayEncoding, to: DisplayEncoding) in
-                EffectLibrary.pass("media_transfer", textures: [target, source], buffers: [.value(from), .value(to)])
-            }
-            let prepare = stages[0].map { [convert(source, $0, input, encoded)] } ?? []
-            let finish = stages[1].map { [convert($0, destination, encoded, output)] } ?? []
+            let codes = PixelEncoding(encoding: encoded, alpha: .premultiplied)
+            let authored = PixelEncoding(space: context.destination)
+            let prepare = try stages[0].map { target throws(RenderingError) in [try ImagePresentation.copy(source, into: target, color: .init(from: authored, to: codes))] } ?? []
+            let finish = try stages[1].map { source throws(RenderingError) in [try ImagePresentation.copy(source, into: destination, color: .init(from: codes, to: authored))] } ?? []
             let pass = try ImageFinish.jpeg(quality: Self.percent(quality), color: color, generations: max(0, generations), codedSize: size).pass(from: stored, into: decoded)
             try EffectLibrary.encode(prepare + [pass] + finish, into: &graph, label: "JPEG")
         case .mosaic(let block, let bevel, let groutWidth, let grout, let angle)
@@ -288,7 +303,7 @@ public enum MediaEffect: DrawnEffect {
     }
 
     private static func percent(_ quality: CGFloat) -> Int32 {
-        let held = min(max(quality, 0.05), 1)
+        let held = min(max(quality.isNaN ? 0.05 : quality, 0.05), 1)
         return Int32((held * 100).rounded())
     }
 

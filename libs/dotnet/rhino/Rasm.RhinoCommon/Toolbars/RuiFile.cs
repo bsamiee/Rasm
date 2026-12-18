@@ -25,7 +25,7 @@ public sealed partial class DockSide {
 [KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
 public sealed partial class FlyoutStyle {
     public static readonly FlyoutStyle Normal = new(nameof(Normal), None, "normal");
-    public static readonly FlyoutStyle Floating = new(nameof(Floating), None, "floattotop");
+    public static readonly FlyoutStyle LastUsed = new(nameof(LastUsed), None, "floattotop");
     public static readonly FlyoutStyle Sticky = new(nameof(Sticky), Some("sticky"), "normal");
     public static readonly FlyoutStyle Combo = new(nameof(Combo), Some("combo"), "normal");
 
@@ -49,6 +49,9 @@ public sealed record ToolbarTab(ToolbarDefinition Toolbar) {
     public Option<Guid> Identity { get; init; }
     public bool AsMenu { get; init; }
     public Option<ToolbarContainer> Sidebar { get; init; }
+
+    public Guid Id(Guid container, int index)
+        => Identity.IfNone(() => RuiFile.ItemId(container, "tool_bar_group_item", index));
 }
 
 public sealed record ToolbarContainer(Presentation Presentation, IterableNE<ToolbarTab> Tabs) {
@@ -62,9 +65,6 @@ public sealed record ToolbarContainer(Presentation Presentation, IterableNE<Tool
     public Guid DockBarId(Guid file) => DockBarOf(Id(file));
 
     internal static Guid DockBarOf(Guid container) => Uuid.NewNameBased(container, "dock_bar");
-
-    public Guid TabId(Guid file, int index)
-        => toSeq(Tabs).At(index).Bind(static tab => tab.Identity).IfNone(() => RuiFile.ItemId(Id(file), "tool_bar_group_item", index));
 }
 
 public sealed record RuiFile {
@@ -86,27 +86,42 @@ public sealed record RuiFile {
 
     // --- [REGISTRATION]
 
+    private static readonly Atom<HashSet<(Guid File, Guid Menu, Guid Item)>> s_registered = Atom(HashSet<(Guid, Guid, Guid)>());
+    private static readonly Atom<HashMap<(Guid File, Guid Menu, Guid Item), MenuEntry<Macro>.Item>> s_active =
+        Atom(HashMap<(Guid, Guid, Guid), MenuEntry<Macro>.Item>());
+
     public IO<Unit> Register
         => unless(IO.lift(static () => RhinoApp.IsRunningHeadless), Scopes.Owned(
             from file in IO.lift(static () => Session.Product)
             let items = (Extensions.Filter(static extension => extension.Platforms.IsCurrent).Bind(extension => MenuEntry.Of(file, extension))
                         + Menus.Filter(static menu => menu.Presentation.Platforms.IsCurrent).Bind(menu => MenuEntry.Of(file, menu)))
                     .Bind(static entry => entry.Items)
+                    .Distinct()
                     .Filter(static item => item.Run.Enabled.IsSome || item.Run.Marked.IsSome)
                     .Strict()
             from unique in IO.lift(Conversions.Unique(items, static item => item.Id))
-            from update in use(() => toAtomHashMap(unique.Map(static item => (item.Id, item))), static held => held.Clear())
-                .Map(static live => new RuiUpdateUi.UpdateMenuItemEventHandler((_, ui) =>
-                    live.Find(ui.MenuItemId).Iter(item => ignore(Session.Run(Updated(item, ui))))))
-            from registered in IO.lift(() => Calls.Each(unique, (item, index) =>
-                Fault.Unless(RuiUpdateUi.RegisterMenuItem(file, item.Menu, item.Id, update), RhinoReason.Declined, item.Id, index)))
+            let routes = unique.Map(item => (Key: (file, item.Menu, item.Id), Item: item)).Strict()
+            from activated in Scopes.Acquired(
+                IO.lift(() => Fault.Unless(routes.ForAll(row => !s_active.Value.ContainsKey(row.Key)), RhinoReason.Taken, file)
+                    .Map(_ => s_active.Swap(held => held.AddRange(routes)))),
+                _ => IO.lift(() => s_active.Swap(held => held.RemoveRange(routes.Map(static row => row.Key)))).Map(unit).OnMainThread)
+            from registered in IO.lift(() => Calls.Each(routes, (route, index) =>
+                Fault.Unless(Registered(route.Key), RhinoReason.Declined, route.Key, index)))
             select unit).Map(unit)).As().OnMainThread.Scoped();
+
+    private static bool Registered((Guid File, Guid Menu, Guid Item) key)
+        => s_registered.Value.Contains(key)
+            || RuiUpdateUi.RegisterMenuItem(key.File, key.Menu, key.Item, Updated) && s_registered.Swap(held => held.Add(key)).Contains(key);
+
+    private static void Updated(object? sender, RuiUpdateUi ui)
+        => s_active.Value.Find((ui.FileId, ui.MenuId, ui.MenuItemId)).Iter(item =>
+            Session.Run(Updated(item, ui)).IfFail(_ => { ui.Enabled = false; return unit; }));
 
     private static IO<Unit> Updated(MenuEntry<Macro>.Item item, RuiUpdateUi ui)
         => from doc in IO.lift(static () => Optional(RhinoDoc.ActiveDoc))
            from state in item.Run.Read(doc)
            from shown in IO.lift(() => {
-               (ui.Enabled, ui.Text) = (state.Enabled, item.Run.Presentation.Text);
+               ui.Enabled = state.Enabled;
                state.Marked.Iter(held => item.Mark.Apply(ui, held));
            })
            select unit;

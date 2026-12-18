@@ -11,7 +11,7 @@ const Viewed = Schema.Struct({ object: Schema.Struct({ width: Schema.Int.check(S
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const openAtelierSession = Effect.fnUntraced(function* (application: string, { diagnostic }: { readonly diagnostic: boolean }) {
+const openAtelierSession = Effect.fnUntraced(function* (application: string, { mode }: { readonly mode: 'compare' | 'smoke' }) {
     const client = yield* McpClient.McpClient;
     const tools = Record.fromIterableBy(yield* client.listTools(), Struct.get('name'));
     const tool = (name: string) => Effect.fromOption(Record.get(tools, name), () => BenchmarkError.of({ _tag: 'Missing', expected: `Atelier tool ${name}` }, application));
@@ -39,8 +39,8 @@ const openAtelierSession = Effect.fnUntraced(function* (application: string, { d
                         ({ digest }) => BenchmarkError.of({ _tag: 'Mismatch', expected, actual: digest }, name),
                     ),
                 );
-                return Effect.replicateEffect(checked, diagnostic ? 0 : 1, { discard: true }).pipe(
-                    Effect.andThen(Effect.all(Array.makeBy(diagnostic ? 1 : 6, () => checked))),
+                return Effect.replicateEffect(checked, mode === 'compare' ? 1 : 0, { discard: true }).pipe(
+                    Effect.andThen(Effect.all(Array.makeBy(mode === 'compare' ? 6 : 1, () => checked))),
                     Effect.map((samples) => ({
                         name,
                         digest: expected,

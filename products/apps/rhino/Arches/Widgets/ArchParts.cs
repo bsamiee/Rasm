@@ -43,12 +43,38 @@ internal static class ArchParts {
 
     private static Handle<ArchState, T> Typed<T>(Property<ArchState, T> value) where T : notnull => new(value, static (_, _) => []);
 
+    private static readonly Key.Named s_stone = new(nameof(ArchGuides.Thrust));
+    private static readonly WidgetStyle s_faceFocus = new() {
+        Stroke = Some<WidgetPaint>(GuideDrawing.Active), Width = Some<Scalar>(1.5d), WidthFactor = 1d,
+        Fill = WidgetStyleSheet.Tint(GuideDrawing.Active, 0.13d),
+    };
+
     private static readonly WidgetStyle s_face = new() {
         Width = Some<Scalar>(0d), HaloWidth = 0d, PickboxRadius = 8d, Fill = WidgetStyleSheet.Tint(GuideDrawing.Active, 0d),
-        States = HashMap((WidgetStyleState.Hover, new WidgetStyle {
-            Width = Some<Scalar>(1.5d), WidthFactor = 1d, Fill = WidgetStyleSheet.Tint(GuideDrawing.Active, 0.13d),
-        })),
+        States = HashMap((WidgetStyleState.Hover, s_faceFocus), (WidgetStyleState.Focused, s_faceFocus)),
     };
+
+    internal static Option<int> HoveredStone(Option<Key> hovered)
+        => hovered.Bind(static key => key is Key.Path { Segments: [.., Key.Named group, Key.Ordinal { Index: <= int.MaxValue and var index }] }
+            && group == s_stone ? Some((int)index) : None);
+
+    internal static Option<int> HoveredBed(WidgetState<ArchState> widget) {
+        return widget.Hovered.Bind(key => key is Key.Path { Segments: [.., Key.Ordinal { Index: <= int.MaxValue and var index }] }
+            && HoveredStone(widget.Hovered).IsNone ? widget.Value.Arch.Ring.Bind(ring => Bed(key, (int)index, ring.Count)) : None);
+
+        Option<int> Bed(Key key, int selected, int count) {
+            if (key.Within(widget.Of(ArchGuides.Foot).Key))
+                return Some(selected == 0 ? 0 : count);
+            if (key.Within(widget.Of(ArchGuides.KeyWidth).Key))
+                return selected > 0 && selected < count ? Some(selected) : None;
+            if (!key.Within(widget.Of(ArchGuides.Count).Key) || count <= 1)
+                return None;
+
+            int prior = widget.Holds(ArchGuides.Count) ? widget.Value.Placed.Ring.Map(static ring => ring.Count).IfNone(count) : count;
+            int carried = selected <= prior / 2 ? selected : count - (prior - selected);
+            return Some(int.Clamp(carried, 1, count - 1));
+        }
+    }
 
     private static WidgetStyle Square(double near, double reach)
         => new() {
@@ -59,6 +85,12 @@ internal static class ArchParts {
     private static Scalar Fits(WidgetPart grip, Arch arch, double share, double points) => share * arch.Length >= points * new Scalar.PointAt(grip);
 
     private static Option<Bound> Counted(WidgetState<ArchState> state) => state.Value.Arch.Ring.Map(_ => (Bound)state.Of(ArchGuides.Count));
+
+    private static ReadoutRun.Field StoneCount(Bound<int> count)
+        => new(count, new Notation.Number(0) { Suffix = " stones" }) { Accelerator = Some('N') };
+
+    private static ReadoutRun.Field Mortar(Bound<double> joint)
+        => new(joint, Scale.Length.Notation) { Accelerator = Some('J') };
 
     // --- [MATCHES]
 
@@ -83,8 +115,9 @@ internal static class ArchParts {
         Handle crown = (Handles.Along(rise, ray, factor) with { Appearance = new HandlePaint.Directed(Axes.Z) }).Gripped(grip => grip with {
             Rank = 0,
             Style = s_primary.Combine(grip.Style) with { PickboxRadius = 12d },
-            Click = Some(ArchMenu.Toggle(state)),
+            Click = state.Value.Draft.IsNone ? Some(ArchMenu.Toggle(state)) : None,
             Scroll = state.Value.Type.Lobes.IsSome ? Some<Bound>(state.Of(ArchGuides.Lobes)) : Some<Bound>(state.Of(ArchGuides.Type)),
+            Tooltip = state.Value.Draft.IsSome ? None : Some(state.Value.Type.Lobes.IsSome ? "Click for profiles · Scroll for lobes" : "Click for profiles · Scroll to change type"),
         });
         return Construction.Across(state, rise, crown);
     }) with {
@@ -95,12 +128,13 @@ internal static class ArchParts {
         ? [Footed(arch, state, 0.5, 1d), Footed(arch, state, 0.5, -1d)]
         : Handles.Paired(KeyModifiers.Primary, [Footed(arch, state, 0d, 1d), Footed(arch, state, 1d, -1d)], [Footed(arch, state, 0.5, 1d), Footed(arch, state, 0.5, -1d)])) with {
         Matched = Matches(static (_, other) => Caught(other.Span.Start, other.Span.End, 2.6d)),
-        Follows = static state => state.Type.Focus.IsSome ? new Readout() : Readout.Of($"rise {Readout.Length(double.Abs(state.Rise))}"),
+        Follows = static state => state.Arch.Row.Rail.IsSome ? ArchReason.CurveSetsSpan.Message
+            : state.Type.Focus.IsSome ? new Readout() : Readout.Of($"rise {Readout.Length(double.Abs(state.Rise))}"),
     };
 
     private static Handle Footed(Arch arch, WidgetState<ArchState> state, double still, double side) {
         (Property<ArchState, double> span, Property<ArchState, double> heading, Plane plan, Ray3d wallRay, double share) = ArchGuides.FootPlace(state.Value, still, side);
-        Handle placed = arch.Wall.IsSome
+        Handle placed = arch.Wall.IsSome || arch.Row.Rail.IsSome
             ? Handles.Along(state.Of(span), wallRay, share)
             : Handles.Reach(state.Of(span), state.Of(heading), plan, share);
         return (placed with { Appearance = new HandlePaint.Directed(Axes.X) }).Gripped(grip => grip with {
@@ -148,7 +182,7 @@ internal static class ArchParts {
         => state.Thrust
             ? Widget.Empty
             : Standing.Solve(state.Arch).Match(
-                Succ: standing => Monoid.combine(state.Arch.Stood.Map(bay => GuideDrawing.ThrustOf(standing, bay))),
+                Succ: standing => GuideDrawing.ThrustOf(standing, state.Arch),
                 Fail: error => GuideDrawing.UnavailableThrust(state.Arch, error));
 
     private static readonly Handle<ArchState> s_ring = Part(ArchGuides.Ring, static (ring, arch, state) => {
@@ -167,7 +201,10 @@ internal static class ArchParts {
         return [
             handle.Drawn(silhouette).Gripped(grip => grip with {
                 Rank = 6, Style = grip.Style with { PickboxRadius = section.IsSome ? 7d : 8d },
-                Scroll = Counted(state), Shown = Some(section.Map(held => Fits(grip, arch, held.Ring.Crown, 6d)).IfNone(() => Fits(grip, arch, 1d, 30d))),
+                Scroll = Counted(state), Tooltip = section.IsSome ? "Drag to size the ring · Scroll for stones · N types count" : "Pull outward to add stones",
+                Readout = grip.Readout.Map(readout => section.IsSome
+                    ? readout + new Readout(new ReadoutRun.Text("   "), StoneCount(state.Of(ArchGuides.Count))) : readout),
+                Shown = Some(section.Map(held => Fits(grip, arch, held.Ring.Crown, 6d)).IfNone(() => Fits(grip, arch, 1d, 30d))),
             }),
         ];
     }) with {
@@ -178,7 +215,9 @@ internal static class ArchParts {
 
     private static readonly Handle<ArchState> s_foot = RingPart(ArchGuides.Foot, static (foot, arch, section, _) =>
         Seq(0d, 2d).Map(station => Handles.Along(foot, ArchGuides.FootRay(arch, section, station))
-            .Gripped(static grip => grip with { Rank = 1, Style = Square(120d, 12d) }))) with {
+            .Gripped(grip => grip with {
+                Rank = 1, Style = Square(120d, 12d), HoverInstance = new Key.Ordinal(station is 0d ? 0U : (uint)section.Ring.Count),
+            }))) with {
         Offered = static state => state.Arch.Ring.IsSome && state.Type.Focus.IsNone,
         Explanation = Pushed,
         Alongside = Pushed,
@@ -231,39 +270,40 @@ internal static class ArchParts {
 
     private static readonly WidgetStyle s_lit = new() { Opacity = Some<Scalar>(0.45) };
 
-    private static Seq<(int Index, Handle Handle)> Joints(Bound<int> count, Bound<double> joint, Arch arch, RingSection section)
+    private static Seq<(int Index, Handle Handle)> Joints(Bound<int> count, Bound<double> joint, Arch arch, RingSection section,
+        Option<int> inspected)
         => count.Domain is Domain<int>.Measured { Scale: var scale } && scale.Low.At < scale.High.At
             ? ArchGuides.JointGuides(arch, section, scale)
             .Map(row => {
-                int stone = row.Index <= section.Ring.Count / 2 ? row.Index - 1 : row.Index;
-                (Joint start, Joint end) = section.StoneEnds(stone);
-                double inside = System.Numerics.Complex.Abs(end.Intrados - start.Intrados) * arch.Length;
-                double outside = System.Numerics.Complex.Abs(end.Extrados - start.Extrados) * arch.Length;
                 Handle handle = BedGrip(count, row.Rail, row.Bed, 7, section.Ring.Crown * arch.Length).Gripped(grip => grip with {
                     HoverInstance = new Key.Ordinal((uint)row.Index),
                     Shown = Some(grip.Shown.IfNone(1d) * Fits(grip, arch, section.Length / section.Ring.Count, 10d)),
-                    Readout = Some(new Readout(new ReadoutRun.Field(count, Scale.Count.Notation), new ReadoutRun.Text(" stones   "),
-                        new ReadoutRun.Field(joint, Scale.Length.Notation) { Accelerator = Some('J') }, new ReadoutRun.Text(" joint"))),
+                    Readout = Some(new Readout(StoneCount(count), new ReadoutRun.Text("   "), Mortar(joint), new ReadoutRun.Text(" joint"))),
+                    Tooltip = "Drag or scroll for stones · J types joint width",
                 });
-                return (row.Index, handle with { Follows = Readout.Of($"Inside {Readout.Length(inside)}   Outside {Readout.Length(outside)}") });
+                return (row.Index, inspected == Some(row.Index) ? handle with { Follows = Edges(section, arch, row.Index) } : handle);
             }).Strict()
             : [];
 
+    private static Readout Edges(RingSection section, Arch arch, int bed) {
+        int stone = bed <= section.Ring.Count / 2 ? bed - 1 : bed;
+        (double inside, double outside) = section.EdgeLengths(stone);
+        return Readout.Of($"Inside {Readout.Length(inside * arch.Length)}   Outside {Readout.Length(outside * arch.Length)}");
+    }
+
     // --- [STONES]
 
-    private static Seq<Handle> KeySides(Bound<double> width, Arch arch, RingSection section)
+    private static Seq<Handle> KeySides(Bound<double> width, Bound<int> count, Arch arch, RingSection section)
         => section.Middle.ToSeq()
-        .Bind(middle => ArchGuides.KeySideGuides(arch, section, middle).Choose(guide => {
-            NurbsCurve curve = new(3, rational: true, order: 2, pointCount: 2);
-            return curve.Knots.CreateUniformKnots(1d)
-                && curve.Points.SetPoint(0, guide.Start, guide.StartWeight)
-                && curve.Points.SetPoint(1, guide.End, guide.EndWeight)
-                ? Some(BedGrip(width, new Rail(curve, guide.Low, guide.High) { ByLength = false }, guide.Bed, 6, section.Ring.Crown * arch.Length) with {
-                    Appearance = new HandlePaint.Directed(Axes.X),
-                    Follows = "of a stone",
-                })
-                : None;
-        })).Strict();
+        .Bind(middle => ArchGuides.KeySideGuides(arch, section, middle).Map(guide =>
+            BedGrip(width, guide.Rail, guide.Bed, 6, section.Ring.Crown * arch.Length)
+                .Gripped(grip => grip with {
+                    Scroll = Some<Bound>(count), Tooltip = "Drag to widen the keystone · Scroll for stones",
+                    HoverInstance = new Key.Ordinal((uint)guide.Index),
+                }) with {
+                Appearance = new HandlePaint.Directed(Axes.X),
+                Follows = "of a stone",
+            })).Strict();
 
     private static Handle BedGrip(Bound value, Rail rail, Line bed, int rank, double thickness) {
         using LineCurve edge = new(bed);
@@ -275,21 +315,26 @@ internal static class ArchParts {
     }
 
     private static readonly Handle<ArchState> s_stones = RingPart(ArchGuides.Thrust, static (_, arch, section, state) => {
-        Seq<(int Index, Handle Handle)> joints = Joints(state.Of(ArchGuides.Count), state.Of(ArchGuides.Joint), arch, section);
-        Seq<Handle> sides = section.Ring.Keystone ? KeySides(state.Of(ArchGuides.KeyWidth), arch, section) : [];
+        Seq<(Seq<System.Numerics.Complex> Inner, Seq<System.Numerics.Complex> Outer)> outlines = section.StoneOutlines;
+        Bound<int> count = state.Of(ArchGuides.Count);
+        Seq<(int Index, Handle Handle)> joints = Joints(count, state.Of(ArchGuides.Joint), arch, section, HoveredBed(state));
+        Seq<Handle> sides = section.Ring.Keystone ? KeySides(state.Of(ArchGuides.KeyWidth), count, arch, section) : [];
         HashMap<int, WidgetPart> beds = toHashMap(joints.Map(static row => (row.Index, row.Handle.Grip)));
-        Seq<Handle> faces = toSeq(Range(0, section.Ring.Count)).Map(stone => {
-            (int joint, int other) = stone < section.Ring.Count / 2d ? (stone + 1, stone) : (stone, stone + 1);
+        Seq<Handle> faces = outlines.Map((outline, stone) => {
+            (Option<WidgetPart> left, Option<WidgetPart> right) = (beds.Find(stone), beds.Find(stone + 1));
             Option<(WidgetPart NegativeY, WidgetPart PositiveY)> transverse =
-                section.Middle == Some(stone) && sides is [var left, var right]
-                    ? Some((left.Grip, right.Grip))
-                    : (beds.Find(joint) | beds.Find(other)).Map(static target => (target, target));
-            return Stone(state, arch, section, stone, transverse);
+                section.Middle == Some(stone) && sides is [var keyLeft, var keyRight]
+                    ? Some((keyLeft.Grip, keyRight.Grip))
+                    : from towardLeft in left | right
+                      from towardRight in right | left
+                      select (towardLeft, towardRight);
+            return Stone(state, arch, section, stone, count, outline, transverse);
         }).Strict();
         return Handles.Together(joints.Map(static row => row.Handle), GuideDrawing.Beds(arch, section).Styled(s_lit)) + sides + faces;
     });
 
-    private static Handle Stone(WidgetState<ArchState> state, Arch arch, RingSection section, int stone,
+    private static Handle Stone(WidgetState<ArchState> state, Arch arch, RingSection section, int stone, Bound<int> count,
+        (Seq<System.Numerics.Complex> Inner, Seq<System.Numerics.Complex> Outer) outline,
         Option<(WidgetPart NegativeY, WidgetPart PositiveY)> transverse) {
         (Plane plane, double scale) = ArchGuides.StoneGuide(arch, section, stone);
         bool middle = section.Middle == Some(stone);
@@ -297,7 +342,7 @@ internal static class ArchParts {
         Bound<double> pull = state.Of(middle ? ArchGuides.KeyProjection : foot ? ArchGuides.Foot : ArchGuides.Ring);
         double pace = middle || foot ? 1d : scale;
         Point3d origin = plane.Origin - plane.XAxis * (pull.Value.IfNone(0d) * pace);
-        (Seq<System.Numerics.Complex> inner, Seq<System.Numerics.Complex> outer) = section.StoneOutline(stone);
+        (Seq<System.Numerics.Complex> inner, Seq<System.Numerics.Complex> outer) = outline;
         Transform local = Transform.PlaneToPlane(plane, Plane.WorldXY);
         ScalarPoint Local(System.Numerics.Complex point) => local * arch.At(point);
         Primitive.Path face = new((inner + outer.Rev()).Map(Local).Strict()) { Closed = true };
@@ -307,15 +352,16 @@ internal static class ArchParts {
             Input = grip.Input is PartInput.Hold hold ? hold with { Transverse = transverse } : grip.Input,
             Primitives = [face],
             Rank = middle ? 8 : 9,
-            HoverInstance = new Key.Ordinal((uint)stone),
+            HoverInstance = new Key.Ordinal((uint)stone).Under(s_stone),
             Style = s_face,
-            Scroll = Counted(state),
+            Scroll = Some<Bound>(count),
+            Readout = grip.Readout.Map(readout => readout + new Readout(new ReadoutRun.Text("   "), StoneCount(count))),
             Step = middle ? None : Some<Bound>(state.Of(ArchGuides.Ring)),
             Click = Some(middle ? state.Press(ArchGuides.Keystone, static set => !set) : state.Press(ArchGuides.Thrust, static shown => !shown)),
             Shown = Some(Fits(grip, arch, section.Ring.Crown, 6d)),
         });
         WidgetPart held = handle.Grip;
-        Scalar hot = held.In(WidgetStyleState.Hover);
+        Scalar hot = held.In(WidgetStyleState.Hover).Max(held.In(WidgetStyleState.Focused));
         Scalar point = new Scalar.PointAt(held);
         WidgetPart lift = new(new Primitive.Path(outer.Map(at => ((ScalarPoint)arch.At(at)).Offset(plane, 2.6d * point, 0d)).Strict())) {
             Shown = Some(hot), Style = new WidgetStyle {
@@ -386,16 +432,20 @@ internal static class ArchParts {
         Width = Some<Scalar>(1.15d), Opacity = Some<Scalar>(0.65d), Reveal = WidgetReveal.Always,
     };
 
+    private static readonly WidgetStyle s_rear = s_beds with { Opacity = Some<Scalar>(0.42d), Dash = (4d, 3d), HaloWidth = 0d };
+
     internal static Widget Contour(Arch arch, WidgetStyle style)
         => new(arch.Stood.Map(bay => new WidgetPart(new Primitive.Path(bay.Contour.Map(static at => (ScalarPoint)at)
             .Strict()) { Closed = arch.Ring.IsSome }) { Role = WidgetRole.Line, Style = style }).Strict());
 
-    internal static Widget Faces(Arch arch, WidgetStyle style)
-        => new(arch.Stood.Bind(bay => bay.Section.Map(section =>
-            ArchGeometry.Faces(bay, section).Map(face => face.Map(bay.At)))
-            .IfNone(() => [bay.Contour])).Map(line => new WidgetPart(new Primitive.Path(line.Map(static point => (ScalarPoint)point).Strict())) {
-                Role = WidgetRole.Line, Style = style,
-            }).Strict());
+    internal static Widget Seams(Arch arch, WidgetStyle style)
+        => new(arch.Stood.Bind(bay => bay.Section.ToSeq().Map(section => new WidgetPart(
+            Beds(section).Map<Primitive>(ends => new Primitive.Path(bay.At(ends.Intrados), bay.At(ends.Extrados))).Strict()) {
+            Role = WidgetRole.Line, Style = style,
+        })).Strict());
+
+    private static Seq<Joint> Beds(RingSection section)
+        => toSeq(Range(0, section.Ring.Count)).Map(section.StoneEnds).Bind(static pair => Seq(pair.Start, pair.End)).Distinct();
 
     private static Widget Drafted(Arch arch, ArchDraft draft)
         => Preview(arch)
@@ -408,22 +458,39 @@ internal static class ArchParts {
                 Style = Square(0d, 0d) with { Extent = Some<Scalar>(6.4), Width = Some<Scalar>(1.4), Reveal = WidgetReveal.Always },
             }).Strict());
 
-    internal static Widget Preview(Arch arch)
-        => (arch.Ring.IsSome ? Faces(arch, s_beds) : Widget.Empty) + Contour(arch, s_live);
+    internal static Widget Preview(Arch arch) => Preview(arch, s_live, s_beds, s_rear);
+
+    internal static Widget Preview(Arch arch, WidgetStyle contour, WidgetStyle seams, WidgetStyle rear) => new(arch.Stood.Bind(bay => {
+        WidgetPart Linework(Seq<Primitive> lines, WidgetStyle style) => new(lines) { Role = WidgetRole.Line, Style = style };
+        Primitive Outline(Seq<Point3d> line) => new Primitive.Path(line.Map(static at => (ScalarPoint)at).Strict()) { Closed = bay.Ring.IsSome };
+        return bay.Section.Match(
+            Some: section => {
+                Seq<Seq<Point3d>> faces = ArchGeometry.Faces(bay, section).Map(bay.At).Strict();
+                double depth = bay.Ring.Map(static ring => ring.Depth).IfNone(0d);
+                Func<Point3d, Point3d> toBack = bay.AtDepth(depth);
+                Seq<WidgetPart> back = double.Abs(depth) > Rhino.RhinoMath.ZeroTolerance
+                    ? [Linework(faces.Map(face => Outline(face.Map(toBack)))
+                        + toSeq(Seq(bay.Span.Start, bay.Span.End) + Beds(section).Bind(ends => Seq(bay.At(ends.Intrados), bay.At(ends.Extrados))))
+                            .Distinct().Map<Primitive>(at => new Primitive.Path(at, toBack(at))), rear)]
+                    : [];
+                return back + Seq(Linework(faces.Map(Outline), seams), Linework([Outline(bay.Contour)], contour));
+            },
+            None: () => Seq(Linework([Outline(bay.Contour)], contour)));
+    }).Strict());
 
     private static Widget Pressure(WidgetState<ArchState> state) {
-        Seq<ArchState> targets = (state.Value.Thrust, state.Held) switch {
+        ArchState current = state.Value;
+        Seq<ArchState> targets = (current.Thrust, state.Held) switch {
             (true, _) => state.Targets.Filter(static target => target.Touched),
-            (false, false) => Seq(state.Value),
-            (false, true) => [],
+            (false, false) when current.Arch.Ring.IsSome && state.Hovered.Exists(key => key.Within(state.Of(ArchGuides.Ring).Key)
+                || key.Within(state.Of(ArchGuides.Foot).Key) || key.Within(state.Of(ArchGuides.Thrust).Key)) => [current],
+            _ => [],
         };
-        bool shown = state.Value.Thrust || state.Hovered.Exists(key =>
-            key.Within(state.Of(ArchGuides.Ring).Key) || key.Within(state.Of(ArchGuides.Foot).Key) || key.Within(state.Of(ArchGuides.Thrust).Key));
         return Monoid.combine(targets.Map(target => Standing.Solve(target.Arch).Match(
-            Succ: standing => state.Held
-                ? Monoid.combine(target.Arch.Stood.Map(bay => GuideDrawing.ThrustOf(standing, bay)))
-                : GuideDrawing.ThrustPush(standing, target.Arch, shown ? 1d : 0d, state),
-            Fail: error => shown ? GuideDrawing.UnavailableThrust(target.Arch, error) : Widget.Empty)));
+            Succ: standing => current.Thrust && !state.Held
+                ? GuideDrawing.ThrustPush(standing, target.Arch, state)
+                : GuideDrawing.ThrustOf(standing, target.Arch),
+            Fail: error => GuideDrawing.UnavailableThrust(target.Arch, error))));
     }
 
     private static readonly WidgetStyleSheet s_figures = new(HashMap(
@@ -443,8 +510,8 @@ internal static class ArchParts {
                 : Widget.Empty);
             Widget menu = !state.Held && state.Value.Draft.IsNone && state.Document.Views.ActiveView is { } view
                 ? ArchMenu.At(state, view.ActiveViewport) : Widget.Empty;
-            return state.Value.Relatives.IsSome && !state.Held
-                ? menu
+            return state.Value.Relatives.IsSome && !state.Held && !menu.Parts.IsEmpty
+                ? menu + (state.Value.Thrust ? Pressure(state) : Widget.Empty)
                 : outline + parts.Of(state).Styled(s_figures) + menu + Pressure(state)
                     + (state.Inspecting || state.Held || state.Hovered.IsSome ? ArchDetail.Inspect(state) : Widget.Empty);
         });

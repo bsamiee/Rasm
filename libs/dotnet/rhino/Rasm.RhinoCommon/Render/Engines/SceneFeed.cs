@@ -51,19 +51,19 @@ public sealed class SceneFeed : ChangeQueue {
             FeedSource.Preview preview => new SceneFeed(product, preview, policy, wake),
         }));
 
-    private sealed record Batches(
-        SceneBatch Collecting, Seq<EnvIO> Held, SceneBatch Pending, Seq<EnvIO> Published, HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>> Environments) {
+    private sealed record Batches(SceneBatch Collecting, Seq<EnvIO> Held, SceneBatch Pending, Seq<EnvIO> Published,
+        HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>> Environments) {
         internal Batches Publish(Option<HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>>> snapshot) {
-            HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>> changes = snapshot
+            HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>> changed = snapshot
                 .Map(current => current.Filter((usage, environment) => Environments.Find(usage).Bind(identity) != environment))
                 .IfNone(HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>>());
-            return new(SceneBatch.Unchanged, [], Pending.Combine(Collecting with { Environments = changes }), Published + Held, snapshot.IfNone(Environments));
+            return new(SceneBatch.Unchanged, [], Pending.Combine(Collecting with { Environments = changed }), Published + Held, snapshot.IfNone(Environments));
         }
     }
 
     // --- [FEED]
 
-    public IO<Unit> World => IO.lift(() => CreateWorld(bFlushWhenReady: false)) >> Drain;
+    public IO<Unit> World => IO.lift(() => CreateWorld(bFlushWhenReady: false)) >> Drain(environments: true);
 
     public IO<SceneBatch> Take
         => from prior in _batches.Exchange(static held => held.Map(static current => current with { Pending = SceneBatch.Unchanged, Published = [] }))
@@ -71,10 +71,10 @@ public sealed class SceneFeed : ChangeQueue {
            from owned in Scopes.Acquired(IO.pure(taken.Published))
            select taken.Pending;
 
-    private IO<Unit> Drain
+    private IO<Unit> Drain(bool environments)
         => from flushed in IO.lift(Flush)
-           from environments in IO.lift(ReadEnvironments)
-           from published in atomicIO(() => _batches.Swap(held => held.Map(current => current.Publish(environments))))
+           from snapshot in iff(environments, IO.lift(ReadEnvironments), IO.pure(Option<HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>>>.None)).As()
+           from published in atomicIO(() => _batches.Swap(held => held.Map(current => current.Publish(snapshot))))
            from woken in Signal
            select unit;
 
@@ -85,7 +85,10 @@ public sealed class SceneFeed : ChangeQueue {
     }
 
     private Option<SceneEnvironment> Environment(Guid id)
-        => Conversions.Present(id).Bind(instance => Optional(EnvironmentFromOriginalInstanceId(instance)).Map(held => new SceneEnvironment(instance, held.RenderHash)));
+        => Conversions.Present(id).Bind(instance => Optional(EnvironmentFromOriginalInstanceId(instance)).Map(content => {
+            uint hash = content.RenderHash;
+            return new SceneEnvironment(instance, hash) { Instances = toSeq(OriginalInstanceIdsFromEnvironmentId(hash)).Strict() };
+        }));
 
     private IO<Unit> Signal => _wake.Traverse(static signal => signal).As().Map(static _ => unit);
 
@@ -121,8 +124,10 @@ public sealed class SceneFeed : ChangeQueue {
         => Collect(IO.lift(() => new SceneBatch { Transforms = new(toSeq(dynamicObjectTransforms).Map(static moved => (moved.MeshInstanceId, moved.Transform)), tryAdd: false) }));
 
     protected override void ApplyDynamicLightChanges(List<Rhino.Geometry.Light> dynamicLightChanges)
-        => Collect(toSeq(dynamicLightChanges).MapM(static lent => Calls.Copied(lent))
-            .Map(static copies => new SceneBatch { DynamicLights = new(copies.Map(static copy => (copy.Id, copy)), tryAdd: false) }));
+        => Collect(
+            from view in Scopes.Acquired(Calls.Maybe(GetQueueView))
+            from copies in toSeq(dynamicLightChanges).MapM(light => Copied(light, view))
+            select new SceneBatch { DynamicLights = new(copies.Map(static copy => (copy.Id, copy)), tryAdd: false) });
 
     protected override void ApplyRenderSettingsChanges(RenderSettings rs) => Collect(use(() => new RenderSettings(rs)).Map(static settings => new SceneBatch { Settings = Some(settings) }));
 
@@ -141,9 +146,23 @@ public sealed class SceneFeed : ChangeQueue {
         => light.ChangeType is Rhino.Render.ChangeQueue.Light.Event.Deleted
             ? IO.pure<(Guid, SceneChange<(Rhino.Geometry.Light, Option<uint>)>)>((light.Id, new SceneChange<(Rhino.Geometry.Light, Option<uint>)>.Deleted()))
             : from data in Calls.Of(() => light.Data)
-              from converted in IO.lift(() => view.Filter(_ => data.CoordinateSystem is CoordinateSystem.Camera).Iter(held => ConvertCameraBasedLightToWorld(this, light, held)))
-              from copy in Calls.Copied(data)
+              from copy in Copied(data, view)
               select (light.Id, (SceneChange<(Rhino.Geometry.Light, Option<uint>)>)new SceneChange<(Rhino.Geometry.Light, Option<uint>)>.Written((copy, Conversions.Present(light.MaterialId))));
+
+    private static IO<Rhino.Geometry.Light> Copied(Rhino.Geometry.Light light, Option<ViewInfo> view)
+        => from copy in Calls.Copied(light)
+           from converted in view.Filter(_ => copy.CoordinateSystem is CoordinateSystem.Camera).Traverse(held => IO.lift(() => WorldLight(copy, held))).As()
+           select copy;
+
+    private static Fin<Unit> WorldLight(Rhino.Geometry.Light light, ViewInfo view)
+        => from placed in Fault.Unless(light.Transform(view.Viewport.GetXform(CoordinateSystem.Camera, CoordinateSystem.World)), RhinoReason.Declined, light.Id)
+           from styled in Try.lift(() => light.LightStyle = light.LightStyle switch {
+               Rhino.Geometry.LightStyle.CameraDirectional => Rhino.Geometry.LightStyle.WorldDirectional,
+               Rhino.Geometry.LightStyle.CameraPoint => Rhino.Geometry.LightStyle.WorldPoint,
+               Rhino.Geometry.LightStyle.CameraSpot => Rhino.Geometry.LightStyle.WorldSpot,
+               var style => style,
+           }).Run()
+           select unit;
 
     protected override void ApplyMaterialChanges(List<Rhino.Render.ChangeQueue.Material> mats)
         => Collect(IO.lift(() => new SceneBatch { Materials = new(toSeq(mats).Map(static material => (material.MeshInstanceId, material.Id)), tryAdd: false) }));
@@ -206,9 +225,9 @@ public sealed class SceneFeed : ChangeQueue {
 
     protected override void NotifyBeginUpdates() => ignore(Session.Run(Signal));
 
-    protected override void NotifyEndUpdates() => ignore(Session.Run(Drain));
+    protected override void NotifyEndUpdates() => ignore(Session.Run(Drain(environments: true)));
 
-    protected override void NotifyDynamicUpdatesAreAvailable() => ignore(Session.Run(Drain));
+    protected override void NotifyDynamicUpdatesAreAvailable() => ignore(Session.Run(Drain(environments: false)));
 
     // --- [POLICIES]
 

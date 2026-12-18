@@ -52,6 +52,7 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
     private static IO<ShownInterface<TState>> Acquired(RhinoInterface<TState> declared, RhinoDoc doc, StateSource<TState> state, Option<HostPanel> panel)
         => from control in use(() => new InterfaceControl(declared.Clock, ViewportPaneHost.InterceptsKey(doc)))
            from hover in atomIO(Option<Key>.None)
+           from sceneHover in atomIO(Option<Key>.None)
            from theme in atomIO(Option<SolvedTheme>.None)
            from controls in atomIO(HashMap<(Key Pane, Key Control), SKRect>())
            from view in atomIO(Option<SessionView>.None)
@@ -60,6 +61,7 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
            from model in new WidgetDefinition<TState>(declared.Model) { Requirements = declared.ModelRequirements }
                .Shown(new WidgetSource<TState>.State(state, new WidgetHost.Overlay { Document = Some(doc), Viewports = Some(declared.Viewports) }) {
                    Hovered = hover,
+                   SceneHover = sceneHover,
                    Theme = theme,
                    Session = view,
                    Controls = controls,
@@ -85,7 +87,8 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
            from synced in refresh
            from mounted in IO.lift(() => ignore(host.Refreshed = refresh))
            from captured in area.Captured(session.Mounted)
-           from shown in HostEvent.Of(hover).Within(next => session.Shown.Bind(held => when(held.Hovered != next, session.Show(prior => prior with { Hovered = next })).As()))
+           from pointed in HostEvent.Of(sceneHover).Signal().PerTurn().Within(_ => sceneHover.ValueIO.Bind(session.PointScene))
+           from seeded in sceneHover.ValueIO.Bind(session.PointScene)
            let sized = session.Mounted.Bind(mount => IO.lift(() => mount.Panes
                .Find(static pane => pane.Plane == PanePlane.Docked)
                .Bind(pane => mount.Preferred(pane.Pane, SKSize.Empty))

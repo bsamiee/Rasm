@@ -31,6 +31,12 @@ public static class PictureHandles {
                 + Handles.Of(sheet.Dragged(area.Part(new Key.Named(nameof(UnitRect.Low)), static held => held.Low, static (held, low) => held with { Low = low })))
                 + Handles.Of(sheet.Dragged(area.Part(new Key.Named(nameof(UnitRect.High)), static held => held.High, static (held, high) => held with { High = high })));
 
+        public Seq<Handle> Corners(Bound<UnitRect> area, Func<UnitRect, UnitPoint, UnitPoint, UnitRect> resize)
+            => Seq((Right: false, Bottom: false), (Right: true, Bottom: false), (Right: true, Bottom: true), (Right: false, Bottom: true))
+                .Map((corner, index) => Handles.Of(sheet.Dragged(area.Part(new Key.Ordinal((uint)index),
+                    held => new UnitPoint(corner.Right ? held.High.X : held.Low.X, corner.Bottom ? held.High.Y : held.Low.Y),
+                    (held, moved) => resize(held, new UnitPoint(corner.Right ? held.Low.X : held.High.X, corner.Bottom ? held.Low.Y : held.High.Y), moved)))));
+
         public Widget Sized(Bound<UnitPoint> center, (Bound Width, Bound Height) size) {
             ScalarPoint origin = sheet.Placed(center, 0, 1);
             return (Widget)sheet.Point(center) + Monoid.combine(Seq(

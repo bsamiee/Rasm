@@ -9,7 +9,7 @@ import { Transform } from '@rasm/vector/primitives/transform';
 import { PathMeasure } from '@rasm/vector/queries/path-measure';
 import { SpatialIndex } from '@rasm/vector/queries/spatial-index';
 import { Region } from '@rasm/vector/region';
-import { Array, identity, Number, Option, Predicate, Result, Schema } from 'effect';
+import { Array, Number, Option, Predicate, Result, Schema } from 'effect';
 import { assert, describe, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -46,8 +46,6 @@ const lensArea = (a: number, b: number, distance: number) => a ** 2 * Math.acos(
 
 const chordPrimitive = (radius: number, x: number) => x * Math.sqrt(radius ** 2 - x ** 2) + radius ** 2 * Math.asin(x / radius);
 
-const linearithmic = (size: number) => size * Math.log2(size);
-
 const normalized = (hits: readonly (readonly number[])[]) => hits.map((ids) => ids.toSorted(Number.Order));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -61,7 +59,7 @@ describe('@rasm/vector', () => {
             bench,
             sizes.map((size) => [size, { path: outline(size), box: extent(size) }] as const),
             (workload) => [
-                workload(`path.bounds ${shape}`, { work: ({ path }) => bounds(path), verify: (output, { box }) => assert.isTrue(Array.zipWith(boxValues(output), box, (value, expected) => close(value, expected)).every(Boolean)), digest: boxValues, cost: identity }),
+                workload(`path.bounds ${shape}`, { work: ({ path }) => bounds(path), verify: (output, { box }) => assert.isTrue(Array.zipWith(boxValues(output), box, (value, expected) => close(value, expected)).every(Boolean)), digest: boxValues }),
                 workload(`path.transform ${shape}`, {
                     work: ({ path }) => path.transform(TRANSFORM),
                     verify: (output, { path }) => {
@@ -73,7 +71,6 @@ describe('@rasm/vector', () => {
                         assert.closeTo(output.signedArea(), path.signedArea() * (TRANSFORM.a * TRANSFORM.d - TRANSFORM.b * TRANSFORM.c), 1e-5);
                     },
                     digest: pathShape,
-                    cost: identity,
                 }),
                 workload(`path.flatten ${shape}`, {
                     work: ({ path }) => path.flatten(TOLERANCE),
@@ -100,7 +97,6 @@ describe('@rasm/vector', () => {
                         );
                     },
                     digest: pathShape,
-                    cost: identity,
                 }),
             ],
         );
@@ -111,7 +107,7 @@ describe('@rasm/vector', () => {
         await Workload.measure(
             bench,
             [50, 500].map((rooms) => [rooms, { rooms, source: plan(rooms) }] as const),
-            (workload) => [workload('path.svg-parse+measure rooms', { work: ({ source }) => PathMeasure.of(Schema.decodeSync(Path.Svg)(source)).length, verify: (length, { rooms }) => assert.closeTo(length, unit * rooms, 1e-5), cost: identity })],
+            (workload) => [workload('path.svg-parse+measure rooms', { work: ({ source }) => PathMeasure.of(Schema.decodeSync(Path.Svg)(source)).length, verify: (length, { rooms }) => assert.closeTo(length, unit * rooms, 1e-5) })],
         );
     });
 
@@ -130,8 +126,8 @@ describe('@rasm/vector', () => {
                 return [count, { clusters: count / 5, disks, union: Region.unionAll(disks), cutters: Region.of(Path.concat(...cutters)) }] as const;
             }),
             (workload) => [
-                workload('Region.unionAll disks', { work: ({ disks }) => Math.abs(Region.unionAll(disks).path.signedArea()), verify: (area, { clusters }) => assert.closeTo(area, clusterArea * clusters, 1e-5 * clusterArea * clusters), cost: linearithmic }),
-                workload('region.combine disks', { work: ({ union, cutters }) => Math.abs(union.combine(cutters, 'difference').path.signedArea()), verify: (area, { clusters }) => assert.closeTo(area, cutArea * clusters, 1e-5 * clusterArea * clusters), cost: linearithmic }),
+                workload('Region.unionAll disks', { work: ({ disks }) => Math.abs(Region.unionAll(disks).path.signedArea()), verify: (area, { clusters }) => assert.closeTo(area, clusterArea * clusters, 1e-5 * clusterArea * clusters) }),
+                workload('region.combine disks', { work: ({ union, cutters }) => Math.abs(union.combine(cutters, 'difference').path.signedArea()), verify: (area, { clusters }) => assert.closeTo(area, cutArea * clusters, 1e-5 * clusterArea * clusters) }),
             ],
         );
     });
@@ -144,7 +140,7 @@ describe('@rasm/vector', () => {
         await Workload.measure(
             bench,
             [50, 1000].map((count) => [count, { area: (reference * count) / 5, contours: diskField(count).flatMap(({ path }) => path.contours) }] as const),
-            (workload) => [workload('stroke.outline contours', { work: ({ contours }) => Math.abs(stroke.outline(Path.make({ contours })).path.signedArea()), verify: (output, { area }) => assert.closeTo(output, area, 1e-5 * area), cost: linearithmic })],
+            (workload) => [workload('stroke.outline contours', { work: ({ contours }) => Math.abs(stroke.outline(Path.make({ contours })).path.signedArea()), verify: (output, { area }) => assert.closeTo(output, area, 1e-5 * area) })],
         );
     });
 
@@ -158,8 +154,8 @@ describe('@rasm/vector', () => {
                 return [holes, { holes, path, region: Region.of(path, 'evenodd'), area: size.width * size.height - holes * 100, swept: (size.width + 2) * (size.height + 2) - holes * (10 - 2) ** 2 }] as const;
             }),
             (workload) => [
-                workload('region.resolve holes', { work: ({ path }) => Region.of(path, 'evenodd').resolve().path.signedArea(), verify: (output, { area }) => assert.closeTo(Math.abs(output), area, 1e-5), cost: (holes) => linearithmic(4 + 4 * holes) }),
-                workload('region.minkowski holes', { work: ({ region }) => region.minkowski(sweep, { tolerance: TOLERANCE }).area(), verify: (output, { swept }) => assert.closeTo(output, swept, 1e-5), cost: (holes) => linearithmic(4 + 4 * holes) }),
+                workload('region.resolve holes', { work: ({ path }) => Region.of(path, 'evenodd').resolve().path.signedArea(), verify: (output, { area }) => assert.closeTo(Math.abs(output), area, 1e-5) }),
+                workload('region.minkowski holes', { work: ({ region }) => region.minkowski(sweep, { tolerance: TOLERANCE }).area(), verify: (output, { swept }) => assert.closeTo(output, swept, 1e-5) }),
                 workload('Triangulation.of holes', {
                     work: ({ region }) => Triangulation.of(region, TOLERANCE),
                     verify: ({ vertices, indices, deviation }, { holes, area }) => {
@@ -182,7 +178,6 @@ describe('@rasm/vector', () => {
                         );
                     },
                     digest: ({ vertices, indices }) => [vertices, indices],
-                    cost: (holes) => linearithmic(4 + 4 * holes),
                 }),
             ],
         );
@@ -202,7 +197,6 @@ describe('@rasm/vector', () => {
                         assert.isTrue(disks.every((disk) => close(disk.radius, 10) && close(disk.center.y, 10) && (close(disk.center.x % 100, 10) || close(disk.center.x % 100, 70))));
                     },
                     digest: ({ skeleton }) => skeleton.contours,
-                    cost: (bays) => linearithmic(4 * bays),
                 }),
             ],
         );
@@ -233,7 +227,6 @@ describe('@rasm/vector', () => {
                         );
                     },
                     digest: (built) => normalized(probes.map((probe) => built.search(probe))),
-                    cost: linearithmic,
                 }),
                 workload('index.search boxes', {
                     work: ({ index }) => index.search(query),
@@ -242,8 +235,6 @@ describe('@rasm/vector', () => {
                         assert.deepStrictEqual(hits.toSorted(Number.Order), scan(boxes, query));
                     },
                     digest: (hits) => hits.toSorted(Number.Order),
-                    cost: identity,
-                    faster: { than: workload('scan boxes', { work: ({ boxes }) => scan(boxes, query), verify: (hits) => assert.isTrue(Array.isReadonlyArrayNonEmpty(hits)) }), by: () => 1 },
                 }),
             ],
         );

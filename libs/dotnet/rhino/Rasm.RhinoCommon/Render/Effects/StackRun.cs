@@ -38,7 +38,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
                 Resolve = path => IO.lift(Fin<string> () => Utilities.FindFile(doc, path, unpackFromBitmapTableIfNecessary: true) switch {
                     { Length: > 0 } found => found,
                     _ => Fault.Of(RhinoReason.Missing, path),
-                }),
+                }).OnMainThread,
             }).IfNone(Shared);
         init;
     }
@@ -51,6 +51,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
     public Option<int> Samples { get; init; }
     public bool Rendering { get; init; }
     public Option<Denoise> SourceDenoise { get; init; }
+    public Option<HashMap<Guid, ushort>> OwnerIds { get; init; }
 
     // --- [CONTEXT]
 
@@ -70,7 +71,10 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
            from camera in IO.lift(view.Traverse(chosen => Windowed(chosen, source, size, window).Bind(static windowed => windowed.Imaging)).As())
            from previous in IO.lift(PreviousCamera.Traverse(chosen => Windowed(chosen, source, size, window).Bind(static windowed => windowed.Imaging)).As())
            let meters = view.Map(static chosen => (float)LengthUnit.Scale(chosen.Unit, in LengthUnit.Meters))
-           from lights in Document.Traverse(doc => Lit(doc, needs.Lights)).As()
+           from lights in Document.Traverse(doc => Lit(doc, needs.Lights, view)).As()
+           from owners in IO.lift(() => toHashMap(needs.Owners.Choose(owner => OwnerIds.Match(
+               Some: captured => captured.Find(owner),
+               None: () => Document.Map(doc => FrameLayers.Channeled(doc, owner))).Map(id => (owner, id))))).OnMainThread
            from foreground in subject.Traverse(static read => read).As()
            select Samples.Fold(new EffectContext(size, Working, Display) {
                Window = window.Map(area => (source, area.Location)),
@@ -78,7 +82,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
                Camera = camera,
                PreviousCamera = previous,
                Lights = lights,
-               Owners = toHashMap(Document.ToSeq().Bind(doc => needs.Owners.Map(owner => (owner, FrameLayers.Channeled(doc, owner))))),
+               Owners = owners,
                Subject = foreground.Map(mask => Windowed(PixelPass.Of(mask), mask.Size, size, Sampling.Linear, window.Filter(_ => mask.Size.Equals(source)))),
                Time = Time,
                Rendering = Rendering,
@@ -88,15 +92,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
 
     private static Fin<CameraView> Windowed(CameraView camera, PixelExtent source, PixelExtent size, Option<Rectangle> window)
         => window.Match(
-            Some: crop => camera with {
-                Pixels = crop.Size,
-                Window = camera.Window with {
-                    Left = double.Lerp(camera.Window.Left, camera.Window.Right, (double)crop.Left / source.Width),
-                    Right = double.Lerp(camera.Window.Left, camera.Window.Right, (double)crop.Right / source.Width),
-                    Top = double.Lerp(camera.Window.Top, camera.Window.Bottom, (double)crop.Top / source.Height),
-                    Bottom = double.Lerp(camera.Window.Top, camera.Window.Bottom, (double)crop.Bottom / source.Height),
-                },
-            },
+            Some: crop => (camera with { Pixels = new Size(source.Width, source.Height) }).Cropped(crop),
             None: () => camera.Sized(new Size(size.Width, size.Height)));
 
     private static PixelPass Windowed(PixelPass input, PixelExtent source, PixelExtent size, Sampling sampling, Option<Rectangle> window)
@@ -104,25 +100,30 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
             Some: PixelPass (crop) => new PixelPass.Filtered(input, new ImageFilter.Crop(crop)),
             None: () => Scaled(input, source, size, sampling));
 
-    private static IO<SceneLights> Lit(RhinoDoc doc, Seq<Guid> targets)
+    private static IO<SceneLights> Lit(RhinoDoc doc, Seq<Guid> targets, Option<CameraView> camera)
         => use(() => doc.Lights.Sun)
-            .Bind(sun => IO.lift(Lighting(doc, targets, sun.Enabled ? Some(-sun.Vector) : None, LengthUnit.Scale(doc.ModelUnits, in LengthUnit.Meters))))
-            .Bracket();
+            .Bind(sun => IO.lift(() =>
+                from solar in Conversions.Present(sun.Enabled, -sun.Vector).Traverse(static direction => Numeric(direction, 0f)).As()
+                let units = doc.ModelUnits
+                let meters = LengthUnit.Scale(units, in LengthUnit.Meters)
+                let toWorld = new Lazy<Fin<Transform>>(() => camera.ToFin(Fault.Of(RhinoReason.Missing, nameof(CameraView)))
+                    .Bind(view => view.In(units).Map(CoordinateSystem.Camera, CoordinateSystem.World)))
+                from lights in targets.Traverse(id => Located(
+                    doc.Lights.Find(id, ignoreDeleted: true) is >= 0 and var index ? doc.Lights[index] : doc.Objects.FindId(id), meters, toWorld)
+                    .Map(found => found.Map(light => (id, light)))).As()
+                select new SceneLights(solar, toHashMap(lights.Somes()))))
+            .Bracket().OnMainThread;
 
-    private static Fin<SceneLights> Lighting(RhinoDoc doc, Seq<Guid> targets, Option<Vector3d> sun, double meters)
-        => (sun.Traverse(static direction => Numeric(direction, 0f)).As(),
-                targets.Choose(id => Located(doc.Lights.Find(id, ignoreDeleted: true) is >= 0 and var index ? doc.Lights[index] : doc.Objects.FindId(id), meters)
-                    .Map(target => Numeric(target.Direction, target.Weight).Map(light => (id, light)))).Traverse(identity).As())
-            .Apply(static (sun, lights) => new SceneLights(sun, toHashMap(lights)))
-            .As();
-
-    private static Option<(Vector3d Direction, float Weight)> Located(RhinoObject? target, double meters)
+    private static Fin<Option<Vector4>> Located(RhinoObject? target, double meters, Lazy<Fin<Transform>> toWorld)
         => target switch {
-            LightObject { LightGeometry: { IsEnabled: true, IsDirectionalLight: true, Direction: var direction } } => (-direction, 0f),
-            LightObject { LightGeometry: { IsEnabled: true, Location: var location } } => ((Vector3d)(location * meters), 1f),
-            PointObject { Visible: true, PointGeometry.Location: var location } => ((Vector3d)(location * meters), 1f),
-            InstanceObject { Visible: true, InsertionPoint: var location } => ((Vector3d)(location * meters), 1f),
-            _ => None,
+            LightObject { LightGeometry: { IsEnabled: true, LightStyle: not (LightStyle.Ambient or LightStyle.None) } light } =>
+                (light.CoordinateSystem is CoordinateSystem.Camera ? toWorld.Value : Fin.Succ(Transform.Identity))
+                .Bind(world => light.IsDirectionalLight
+                    ? Numeric(world * -light.Direction, 0f)
+                    : Numeric((Vector3d)((world * light.Location) * meters), 1f)).Map(Some),
+            PointObject { Visible: true, PointGeometry.Location: var location } => Numeric((Vector3d)(location * meters), 1f).Map(Some),
+            InstanceObject { Visible: true, InsertionPoint: var location } => Numeric((Vector3d)(location * meters), 1f).Map(Some),
+            _ => Option<Vector4>.None,
         };
 
     private static Fin<Vector4> Numeric(Vector3d vector, float weight)

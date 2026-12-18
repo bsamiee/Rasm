@@ -198,7 +198,6 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Refused::unless(nodes == exported.nodes && edges == exported.edges, "the parsed graph equals the drawn graph")?;
                 Ok(digest([bytes]))
             },
-        )
-        .map(Case::concurrent),
+        ),
     )
 }

@@ -41,6 +41,45 @@ auto sampled_image(const float2 at, const metal::texture2d<float> source, consta
     return uniforms.opacity == 0.0F ? float4(0.0F) : uniforms.opacity * sample();
 }
 
+auto mapped_premultiplied(const float4 linear, constant Present_color& color) -> float4 {
+    const auto transform = [&](const float3 light) {
+        const float3 output = wide_gamut(color.destination.encoding) ? srgb_to_display_p3 * light : light;
+        const float peak = color.destination_peak;
+        const auto compressed = [&] {
+            const float high = metal::max3(output.r, output.g, output.b);
+            const float knee = peak * (peak / color.source_peak);
+            const auto roll = [&] {
+                const float rise = peak - knee;
+                const float ratio = (metal::min(high, color.source_peak) - knee) / rise;
+                const float bend = 1.0F - rise / (color.source_peak - knee);
+                return output * ((knee + rise * ratio / (1.0F + ratio * bend)) / high);
+            };
+            return high > knee && peak > knee ? roll() : output;
+        };
+        const float3 mapped = peak <= 0.0F ? output : color.source_peak > peak ? compressed() : metal::clamp(output, 0.0F, peak);
+        return transferred(color.destination.encoding) ? srgb_encoded(mapped) : mapped;
+    };
+    switch (color.destination.alpha) {
+    case metal_pixel_alpha_premultiplied:
+        return color.destination_peak <= 0.0F && !transferred(color.destination.encoding) ? float4(transform(linear.rgb), linear.a) : map_unpremultiplied(linear, transform);
+    case metal_pixel_alpha_straight:
+        return float4(transform(unpremultiply(linear).rgb), linear.a);
+    case metal_pixel_alpha_opaque:
+        return float4(transform(linear.rgb), 1.0F);
+    }
+}
+
+auto sampled_color(const float2 at, const metal::texture2d<float> source, constant Present_uniforms& uniforms, constant Present_color& color) -> float4 {
+    const auto decode = [&color](const float4 stored) { return display_decoded(stored, color.source); };
+    const auto sample = [&] {
+        constexpr metal::sampler linear(metal::filter::linear, metal::address::clamp_to_edge);
+        const bool needs_texels = uniforms.software_linear != 0U || transferred(color.source.encoding) || color.source.alpha == metal_pixel_alpha_straight;
+        return needs_texels ? bilinear(source, at * float2(texture_extent(source)), metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp, float2(0.0F), decode)
+                            : decode(source.sample(linear, at, metal::level(0.0F)));
+    };
+    return mapped_premultiplied(uniforms.opacity == 0.0F ? float4(0.0F) : uniforms.opacity * sample(), color);
+}
+
 }
 
 [[stitchable]] auto world_position(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
@@ -97,9 +136,27 @@ auto sampled_image(const float2 at, const metal::texture2d<float> source, consta
     return sampled_image(in.at, source, uniforms.presentation);
 }
 
+[[fragment]] float4 present_color_fragment(const Present_sample in [[stage_in]], const metal::texture2d<float> source [[texture(0)]],
+    constant Present_uniforms& uniforms [[buffer(0)]], constant Present_color& color [[buffer(1)]]) {
+    return sampled_color(in.at, source, uniforms, color);
+}
+
+[[fragment]] float4 present_projected_color_fragment(const Present_sample in [[stage_in]], const metal::texture2d<float> source [[texture(0)]],
+    constant Present_projected_uniforms& uniforms [[buffer(0)]], constant Present_color& color [[buffer(1)]]) {
+    return sampled_color(in.at, source, uniforms.presentation, color);
+}
+
 [[kernel]] void present_copy(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> source [[texture(1)]], const uint2 position [[thread_position_in_grid]]) {
     output.write(source.read(position), position);
+}
+
+[[kernel]] void present_convert(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    const metal::texture2d<float, metal::access::read> source [[texture(1)]], constant Present_color& color [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
+    const float4 stored = source.read(position);
+    const bool identity = color.source.encoding == color.destination.encoding && color.source.alpha == color.destination.alpha && color.destination.alpha != metal_pixel_alpha_opaque
+        && color.destination_peak <= 0.0F;
+    output.write(identity ? stored : mapped_premultiplied(display_decoded(stored, color.source), color), position);
 }
 
 [[kernel]] void depth_meters(metal::texture2d<float, metal::access::write> output [[texture(0)]],

@@ -19,11 +19,19 @@ public closed partial record Part {
     public abstract record Drag : Part {
         private protected Drag() { }
 
+        public Option<Func<SKRect, IO<Unit>>> Activated { get; init; }
+
         public abstract View Drawn(PlotPlane plane, params Seq<View> ground);
 
         internal abstract Option<Reply> Grasped(Gesture gesture, HitTarget aim);
 
         internal abstract Option<Reply> Acted(Gesture gesture, HitTarget aim);
+
+        internal abstract bool CanPerform(Act act, HitTarget aim);
+
+        internal abstract bool CanAssign(HitTarget aim);
+
+        internal abstract Option<Reply> Assigned(double value, HitTarget aim);
 
         internal abstract HashSet<Seq<Key>> Offered(LayoutNode owner);
 
@@ -57,18 +65,21 @@ public closed partial record Part {
                 Span = Span(grip.Key),
             })) { Key = Key.Slot.Grips }.Grown();
             return new View.Plotted(plane, ground.Map(node => new Pinned(plane.Center, Changed(node))).Add(new Pinned(plane.Center, handles))) {
-                Behavior = Behavior.None with { Part = this },
+                Behavior = Behavior.None with { Part = Value.Settable ? Some<Part>(this) : None },
+                Style = Look.None with { States = Value.Settable ? [] : [StyleState.Disabled] },
             };
         }
 
         private View Changed(View node) => Value.Changed ? node.WithState(StyleState.Changed) : node;
 
-        private static View Spoken(View node, Grip grip, bool chosen, PlotPlane plane, Option<(PhysicalAxis Along, Axis Axis)> track)
+        private View Spoken(View node, Grip grip, bool chosen, PlotPlane plane, Option<(PhysicalAxis Along, Axis Axis)> track)
             => node with {
                 Key = grip.Key,
                 Style = node.Style with { Role = node.Style.Role | Some(StyleRole.Handle), States = chosen ? node.Style.States.TryAdd(StyleState.Chosen) : node.Style.States },
                 Spoken = node.Spoken.Combine(Accessible.Derived with {
                     Role = track.IsSome ? AccessRole.Slider : AccessRole.Handle,
+                    Label = Value.Name,
+                    Help = Value.Help,
                     Value = track.Map<AccessValue>(axis => new AccessValue.Ranged(axis.Axis, axis.Along.Of(grip.At))).IfNone(() => new AccessValue.Point(plane, grip.At)),
                     Orientation = track.Map(static axis => axis.Along),
                 }),
@@ -77,7 +88,7 @@ public closed partial record Part {
         // --- [GESTURES]
 
         internal override Option<Reply> Grasped(Gesture gesture, HitTarget aim)
-            => from current in Value.Value
+            => from current in Value.Value.Filter(_ => Value.Settable)
                from frame in aim.Frame
                from reply in gesture switch {
                    Gesture.Press press => Pressing(current, press, aim, frame),
@@ -87,14 +98,36 @@ public closed partial record Part {
                select reply;
 
         internal override Option<Reply> Acted(Gesture gesture, HitTarget aim)
-            => from current in Value.Value
+            => from current in Value.Value.Filter(_ => Value.Settable)
                from frame in aim.Frame
                from reply in gesture switch {
                    Gesture.Scroll scroll => Moving(current, aim, frame).Bind(tracking => tracking.Stepped(scroll)),
-                   Gesture.Perform perform => Commanded(current, perform, aim, frame),
+                   Gesture.Perform perform when CanPerform(perform.Act, aim) => Commanded(current, perform, aim, frame),
+                   Gesture.Perform => None,
                    Gesture.Press or Gesture.Magnify or Gesture.Rotate or Gesture.Typed or Gesture.Composing => None,
                }
                select reply;
+
+        internal override bool CanPerform(Act act, HitTarget aim)
+            => Value.Settable && Value.Value.IsSome && aim.Frame.IsSome && act.SwitchPartially(
+                (Drag: this, Aim: aim),
+                @default: static (held, action) => action.Toward.IsSome && held.Drag.Nominates(held.Aim),
+                increment: static held => held.Drag.Nominates(held.Aim),
+                decrement: static held => held.Drag.Nominates(held.Aim),
+                reset: static held => held.Drag.Value.Default.IsSome,
+                delete: static held => held.Drag.Grips.Removable && (held.Drag.Nominates(held.Aim) || held.Drag.Selected.Lead.IsSome),
+                selectAll: static held => held.Drag.Chosen.Exists(static chosen => chosen.Settable));
+
+        internal override bool CanAssign(HitTarget aim)
+            => Value.Settable && Value.Value.IsSome && Grips.Assigned.IsSome && Nominates(aim);
+
+        internal override Option<Reply> Assigned(double value, HitTarget aim)
+            => (from current in Value.Value
+                where double.IsFinite(value) && CanAssign(aim)
+                from grip in Aimed(current, aim)
+                from assign in Grips.Assigned
+                select (current, grip, assign))
+                .Bind(held => Stepped(held.current, start => held.assign(start.Value, held.grip.Key, value).Map(next => start with { Value = next })));
 
         internal override HashSet<Seq<Key>> Offered(LayoutNode owner)
             => toHashSet(owner.Path.Cons(owner.Children.Find(static child => child.View.Key == Some(Key.Slot.Grips))
@@ -105,16 +138,7 @@ public closed partial record Part {
         private Option<Reply> Commanded(T current, Gesture.Perform perform, HitTarget aim, PlotFrame frame)
             => perform.Act.SwitchPartially(
                 (Drag: this, Current: current, Aim: aim, Frame: frame, perform.Modifiers),
-                @default: static (held, act)
-                    => from toward in act.Toward
-                       let sign = held.Frame.Sign(toward)
-                       from reply in toward.Granularity == Granularity.Step && held.Frame.Plane.Dimensions is [var only] && only.Along == toward.Along
-                           ? held.Drag.Incrementing(held.Current, held.Aim, held.Frame, held.Modifiers, sign)
-                           : held.Drag.Nudged(held.Current, held.Aim, held.Modifiers, grip =>
-                               toward.Granularity.Distance(Extent(held.Aim, grip.Key), held.Aim.Owner.Layout.Styled(StyleRole.Grid)[StyleLength.Spacing]).Match(
-                                   Some: stride => held.Frame.Stepped(grip.At, toward.Along, sign, stride),
-                                   None: () => held.Frame.Ended(grip.At, toward.Along, sign)))
-                       select reply,
+                @default: static (held, act) => act.Toward.Bind(toward => held.Drag.Directed(toward, held.Current, held.Aim, held.Frame, held.Modifiers)),
                 increment: static held => held.Drag.Incrementing(held.Current, held.Aim, held.Frame, held.Modifiers, 1),
                 decrement: static held => held.Drag.Incrementing(held.Current, held.Aim, held.Frame, held.Modifiers, -1),
                 reset: static held => held.Drag.Stepped(held.Current, start => held.Drag.Value.Default.Map(rest => start with { Value = rest })),
@@ -124,24 +148,44 @@ public closed partial record Part {
                     .Bind(_ => held.Drag.Stepped(held.Current, start =>
                         Some(start with { Selection = start.Selection.All(held.Drag.Grips.Read(start.Value).Map(static grip => grip.Key)) }))));
 
+        private Option<Reply> Directed(Bearing toward, T current, HitTarget aim, PlotFrame frame, KeyModifiers modifiers) {
+            bool scalar = Grips.Incremented.IsSome || frame.Plane.Dimensions.Count is 1;
+            PhysicalAxis along = scalar && frame.Plane.Dimensions is [var axis] ? axis.Along : toward.Along;
+            int sign = along == toward.Along && frame.Plane is not PlotPlane.Polar
+                ? frame.Sign(toward)
+                : toward.Along == PhysicalAxis.Vertical ? -toward.Sign : toward.Sign;
+            return toward.Granularity.Switch(
+                (Drag: this, Current: current, Aim: aim, Frame: frame, Modifiers: modifiers, Scalar: scalar, Along: along, Sign: sign),
+                step: static held => held.Scalar ? held.Drag.Incrementing(held.Current, held.Aim, held.Frame, held.Modifiers, held.Sign)
+                    : held.Drag.Nudged(held.Current, held.Aim, held.Modifiers,
+                        grip => held.Frame.Stepped(grip.At, held.Along, held.Sign, Extent(held.Aim, grip.Key))),
+                page: static held => held.Scalar && held.Drag.Grips.Incremented.IsSome ? held.Drag.Adjusting(held.Current, held.Aim, held.Sign, Gear.Coarse)
+                    : held.Drag.Nudged(held.Current, held.Aim, held.Modifiers,
+                        grip => held.Frame.Stepped(grip.At, held.Along, held.Sign, held.Aim.Owner.Layout.Styled(StyleRole.Grid)[StyleLength.Spacing])),
+                end: static held => held.Scalar && held.Drag.Grips.Endpoint.IsSome
+                    ? held.Drag.Aimed(held.Current, held.Aim).Bind(grip => held.Drag.Stepped(held.Current, start => held.Drag.Grips.Endpoint
+                        .Bind(move => move(start.Value, grip.Key, held.Sign)).Map(value => start with { Value = value })))
+                    : held.Drag.Nudged(held.Current, held.Aim, held.Modifiers, grip => held.Frame.Ended(grip.At, held.Along, held.Sign)));
+        }
+
         // --- [TRACKING]
 
-        private Tracking<(T Value, Selection Selection, Option<Vector2> Detent)> Tracking((T Value, Selection Selection, Option<Vector2> Detent) origin, CursorShape cursor)
+        private Tracking<DragState> Tracking(DragState origin, CursorShape cursor)
             => new(origin,
-                Seq(Tracking<(T Value, Selection Selection, Option<Vector2> Detent)>.Observe(static held => held.Value, Value.Write))
+                Seq(Tracking<DragState>.Observe(static held => held.Value, Value.Write))
                 + Chosen.Filter(static chosen => chosen.Settable)
-                    .Map(static chosen => Tracking<(T Value, Selection Selection, Option<Vector2> Detent)>.Observe(static held => held.Selection, chosen.Write)).ToSeq(),
+                    .Map(static chosen => Tracking<DragState>.Observe(static held => held.Selection, chosen.Write)).ToSeq(),
                 cursor) {
                 Detent = static held => held.Detent,
             };
 
-        private (T Value, Selection Selection, Option<Vector2> Detent) Origin(T current) => (current, Selected, None);
+        private DragState Origin(T current) => new(current, Selected);
 
-        private Option<Reply> Stepped(T current, Func<(T Value, Selection Selection, Option<Vector2> Detent), Option<(T Value, Selection Selection, Option<Vector2> Detent)>> next)
+        private Option<Reply> Stepped(T current, Func<DragState, Option<DragState>> next)
             => Tracking(Origin(current), CursorShape.Default).Stepped(next);
 
-        private Tracking<(T Value, Selection Selection, Option<Vector2> Detent)> Pressed(T current, CursorShape cursor,
-            Func<(T Value, Selection Selection, Option<Vector2> Detent), Gesture.Press, (T Value, Selection Selection, Option<Vector2> Detent)> step)
+        private Tracking<DragState> Pressed(T current, CursorShape cursor,
+            Func<DragState, Gesture.Press, DragState> step)
             => Tracking(Origin(current), cursor) with { Step = (start, gesture) => gesture is Gesture.Press press ? Some(step(start, press)) : None };
 
         private Option<Reply> Pressing(T current, Gesture.Press press, HitTarget aim, PlotFrame frame)
@@ -175,32 +219,32 @@ public closed partial record Part {
             };
         }
 
-        private Tracking<(T Value, Selection Selection, Option<Vector2> Detent)> Dragging(CursorShape cursor, T current, T grasped, Key key, HitTarget aim, PlotFrame frame) {
+        private Tracking<DragState> Dragging(CursorShape cursor, T current, T grasped, Key key, HitTarget aim, PlotFrame frame) {
             Seq<Grip> read = Grips.Read(grasped).Strict();
             Seq<Key> keys = read.Map(static grip => grip.Key).Strict();
             Seq<Vector2> stops = (Detents + Value.Default.Map(Grips.Read).IfNone([]).Map(static grip => grip.At)).Distinct().Strict();
             float reach = Style(aim, key)[StyleLength.Reach];
-            return Pressed(current, cursor, (origin, press) => {
-                Option<T> spread = press.Scrolled.Y switch {
-                    not 0f and var scrolled when Extent(aim, key) is > 0f and var extent => Grips.Spread(grasped, key, scrolled / extent),
-                    _ => None,
-                };
-                (T Value, Selection Selection, Option<Vector2> Detent) start = origin with {
+            float extent = Extent(aim, key);
+            return Tracking(Origin(current), cursor) with {
+                Advance = Some<Func<DragState, DragState, Gesture, Option<DragState>>>((origin, last, gesture) =>
+                    gesture is Gesture.Press press ? Some(MovedAt(origin, last, press)) : None),
+            };
+
+            DragState MovedAt(DragState origin, DragState last, Gesture.Press press) {
+                Option<T> spread = press.Scrolled.Y is not 0f && extent > 0f ? Grips.Spread(grasped, key, press.Scrolled.Y / extent) : None;
+                DragState start = origin with {
                     Value = spread.IfNone(grasped),
                     Selection = origin.Selection.Pressed(keys, key, press.Modifiers, press.Clicked),
                 };
-                return press.Dragged.IsNone ? start : Dragged(start, press, key, spread.Map(Grips.Read).IfNone(read), aim, frame, stops, reach);
-            });
+                return press.Dragged.IsNone ? start : Dragged(start with { Motion = Segment(last.Motion, press, frame) },
+                    press, key, spread.Map(Grips.Read).IfNone(read), aim, frame, stops, reach);
+            }
         }
 
-        private (T Value, Selection Selection, Option<Vector2> Detent) Dragged(
-            (T Value, Selection Selection, Option<Vector2> Detent) start, Gesture.Press press, Key key,
+        private DragState Dragged(
+            DragState start, Gesture.Press press, Key key,
             Seq<Grip> read, HitTarget aim, PlotFrame frame, Seq<Vector2> stops, float reach) {
-            Vector2 delta = (Vector2)(press.At - press.From);
-            Vector2 travel = (press.Bypasses ? Fine.Map(static fine => (float)fine).IfNone((float)Gear.Fine.Factor) : 1f)
-                * (Travel.Map(move => move(delta)) || Gearing.Map(gearing => frame.Plane.Dimensions.Fold(Vector2.Zero,
-                    (moved, free) => free.Along.With(moved, free.Along.Of(delta) * gearing * frame.Sign(free.Along)))))
-                .IfNone(() => frame.Delta(press.From, press.At).IfNone(Vector2.Zero));
+            Vector2 travel = start.Motion.Map(static segment => segment.Travel).IfNone(Vector2.Zero);
             bool group = start.Selection.Holds(key);
             (Seq<Grip> moving, Seq<Grip> still) = read.Partition(grip => group ? start.Selection.Holds(grip.Key) : grip.Key == key);
             bool snap = !press.Bypasses && press.Modifiers.HasFlag(KeyModifiers.Shift) != Snaps;
@@ -218,10 +262,23 @@ public closed partial record Part {
                 .IfNone(() => Moved(start, detent.Map(to => targets.Map(target => target with { At = to })).IfNone(targets), press.Modifiers) with { Detent = detent });
         }
 
-        private (T Value, Selection Selection, Option<Vector2> Detent) Moved((T Value,
-            Selection Selection, Option<Vector2> Detent) start, Seq<Grip> targets, KeyModifiers modifiers) => Rebuilt(start, Grips.Moved(start.Value, targets, modifiers));
+        private TravelSegment Segment(Option<TravelSegment> previous, Gesture.Press press, PlotFrame frame) {
+            float gear = press.Bypasses ? Fine.Map(static fine => (float)fine).IfNone((float)Gear.Fine.Factor) : 1f;
+            (SKPoint anchor, Vector2 offset) = previous.Match(
+                Some: segment => gear == segment.Factor ? (segment.From, segment.Offset) : (segment.To, segment.Travel),
+                None: () => (press.From, Vector2.Zero));
+            Vector2 delta = (Vector2)(press.At - anchor);
+            Vector2 travelled = (Travel.Map(move => move((Vector2)(press.At - press.From)) - move((Vector2)(anchor - press.From)))
+                || Gearing.Map(gearing => frame.Plane.Dimensions.Fold(Vector2.Zero,
+                    (moved, axis) => axis.Along.With(moved, axis.Along.Of(delta) * gearing * frame.Sign(axis.Along)))))
+                .IfNone(() => frame.Delta(anchor, press.At).IfNone(Vector2.Zero));
+            return new(anchor, press.At, gear, offset, offset + gear * travelled);
+        }
 
-        private Option<Tracking<(T Value, Selection Selection, Option<Vector2> Detent)>> Moving(T current, HitTarget aim, PlotFrame frame)
+        private DragState Moved(DragState start, Seq<Grip> targets, KeyModifiers modifiers)
+            => Rebuilt(start, Grips.Moved(start.Value, targets, modifiers));
+
+        private Option<Tracking<DragState>> Moving(T current, HitTarget aim, PlotFrame frame)
             => from grip in Aimed(current, aim)
                where !aim.Owner.Path.Init.Inits.Exists(prefix => aim.Tree.Index.Find(prefix).Exists(static node => node.View.Behavior.Part.Exists(static part => part is Navigate)))
                select Tracking(Origin(current), DragCursor(frame)) with {
@@ -232,33 +289,56 @@ public closed partial record Part {
                    },
                };
 
-        private (T Value, Selection Selection, Option<Vector2> Detent) Scrolled(
-            (T Value, Selection Selection, Option<Vector2> Detent) start, Grip grip, Gesture.Scroll scroll, PlotFrame frame, float notch) {
+        private DragState Scrolled(
+            DragState start, Grip grip, Gesture.Scroll scroll, PlotFrame frame, float notch) {
             Seq<(PhysicalAxis Along, Axis Axis)> axes = frame.Plane.Dimensions;
             Vector2 delta = scroll.DeviceDelta;
             Option<PhysicalAxis> deviceAxis = axes.Count is 1 ? Some(scroll.Along) : None;
-            return notch > 0f
+            return Grips.Incremented.Match(
+                Some: MovedSteps,
+                None: () => notch > 0f
                 ? axes.Map(free => (free.Along, Count: short.CreateSaturating(deviceAxis.IfNone(free.Along).Of(delta) / notch)))
                     .Filter(static step => step.Count is not 0)
                     .Strict() switch {
                         [] => start,
                         var steps => Moved(start, [grip with { At = steps.Fold(grip.At, (moved, step) => frame.Stepped(moved, step.Along, step.Count, notch)) }], scroll.Modifiers),
                     }
-                : start;
+                : start);
+
+            DragState MovedSteps(Func<T, Key, int, Gear, Option<T>> move) {
+                PhysicalAxis device = scroll.Along;
+                float distance = (device == PhysicalAxis.Horizontal ? 1f : -1f) * device.Of(delta);
+                int steps = !float.IsFinite(distance) ? 0
+                    : scroll.Precise ? notch > 0f ? short.CreateSaturating(distance / notch) : 0
+                    : float.Sign(distance);
+                return steps is 0 ? start
+                    : move(start.Value, grip.Key, steps, Gear.Adjusting(scroll.Modifiers))
+                        .Map(value => start with { Value = value }).IfNone(start);
+            }
         }
 
         private Option<Reply> Nudged(T current, HitTarget aim, KeyModifiers modifiers, Func<Grip, Vector2> move)
             => Aimed(current, aim).Bind(grip => Stepped(current, start => Some(Moved(start, [grip with { At = move(grip) }], modifiers))));
 
         private Option<Reply> Incrementing(T current, HitTarget aim, PlotFrame frame, KeyModifiers modifiers, int sign)
+            => Grips.Incremented.IsSome ? Adjusting(current, aim, sign, Gear.Adjusting(modifiers))
+                : Nudged(current, aim, modifiers, grip => frame.Stepped(grip.At,
+                    frame.Plane.Dimensions is [var axis] ? axis.Along : PhysicalAxis.Horizontal, sign, Extent(aim, grip.Key)));
+
+        private Option<Reply> Adjusting(T current, HitTarget aim, int sign, Gear gear)
             => Aimed(current, aim).Bind(grip => Stepped(current, start =>
-                Grips.Incremented(start.Value, grip.Key, sign).Map(value => start with { Value = value })
-                    || Some(Moved(start, [grip with { At = frame.Stepped(grip.At, PhysicalAxis.Horizontal, sign, Extent(aim, grip.Key)) }], modifiers))));
+                Grips.Incremented.Bind(move => move(start.Value, grip.Key, sign, gear)).Map(value => start with { Value = value })));
 
         // --- [READS]
 
-        private static (T Value, Selection Selection, Option<Vector2> Detent) Rebuilt((T Value,
-            Selection Selection, Option<Vector2> Detent) start, (T Value, HashMap<Key, Option<Key>> Renames) changed) => (changed.Value, start.Selection.Renamed(changed.Renames), start.Detent);
+        private readonly record struct DragState(T Value, Selection Selection, Option<Vector2> Detent = default) {
+            internal Option<TravelSegment> Motion { get; init; }
+        }
+
+        private readonly record struct TravelSegment(SKPoint From, SKPoint To, float Factor, Vector2 Offset, Vector2 Travel);
+
+        private static DragState Rebuilt(DragState start, (T Value, HashMap<Key, Option<Key>> Renames) changed)
+            => start with { Value = changed.Value, Selection = start.Selection.Renamed(changed.Renames) };
 
         private Seq<Key> Removable(T current, HitTarget aim)
             => Grips.Read(current).Map(static grip => grip.Key).Filter(Selected.Holds) switch {
@@ -276,6 +356,11 @@ public closed partial record Part {
             Seq<Key> layer = Layer(aim);
             return aim.Hit.StartsWith(layer) ? aim.Hit.At(layer.Count) : None;
         }
+
+        private bool Nominates(HitTarget aim)
+            => (HitKey(aim) || Selected.Lead).Match(
+                Some: key => aim.Tree.Index.ContainsKey(Layer(aim).Add(key)),
+                None: () => aim.Tree.Index.Find(Layer(aim)).Exists(static handles => handles.Children.Count is 1));
 
         private static CursorShape DragCursor(PlotFrame frame) => frame.Plane is PlotPlane.Track track ? CursorShape.Resizing(track.Along) : CursorShape.Move;
 

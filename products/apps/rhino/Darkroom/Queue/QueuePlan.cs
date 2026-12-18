@@ -19,7 +19,6 @@ using Rasm.RhinoCommon.Render.Effects;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Settings;
-using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Traversals;
 using Rhino;
 
@@ -55,7 +54,9 @@ internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<Queue
     public Option<LocalDate> Date { get; init; }
     public Option<FilePath> Origin { get; init; }
     public Option<QueueProgress> Continuation { get; init; }
+    public HashMap<Guid, string> Omitted { get; init; }
     public bool DeliverOnComplete { get; init; }
+    public bool HasSidecars => DeliverOnComplete && (Output.ExportLut || Output.ExportStMap);
 
     // --- [FILES]
 
@@ -121,10 +122,7 @@ internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<Queue
            let scope = Seq(stamp, NamePart.Create(Guid.CreateVersion7().ToString("N")))
            let version = new OutputVersioning.Unversioned()
            from delivery in IO.lift(DeliverOnComplete
-               ? (Output.Folder.Of(Model), Output.Stem.Of(Model)).Apply((placed, named) => Output with {
-                   Folder = new OutputFolder.Absolute(placed),
-                   Stem = new Stem.Literal(named),
-               }).As()
+               ? Output.Folder.Of(Model).Map(placed => Output with { Folder = new OutputFolder.Absolute(placed) })
                : Output)
            from placed in new FileOutput(folder, stem).Resolve(doc, [
                new OutputName(scope, version, [], None, s_model),
@@ -135,10 +133,13 @@ internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<Queue
                [var model, var job, var schema] => Fin.Succ((Model: model, Job: job, Schema: schema)),
                var other => Fault.Of(DarkroomReason.Missing, other),
            })
-           from copied in Copy(doc, paths.Model)
            let packed = this with { Model = Some(paths.Model), Origin = Origin || Model, Output = delivery }
-           from schema in FilePublication.Write(paths.Schema, DictionaryCodec.Info<QueueJob>().GetJsonSchemaAsNode(), DictionaryCodec.Info<JsonNode>(), FileWriteMode.CreateNew)
-           from job in FilePublication.Write(paths.Job, packed, Codec, FileWriteMode.CreateNew)
+           from staged in new FolderAddress(paths.Job.Folder).Use(IO.lift(static () => DarkroomPlugIn.Now), store =>
+               StagedSet.PublishFiles(store, paths.Job.Folder, Guid.CreateVersion7(), nameof(QueueJob), [
+                   (paths.Model, path => Copy(doc, path).Map(unit)),
+                   (paths.Schema, path => FilePublication.Write(path, DictionaryCodec.Info<QueueJob>().GetJsonSchemaAsNode(), DictionaryCodec.Info<JsonNode>(), FileWriteMode.CreateNew)),
+                   (paths.Job, path => FilePublication.Write(path, packed, Codec, FileWriteMode.CreateNew)),
+               ], static _ => unitIO, Some<Precondition>(new Precondition.Absent())))
            select (packed, paths.Job);
 
     private static IO<FileWritten> Copy(RhinoDoc doc, FilePath path) => Exchange.Write(doc, new WriteTarget.Copy(path), ModelFormat.Default with { Bitmaps = true, RenderMeshes = true });
@@ -146,31 +147,39 @@ internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<Queue
     public IO<Unit> Deliver(RhinoDoc doc, BatchProgress batch) {
         Seq<(QueuedRender First, TakeProgress Second)> finished = Entries.Zip(batch.Takes)
             .Filter(static row => !row.Second.Frames.IsEmpty).Strict();
-        HashSet<(Guid Entry, int Moment)> included = toHashSet(finished.Bind(static row =>
-            toSeq(Enumerable.Range(SequenceNumber.MinValue.To(), row.Second.Frames.Count)).Map(moment => (row.First.Id, moment))));
-        return !Output.ExportLut && !Output.ExportStMap ? unitIO :
+        HashMap<Guid, HashSet<SequenceNumber>> included = toHashMap(finished.Map(static row =>
+            (row.First.Id, toHashSet(row.Second.CompletedPositions))));
+        return !HasSidecars ? unitIO :
             from catalogs in LookLibrary.Of(doc).Read
             from looks in IO.lift(catalogs.Head.ToFin(Fault.Of(DarkroomReason.Missing, nameof(LookLibrary))))
             from active in LookLibrary.ActiveLook(doc).Read
             from stack in EffectList.State<DarkroomEffect, EffectChain>(doc)
             from plan in DeliveryPlan.For(doc, Output with { Targets = [] }, looks, active.Head.Flatten(), stack,
-                finished.Map(static row => row.First), Some(included), Date)
+                finished.Map(static row => row.First), included, Date, Origin)
             from published in DeliveryReading.Publish(doc, plan)
             select unit;
     }
 }
 
-internal sealed record QueuePlan(RenderBatch Batch, RenderPlan Checked, Seq<(Guid Entry, Seq<OutputName> Names)> Names) {
+internal sealed record QueuePlan(RenderBatch Batch, RenderPlan Checked, Seq<Guid> Entries,
+    Seq<(OutputTarget Target, FileExtension Extension, Seq<NamePart> Parts)> Formats) {
     public RenderBatch Sampled => Batch with { Takes = Batch.Takes.Map(static take => take with { Moments = take.Moments.Take(2) }) };
+    public Seq<(Guid Entry, Seq<OutputName> Names)> Names => Entries.Zip(Batch.Takes).Map(row => (row.First,
+        row.Second.Output.ToSeq().Bind(output => Formats.Bind(format =>
+            (row.Second.Moments.IsEmpty ? Seq(Option<SequenceNumber>.None) : row.Second.Moments.Map(static moment => moment.Number))
+                .Map(number => new OutputName(output.Scope, output.Version, format.Parts, number, format.Extension))))));
 
     // --- [PLANS]
 
     public static IO<QueuePlan> Of(RhinoDoc doc, QueueJob job, QueueSettings settings)
+        => Inspect(doc, job, settings).Bind(plan => plan.Materialized(job.Entries));
+
+    public static IO<QueuePlan> Inspect(RhinoDoc doc, QueueJob job, QueueSettings settings)
         => from stack in EffectList.State<DarkroomEffect, EffectChain>(doc)
            from libraries in LookLibrary.Of(doc).Read
            from looks in IO.lift(libraries.Head.ToFin(Fault.Of(DarkroomReason.Missing, nameof(LookLibrary))))
            from active in LookLibrary.ActiveLook(doc).Read
-           from naming in job.Output.Scoped(doc, looks, active.Head.Flatten(), stack, job.Date)
+           from naming in job.Output.Scoped(doc, looks, active.Head.Flatten(), stack, job.Date, job.Origin)
            from parts in IO.lift(job.Output.Parts)
            from targeted in IO.lift(Fault.Unless(!job.DeliverOnComplete || !job.Output.Targets.IsEmpty || job.Output.ExportLut || job.Output.ExportStMap,
                DarkroomReason.Unplanned, nameof(OutputCapture.Targets)))
@@ -179,24 +188,25 @@ internal sealed record QueuePlan(RenderBatch Batch, RenderPlan Checked, Seq<(Gui
                .MapM(row => Taken(doc, job.DeliverOnComplete, settings.KeptSide, row.Entry, row.Entry.Stack(looks, stack), naming.Name(row.Entry), parts)
                    .MapFail(error => error.Is(Errors.Cancelled) ? error : Fault.Of(DarkroomReason.Unplanned, row.Entry.Label, row.Index, error)))
            select new QueuePlan(
-               new RenderBatch(takes.Map(static taken => taken.Take)) { Clock = DarkroomPlugIn.Clock, Failure = settings.Failure },
-               new RenderPlan(doc, takes.Map(static taken => taken.Take.Job), Conversions.Present(job.DeliverOnComplete, job.Output.Output).ToSeq()),
-               job.Entries.Zip(takes).Map(static row => (Entry: row.First.Id, row.Second.Names)));
+               new RenderBatch(takes) { Clock = DarkroomPlugIn.Clock, Failure = settings.Failure },
+               new RenderPlan(doc, takes.Map(static take => take.Job), Conversions.Present(job.DeliverOnComplete, job.Output.Output).ToSeq()),
+               job.Entries.Map(static entry => entry.Id), parts);
 
-    private static IO<(RenderTake Take, Seq<OutputName> Names)> Taken(
+    public IO<QueuePlan> Materialized(Seq<QueuedRender> entries)
+        => entries.Zip(Batch.Takes).MapM(row => row.First.Moments(Checked.Document, row.Second.Job.Camera)
+            .Map(moments => row.Second with { Moments = moments })).Map(takes => this with { Batch = Batch with { Takes = takes } });
+
+    private static IO<RenderTake> Taken(
         RhinoDoc doc, bool deliver, int side, QueuedRender entry, EffectChain stack, Fin<FileOutput> named,
         Seq<(OutputTarget Target, FileExtension Extension, Seq<NamePart> Parts)> parts)
-        => from scope in IO.lift(deliver ? named.Map(Some) : named.ToOption())
-           from moments in entry.Series.Traverse(series => RenderMoment.Of(doc, series.Sequence, series.Rate)).As()
-           let shots = moments.ToSeq().Flatten()
-           let numbers = shots.IsEmpty ? Seq(Option<SequenceNumber>.None) : shots.Map(static shot => shot.Number)
-           let names = scope.ToSeq().Bind(held => parts.Bind(part =>
-               numbers.Map(number => new OutputName(held.Scope, held.Version, part.Parts, number, part.Extension))))
-           let delivered = scope.Filter(_ => deliver && !parts.IsEmpty)
-           select (new RenderTake(entry.Job, delivered, frame => Kept(entry, stack, side, frame)
-               >> (delivered.IsSome
-                   ? IO.lift(parts.Traverse(part => part.Target.Staged(FramePrint.Of(frame), stack, part.Parts)).As())
-                   : IO.pure(Seq<StagedFile>()))) { Moments = shots }, names);
+        => from scope in IO.lift(deliver && !parts.IsEmpty ? named.Map(Some) : Fin.Succ(Option<FileOutput>.None))
+           from frames in IO.lift(Fault.Unless(entry.Frames > 0, RhinoReason.OutOfRange, entry.Frames))
+           from job in entry.JobFor(doc)
+           select new RenderTake(job with { Closes = job.Start is not RenderStart.Region { Output: RegionOutput.Viewport } }, scope,
+               frame => Kept(entry, stack, side, frame)
+               >> (scope.IsSome
+                   ? IO.lift(parts.Traverse(part => part.Target.Staged(FramePrint.Of(frame), stack, part.Parts, entry.PrintDensity)).As())
+                   : IO.pure(Seq<StagedFile>())));
 
     private static IO<Unit> Kept(QueuedRender entry, EffectChain stack, int side, TakeFrame frame)
         => (from stamp in DocumentEvents.Stamp(frame.Document)
@@ -209,6 +219,9 @@ internal sealed record QueuePlan(RenderBatch Batch, RenderPlan Checked, Seq<(Gui
     // --- [STORAGE]
 
     public static IO<long> RequiredKeptBytes(RhinoDoc doc, QueueJob job, QueueSettings settings, HashSet<int> excluded = default)
+        => RequiredStorage(doc, job, settings, excluded).Map(static budget => budget.Kept);
+
+    public static IO<(long Kept, long Delivery)> RequiredStorage(RhinoDoc doc, QueueJob job, QueueSettings settings, HashSet<int> excluded)
         => from bound in IO.lift(PixelExtent.Validated(settings.KeptSide, settings.KeptSide))
            let pending = job.Entries.Map((entry, index) => {
                Option<TakeProgress> previous = job.Continuation.Bind(progress => progress.Batch.Takes.At(index));
@@ -216,22 +229,32 @@ internal sealed record QueuePlan(RenderBatch Batch, RenderPlan Checked, Seq<(Gui
                return (Entry: entry, Frames: excluded.Contains(index) || previous.Exists(static take => take.SkippedAt.IsSome) ? 0 : int.Max(0, entry.Frames - done));
            })
                .Filter(static row => row.Frames > 0).Strict()
-           from sizes in toSeq(pending.GroupBy(static row => (row.Entry.View, row.Entry.Size, row.Entry.Overscan)))
+           from sizes in toSeq(pending.GroupBy(static row => (row.Entry.View, row.Entry.Framing, row.Entry.Size, row.Entry.Overscan)))
                .MapM(views => Extent(doc, views.First().Entry).Map(extent => (Extent: extent, Frames: views.Sum(static entry => (long)entry.Frames))))
+           from effects in job.DeliverOnComplete && !sizes.IsEmpty && !job.Output.Targets.IsEmpty
+               ? from current in EffectList.State<DarkroomEffect, EffectChain>(doc)
+                 from catalogs in LookLibrary.Of(doc).Read
+                 let looks = catalogs.Head.IfNone(LookLibrary.Empty)
+                 select Some(pending.Max(row => row.Entry.Stack(looks, current).Effects.Count(static effect => effect.Runs)))
+               : IO.pure(Option<int>.None)
            let planes = toSeq(GuideRole.Items).Count + 1
-           select long.CreateSaturating(sizes.Map(row => ((Int128)Pixels(row.Extent) + Pixels(row.Extent.Fitted(bound)))
-               * row.Frames * planes * Unsafe.SizeOf<Vector4>()).Sum());
+           select (Kept: long.CreateSaturating(sizes.Map(row => {
+               PixelExtent proxy = row.Extent.Fitted(bound);
+               return ((Int128)Pixels(row.Extent) + (proxy == row.Extent ? 0L : Pixels(proxy))) * row.Frames * planes * Unsafe.SizeOf<Vector4>();
+           }).Sum()),
+               Delivery: effects.Map(active => long.CreateSaturating(sizes.Map(row =>
+                   job.Output.Targets.Map(target => (Int128)target.EstimatedBytes(row.Extent, active)).Sum() * row.Frames).Sum())).IfNone(0L));
 
     private static long Pixels(PixelExtent extent) => (long)extent.Width * extent.Height;
 
     private static IO<Size> Padded(RhinoDoc doc, QueuedRender entry, Size size)
-        => new CameraSource.Rendered(Some(entry.View)).Read(doc)
+        => entry.Camera(doc)
             .Bind(camera => IO.lift(() => camera.Sized(size).Bind(sized => sized.Overscanned(entry.Overscan)).Map(static result => result.Padded.Pixels)));
 
     private static IO<PixelExtent> Extent(RhinoDoc doc, QueuedRender entry)
         => from size in entry.Size switch {
             RenderSize.Fixed { Pixels: var pixels } => IO.pure(pixels),
-            RenderSize.Viewport => entry.View.ViewportSize(doc),
+            RenderSize.Viewport => entry.Source(doc).Bind(view => view.ViewportSize(doc)),
         }
            from padded in entry.Overscan > 0d ? Padded(doc, entry, size) : IO.pure(size)
            from extent in IO.lift(PixelExtent.Validated(padded.Width, padded.Height))

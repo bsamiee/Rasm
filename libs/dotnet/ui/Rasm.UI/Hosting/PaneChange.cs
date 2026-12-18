@@ -40,6 +40,18 @@ public readonly record struct TouchShape(SKRect Frame, Corners Corners, Touches 
 public sealed record BackdropShape(Backdrop Backdrop, SKRect Frame, Corners Corners, CornerCurve Curve, Unicolour Tint) {
     public float Radius { get; init; }
     public float Spacing { get; init; }
+
+    public Option<SKRect> Sampling(SKRect clip)
+        => Some(SKRect.Intersect(Frame, clip)).Filter(static visible => visible is { Width: > 0f, Height: > 0f }).Bind(visible => Backdrop switch {
+            Backdrop.Solid => None,
+            Backdrop.Blur => Some(Expanded(visible, Radius * FilterFunction.Blur.Reach)),
+            Backdrop.Glass glass => Some(Expanded(visible, glass.Refraction.Map(static scale => float.Abs(scale) / 2f).IfNone(0f))),
+        });
+
+    private SKRect Expanded(SKRect visible, float margin) {
+        float reach = margin + Filter.Outset(Backdrop.Effects);
+        return float.IsFinite(reach) && reach > 0f ? SKRect.Inflate(visible, reach, reach) : visible;
+    }
 }
 
 public closed record PaneChange {

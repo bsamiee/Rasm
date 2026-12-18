@@ -1,6 +1,9 @@
 using System.Drawing;
 using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
+using Rasm.Imaging.Pixels;
+using Rasm.Metal.Pipelines;
+using Rasm.RhinoCommon.Display.Conduits;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Viewport.Cameras;
@@ -65,6 +68,15 @@ public static class FrameOverlay {
                     pixels => Drawn(doc, view, displayMode, features, format, pixels), view);
         }))
             .OnMainThread;
+
+    [SupportedOSPlatform("macos")]
+    public static IO<TextureLease> Upload(RhinoDoc doc, CameraView camera, Guid displayMode, OverlayFeatures features, TexturePool textures)
+        => from extent in IO.lift(PixelExtent.Validated(camera.Pixels.Width, camera.Pixels.Height))
+           from rows in Draw(doc, camera, displayMode, features, new OverlayFormat.Rgba())
+           from texture in IO.lift(() => rows.TryGetMemory(out Memory<byte> pixels)
+               ? new PixelView(extent, rows.Width, DisplayPixelFormat.Rgba8, pixels.Span).Upload(textures)
+               : Fault.Of(RhinoReason.Mismatched, camera.Pixels))
+           select texture;
 
     private static unsafe rhino_status Drawn(RhinoDoc doc, ViewInfo view, Guid displayMode, OverlayFeatures features, OverlayFormat format, rhino_pixels* pixels) {
         rhino_render_overlay overlay = new() {

@@ -237,7 +237,6 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             )
         },
     )
-    .map(Case::concurrent)
     .chain(Case::per_call(
         iproduct!(Depth::VARIANTS, NODES),
         |(&depth, nodes)| Id::new("ifcx-compose", depth.into(), Size::new(u64::from(nodes), "nodes")),
@@ -382,8 +381,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 })?;
                 Ok(digest(placed.iter().flat_map(|(low, high)| iter::chain(low, high)).map(|value| (value * 1.0e6).round().to_le_bytes())))
             },
-        )
-        .map(Case::concurrent),
+        ),
     )
     .chain(
         Case::new(
@@ -444,8 +442,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok(digest(stations.into_iter().map(|station| (station * 1.0e6).round().to_le_bytes())))
             },
-        )
-        .map(Case::concurrent),
+        ),
     )
 }
 

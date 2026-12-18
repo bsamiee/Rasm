@@ -114,7 +114,7 @@ file sealed record Clock<TDate>(Func<TDate, (int Index, int Count)> Placed, Func
                         (_, true) => Gear.Fine,
                         _ => Gear.Normal,
                     })).IfNone(held), HashMap<Key, Option<Key>>())) {
-                    Incremented = (held, _, sign) => Some(Shifted(held, sign, Gear.Normal)),
+                    Incremented = Some<Func<TDate, Key, int, Gear, Option<TDate>>>((held, _, sign, gear) => Some(Shifted(held, sign, gear))),
                 }) {
                     Ground = Some(CursorShape.Resizing(PhysicalAxis.Horizontal)),
                 }.Drawn(PlotPlane.Track.Unit(PhysicalAxis.Horizontal), new View.Text(bound.Name) { Role = TypeRole.Label, MaxLines = 1 }),

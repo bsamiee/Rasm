@@ -24,7 +24,7 @@ public sealed class PostgresCluster : IAsyncLifetime {
     private readonly IContainer _pool;
 
     public PostgresCluster() {
-        PostgreSqlBuilder node = new PostgreSqlBuilder(ContainerImages.Pinned.PostgresTextSearch)
+        PostgreSqlBuilder node = new PostgreSqlBuilder(ContainerImages.Pinned("postgres-text-search"))
             .WithNetwork(_network)
             .WithCommand(new OverwriteEnumerable<string>([
                 "-c", "listen_addresses=*", "-c", "wal_level=logical",
@@ -41,7 +41,7 @@ public sealed class PostgresCluster : IAsyncLifetime {
                 gosu postgres pg_basebackup -h {Primary} -U "$POSTGRES_USER" -D "$PGDATA" -R -X stream -c fast
                 exec docker-entrypoint.sh postgres -c hot_standby_feedback=on "$@"
                 """, "--").Build();
-        _pool = new ContainerBuilder(ContainerImages.Pinned.PgBouncer)
+        _pool = new ContainerBuilder(ContainerImages.Pinned("pg-bouncer"))
             .WithNetwork(_network)
             .WithPortBinding(PostgreSqlBuilder.PostgreSqlPort, assignRandomHostPort: true)
             .WithEnvironment("DB_HOST", Primary)

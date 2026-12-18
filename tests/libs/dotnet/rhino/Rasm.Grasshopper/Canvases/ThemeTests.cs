@@ -23,8 +23,9 @@ public sealed class ThemeTests {
             Assert.All([Face, Message, InputIcon, Tentative], id => skin.Set(id, baseColour));
             skin.Inherit(Side, Face);
             TintedSkin tint = new(new Unicolour(ColourSpace.Rgb, 0.5, 0.5, 0.5), new Unicolour(ColourSpace.Rgb, 0, 0, 1));
-            Assert.All([Side, Message, InputIcon, Tentative], id => Assert.True(tint.Bound(id, skin).IsNone));
-            Color changed = Assert.Single(tint.Bound(Face, skin).ToSeq()).Value.ToEto();
+            Seq<SkinEdit> edits = tint.Apply(skin);
+            Assert.All([Side, Message, InputIcon, Tentative], id => Assert.DoesNotContain(edits, edit => edit.Property == id));
+            Color changed = Assert.Single(edits.OfType<SkinEdit.Set>(), edit => edit.Property == Face).Binding.Value.ToEto();
             Assert.Equal(baseColour.Ab, changed.Ab);
             Assert.True(changed.B >= changed.R);
             Assert.NotEqual(baseColour.Rb, changed.Rb);
@@ -35,7 +36,7 @@ public sealed class ThemeTests {
         => RhinoHost.RunAsync(IO.lift(static () => {
             const PropertyId Width = PropertyId.Lit | PropertyId.Shape | PropertyId.Thickness;
             GrasshopperTheme theme = new("Invalid") {
-                Skin = static (id, _) => id == Width ? Some(Binding.Literal(SkinValue.From(Colors.Blue))) : None,
+                Skin = static _ => [new SkinEdit.Set(Width, Binding.Literal(SkinValue.From(Colors.Blue)))],
             };
             Assert.Equal("Lit.Shape.Thickness", Expect.FailedReason(theme.Definition, RhinoReason.Invalid).Subject);
         }).OnMainThread);

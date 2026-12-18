@@ -10,6 +10,7 @@
 #include <functional>
 #include <iterator>
 #include <memory>
+#include <limits>
 #include <numeric>
 #include <optional>
 #include <ranges>
@@ -420,12 +421,38 @@ auto draw_cache(Scene& state, const Reader& reader, std::uint32_t primitive, con
     });
 }
 
-auto draw_geometry(CRhinoDisplayPipeline& pipeline, const Reader& reader, const Geometry& geometry, Primitive_cache& built, const Look& look) -> void {
+auto draw_geometry(CRhinoDisplayPipeline& pipeline, const Reader& reader, const rhino_geometry_primitive& row, const Geometry& geometry, Primitive_cache& built, const Look& look) -> void {
     const ON_Color fill = with_opacity(look.fill, look.opacity);
     const ON_Color stroke = with_opacity(look.stroke, look.opacity);
     const ON_Color ink = with_opacity(look.ink, look.opacity);
-    const auto outline = painted(look.stroke, look.opacity);
+    const auto outline = look.width > 0.0 ? painted(look.stroke, look.opacity) : std::nullopt;
     const auto solid = values::borrowed(built.solid.get());
+    const auto drew_silhouette = [&] {
+        const auto draw = [&](Solid& held, const ON_Color& color) {
+            const auto create = [&] {
+                const auto prior = held.rendered.transform([](const Render_form& rendered) { return rendered.parameters; });
+                const auto form = render_form(held, built.filled, document_of(reader.evaluation()));
+                const auto current = held.rendered.transform([](const Render_form& rendered) { return rendered.parameters; });
+                const auto renew = [&](const ON_Brep& source) {
+                    auto object = std::make_unique<CRhinoBrepObject>();
+                    object->SetBrep(new ON_Brep{source});
+                    held.silhouette = std::move(object);
+                };
+                !held.silhouette || prior != current ? std::ranges::for_each(form, renew) : static_cast<void>(0);
+            };
+            held.form ? create() : static_cast<void>(0);
+            const auto drawn = [&](const Layer& layer) {
+                const auto period = static_cast<unsigned int>(std::clamp(std::round((look.dash_on + look.dash_off) * look.dpi), 2.0, 32.0));
+                const auto dash = static_cast<unsigned int>(std::clamp(std::round(look.dash_on * look.dpi), 1.0, static_cast<double>(period - 1U)));
+                const unsigned int all = std::numeric_limits<unsigned int>::max();
+                const unsigned int pattern = look.dash_on > 0.0 && look.dash_off > 0.0
+                    ? std::ranges::fold_left(std::views::indices(32U), 0U, [&](unsigned int bits, unsigned int index) { return bits | ((index % period < dash ? 1U : 0U) << index); }) : all;
+                pipeline.DrawSilhouette(held.silhouette.get(), static_cast<float>(look.width * look.dpi) + layer.spread, *layer.stroke, pattern);
+            };
+            held.silhouette ? draw_layers(pipeline, halo_of(look), Layer{.spread = 0.0F, .stroke = color, .accent = color}, drawn) : static_cast<void>(0);
+        };
+        std::ranges::for_each(solid, [&](Solid& held) { std::ranges::for_each(outline, [&](const ON_Color& color) { draw(held, color); }); });
+    };
     const auto material = solid.and_then([&](Solid& held) -> std::optional<CDisplayPipelineMaterial&> {
         return held.material && shades(*held.material, fill, pipeline.ModelTransform()) ? std::optional<CDisplayPipelineMaterial&>{*held.material} : std::nullopt;
     });
@@ -433,33 +460,56 @@ auto draw_geometry(CRhinoDisplayPipeline& pipeline, const Reader& reader, const 
         prepared.m_FrontMaterial.SetDiffuse(prepared.m_FrontMaterial.m_textures.Count() > 0 ? ON_Color::White : ON_Color{fill.Red(), fill.Green(), fill.Blue()});
         prepared.m_FrontMaterial.SetTransparency(fill.FractionAlpha());
     });
+    const auto shaded = [&](std::invocable auto draw) {
+        const auto translucent = [&] {
+            pipeline.PushDepthWriting(false);
+            const boost::scope::scope_exit depth{[&pipeline] noexcept { pipeline.PopDepthWriting(); }};
+            std::invoke(draw);
+        };
+        fill.FractionAlpha() > 0.0 ? translucent() : std::invoke(draw);
+    };
+    const bool faces = row.display == rhino_geometry_display_faces;
+    const std::optional<ON_Color> wires = faces ? std::nullopt : outline;
     const auto draw_form = [&](Solid& held) {
         const auto rendered = material ? render_form(held, built.filled, document_of(reader.evaluation())) : std::nullopt;
-        std::ranges::for_each(rendered, [&](const ON_Brep& shaded) { pipeline.DrawShadedBrep(&shaded, &*material, &built.filled); });
+        std::ranges::for_each(rendered, [&](const ON_Brep& brep) { shaded([&] { pipeline.DrawShadedBrep(&brep, &*material, &built.filled); }); });
         std::ranges::for_each(
-            values::borrowed(held.form.get()), [&](const ON_Brep& form) { std::ranges::for_each(outline, [&](const ON_Color& wire) { pipeline.DrawBrep(&form, wire, 1, false, &held.wires); }); });
+            values::borrowed(held.form.get()), [&](const ON_Brep& form) { std::ranges::for_each(wires, [&](const ON_Color& wire) { pipeline.DrawBrep(&form, wire, 1, false, &held.wires); }); });
     };
     const auto colored = [&](std::invocable auto drawn) {
         pipeline.PushObjectColor(stroke);
         const boost::scope::scope_exit popped{[&pipeline] noexcept { pipeline.PopObjectColor(); }};
         std::invoke(drawn);
     };
-    geometry.visit(values::Overloaded{
+    const auto drew_model = [&] { geometry.visit(values::Overloaded{
         [&](const std::shared_ptr<const ON_PointCloud>& cloud) {
             std::ranges::for_each(
                 point_style(look, outline.has_value()), [&](ERhinoPointStyle shape) { pipeline.DrawPointCloud(*cloud, static_cast<float>(look.extent * look.dpi), shape, stroke, &built.filled); });
         },
         [&](const std::shared_ptr<const ON_Mesh>& mesh) {
-            std::ranges::for_each(
-                material, [&](const CDisplayPipelineMaterial& prepared) { pipeline.DrawShadedMeshes(std::array{mesh.get()}.data(), 1, &prepared, std::array{&built.filled}.data()); });
-            std::ranges::for_each(solid, [&](Solid& held) { std::ranges::for_each(outline, [&](const ON_Color& wire) { pipeline.DrawWireframeMesh(*mesh, wire, &held.wires); }); });
+            std::ranges::for_each(material, [&](const CDisplayPipelineMaterial& prepared) {
+                shaded([&] { pipeline.DrawShadedMeshes(std::array{mesh.get()}.data(), 1, &prepared, std::array{&built.filled}.data()); });
+            });
+            std::ranges::for_each(solid, [&](Solid& held) { std::ranges::for_each(wires, [&](const ON_Color& wire) { pipeline.DrawWireframeMesh(*mesh, wire, &held.wires); }); });
         },
         [&](const std::shared_ptr<const ON_SubD>&) {
             CRhinoSubDDisplayAttributes attributes;
-            attributes.m_bDrawEdges = outline.has_value();
-            attributes.m_bDrawSurface = material.has_value();
-            attributes.SetMaterialOverride(material ? &*material : nullptr);
-            std::ranges::for_each(solid, [&](const Solid& held) { colored([&] { pipeline.DrawSubD(held.subd, attributes); }); });
+            std::ranges::for_each(solid, [&](const Solid& held) {
+                const auto surface = [&](const CDisplayPipelineMaterial& prepared) {
+                    attributes.m_bDrawEdges = false;
+                    attributes.m_bDrawSurface = true;
+                    attributes.SetMaterialOverride(&prepared);
+                    shaded([&] { pipeline.DrawSubD(held.subd, attributes); });
+                };
+                const auto trace = [&](const ON_Color&) {
+                    attributes.m_bDrawEdges = true;
+                    attributes.m_bDrawSurface = false;
+                    attributes.SetMaterialOverride(nullptr);
+                    colored([&] { pipeline.DrawSubD(held.subd, attributes); });
+                };
+                std::ranges::for_each(material, surface);
+                std::ranges::for_each(wires, trace);
+            });
         },
         [&](const std::shared_ptr<const ON_Annotation>&) {
             std::ranges::for_each(solid, [&](const Solid& held) {
@@ -471,7 +521,30 @@ auto draw_geometry(CRhinoDisplayPipeline& pipeline, const Reader& reader, const 
         [&](const std::shared_ptr<const ON_NurbsCage>& cage) { colored([&] { pipeline.DrawNurbsCage(*cage); }); },
         [&]<values::One_of<ON_Brep, ON_Surface> Built>(const std::shared_ptr<const Built>&) { std::ranges::for_each(solid, draw_form); },
         []<values::One_of<ON_Curve, ON_Hatch> Built>(const std::shared_ptr<const Built>&) {}
-    });
+    }); };
+    const auto drew_edges = [&] {
+        const int bias = pipeline.ZBiasMode();
+        pipeline.SetZBiasMode(ZBM_TOWARDS_CAMERA);
+        const boost::scope::scope_exit restored{[&pipeline, bias] noexcept { pipeline.SetZBiasMode(bias); }};
+        std::ranges::for_each(outline, [&](const ON_Color& color) {
+            const Ink ink = ink_of(color, look, 0.0F, halo_of(look));
+            std::ranges::for_each(built.strokes, [&](Stroke& edge) { draw_curve(pipeline, *edge.curve, ink, edge.cache); });
+        });
+    };
+    switch (row.display) {
+    case rhino_geometry_display_default:
+    case rhino_geometry_display_faces:
+        drew_model();
+        break;
+    case rhino_geometry_display_silhouette:
+        drew_silhouette();
+        break;
+    case rhino_geometry_display_edges:
+    case rhino_geometry_display_boundary:
+    case rhino_geometry_display_features:
+        drew_edges();
+        break;
+    }
 }
 
 }
@@ -482,8 +555,8 @@ auto draw(Scene& state, const Reader& reader, std::uint32_t primitive, std::uint
     Primitive_cache& built = reader.cache(primitive);
     reader.rows().primitives[primitive].shape.visit(values::Overloaded{
         [&](const rhino_geometry_primitive& geometry) {
-            draw_cache(state, reader, primitive, look, view, pipeline);
-            draw_geometry(pipeline, reader, reader.rows().geometries[geometry.geometry], built, look);
+            geometry.display == rhino_geometry_display_default ? draw_cache(state, reader, primitive, look, view, pipeline) : static_cast<void>(0);
+            draw_geometry(pipeline, reader, geometry, reader.rows().geometries[geometry.geometry], built, look);
         },
         [&](const rhino_label&) {
             const bool backed = std::ranges::any_of(indices_of(reader.row().primitives), [&reader](std::uint32_t sibling) { return reader.cache(sibling).fill != nullptr; });
@@ -543,7 +616,7 @@ auto draw(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> points, c
                 diameter + layer.spread,
                 width + layer.spread,
                 std::max(inner - layer.spread, 0.0F),
-                0.0F,
+                look.row.get().point_rotation,
                 true,
                 false);
         };

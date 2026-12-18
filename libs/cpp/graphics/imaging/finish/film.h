@@ -41,6 +41,7 @@ typedef struct Damage_marks {
     float scratch_run;
     float opacity;
     float gate;
+    packed_float4 window;
 } Damage_marks;
 
 typedef struct Flicker_gain {
@@ -52,7 +53,7 @@ typedef struct Flicker_gain {
 
 static_assert(sizeof(Mark_parameters) == 20U && alignof(Mark_parameters) == 4U);
 static_assert(sizeof(Spot_parameters) == 144U && alignof(Spot_parameters) == 8U);
-static_assert(sizeof(Damage_marks) == 536U && alignof(Damage_marks) == 8U);
+static_assert(sizeof(Damage_marks) == 552U && alignof(Damage_marks) == 8U);
 static_assert(sizeof(Flicker_gain) == 32U && alignof(Flicker_gain) == 4U);
 #ifdef __METAL_VERSION__
 
@@ -131,8 +132,7 @@ static inline auto spots(const Spot_parameters spot, const metal_scatter_paramet
 }
 
 template <typename Paint>
-static inline auto film_damage(const float4 color, const uint2 position, const float2 extent, const Damage_marks marks, const Paint paint) -> float4 {
-    const float2 offset = pixel_offset(position, extent);
+static inline auto film_damage(const float4 color, const float2 offset, const float2 extent, const Damage_marks marks, const Paint paint) -> float4 {
     const auto scratched = [&] {
         const uint2 scratch = mark_fields(marks.scratches, 3U);
         return scratch.x != 0U ? scratches(marks, scratch.y, offset, extent) : float2(0.0F);

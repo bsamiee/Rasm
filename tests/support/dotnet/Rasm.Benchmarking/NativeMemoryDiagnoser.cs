@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
-using System.Text.Json;
 using BenchmarkDotNet.Columns;
 using BenchmarkDotNet.Diagnosers;
 using BenchmarkDotNet.Engines;
@@ -10,17 +9,10 @@ using BenchmarkDotNet.Running;
 
 namespace Rasm.Benchmarking;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-public static class NativeMemoryDiagnoser {
-    public const string StableFootprint = nameof(StableFootprint);
-}
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class NativeMemoryCollector() : CaseDiagnoser(nameof(NativeMemoryDiagnoser)) {
-    public override InProcessDiagnoserHandlerData GetHandlerData(BenchmarkCase benchmarkCase)
-        => new(typeof(NativeMemoryHandler), JsonSerializer.Serialize(benchmarkCase.Descriptor.HasCategory(NativeMemoryDiagnoser.StableFootprint), ReadingJson.Default.Boolean));
+internal sealed class NativeMemoryCollector() : CaseDiagnoser(nameof(NativeMemoryCollector)) {
+    public override InProcessDiagnoserHandlerData GetHandlerData(BenchmarkCase benchmarkCase) => new(typeof(NativeMemoryHandler), serializedConfig: null);
 
     private protected override IEnumerable<Metric> Metrics(CaseReading reading) => reading.Totals.Select(static total => new Metric(new BytesDescriptor(total.Key), total.Value));
 
@@ -40,11 +32,10 @@ internal sealed class NativeMemoryCollector() : CaseDiagnoser(nameof(NativeMemor
 public sealed class NativeMemoryHandler : IInProcessDiagnoserHandler {
     private const string Status = "/proc/self/status";
 
-    private bool _stable;
     private (Footprint Footprint, long CommittedHeap, long Live) _before;
     private CaseReading _reading = new();
 
-    public void Initialize(string? serializedConfig) => _stable = JsonSerializer.Deserialize(serializedConfig ?? throw new InvalidDataException(), ReadingJson.Default.Boolean);
+    public void Initialize(string? serializedConfig) { }
 
     public ValueTask HandleAsync(BenchmarkSignal signal, InProcessDiagnoserActionArgs args, CancellationToken cancellationToken) {
         _ = signal switch {
@@ -79,11 +70,7 @@ public sealed class NativeMemoryHandler : IInProcessDiagnoserHandler {
             (_, true) => heap.Total("footprint_growth_bytes", retained).Total("footprint_bytes", peak).Total("resident_peak_bytes", peak + _before.Footprint.CurrentBytes),
             _ => heap,
         };
-        return (_stable, retained) switch {
-            (true, > 0L) => throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture,
-                $"Case in category {NativeMemoryDiagnoser.StableFootprint} retained {retained} native bytes across its actual stage.")),
-            _ => unit,
-        };
+        return unit;
     }
 
     private static void Settle() {

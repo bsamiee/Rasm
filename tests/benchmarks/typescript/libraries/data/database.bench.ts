@@ -5,7 +5,7 @@ import { Pglite } from '@rasm/database/dialects/postgres/pglite';
 import { SqliteNode } from '@rasm/database/dialects/sqlite/node';
 import type { Engine } from '@rasm/database/engine';
 import { Table } from '@rasm/database/schema/table';
-import { Array, Effect, identity, Layer, Number, Record, Schema } from 'effect';
+import { Array, Effect, Layer, Number, Record, Schema } from 'effect';
 import type { SqlClient, SqlError } from 'effect/sql';
 import { assert, describe, it } from 'vitest';
 
@@ -34,7 +34,6 @@ describe('@rasm/database', () => {
                         work: ({ run, indexed }) => run(Catalog.plan(indexed)),
                         verify: ({ statements, concurrent }, { names }) => assert.deepStrictEqual([...statements, ...concurrent].flatMap((statement) => Array.fromNullishOr(/^create index\b.+?\bon "(?<table>[^"]+)"/isv.exec(statement)?.groups?.['table'])).toSorted(), names.toSorted()),
                         digest: ({ statements, concurrent }) => [statements, concurrent],
-                        cost: identity,
                     }),
                 ]),
             );
@@ -64,7 +63,7 @@ describe('@rasm/database', () => {
             }).pipe(Effect.provideContext(context));
             yield* Effect.promise(() =>
                 Workload.measure(bench, inputs, (workload) => [
-                    workload('Table.insert rows', { work: ({ rows }) => run(Table.insert(written, rows)), verify: (inserted, { rows }) => assert.deepStrictEqual(inserted, rows), cost: identity, beforeEach: () => run(Table.remove(written, { id: { gte: 0 } })).then(() => undefined) }),
+                    workload('Table.insert rows', { work: ({ rows }) => run(Table.insert(written, rows)), verify: (inserted, { rows }) => assert.deepStrictEqual(inserted, rows), beforeEach: () => run(Table.remove(written, { id: { gte: 0 } })).then(() => undefined) }),
                     workload('Table.select rows', {
                         work: ({ stored }) => run(Table.select(stored, { level: { between: LEVELS } }, { order: ['id'] })),
                         verify: (selected, { rows }) =>
@@ -72,7 +71,6 @@ describe('@rasm/database', () => {
                                 selected,
                                 rows.filter(({ level }) => Number.between(level, { minimum: LEVELS[0], maximum: LEVELS[1] })),
                             ),
-                        cost: identity,
                     }),
                 ]),
             );

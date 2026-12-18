@@ -38,7 +38,7 @@ public static class HiddenLineObjects {
         Seq<RhinoObject> subjects = default, Seq<ClippingPlaneObject> clippers = default, Option<Guid> viewport = default)
         => (from valid in IO.lift(Fault.Unless(placement.IsValid, RhinoReason.Invalid, placement))
             let strokes = lines.Choose(item => item.Line.Role.Map(role => (item.Curve, Role: role))).Strict()
-            from styles in strokes.Map(static item => item.Role).Distinct().MapM(role => Styled(doc, lineGroup, role, attributes).Map(style => (role, style)))
+            from styles in strokes.Map(static item => item.Role).Distinct().MapM(role => Styled(doc, lineGroup.Stroke(role), attributes).Map(style => (role, style)))
             let byRole = toHashMap(styles)
             let cuts = toSeq(lines.Choose(item =>
                     from subject in item.Line.Subject
@@ -56,15 +56,14 @@ public static class HiddenLineObjects {
             from ids in ObjectEdits.Add(doc, curves + fills.Flatten())
             select ids).Bracket().OnMainThread;
 
-    private static IO<ObjectAttributes> Styled(RhinoDoc doc, LineGroup lineGroup, LineRole role, ObjectAttributes attributes)
+    private static IO<ObjectAttributes> Styled(RhinoDoc doc, StrokeStyle style, ObjectAttributes attributes)
         => from held in use(attributes.Duplicate)
-           let width = lineGroup.Width(role.Weight)
-           from linetype in (role.Type == LineType.Continuous
+           from linetype in (style.IsContinuous
                ? (LinetypeRef)new LinetypeRef.Continuous()
-               : new LinetypeRef.Row(new ComponentRef<Linetype>.ByName(Linetypes.Name(role.Type, width)))).Resolve(doc)
+               : new LinetypeRef.Row(new ComponentRef<Linetype>.ByName(Linetypes.Name(style)))).Resolve(doc)
            from styled in IO.lift(() => {
                (held.LinetypeSource, held.LinetypeIndex, held.PlotWeightSource, held.PlotWeight) =
-                   (ObjectLinetypeSource.LinetypeFromObject, linetype, ObjectPlotWeightSource.PlotWeightFromObject, PlotWeight.Of(width).ToHost());
+                   (ObjectLinetypeSource.LinetypeFromObject, linetype, ObjectPlotWeightSource.PlotWeightFromObject, PlotWeight.Of(style.Width).ToHost());
            })
            select held;
 

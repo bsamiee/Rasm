@@ -1,12 +1,12 @@
 import { createRequire, findPackageJSON } from 'node:module';
 import { basename, dirname, isAbsolute, join, posix, relative, win32 } from 'node:path';
-import { escapeGlob, normalizePath } from '@nx/devkit';
-import { getDaemonClientEnvGeneration, hashObject, type PackageJsonDependencySection, PluginCache } from '@nx/devkit/internal';
+import { detectPackageManager, type ExecutorContext, escapeGlob, getPackageManagerCommand, normalizePath } from '@nx/devkit';
+import { createTaskId, getDaemonClientEnvGeneration, hashObject, type PackageJsonDependencySection, PluginCache } from '@nx/devkit/internal';
 import detectIndent from 'detect-indent';
 import { detectNewlineGraceful } from 'detect-newline';
-import { Array, Effect, FileSystem, Function, flow, Option, Record, Result, Schema, type SchemaAST, SchemaTransformation, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, FileSystem, Function, flow, Option, Record, Result, Schema, type SchemaAST, SchemaTransformation, String, Struct, UndefinedOr } from 'effect';
 import { applyEdits, type JSONPath, type ModificationOptions, modify } from 'jsonc-parser';
-import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
+import { cacheDirectoryForWorkspace, workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { isContainedRelativePath } from 'nx/src/utils/path';
 import { NxError } from '#/errors';
 
@@ -60,6 +60,19 @@ const NxWorkspace = {
     Dependencies,
     dataDirectory: (workspaceRoot: string, ...segments: readonly string[]): string => join(workspaceDataDirectoryForWorkspace(workspaceRoot), ...segments),
     isolatedDirectories: (root: string) => ({ NX_WORKSPACE_DATA_DIRECTORY: join(root, 'workspace-data'), NX_CACHE_DIRECTORY: join(root, 'cache') }),
+    restore: ({ root, taskGraph, projectName = '', targetName = '', configurationName }: Pick<ExecutorContext, 'root' | 'taskGraph' | 'projectName' | 'targetName' | 'configurationName'>) => {
+        const prerequisites = taskGraph?.dependencies[createTaskId(projectName, targetName, configurationName)] ?? [];
+        const manager = detectPackageManager(root);
+        const { exec, ciInstall } = getPackageManagerCommand(manager, root);
+        const env = { NX_CACHE_DIRECTORY: cacheDirectoryForWorkspace(root), NX_WORKSPACE_DATA_DIRECTORY: workspaceDataDirectoryForWorkspace(root), NX_PROJECT_GRAPH_CACHE_DIRECTORY: undefined, CACHE_DIR: undefined };
+        return (tree: string) =>
+            Effect.gen(function* () {
+                const { run } = yield* Effect.promise(() => import('@rasm/process/child/run'));
+                const install = manager === 'pnpm' ? (['pnpm', 'install', '--frozen-lockfile', '--offline', '--frozen-store', '--store-dir', (yield* run(['pnpm', 'store', 'path'], { cwd: root })).stdout.trim()] as const) : String.split(ciInstall, ' ');
+                yield* run(install, { cwd: tree });
+                yield* Effect.forEach(prerequisites, ({ id }) => run([...String.split(exec, ' '), 'nx', 'run', id], { cwd: tree, env, stdout: 'inherit', stderr: 'inherit' }), { discard: true });
+            });
+    },
     ancestorsOrSelf: (at: string): readonly string[] => [at, ...ancestors(at)],
     fileset: (path: string, ...globs: readonly string[]): string => posix.join('{workspaceRoot}', escapeGlob(path), ...globs),
     projectAt: (root: string): string => `directory:${escapeGlob(root)}`,

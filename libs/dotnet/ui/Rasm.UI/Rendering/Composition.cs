@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Rasm.UI.Media;
+using Rasm.UI.Mounting;
 using Rasm.UI.Plotting;
 using SkiaSharp;
 
@@ -7,7 +8,11 @@ namespace Rasm.UI.Rendering;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record Composition(SKSize Size, params Seq<(Painting Painting, SKRect Frame, float Opacity)> Panes) {
+public sealed record CompositionPane(Painting Painting, SKRect Frame, float Opacity) {
+    public Option<SKRect> Clip { get; init; }
+}
+
+public sealed record Composition {
 
     // --- [TARGETS]
 
@@ -16,7 +21,17 @@ public sealed record Composition(SKSize Size, params Seq<(Painting Painting, SKR
     private static readonly SKSamplingOptions s_sampling = new(SKFilterMode.Linear);
     private static readonly SKImageInfo s_document = new(0, 0, SKColorType.Rgba8888, SKAlphaType.Premul, SKColorSpace.CreateSrgb());
 
+    public Composition(SKSize size, params Seq<(Painting Painting, SKRect Frame, float Opacity)> panes)
+        : this(size, panes.Map(static pane => new CompositionPane(pane.Painting, pane.Frame, pane.Opacity)).Strict()) { }
+
+    private Composition(SKSize size, Seq<CompositionPane> layers) => (Size, Panes) = (size, layers);
+
+    public SKSize Size { get; init; }
+    public Seq<CompositionPane> Panes { get; init; }
     public Option<SKImage> Behind { get; init; }
+
+    public static Composition Mounted(SKSize size, Seq<MountedPane> panes, SKPoint origin = default)
+        => new(size, panes.Map(pane => new CompositionPane(pane.Painting, Offset(pane.Frame, origin), pane.Opacity) { Clip = Offset(pane.Clip, origin) }).Strict());
 
     internal static SKSizeI Pixels(SKSize size, float scale) => SKRectI.Ceiling(SKRect.Create(size.Width * scale, size.Height * scale), outwards: true).Size;
 
@@ -74,16 +89,20 @@ public sealed record Composition(SKSize Size, params Seq<(Painting Painting, SKR
         return Composed(info, (cache, pane) => Placed(canvas, cache, pane));
     }
 
-    private Fin<Unit> Composed(SKImageInfo info, Func<PaintCache, (Painting Painting, SKRect Frame, float Opacity), Fin<Unit>> place) {
+    private Fin<Unit> Composed(SKImageInfo info, Func<PaintCache, CompositionPane, Fin<Unit>> place) {
         using PaintCache cache = new(new PaintDevice.Raster(), info, s_scaled);
-        return Panes.Traverse(pane => place(cache, pane)).As().Map(static _ => unit);
+        return Panes.Filter(static pane => pane.Opacity > 0f && pane.Clip.ForAll(static clip => clip is { Width: > 0f, Height: > 0f }))
+            .FoldM(unit, (_, pane) => place(cache, pane)).As();
     }
 
-    private Fin<Unit> Placed(SKCanvas canvas, PaintCache cache, (Painting Painting, SKRect Frame, float Opacity) pane) {
+    private Fin<Unit> Placed(SKCanvas canvas, PaintCache cache, CompositionPane pane) {
         using SKAutoCanvasRestore placed = new(canvas);
+        pane.Clip.Iter(clip => canvas.ClipRect(clip, antialias: true));
         canvas.Translate(pane.Frame.Location);
         cache.Opacity(pane.Opacity, None).Iter(paint => canvas.SaveLayer(new SKCanvasSaveLayerRec { Paint = paint, Flags = cache.Precision }));
         cache.Isolation(pane.Painting).Iter(layer => canvas.SaveLayer(in layer));
         return Painter.Painted(canvas, cache, pane.Painting, Some((Behind, SKRect.Create(SKPoint.Empty - pane.Frame.Location, Size))));
     }
+
+    private static SKRect Offset(SKRect frame, SKPoint origin) => SKRect.Create(frame.Location - origin, frame.Size);
 }

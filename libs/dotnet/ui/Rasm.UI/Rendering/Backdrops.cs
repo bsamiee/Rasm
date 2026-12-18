@@ -78,10 +78,7 @@ internal static class Backdrops {
             select (source, backdrop, shape)).Iter(held => {
                 FillContext fill = new(pass, node, context, frame, 0);
                 _ = held.backdrop switch {
-                    Backdrop.Blur blur => Picture(sampled => Sampled(canvas, held.shape, sampled, Filter.Chained(
-                        Seq((Function: FilterFunction.Blur, Amount: node.Cascade.Theme.Points(blur.Radius)), (Function: FilterFunction.Saturate, Amount: (float)blur.Saturation))
-                            .Choose(static step => Filter.Css.Validated(step.Function, step.Amount).Map(static Filter (css) => css).ToOption()) + blur.Filters,
-                        fill.Target, frame))),
+                    Backdrop.Blur blur => Picture(sampled => Sampled(canvas, held.shape, sampled, Filtered(fill, blur, None))),
                     Backdrop.Glass glass => Picture(sampled => Glazed(canvas, fill, held.shape, sampled, glass, context.Scale)),
                     Backdrop.Solid => Grounded(),
                 };
@@ -113,46 +110,64 @@ internal static class Backdrops {
                 .PreConcat(SKMatrix.CreateTranslation(frame.Left, frame.Top)).PreConcat(SKMatrix.CreateScale(frame.Width / image.Width, frame.Height / image.Height))))
             : None;
 
+    private static Option<SKImageFilter> Filtered(FillContext fill, Backdrop backdrop, Option<Material.Image> slope)
+        => fill.Pass.Cache.BackdropFilters.GetOrAdd((fill.Key(fill.Layout.Style.BackdropInputs), backdrop, slope), () => {
+            Seq<Filter> filters = backdrop switch {
+                Backdrop.Blur blur => Seq(
+                    (Function: FilterFunction.Blur, Amount: fill.Layout.Cascade.Theme.Points(blur.Radius)),
+                    (Function: FilterFunction.Saturate, Amount: (float)blur.Saturation))
+                    .Choose(static step => Filter.Css.Validated(step.Function, step.Amount).Map(static Filter (css) => css).ToOption()) + blur.Filters,
+                Backdrop.Glass glass => glass.Filters + (from refraction in glass.Refraction
+                                                         from map in slope
+                                                         select (Filter)new Filter.Displace(map, refraction)).ToSeq(),
+                Backdrop.Solid => [],
+            };
+            return Filter.Chained(filters, fill.Target, fill.Frame);
+        });
+
     private static Unit Glazed(SKCanvas canvas, FillContext held, Outline shape, SKShader behind, Backdrop.Glass glass, float scale) {
-        Option<Material.Image> slope = held.Pass.Cache.Slopes.GetOrAdd((shape, scale), () => Sloped(held, shape, scale));
-        Sampled(canvas, shape, behind,
-            Filter.Chained(glass.Filters + (from refraction in glass.Refraction from map in slope select (Filter)new Filter.Displace(map, refraction)).ToSeq(),
-                held.Target, held.Frame));
-        return (from map in slope
-                from band in held.Pass.Outlined(held.Layout, held.Frame, 1f / scale)
-                from lit in map.Shader(held.Target)
-                select (Band: band, Lit: lit)).Iter(rim => Rimmed(canvas, shape, rim.Band, behind, glass.Style, held.Layout.Cascade.Theme.Dark, rim.Lit));
+        Option<Material.Image> slope = scale is > 0f and < float.PositiveInfinity
+            ? held.Pass.Cache.Slopes.GetOrAdd((shape, scale), () => Sloped(held, shape, scale))
+            : None;
+        Sampled(canvas, shape, behind, Filtered(held, glass, slope));
+        bool dark = held.Layout.Cascade.Theme.Dark;
+        return slope.Bind(map => held.Pass.Cache.GlassRims.GetOrAdd((glass.Style, dark, map, held.Frame),
+            () => Rim(glass.Style, dark, map, held.Target))).Iter(paint => {
+                using SKAutoCanvasRestore clipped = new(canvas);
+                shape.Clip(canvas, SKClipOperation.Intersect);
+                held.Pass.Outlined(held.Layout, held.Frame, -1f / scale).Iter(inset => inset.Clip(canvas, SKClipOperation.Difference));
+                canvas.DrawPaint(paint);
+            });
     }
 
-    private static Unit Sampled(SKCanvas canvas, Outline shape, SKShader behind, Option<SKImageFilter> filter) {
-        using SKImageFilter? owned = filter.ValueUnsafe();
-        using SKPaint sampled = new() { Shader = behind, ImageFilter = owned };
-        using SKAutoCanvasRestore clipped = new(canvas);
-        shape.Clip(canvas, SKClipOperation.Intersect);
-        canvas.DrawPaint(sampled);
-        return unit;
-    }
+    private static Unit Sampled(SKCanvas canvas, Outline shape, SKShader behind, Option<SKImageFilter> filter)
+        => filter.Match(Some: filtered => {
+            using SKImageFilter source = SKImageFilter.CreateShader(behind);
+            using SKImageFilter composed = SKImageFilter.CreateCompose(filtered, source);
+            using SKPaint paint = new() { ImageFilter = composed };
+            using SKAutoCanvasRestore clipped = new(canvas);
+            shape.Clip(canvas, SKClipOperation.Intersect);
+            canvas.DrawPaint(paint);
+            return unit;
+        }, None: () => {
+            using SKPaint paint = new() { IsAntialias = true, Shader = behind };
+            shape.Draw(canvas, paint);
+            return unit;
+        });
 
-    private static Unit Rimmed(SKCanvas canvas, Outline shape, Outline band, SKShader behind, GlassStyle style, bool dark, SKShader slope) {
-        (Vector2 side, Vector2 end) = style.Switch(
-            dark,
-            regular: static shaded => shaded ? (new Vector2(0.3867f, 0.4890f), new Vector2(0.5761f, 0.7615f)) : (new Vector2(0.8266f, 1.2402f), new Vector2(0.8822f, 1.1543f)),
-            clear: static shaded => shaded ? (new Vector2(0.6434f, 1.1787f), Vector2.One) : (new Vector2(0.7731f, 1.3750f), Vector2.One));
-        using SKShader lit = slope;
-        using SKRuntimeEffectUniforms plain = new(s_rim.Effect);
-        using SKRuntimeEffectChildren children = new(s_rim.Effect) { ["slope"] = lit };
-        using SKShader rim = s_rim.Effect.ToShader(plain, children);
-        using SKRuntimeEffectUniforms curves = new(s_lightness.Effect) { ["side"] = (SKPoint)side, ["end"] = (SKPoint)end };
-        using SKBlender lightness = s_lightness.Effect.ToBlender(curves);
-        using SKPaint source = new() { Shader = behind };
-        using SKPaint rimmed = new() { IsAntialias = true, Shader = rim, Blender = lightness };
-        using SKAutoCanvasRestore clipped = new(canvas);
-        band.Clip(canvas, SKClipOperation.Intersect);
-        shape.Clip(canvas, SKClipOperation.Difference);
-        canvas.DrawPaint(source);
-        band.Draw(canvas, rimmed);
-        return unit;
-    }
+    private static Option<SKPaint> Rim(GlassStyle style, bool dark, Material.Image map, PaintTarget target)
+        => map.Shader(target).Map(slope => slope.Using(lit => {
+            (Vector2 side, Vector2 end) = style.Switch(
+                dark,
+                regular: static shaded => shaded ? (new Vector2(0.3867f, 0.4890f), new Vector2(0.5761f, 0.7615f)) : (new Vector2(0.8266f, 1.2402f), new Vector2(0.8822f, 1.1543f)),
+                clear: static shaded => shaded ? (new Vector2(0.6434f, 1.1787f), Vector2.One) : (new Vector2(0.7731f, 1.3750f), Vector2.One));
+            using SKRuntimeEffectUniforms plain = new(s_rim.Effect);
+            using SKRuntimeEffectChildren children = new(s_rim.Effect) { ["slope"] = lit };
+            using SKShader rim = s_rim.Effect.ToShader(plain, children);
+            using SKRuntimeEffectUniforms curves = new(s_lightness.Effect) { ["side"] = (SKPoint)side, ["end"] = (SKPoint)end };
+            using SKBlender lightness = s_lightness.Effect.ToBlender(curves);
+            return new SKPaint { IsAntialias = true, Shader = rim, Blender = lightness };
+        }));
 
     // --- [SLOPES]
 
@@ -175,6 +190,6 @@ internal static class Backdrops {
                 using SKPaint paint = new() { Shader = shader };
                 canvas.DrawRect(SKRect.Create(size), paint);
             })))
-            .Map(map => new Material.Image(map) { Transform = Matrix3x2.CreateScale(1f / density) * Matrix3x2.CreateTranslation(-margin, -margin) });
+            .Map(map => new Material.Image(map) { RawSamples = true, Transform = Matrix3x2.CreateScale(1f / density) * Matrix3x2.CreateTranslation(-margin, -margin) });
     }
 }

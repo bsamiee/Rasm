@@ -72,6 +72,7 @@ const AutomationTools = {
                 ),
             ),
             Layer.provide(Layer.unwrap(Cli.useSync(({ state, user }) => InterfaceMap.layer(state, user)))),
+            Layer.provide(SecureRandom.layerWebCrypto),
         );
     },
     serve: <E, R, const Flags extends Parameters<typeof Command.withGlobalFlags>[1] = readonly []>({

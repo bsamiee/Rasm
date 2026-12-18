@@ -149,18 +149,18 @@ Use `write_staged` with a private staging path on the target filesystem. Exclusi
 |  [01]   | Accumulate into one value           | `std::ranges::fold_left`, `fold_left_first`, `fold_right`                   |
 |  [02]   | Running prefix states or generators | `flux::ref(r).scan(f, init)`, `prescan`, `scan_first`, `flux::unfold`       |
 |  [03]   | Indices, pairs, or neighbors        | `views::indices`, `enumerate`, `zip`, `zip_transform`, `pairwise_transform` |
-|  [04]   | Batches, windows, strides, runs     | `views::stride`, `chunk_by`, `concat`, and `chunk`, `slide` or Flux's       |
+|  [04]   | Batches, windows, strides, runs     | `views::chunk`, `slide`, `stride`, `chunk_by` and `concat`                 |
 |  [05]   | Early exit or search                | `views::take_while`, `ranges::find_if`, `ranges::find_last_if`, `contains`  |
 |  [06]   | Filter after a costly map           | `views::cache_latest` ahead of `views::filter`, else the map collected      |
 |  [07]   | Collect into container              | `std::ranges::to<std::vector>()`                                            |
 
-- Each adaptor exists where `<version>` defines its `__cpp_lib_ranges_<name>` macro (`__cpp_lib_ranges_chunk`, `__cpp_lib_ranges_cache_latest`)
-- Flux 0.4.0 provides `chunk`, `slide` and `cartesian_product`. Its `filter_map` can repeat a costly map when a cursor reads an accepted item
+- Read `<version>` for the selected standard library's feature-test macros. Use a sequence library's `chunk` and `slide` when the standard library lacks the needed adaptor
+- Fuse a costly projection with its consumer when a sequence's `filter_map` evaluates the projection again on dereferencing an accepted cursor
 - Pass views by value or forwarding reference when the view lacks `const` iteration
 - Return a member by value when a transform projects it from a prvalue element. Returning a reference leaves it dangling
 - With `__cpp_lib_optional_range_support`, join a transform's `optional` prvalues to evaluate it once per input in one pass
 - Keep borrowed sources and captures alive through traversal. A second pass needs a forward range and can repeat projections
-- `views::cache_latest` is single-pass. Increment destroys cached prvalues, so take ownership of results needed later
+- `views::cache_latest` is single-pass. Take ownership before incrementing. Move from `*it` to consume a cached prvalue because `ranges::iter_move(it)` delegates to the base and can evaluate the projection again
 - Finish Flux pipelines with a fold or `for_each` when materialization would repeat a costly map on a multipass sequence
 - Fold trees through recursive explicit-object lambdas (`this const auto& self`), and search bounded prefixes of `flux::unfold` for fixed points
 
@@ -225,20 +225,6 @@ constexpr auto require(bool holds, Error error) -> std::expected<void, Error> {
     return holds ? std::expected<void, Error>{} : std::unexpected{std::move(error)};
 }
 
-template <typename Decode, std::ranges::input_range Range,
-          typename Outcome = std::remove_cvref_t<std::invoke_result_t<Decode&, std::ranges::range_reference_t<Range>>>>
-    requires std::ranges::sized_range<Range>
-auto traverse(Range&& range, Decode decode) {
-    const auto empty = std::expected<immer::vector<typename Outcome::value_type>, typename Outcome::error_type>{};
-    return std::ranges::fold_left(std::forward<Range>(range), empty, [&](auto held, auto&& element) {
-        return std::move(held).and_then([&](auto values) {
-            return std::invoke(decode, std::forward<decltype(element)>(element)).transform([&](auto value) {
-                return std::move(values).push_back(std::move(value));
-            });
-        });
-    });
-}
-
 template <typename Build, typename Error, typename... Values>
     requires(!std::is_void_v<Values> && ...)
 auto validate(Build build, std::expected<Values, Error>... parts) {
@@ -258,4 +244,4 @@ constexpr auto contain(Map map, Work work) -> decltype(std::expected<void, Error
 }
 ```
 
-`traverse` stops decoding on failure and still advances the input to its end. Use an early-exit algorithm for an unbounded sequence or when advancing the source has effects. Moving the accumulated vector allows reuse of unshared nodes. `validate` joins independent refusals in parameter order and constructs the result only after every check succeeds. `contain` lifts `void` and valued work alike. Exceptions from its mapper propagate.
+`validate` joins independent refusals in parameter order and constructs the result only after every check succeeds. Use a terminating search or a push-based traversal with stop propagation for dependent batch work. A fold over an `expected` still traverses the remaining elements. `contain` lifts `void` and valued work alike. Exceptions from its mapper propagate.

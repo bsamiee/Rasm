@@ -9,6 +9,7 @@ public enum Replay {
     Once,
     Atomic,
     Idempotent,
+    Transactional,
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -35,13 +36,7 @@ public sealed record Operation<T> : K<Operation, T> {
 
     public Operation<T> In(Scope scope)
         => new(
-            (Replay, scope) switch {
-                (Replay.Once, Scope.ReadTransaction or Scope.WriteTransaction) => Replay.Atomic,
-                (Replay.Once, Scope.Batch) => Replay.Once,
-                (Replay.Atomic, Scope.ReadTransaction or Scope.WriteTransaction or Scope.Batch) => Replay.Atomic,
-                (Replay.Idempotent, Scope.ReadTransaction or Scope.WriteTransaction or Scope.Batch) => Replay.Idempotent,
-                (Replay.Pure, Scope.ReadTransaction or Scope.WriteTransaction or Scope.Batch) => Replay.Pure,
-            },
+            (Replay, scope) is (Replay.Transactional, Scope.ReadTransaction or Scope.WriteTransaction) ? Replay.Atomic : Replay,
             (target, outer, policy) => (
                     Fault.Unless(outer.IsNone, DataReason.Invalid, (Outer: outer, Inner: scope)),
                     target.Accepts(scope),
@@ -67,8 +62,9 @@ public sealed class Operation : Applicative<Operation> {
             (left.Replay, right.Replay) switch {
                 (Replay.Pure, _) => right.Replay,
                 (_, Replay.Pure) => left.Replay,
+                (Replay.Once, _) or (_, Replay.Once) => Replay.Once,
                 (Replay.Idempotent, Replay.Idempotent) => Replay.Idempotent,
-                (Replay.Once or Replay.Atomic or Replay.Idempotent, Replay.Once or Replay.Atomic or Replay.Idempotent) => Replay.Once,
+                (Replay.Atomic or Replay.Idempotent or Replay.Transactional, Replay.Atomic or Replay.Idempotent or Replay.Transactional) => Replay.Transactional,
             },
             (target, scope, policy) => (left.Plan(target, scope, policy), right.Plan(target, scope, policy))
                 .Apply(static (function, argument) =>

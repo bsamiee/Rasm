@@ -11,5 +11,5 @@
     },
     "required": ["config", "projects"],
     "additionalProperties": true,
-    "description": "Runs Vitest over configured projects (batched for test targets, serial for browser and benchmark targets), an error no project owns failing each task"
+    "description": "Runs each Nx task in its own Vitest process with a shared worker budget across the batch"
 }

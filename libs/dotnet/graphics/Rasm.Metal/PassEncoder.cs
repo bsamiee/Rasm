@@ -87,6 +87,9 @@ public sealed class PassEncoder : IDisposable {
 
     // --- [FRAMES]
 
+    public static IO<PassEncoder> Default
+        => IO.lift(static () => Optional(MTLDevice.SystemDefault).ToFin(Fault.Of(MetalReason.Missing, nameof(MTLDevice.SystemDefault)))).Bind(For);
+
     public static IO<PassEncoder> For(IMTLDevice device)
         => IO.lift(() => {
             lock (s_gate) {
@@ -220,14 +223,16 @@ public sealed class PassEncoder : IDisposable {
     // --- [READ_BACKS]
 
     public static IO<PixelFrame> Rendered(PixelPass pass, FramePixels frame)
-        => ReadBack(pass, frame).Bind(read => IO.lift(Fault.Unless(read.Extent == frame.Extent, MetalReason.Mismatch, (read.Extent, frame.Extent)).Map(_ => read)));
+        => Default.Bind(encoder => encoder.ReadBack(pass, frame))
+            .Bind(read => IO.lift(Fault.Unless(read.Extent == frame.Extent, MetalReason.Mismatch, (read.Extent, frame.Extent)).Map(_ => read)));
 
     public static IO<MeasuredValue> Measure(PixelPass pass, Measurement measurement)
-        => ReadBack(new PixelPass.Measured(pass, measurement), None).Bind(read => IO.lift(() => Statistics.Read(measurement, read.View)));
+        => Default.Bind(encoder => encoder.ReadBack(new PixelPass.Measured(pass, measurement))).Bind(read => IO.lift(() => Statistics.Read(measurement, read.View)));
 
     public static IO<ColorTransform> Bake(LutSpace space, int size, Func<PixelPass, PixelPass> chain, Gamut working, ColorEncoding target)
         => from nodes in IO.lift(Nodes(size))
            from extent in IO.lift(TexturePool.Folded(nodes))
+           from encoder in Default
            let linear = new ColorEncoding(working, new Transfer.Linear())
            let cube = Computed(extent, nodes, index => {
                (int blue, int plane) = int.DivRem(index, size * size);
@@ -235,9 +240,9 @@ public sealed class PassEncoder : IDisposable {
                return new Vector4(red, green, blue, size - 1) / (size - 1);
            })
            let lattice = new PixelPass.Point(cube, ColorTransform.Of([space.Back, space.Encoding.To(linear)]))
-           from read in ReadBack(new PixelPass.Point(chain(lattice), linear.To(target)), None)
+           from read in encoder.ReadBack(new PixelPass.Point(chain(lattice), linear.To(target)))
            from table in IO.lift(Lut3D.From(size, Samples(read, nodes), Vector3.Zero, Vector3.One))
-           from shaper in space.Into.Steps.IsEmpty ? IO.pure(Seq<ColorTransform>()) : Shaper(space).Map(static curve => Seq(curve))
+           from shaper in space.Into.Steps.IsEmpty ? IO.pure(Seq<ColorTransform>()) : encoder.Shaper(space).Map(static curve => Seq(curve))
            select ColorTransform.Of(shaper.Add(new ColorTransform.Cube(table, LutInterpolation.Tetrahedral)));
 
     private static Fin<int> Nodes(int size)
@@ -245,24 +250,21 @@ public sealed class PassEncoder : IDisposable {
         : (Int128)size * size * size is var count && count <= (long)TexturePool.MaximumExtent * TexturePool.MaximumExtent ? (int)count
         : Fault.Of(MetalReason.Oversize, (size, count));
 
-    private static IO<ColorTransform> Shaper(LutSpace space)
-        => from bounds in ReadBack(new PixelPass.Point(Ramp(Statistics.Bounds, Vector4.UnitW, Vector4.One), space.Back), None)
+    private IO<ColorTransform> Shaper(LutSpace space)
+        => from bounds in ReadBack(new PixelPass.Point(Ramp(Statistics.Bounds, Vector4.UnitW, Vector4.One), space.Back))
            from extent in IO.lift(TexturePool.Folded(ushort.MaxValue + 1))
            let low = bounds.View.Span[0, 0]
            let high = bounds.View.Span[0, 1]
-           from curve in ReadBack(new PixelPass.Point(Ramp(extent, low, high), space.Into), None)
+           from curve in ReadBack(new PixelPass.Point(Ramp(extent, low, high), space.Into))
            from table in IO.lift(Lut1D.From(Samples(curve, extent.Width * extent.Height), low.AsVector3(), high.AsVector3()))
            select (ColorTransform)new ColorTransform.ChannelCurve(table);
 
-    private static IO<PixelFrame> ReadBack(PixelPass pass, Option<FramePixels> supplied)
-        => from device in IO.lift(static () => Optional(MTLDevice.SystemDefault).ToFin(Fault.Of(MetalReason.Missing, nameof(MTLDevice.SystemDefault))))
-           from encoder in For(device)
-           from read in (from buffer in use(encoder.Opened())
-                         from root in encoder.Encoded(buffer, None, pass, None, supplied, [])
-                         from copy in buffer.Copied(root)
-                         from done in Completed(buffer)
-                         select CommandStream.Framed(copy.Shared, copy.Extent, pass.Content)).Bracket()
-           select read;
+    public IO<PixelFrame> ReadBack(PixelPass pass, Option<FramePixels> supplied = default)
+        => (from buffer in use(Opened())
+            from root in Encoded(buffer, None, pass, None, supplied, [])
+            from copy in buffer.Copied(root)
+            from done in Completed(buffer)
+            select CommandStream.Framed(copy.Shared, copy.Extent, pass.Content)).Bracket();
 
     private static PixelPass Ramp(PixelExtent extent, Vector4 low, Vector4 high) {
         int count = extent.Width * extent.Height;

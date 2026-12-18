@@ -1,7 +1,7 @@
 import { Workload } from '@rasm/bench/workload';
 import { Grammar } from '@rasm/search/grammar';
 import { Query } from '@rasm/search/query';
-import { Array, identity, Option, Record, Struct } from 'effect';
+import { Array, Option, Record, Struct } from 'effect';
 import { assert, describe, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -69,8 +69,8 @@ describe('@rasm/search', () => {
                 return [count, { names, index: Query.default.index(names, Struct.get('names')) }] as const;
             }),
             (workload) => [
-                workload('query.index names', { work: ({ names }) => Query.default.index(names, Struct.get('names')), verify: (index) => assert.deepStrictEqual<unknown>(highlighted(index), MARK_QUERIES), digest: highlighted, cost: identity }),
-                workload('index.matches names', { work: ({ index }) => highlighted(index), verify: (found) => assert.deepStrictEqual<unknown>(found, MARK_QUERIES), cost: identity }),
+                workload('query.index names', { work: ({ names }) => Query.default.index(names, Struct.get('names')), verify: (index) => assert.deepStrictEqual<unknown>(highlighted(index), MARK_QUERIES), digest: highlighted }),
+                workload('index.matches names', { work: ({ index }) => highlighted(index), verify: (found) => assert.deepStrictEqual<unknown>(found, MARK_QUERIES) }),
             ],
         );
     });
@@ -84,8 +84,8 @@ describe('@rasm/search', () => {
                 return [count, { tabs, index: tabIndex(tabs), expected: [...Record.values(TAB_QUERIES).map((id) => [[id, true]]), sheets.map(({ id }) => [id, true])] }] as const;
             }),
             (workload) => [
-                workload('query.fields tabs', { work: ({ tabs }) => tabIndex(tabs), verify: (index, { expected }) => assert.deepStrictEqual<unknown>(answers(index), expected), digest: answers, cost: identity }),
-                workload('fields.matches tabs', { work: ({ index }) => answers(index), verify: (found, { expected }) => assert.deepStrictEqual<unknown>(found, expected), cost: identity }),
+                workload('query.fields tabs', { work: ({ tabs }) => tabIndex(tabs), verify: (index, { expected }) => assert.deepStrictEqual<unknown>(answers(index), expected), digest: answers }),
+                workload('fields.matches tabs', { work: ({ index }) => answers(index), verify: (found, { expected }) => assert.deepStrictEqual<unknown>(found, expected) }),
             ],
         );
     });

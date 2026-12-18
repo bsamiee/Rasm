@@ -174,7 +174,6 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Ok(digest(spline.coefficients.iter().map(|value| value.to_le_bytes())))
         },
     )
-    .map(Case::concurrent)
     .chain(
         Case::new(
             iproduct!(Extent::VARIANTS, [10_000_usize, 1_000_000]),
@@ -212,8 +211,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 iter::zip(values.iter(), probe.expected.iter()).try_for_each(|(&actual, &exact)| Refused::near(actual, exact, probe.tolerance, "spline reads the analytic samples"))?;
                 Ok(digest(values.iter().map(|value| value.to_le_bytes())))
             },
-        )
-        .map(Case::concurrent),
+        ),
     )
     .chain(
         Case::new(
@@ -272,8 +270,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 iter::zip(integral.estimate.iter(), &moments.exponents).try_for_each(|(&actual, &exponent)| Refused::near(actual, exponent, 1.0e-7, "normalized gamma moment equals its exponent"))?;
                 Ok(digest(integral.estimate.iter().map(|value| value.to_le_bytes())))
             },
-        )
-        .map(Case::concurrent),
+        ),
     )
     .chain(
         Case::new(

@@ -85,6 +85,8 @@ typedef struct rhino_documents {
 
 [[gnu::nothrow]] rhino_status rhino_documents_read(rhino_documents* documents);
 
+[[gnu::nothrow]] rhino_status rhino_document_close(uint32_t document);
+
 [[gnu::nothrow]] rhino_status rhino_document_write_read(uint32_t document, rhino_rows write);
 
 [[gnu::nothrow]] rhino_status rhino_document_file_write(const rhino_write_request* request, rhino_rows write);

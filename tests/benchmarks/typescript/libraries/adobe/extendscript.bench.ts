@@ -6,7 +6,7 @@ import { Workload } from '@rasm/bench/workload';
 import { ExtendScript } from '@rasm/extendscript/script';
 import { bundleScript } from '@rasm/extendscript/vite';
 import { parse } from 'acorn';
-import { Array, Effect, FileSystem, identity, Option, Schema } from 'effect';
+import { Array, Effect, FileSystem, Option, Schema } from 'effect';
 import { assert, describe, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -72,7 +72,6 @@ describe('@rasm/extendscript', () => {
                             assert.deepStrictEqual(decodeJson(decodeURIComponent(decodeText(runInNewContext(script)))), { _tag: 'Value', value: { result: expected } });
                         },
                         digest: ({ map, script }) => [map, script],
-                        cost: identity,
                     }),
                 ]);
                 await Workload.measure(bench, [[pages, largest]], (workload) => [

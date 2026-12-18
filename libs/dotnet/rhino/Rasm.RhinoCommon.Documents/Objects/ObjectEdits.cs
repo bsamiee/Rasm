@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents.Annotation.Styles;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -88,16 +89,19 @@ public static class ObjectEdits {
                 .Map(_ => found.Id)),
         });
 
-    private static IO<Seq<T>> Each<T>(RhinoDoc doc, ObjectTarget target, Option<ObjectModes> modes, Func<RhinoObject, ObjectModes, Option<IO<T>>> edit) {
+    private static IO<Seq<T>> Each<T>(RhinoDoc doc, ObjectTarget target, Option<ObjectModes> modes, Func<RhinoObject, ObjectModes, Option<IO<T>>> edit,
+        [CallerMemberName] string operation = "") {
         ObjectModes mode = modes.IfNone(ObjectModes.Respected);
         return target.In(doc)
             .Map(found => found.Map(static (item, index) => (Object: item, Index: index))
                 .Filter(row => mode.Admits(doc, row.Object))
                 .Choose(row => edit(row.Object, mode).Map(run => (row.Object.Id, row.Index, Run: run))).Strict())
-            .Bind(static rows => rows.MapM(static row => row.Run.Bracket().MapFail(error => Error.Many(error.FoldM(leaf => Seq(
-                leaf is { IsExceptional: true } or { IsCancellation: true }
-                    ? leaf
-                    : new Fault<RhinoReason>(row.Id, leaf is Fault<RhinoReason> fault ? fault.Reason : None, row.Index, leaf))).As()))))
+            .Bind(rows => rows.IsEmpty ? IO.pure(Seq<T>()) : Commits.Commit(doc, operation,
+                rows.MapM(static row => row.Run.Bracket().MapFail(error => Error.Many(error.FoldM(leaf => Seq(
+                    leaf is { IsExceptional: true } or { IsCancellation: true }
+                        ? leaf
+                        : new Fault<RhinoReason>(row.Id, leaf is Fault<RhinoReason> fault ? fault.Reason : None, row.Index, leaf))).As()))),
+                new Redraw.Silent()).Map(static applied => applied.Value))
             .OnMainThread;
     }
 
@@ -107,7 +111,9 @@ public static class ObjectEdits {
         ObjectModes mode = modes.IfNone(ObjectModes.Respected);
         return prune.Switch(
             (Doc: doc, Target: target, Mode: mode),
-            delete: static state => state.Target.Each(state.Doc, found => state.Doc.Objects.Delete(found, state.Mode.Quiet, state.Mode.Ignores)),
+            delete: static state => Commits.Commit(state.Doc, nameof(Remove),
+                state.Target.Each(state.Doc, found => state.Doc.Objects.Delete(found, state.Mode.Quiet, state.Mode.Ignores)),
+                new Redraw.Silent()).Map(static applied => applied.Value),
             purge: static state => state.Target.Each(state.Doc, found => state.Mode.Admits(state.Doc, found) && state.Doc.Objects.Purge(found)));
     }
 
@@ -119,14 +125,25 @@ public static class ObjectEdits {
             from written in geometry switch {
                 Light light => IO.lift(() => Fault.Unless(doc.Lights.Modify(id, light), RhinoReason.Declined, id)).Map(_ => id),
                 _ when doc.Objects.Replace(id, geometry, modes.Ignores) || Typed(doc.Objects, id, geometry) => IO.pure(id),
-                _ => Commits.Commit(doc, nameof(Replace),
-                        from added in Add(doc, [new GeometryPair(geometry, Some(found.Attributes))])
-                        from removed in IO.lift(() => Fault.Unless(doc.Objects.Delete(found, modes.Quiet, modes.Ignores), RhinoReason.Declined, id))
-                        select added[0],
-                        new Redraw.Silent())
-                    .Map(static committed => committed.Value),
+                _ => Readded(doc, found, geometry, modes),
             }
             select written).OnMainThread;
+
+    private static IO<Guid> Readded(RhinoDoc doc, RhinoObject original, GeometryBase geometry, ObjectModes modes) {
+        Guid id = original.Id;
+        IO<Unit> Remove(RhinoObject item, bool ignoreModes)
+            => IO.lift(() => Fault.Unless(doc.Objects.Delete(item, modes.Quiet, ignoreModes), RhinoReason.Declined, item.Id));
+
+        IO<Unit> Discard(Guid replacement)
+            => IO.lift(() => Conversions.Required(doc.Objects.FindId(replacement), subject: replacement)).Bind(item => Remove(item, ignoreModes: true));
+
+        IO<Guid> replace = from added in Add(doc, [new GeometryPair(geometry, Some(original.Attributes))])
+                           from replacement in IO.lift(added.Head.ToFin(Fault.Of(RhinoReason.Missing, id)))
+                           from removed in Remove(original, modes.Ignores) | @catch(error => Discard(replacement)
+                               .MapFail(failure => Error.Many(Seq(error, failure))) >> IO.fail<Unit>(error))
+                           select replacement;
+        return Commits.Commit(doc, nameof(Replace), replace, new Redraw.Silent()).Map(static committed => committed.Value);
+    }
 
     private static bool Typed(ObjectTable objects, Guid id, GeometryBase geometry)
         => geometry switch {

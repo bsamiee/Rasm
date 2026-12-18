@@ -17,17 +17,18 @@ public sealed record Joint(Complex Intrados, Complex Extrados) {
 }
 
 public sealed record JointThrust {
-    internal JointThrust(Joint joint, Complex force, Complex vertex, int sense) {
-        double normal = joint.Span.Cross(force);
-        (Joint, Force, Normal) = (joint, force, sense * normal / Complex.Abs(joint.Span));
-        Eccentricity = 2d * (vertex - joint.Intrados).Cross(force) / normal - 1d;
-    }
+    internal JointThrust(Joint joint, Complex force, double eccentricity, int sense)
+        => (Joint, Force, Eccentricity, Normal) = (joint, force, eccentricity, sense * (joint.Span / Complex.Abs(joint.Span)).Cross(force));
 
     public Joint Joint { get; }
     public Complex Force { get; }
     public double Eccentricity { get; }
     public double Normal { get; }
+    public double Shear => (Complex.Conjugate(Joint.Span / Complex.Abs(Joint.Span)) * Force).Real;
+    public double RequiredFriction => Normal > 0d ? double.Abs(Shear) / Normal : double.PositiveInfinity;
+    public double EccentricOffset => Eccentricity * Complex.Abs(Joint.Span) / 2d;
     public Complex At => Joint.At(Eccentricity);
+    public double EdgeClearance => Complex.Abs(Joint.Span) / 2d - double.Abs(EccentricOffset);
 }
 
 [ValueObject<double>]
@@ -45,22 +46,37 @@ public sealed partial class ThrustBand {
 public sealed record ThrustLine {
     private readonly double _tolerance;
 
-    internal ThrustLine(Funicular polygon, Seq<JointThrust> joints, int direction, double tolerance)
-        => (Polygon, Joints, Thrust, _tolerance) = (polygon, joints, direction * polygon.Horizontal, tolerance);
+    internal ThrustLine(Funicular polygon, Seq<(JointThrust Joint, int Before)> crossings, int direction, double tolerance) {
+        (Polygon, Joints, Thrust, _tolerance) = (polygon, crossings.Map(static crossing => crossing.Joint).Strict(), direction * polygon.Horizontal, tolerance);
+        Complex[] vertices = [.. polygon.Vertices];
+        Paths = crossings.Zip(crossings.Tail, (start, end) => {
+            Seq<Complex> path = [start.Joint.At, .. vertices.AsSpan(start.Before + 1, end.Before - start.Before), end.Joint.At];
+            return path;
+        }).Strict();
+    }
 
     public Funicular Polygon { get; }
 
     public Seq<JointThrust> Joints { get; }
 
+    public Seq<Seq<Complex>> Paths { get; }
+
     public double Thrust { get; }
+
+    public double RequiredFriction => Joints.Max(static joint => joint.RequiredFriction);
+
+    public bool Contains(JointThrust joint, ThrustBand band)
+        => joint.Normal > 0d && (double.Abs(joint.Eccentricity) - (double)band) * Complex.Abs(joint.Joint.Span) / 2d <= _tolerance;
 
     public Seq<(int Joint, JointThrust Thrust)> Departures(ThrustBand band)
         => Joints.Map(static (thrust, index) => (Joint: index, Thrust: thrust))
-            .Filter(row => !(row.Thrust.Normal > 0d && (double.Abs(row.Thrust.Eccentricity) - (double)band) * Complex.Abs(row.Thrust.Joint.Span) / 2d <= _tolerance))
+            .Filter(row => !Contains(row.Thrust, band))
             .Strict();
 }
 
 public sealed record MasonryRing {
+    private const double SolverFeasibility = 1e-10;
+    private const double CompressionResolution = 10d * SolverFeasibility;
     private readonly Seq<Load> _loads;
     private readonly Seq<(Complex Force, double Moment)> _carried;
     private readonly Seq<(Joint Joint, int Before, Complex Middle, Complex UnitHalf, double Moment, double Shift, double Scale)> _sections;
@@ -115,7 +131,8 @@ public sealed record MasonryRing {
                .Apply(static (_, _, _, _) => unit).As()
            let middles = joints.Map(static joint => joint.Middle).Strict()
            let travels = middles.Zip(middles.Tail, static (first, next) => next - first).Strict()
-           let senses = joints.Zip(travels.Add(travels[^1]), static (joint, travel) => joint.Span.Cross(travel) switch { > 0d => 1, < 0d => -1, _ => 0 }).Distinct().Strict()
+           let senses = joints.Zip(travels.Add(travels[^1]), static (joint, travel) =>
+               (joint.Span / Complex.Abs(joint.Span)).Cross(travel / Complex.Abs(travel)) switch { > 0d => 1, < 0d => -1, _ => 0 }).Distinct().Strict()
            from sense in guard<Error>(senses is [-1 or 1], () => new GeometryError.Shape<Seq<int>>(senses)).ToFin().Map(_ => senses[0])
            let span = double.Sign((middles[^1] - middles[0]).Real)
            let weight = blocks.Flatten().Sum(static load => Complex.Abs(load.Force))
@@ -124,7 +141,12 @@ public sealed record MasonryRing {
                    guard<Error>(weight is > 0d and < double.PositiveInfinity, () => new GeometryError.Degenerate<double>(weight)).ToFin(),
                    guard<Error>(length is > 0d and < double.PositiveInfinity, () => new GeometryError.Range<double>(length)).ToFin())
                .Apply(static (_, _, _) => unit).As()
-           select new MasonryRing(joints, blocks, tolerance, (middles[0], length, weight), (sense, span));
+           let ring = new MasonryRing(joints, blocks, tolerance, (middles[0], length, weight), (sense, span))
+           from finite in guard<Error>(ring._carried.ForAll(static row => Complex.IsFinite(row.Force) && double.IsFinite(row.Moment))
+               && ring._sections.ForAll(static row => Complex.IsFinite(row.Middle) && Complex.IsFinite(row.UnitHalf) && double.IsFinite(row.Moment)
+                   && double.IsFinite(row.Shift) && double.IsFinite(row.Scale)),
+               () => new GeometryError.Range<(double, double)>((length, weight))).ToFin()
+           select ring;
 
     // --- [THRUST]
 
@@ -136,14 +158,22 @@ public sealed record MasonryRing {
     public Fin<(Option<ThrustLine> Least, Option<ThrustLine> Greatest)> Range(CancellationToken token, Option<ThrustBand> band = default)
         => WithSolver(solver =>
             from loaded in Constrain(solver, (double)band.IfNone(ThrustBand.MiddleThird), token)
-            from least in Extreme(solver, HighsObjectiveSense.kMinimize, token)
-            from greatest in Extreme(solver, HighsObjectiveSense.kMaximize, token)
+            from least in Extreme(solver, HighsObjectiveSense.kMinimize, band.IfNone(ThrustBand.MiddleThird), token)
+            from greatest in Extreme(solver, HighsObjectiveSense.kMaximize, band.IfNone(ThrustBand.MiddleThird), token)
             select (least, greatest), token);
 
     public Fin<Option<ThrustLine>> LeastThrust(ThrustBand band, CancellationToken token)
-        => WithSolver(solver => Constrain(solver, (double)band, token)
-            .Bind(_ => Extreme(solver, HighsObjectiveSense.kMinimize, token)), token)
-            .Map(line => line.Filter(held => held.Departures(band).IsEmpty))
+        => WithSolver(solver => LeastThrust(solver, band, token), token);
+
+    public Fin<Option<(ThrustBand Band, ThrustLine Line)>> LeastThrust(Seq<ThrustBand> bands, CancellationToken token)
+        => WithSolver(solver => bands.FoldWhileM(
+            Option<(ThrustBand Band, ThrustLine Line)>.None,
+            (_, band) => LeastThrust(solver, band, token).Map(line => line.Map(held => (Band: band, Line: held))),
+            static pair => pair.Item1.IsNone).As(), token);
+
+    private Fin<Option<ThrustLine>> LeastThrust(HighsLpSolver solver, ThrustBand band, CancellationToken token)
+        => Constrain(solver, (double)band, token)
+            .Bind(_ => Extreme(solver, HighsObjectiveSense.kMinimize, band, token))
             .BindFail(static error => error.IsType<GeometryError.Unstable<int>>() ? Option<ThrustLine>.None : error);
 
     public Fin<ThrustLine> Closest(CancellationToken token, double accuracy = 1e-7)
@@ -195,7 +225,7 @@ public sealed record MasonryRing {
                 a_format: HighsMatrixFormat.kRowwise);
             return from loaded in Accepted(solver.passLp(compression), token)
                    from status in Solve(solver, token)
-                   from optimal in guard<Error>(status is HighsModelStatus.kOptimal && -solver.getObjectiveValue() > 0d,
+                   from optimal in guard<Error>(status is HighsModelStatus.kOptimal && -solver.getObjectiveValue() >= CompressionResolution,
                        () => new GeometryError.Unstable<int>(Joints.Count)).ToFin()
                    let solution = solver.getSolution().colvalue
                    let reaction = new Complex(solution[0], solution[1])
@@ -263,8 +293,17 @@ public sealed record MasonryRing {
 
     private Fin<ThrustLine> Line(Complex start, Complex end, double horizontal)
         => from polygon in Funicular.Carried(_loads, _carried, _scale, start, end, horizontal)
-           let joints = _sections.Map(section => new JointThrust(section.Joint, polygon.Forces[section.Before], polygon.Vertices[section.Before], _sides.Sense)).Strict()
+           let joints = _sections.Map(section => (
+               Joint: ReadJoint(section, polygon.Start.Force / _scale.Weight,
+                   ((start - _scale.Origin) / _scale.Length).Cross(polygon.Start.Force / _scale.Weight)),
+               section.Before)).Strict()
+           from crossed in guard<Error>(joints.ForAll(static crossing => Complex.IsFinite(crossing.Joint.At)),
+               () => new GeometryError.Unsolved<int>(Joints.Count)).ToFin()
            select new ThrustLine(polygon, joints, _sides.Span, Tolerance);
+
+    private JointThrust ReadJoint((Joint Joint, int Before, Complex Middle, Complex UnitHalf, double Moment, double Shift, double Scale) section,
+        Complex reaction, double moment) => new(section.Joint, _scale.Weight * (reaction + _carried[section.Before].Force),
+        (moment * section.Scale + section.Moment - section.Middle.Cross(reaction)) / (section.UnitHalf.Cross(reaction) + section.Shift), _sides.Sense);
 
     // --- [EQUILIBRIUM]
 
@@ -284,7 +323,7 @@ public sealed record MasonryRing {
             int cell = row * 4;
             lower[row] = -sense * (moment + shift * band);
             lower[row + 1] = sense * (moment - shift * band);
-            lower[row + 2] = -sense * shift;
+            lower[row + 2] = CompressionResolution - sense * shift;
             values[cell] = sense * low.Imaginary;
             values[cell + 1] = -sense * low.Real;
             values[cell + 2] = sense * scale;
@@ -326,23 +365,23 @@ public sealed record MasonryRing {
             var margin => new GeometryError.Unsolved<double>(margin),
         });
 
-    private Fin<Option<ThrustLine>> Extreme(HighsLpSolver solver, HighsObjectiveSense sense, CancellationToken token)
+    private Fin<Option<ThrustLine>> Extreme(HighsLpSolver solver, HighsObjectiveSense sense, ThrustBand band, CancellationToken token)
         => from changed in Accepted(solver.changeObjectiveSense(sense), token)
            from status in Solve(solver, token)
-           from line in (status is HighsModelStatus.kUnbounded ? Option<double[]>.None : Some(solver.getSolution().colvalue)).Traverse(Resolved).As()
+           from line in (status is HighsModelStatus.kUnbounded ? Option<double[]>.None : Some(solver.getSolution().colvalue)).Traverse(solution =>
+               Resolved(solution).Bind(held => guard<Error>(held.Joints.ForAll(joint => held.Contains(joint, band)),
+                   () => new GeometryError.Unsolved<ThrustBand>(band)).ToFin().Map(_ => held))).As()
            select line;
 
     private Fin<ThrustLine> Resolved(double[] solution) {
         Complex reaction = new(solution[0], solution[1]);
-        Complex Crossing(int index) {
-            (Joint joint, _, Complex middle, Complex unitHalf, double moment, double shift, double scale) = _sections[index];
-            return joint.At((solution[2] * scale + moment - middle.Cross(reaction)) / (unitHalf.Cross(reaction) + shift));
-        }
-
-        return from line in Line(Crossing(0), Crossing(_sections.Count - 1), _scale.Weight * reaction.Real)
-               from compressed in guard<Error>(line.Joints.ForAll(static joint => joint.Normal > 0d && Complex.IsFinite(joint.At)),
-                   () => new GeometryError.Unstable<int>(Joints.Count)).ToFin()
-               select line;
+        double moment = solution[2];
+        Seq<(JointThrust Joint, int Before)> joints = _sections.Map(section => (ReadJoint(section, reaction, moment), section.Before)).Strict();
+        return from compressed in guard<Error>(joints.ForAll(static crossing =>
+                   crossing.Joint.Normal is > 0d and < double.PositiveInfinity && Complex.IsFinite(crossing.Joint.At) && Complex.IsFinite(crossing.Joint.Force)),
+                   () => new GeometryError.Unsolved<int>(Joints.Count)).ToFin()
+               from polygon in Funicular.Balanced(_loads, _carried, _scale, joints[0].Joint.At, joints[^1].Joint.At, reaction, moment)
+               select new ThrustLine(polygon, joints, _sides.Span, Tolerance);
     }
 
     // --- [SOLVER]
@@ -363,6 +402,9 @@ public sealed record MasonryRing {
         return from quiet in Accepted(solver.setBoolOptionValue("output_flag", 0), token)
                from presolve in Accepted(solver.setStringOptionValue("presolve", "off"), token)
                from threads in Accepted(solver.setIntOptionValue("threads", 1), token)
+               from entries in Accepted(solver.setDoubleOptionValue("small_matrix_value", SolverFeasibility / 10d), token)
+               from primal in Accepted(solver.setDoubleOptionValue("primal_feasibility_tolerance", SolverFeasibility), token)
+               from dual in Accepted(solver.setDoubleOptionValue("dual_feasibility_tolerance", SolverFeasibility), token)
                from result in solve(solver)
                select result;
     }

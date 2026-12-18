@@ -9,7 +9,7 @@ import { KernelStatistics } from '@rasm/darwin/telemetry/kernel-statistics';
 import { UnifiedLog } from '@rasm/darwin/telemetry/unified-log';
 import { SystemLog } from '@rasm/telemetry/logs/system';
 import { OsCounters } from '@rasm/telemetry/metrics/os-counters';
-import { Array, Effect, identity, Layer, Option, Struct } from 'effect';
+import { Array, Effect, Layer, Option, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { assert, describe, it } from 'vitest';
 
@@ -32,7 +32,7 @@ describe('@rasm/darwin', () => {
                 Workload.measure(
                     bench,
                     [100, 1000].map((count) => [count, Array.makeBy(count, (index) => `record ${index} of ${count}`)] as const),
-                    (workload) => [workload('unifiedLog.write records', { work: (lines) => lines.map((line) => write('bench', 'Warn', () => line)).length, verify: (written, lines) => assert.strictEqual(written, lines.length), cost: identity })],
+                    (workload) => [workload('unifiedLog.write records', { work: (lines) => lines.map((line) => write('bench', 'Warn', () => line)).length, verify: (written, lines) => assert.strictEqual(written, lines.length) })],
                 ),
             );
         }).pipe(Effect.scoped, Effect.runPromise));
@@ -85,7 +85,7 @@ describe('@rasm/darwin', () => {
                 { width: 1920, height: 1080 },
             ].map(({ width, height }) => [width * height, { width, height, data: new Uint8ClampedArray(width * height * 4).fill(255) }] as const);
             yield* Effect.promise(() =>
-                Workload.measure(bench, frames, (workload) => [workload('vision.recognizeText rgba pixels', { work: (image) => run(Vision.use((vision) => vision.recognizeText(image, { languages: LANGUAGES, words: [], level: 'Fast' }))), verify: (lines) => assert.deepStrictEqual(lines, []), cost: Math.sqrt })]),
+                Workload.measure(bench, frames, (workload) => [workload('vision.recognizeText rgba pixels', { work: (image) => run(Vision.use((vision) => vision.recognizeText(image, { languages: LANGUAGES, words: [], level: 'Fast' }))), verify: (lines) => assert.deepStrictEqual(lines, []) })]),
             );
         }).pipe(Effect.scoped, Effect.runPromise));
 });

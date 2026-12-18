@@ -230,7 +230,7 @@ Commands:
 - `nx check <container>` -> cleans and analyzes each scheme in `$CACHE_DIR/xcode/Analysis`, then runs `swiftlint analyze` over that compiler log
 - `nx build <App>` / `nx archive <App>` -> builds the launch configuration, or archives into `.artifacts/swift/<App>/archives/<scheme>/`
 - `nx install <App>` -> reuses intermediates in `.artifacts/swift/<App>/installation/<scheme>/<configuration>` and stages a fresh app and symbols for each install. Use `-c debug` for an unstripped Debug build
-- `nx bench <benchmark target>` -> runs one gated suite, `-c stacks` recording allocation stacks
+- `nx bench <benchmark target>` -> compares one suite with the merge base of HEAD, `-c smoke` running each case once and `-c stacks` recording allocation stacks
 - `nx upgrade Rasm-Package` -> moves catalog lower bounds to the newest tags, prereleases included, and runs `swift package update`
 - Its upgrade then relinks the workspace lock to the root lock, resolves through `xcodebuild`, and runs both clean commands
 - `nx clean Rasm-Package` -> runs `swift package clean` and one `xcodebuild clean` for the workspace, which removes the build folders of every scheme
@@ -315,7 +315,7 @@ Add a suite:
 Add a benchmark suite:
 1. Create `Benchmarks/<Suite>Benchmarks/` in `tests/benchmarks/swift/metal` for code linking Metal, else in `headless`
 2. Add the suite's local products under `workspaceIdentity` in the benchmark package
-3. Run `nx bench <Suite>Benchmarks -c update` to record its baseline
+3. Name in `docs/benchmarks/swift.md` the production change that turns each case red
 
 ## [09]-[TRAPS]
 

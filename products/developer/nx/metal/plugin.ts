@@ -1,7 +1,6 @@
 import { dirname, posix } from 'node:path';
 import { platform } from 'node:process';
 import { escapeGlob } from '@nx/devkit';
-import { BenchGate } from '@rasm/benchmark/gate';
 import { SwiftPackage } from '@rasm/nx-swift/swift-package';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
@@ -11,7 +10,7 @@ import { Metal } from '#/metal';
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Options extends Schema.Opaque<Options>()(
-    Schema.Struct({ ...Struct.Record(['outputPath', 'productsDir'] as const, Schema.optionalKey(Schema.NonEmptyString)), ...Struct.Record(['manifests', 'includes', 'headers'] as const, Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey)), checks: Schema.Array(Schema.NonEmptyString) }),
+    Schema.Struct({ ...Struct.Record(['manifests', 'includes', 'headers'] as const, Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey)), checks: Schema.Array(Schema.NonEmptyString) }),
 ) {}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -24,7 +23,7 @@ const plugin = Plugin({
     nodes: (_missed, context) =>
         platform === 'darwin'
             ? Effect.gen(function* () {
-                  const { options, workspaceRoot, glob, executor, resolveOutput, cacheRoot } = context;
+                  const { options, workspaceRoot, glob, executor, cacheRoot } = context;
                   const [environment, manifestGlobs, shaderGlobs] = yield* Effect.all([Metal.configuration, options.manifests === undefined ? glob(['**/Package.swift']) : Effect.succeed([options.manifests]), glob(options.checks)], { concurrency: 'unbounded' });
                   const manifests = Array.dedupe(manifestGlobs.flat()).toSorted();
                   const reader = yield* SwiftPackage.open({ workspaceRoot, manifests, cacheRoot });
@@ -43,8 +42,7 @@ const plugin = Plugin({
                       const folder = NxWorkspace.normalizeRoot(dirname(configFile));
                       const ownerRoot = folder === '.config' ? '.' : folder;
                       const byRoot: Record.ReadonlyRecord<string, readonly (typeof groups)[number][]> = Array.groupBy(groups, (group) => group.root ?? ownerRoot);
-                      const roots: Record.ReadonlyRecord<string, readonly (typeof groups)[number][]> = options.productsDir !== undefined && !(ownerRoot in byRoot) ? { ...byRoot, [ownerRoot]: [] } : byRoot;
-                      const projects = Record.map(roots, (rootGroups, projectRoot) => {
+                      const projects = Record.map(byRoot, (rootGroups, projectRoot) => {
                           const groupName = rootGroups.find((g) => g.name !== undefined)?.name;
                           const analysisGroups = rootGroups.flatMap(({ units, includes, headers }) => (Array.isReadonlyArrayNonEmpty(units) ? [{ units: [...units], includes: [...includes], headers: [...headers] }] : []));
                           const triggers = rootGroups.some(({ root }) => root !== undefined)
@@ -84,18 +82,6 @@ const plugin = Plugin({
                                                     metadata: { description: 'Runs Metal static analysis and LLVM AIR recursion checks over shader translation units' },
                                                 },
                                             },
-                                        ]
-                                      : []),
-                                  ...(projectRoot === ownerRoot && options.productsDir !== undefined
-                                      ? [
-                                            Plugin.bench(context, {
-                                                tool: 'metal',
-                                                technology: 'metal',
-                                                description: 'Measures compiled Metal pipeline binary sizes via metal-tt and metal-objdump',
-                                                inputs: [Metal.version, ...Metal.environment, NxWorkspace.fileset(configFile)],
-                                                options: { productsDir: options.productsDir, ...(options.outputPath !== undefined && { outputDir: resolveOutput(options.outputPath, projectRoot) }) },
-                                                configurations: BenchGate.configurations,
-                                            }),
                                         ]
                                       : []),
                               ],

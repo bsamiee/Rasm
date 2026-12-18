@@ -1,5 +1,7 @@
+using System.Collections.Generic;
 using System.Data.Common;
 using System.Globalization;
+using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
 using System.Text;
 using LinqToDB;
@@ -16,6 +18,7 @@ namespace Rasm.Data.Records;
 public sealed class Upsert<TRow> where TRow : class {
     private readonly ISqlBuilder _names;
     private readonly Seq<ColumnDescriptor> _columns;
+    private readonly Seq<(ColumnDescriptor Column, DbDataType Type)> _bindings;
     private readonly Seq<ColumnDescriptor> _keys;
     private readonly string _insert;
     private readonly int _batch;
@@ -24,6 +27,7 @@ public sealed class Upsert<TRow> where TRow : class {
         EntityDescriptor entity = db.MappingSchema.GetEntityDescriptor(typeof(TRow));
         _names = db.DataProvider.CreateSqlBuilder(db.MappingSchema, db.Options);
         _columns = toSeq(entity.Columns).Filter(static column => !column.SkipOnInsert).Strict();
+        _bindings = _columns.Map(static column => (column, column.GetConvertedDbDataType())).Strict();
         _keys = keys.IsEmpty ? entity.PrimaryKey : keys;
         _insert = _names.BuildObjectName(new StringBuilder(), entity.Name).ToString();
         BulkCopyOptions options = db.Options.BulkCopyOptions;
@@ -45,22 +49,21 @@ public sealed class Upsert<TRow> where TRow : class {
     public Seq<(string Sql, DataParameter[] Cells)> Into(Seq<TRow> rows, Option<string> conflict = default, Option<string> tail = default,
         [CallerMemberName] string operation = "") {
         string target = conflict.IsSome ? $"{_insert} AS stored" : _insert;
-        string insert = $"/* {operation} */ INSERT INTO {target} ({Listed(_columns)}) VALUES";
         string suffix = conflict.Map(clause => $" ON CONFLICT ({Listed(_keys)}) {clause}").IfNone("") + tail.Map(static clause => $" {clause}").IfNone("");
-        Seq<(ColumnDescriptor Column, DbDataType Type)> bindings = _columns.Map(static column => (column, column.GetConvertedDbDataType())).Strict();
-        return rows.IsEmpty || _columns.IsEmpty
-            ? []
-            : toSeq((conflict.IsSome ? SqlTables.Keyed(_keys, rows) : rows).AsEnumerable().Chunk(_batch))
-                .Map(chunk => {
-                    DataParameter[] cells = [.. chunk.SelectMany((held, row) => bindings.Map((binding, at) => new DataParameter(
-                        string.Create(CultureInfo.InvariantCulture, $"p{row}_{at}"),
-                        binding.Column.GetProviderValue(held),
-                        binding.Type)))];
-                    string values = string.Join(", ", Enumerable.Range(0, chunk.Length).Select(row =>
-                        $"({string.Join(", ", Enumerable.Range(0, bindings.Count).Select(at => $"@{cells[row * bindings.Count + at].Name}"))})"));
-                    return (Sql: $"{insert} {values}{suffix}", Cells: cells);
-                });
+        int width = _bindings.Count;
+        Lazy<string> statement = new(() => Statement(_batch));
+        return width is 0
+            ? rows.Map<(string Sql, DataParameter[] Cells)>(_ => ($"/* {operation} */ INSERT INTO {target} DEFAULT VALUES{suffix}", []))
+            : toSeq((conflict.IsSome ? SqlTables.Keyed(_keys, rows) : rows).AsEnumerable().Chunk(_batch)).Map<(string Sql, DataParameter[] Cells)>(chunk => (
+                Sql: chunk.Length == _batch ? statement.Value : Statement(chunk.Length),
+                Cells: [.. chunk.SelectMany((held, row) => _bindings.Map((binding, at) => new DataParameter(
+                    Parameter(row * width + at), binding.Column.GetProviderValue(held), binding.Type)))]));
+
+        string Statement(int count) => $"/* {operation} */ INSERT INTO {target} ({Listed(_columns)}) VALUES {string.Join(", ",
+            Enumerable.Range(0, count).Select(row => $"({string.Join(", ", Enumerable.Range(row * width, width).Select(at => $"@{Parameter(at)}"))})"))}{suffix}";
     }
+
+    private static string Parameter(int index) => string.Create(CultureInfo.InvariantCulture, $"p{index}");
 
     private string Listed(Seq<ColumnDescriptor> columns) => string.Join(", ", columns.Map(column => Quoted(column.ColumnName)));
 }
@@ -90,6 +93,17 @@ public static class SqlTables {
 
     public static Func<DataConnection, IO<Seq<TResult>>> Query<TResult>(Func<IDataContext, IQueryable<TResult>> build)
         => db => Statement(typeof(TResult), token => build(db).ToArrayAsync(token)).Map(static rows => toSeq(rows));
+
+    public static Func<DataConnection, IO<TResult>> Query<TRow, TResult>(Func<IDataContext, IQueryable<TRow>> build,
+        Func<IAsyncEnumerable<TRow>, CancellationToken, ValueTask<TResult>> consume)
+        => db => IO.liftVAsync(env => consume(build(db).AsAsyncEnumerable(), env.Token));
+
+    public static IO<long> Copy<TRow>(DataConnection db, IAsyncEnumerable<TRow> rows) where TRow : class
+        => Statement(typeof(TRow), token => db.BulkCopyAsync(db.Options.BulkCopyOptions with { BulkCopyType = BulkCopyType.ProviderSpecific }, rows, token))
+            .Map(static copied => copied.RowsCopied);
+
+    internal static IO<long> Insert<TSource, TRow>(DataConnection db, Func<IDataContext, IQueryable<TSource>> source, Expression<Func<TSource, TRow>> project) where TRow : class
+        => Statement(typeof(TRow), token => source(db).TagQuery(nameof(Insert)).InsertAsync(db.GetTable<TRow>(), project, token)).Map(static count => (long)count);
 
     public static Fin<Func<DataConnection, IO<long>>> Update<TRow>(MappingSchema mapping, Filter<TRow> where, Seq<FieldUpdate<TRow>> updates) where TRow : class
         => (where.Predicate(mapping), updates.Traverse(update => update.Assignment(mapping)).As())
@@ -132,25 +146,18 @@ public static class SqlTables {
             };
         return Fault
             .Unless(
-                mode is WriteMode.Insert or WriteMode.BulkCopy || (!keys.IsEmpty && !(conflict && keys.Exists(static key => key.IsIdentity))),
+                mode is WriteMode.Insert or WriteMode.BulkCopy || (!keys.IsEmpty && !(conflict && keys.Exists(static key => key.SkipOnInsert))),
                 DataReason.Invalid,
                 (Row: typeof(TRow), Mode: mode, Keys: keys.Map(static key => key.MemberName)))
             .Map(_ => run);
     }
 
-    private static IO<long> Upserted<TRow>(DataConnection db, Upsert<TRow> upsert, Seq<TRow> rows) where TRow : class {
-        return upsert.Into(rows, Some(upsert.Overwriting.IfNone("DO NOTHING")), operation: nameof(Write))
-            .MapM(Execute)
-            .Map(static counts => counts.Sum(static count => (long)count));
+    private static IO<long> Upserted<TRow>(DataConnection db, Upsert<TRow> upsert, Seq<TRow> rows) where TRow : class
+        => upsert.Into(rows, Some(upsert.Overwriting.IfNone("DO NOTHING")), operation: nameof(Write))
+            .FoldM(0L, (count, statement) => Statement(typeof(TRow), token => db.ExecuteAsync(statement.Sql, token, statement.Cells)).Map(changed => count + changed));
 
-        IO<int> Execute((string Sql, DataParameter[] Cells) statement) => Statement(typeof(TRow), token => db.ExecuteAsync(statement.Sql, token, statement.Cells));
-    }
-
-    private static IO<long> Each<TRow>(Seq<TRow> rows, Func<TRow, CancellationToken, Task<int>> step) where TRow : class {
-        return rows.MapM(Execute).Map(static counts => counts.Sum(static count => (long)count));
-
-        IO<int> Execute(TRow row) => Statement(typeof(TRow), token => step(row, token));
-    }
+    private static IO<long> Each<TRow>(Seq<TRow> rows, Func<TRow, CancellationToken, Task<int>> step) where TRow : class
+        => rows.FoldM(0L, (count, row) => Statement(typeof(TRow), token => step(row, token)).Map(changed => count + changed));
 
     private static IO<TResult> Statement<TResult>(Type row, Func<CancellationToken, Task<TResult>> run)
         => IO.liftAsync(env => run(env.Token)).MapFail(error => error.Exception

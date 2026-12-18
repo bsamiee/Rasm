@@ -1,6 +1,6 @@
 ---
 name: metal
-description: "Use when writing, reviewing, or debugging Metal shaders and host code, including device selection, GPU families, shared layouts, SIMD-group work, GPU synchronization, residency, pipeline compilation, tensors, framework interop, validation, and GPU captures"
+description: "Use when writing or debugging Metal shaders and host code, covering binary layouts, GPU work, submission, framework interoperability, and performance"
 ---
 
 # [METAL]
@@ -10,32 +10,13 @@ description: "Use when writing, reviewing, or debugging Metal shaders and host c
 - [02]-[PIPELINES](references/pipelines.md): Pipeline states, archives, reflection, and forward progress
 - [03]-[TENSORS](references/tensors.md): Tensor kernels and machine learning passes
 - [04]-[FRAMEWORKS](references/frameworks.md): MPS, MPSGraph, MetalFX, Core Image, and SwiftUI shaders
+- [05]-[GPU_WORK](references/gpu-work.md): GPU-generated work, scene queries, tile rendering, and sparse storage
 
 Use `cpp:interoperability` for host language bindings and `cpp:testing` for GPU test oracles.
 
 ## [01]-[DEVICES_AND_FAMILIES]
 
-Rank the default device and each device `MTLCopyAllDevices()` lists by the GPU families they report, as a virtual machine lists none:
-
-```objcpp
-auto family_rank(id<MTLDevice> _Nullable device) -> std::ptrdiff_t {
-    return std::ranges::count_if(ranked_families, [device](MTLGPUFamily family) { return [device supportsFamily:family]; });
-}
-
-auto select_device() -> id<MTLDevice> _Nullable {
-    NSArray<id<MTLDevice>>* const listed = MTLCopyAllDevices();
-    const id<MTLDevice> fallback = MTLCreateSystemDefaultDevice();
-    const auto candidates = std::views::indices(listed.count + 1U)
-                          | std::views::transform([listed, fallback](NSUInteger at) -> id<MTLDevice> { return at == 0U ? fallback : listed[at - 1U]; });
-    return std::ranges::max(candidates, {}, family_rank);
-}
-```
-
-- `ranked_families` lists `MTLGPUFamilyApple1` through the newest Apple family, then `MTLGPUFamilyMetal3` and `MTLGPUFamilyMetal4`
-- `ranges::max` returns the leftmost of equal ranks, so the default device wins a tie, and nil means no Metal device
-- Ranks and gates read Apple and Metal families, as the macOS 27 SDK deprecates `MTLGPUFamilyMac2` and the `MTLGPUFamilyCommon` cases
-
-Gate each kernel on the family its functions need through `supportsFamily:`, as Apple's Metal Feature Set Tables assign them, and never on a device name, as paravirtual GPUs of virtual machines can report families below Apple7 and no Metal3:
+Inherit a device from the encoder, drawable or input resources when joining a host's work. For an independent renderer, select the default or an enumerated device satisfying the requested operations. Check runtime availability of the API and gate the GPU features a specialized pipeline uses through the device's query or the Metal feature table. Paravirtual devices can expose a different family from the physical GPU.
 
 | [INDEX] | [CAPABILITY]                                                              | [FAMILY]             |
 | :-----: | :------------------------------------------------------------------------ | :------------------- |
@@ -44,8 +25,8 @@ Gate each kernel on the family its functions need through `supportsFamily:`, as 
 |  [03]   | SIMD-group matrix (`simdgroup_float8x8`, `simdgroup_multiply_accumulate`) | `MTLGPUFamilyApple7` |
 |  [04]   | `MTL4CommandQueue` and its encoders                                       | `MTLGPUFamilyMetal4` |
 
-- Kernels keep the SIMD-group functions their algorithm needs, and hosts refuse a device below its family as unsupported in place of a fallback kernel
-- Capabilities with a query of their own gate through it (`supportsRaytracing`, `supportsMetal4FX:`, `oidn::isMetalDeviceSupported(device)`)
+- Keep each capability requirement with the operation selecting its pipeline. Report unsupported requirements before admitting GPU work
+- Prefer the feature-specific query where one exists (`supportsRaytracingFromRender`, `supportsMetal4FX:`)
 
 ## [02]-[SHARED_STRUCTURES]
 
@@ -95,8 +76,11 @@ Metal scalar and vector layouts map to these host types:
 |  [05]   | `float3x3`      |   48   | `simd_float3x3`      | `Vector128<float>` per column |
 |  [06]   | `bool`          |   1    | `bool`               | `byte`                        |
 
-- Native Swift structs can reuse a nested struct's tail padding. Import the C declaration to preserve its layout
-- `Vector4` can misalign a C# field that expects `float4`
+- Import the C declaration in Swift to preserve nested tail padding and array stride. Size and stride can differ in a native Swift record
+- Generate C# records from the C header and compare unmanaged size, field offsets and stride with it. `Vector4` alone cannot enforce alignment
+- Compare reflected binding alignment and size as well as type. `float3` and `packed_float3` reflect as the same logical type
+- Bridge Objective-C objects as borrowed or owned host references. Bind GPU addresses and resource IDs from those objects to shader arguments
+- Retain a native owner through asynchronous GPU use. A Swift borrow, managed pin or `GC.KeepAlive` covers only its own scope
 
 ## [03]-[SHADING_LANGUAGE]
 
@@ -182,10 +166,10 @@ Partitions reserve a contiguous range per SIMD-group at each end of the output, 
 
 - Whole-group collectives run before divergent branches; reductions inside a branch include active lanes alone
 - `threads_per_simdgroup` stays full in a partial SIMD-group, where `simd_sum(1U)` counts the threads that run
-- Read `threadExecutionWidth` and `maxTotalThreadsPerThreadgroup` from the compiled pipeline before choosing threadgroup dimensions
+- Choose dimensions from the pipeline's required group shape, execution width and thread count, and the device's per-axis and scratch limits
 - Use `dispatchThreads:threadsPerThreadgroup:` for exact grids on devices supporting nonuniform groups
 - Allocate dynamic scratch with `setThreadgroupMemoryLength:atIndex:` in multiples of 16 bytes
-- For cooperative tile loads, stride by the actual `threads_per_threadgroup` at grid edges
+- For fixed-width cooperation, pad the grid with neutral lanes. For partial tiles, stride by the active group shape and keep barrier participation uniform
 - Lanes waiting on a lock can stall its holder. Prefer separate dispatches with barriers over cross-group spinning
 
 On GPUs supporting framebuffer fetch, read a render attachment at the current fragment with `[[color(N)]]`:
@@ -228,8 +212,8 @@ Math mode flags (`-fmetal-math-mode`, `MTLCompileOptions.mathMode`) permit these
 
 - `-fmetal-math-fp32-functions=precise` (`MTLMathFloatingPointFunctionsPrecise`) selects precise FP32 `metal::` functions independently of math mode
 - `#pragma METAL fp math_mode(<mode>)` changes arithmetic in its scope. Called functions retain their settings
-- No pragma sets FP32 functions (`math_fp32_functions` fails); use `-fmetal-math-fp32-functions`, `MTL_MATH_FP32_FUNCTIONS`, or `fast::`/`precise::`
-- `metal` reads `MACOSX_DEPLOYMENT_TARGET` to derive target triple and language revision, so commands pass no `-std=metal*`
+- Select FP32 functions independently through the compiler option, or choose `fast::` and `precise::` at the call site
+- Derive the offline compiler target and runtime compile options from the same deployment settings
 - Use `#pragma METAL fp contract(off)` when separate rounding is required within an expression
 - Choose `metal::fast::` per call when its input domain, special values, and error meet the numerical contract
 - Use `precise::atan2` near zero, `sinpi`/`cospi`/`tanpi` for half turns, and `copysign(powr(abs(x), 1.0F / 3.0F), x)` where `metal::cbrt` is absent
@@ -239,7 +223,7 @@ Math mode flags (`-fmetal-math-mode`, `MTLCompileOptions.mathMode`) permit these
 | [INDEX] | [WORK]                                                          | [QUEUE]            |
 | :-----: | :-------------------------------------------------------------- | :----------------- |
 |  [01]   | Own compute and render passes, tensors, machine learning passes | `MTL4CommandQueue` |
-|  [02]   | Core Image and legacy framework encoders                        | `MTLCommandQueue`  |
+|  [02]   | Framework work requiring `MTLCommandBuffer`                    | `MTLCommandQueue`  |
 
 - Order cross-queue dependencies with an `MTLSharedEvent`. On `MTL4CommandQueue`, place `signalEvent:value:` and `waitForEvent:value:` between commits
 - Retain resources and keep their allocations resident until `MTL4CommandQueue` work completes

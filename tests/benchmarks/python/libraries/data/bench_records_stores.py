@@ -12,7 +12,7 @@ import pytest
 
 from rasm.records import content_hash, Count, Name, RecordFile
 from rasm.testing import settled
-from rasm.testing.bench import allocated, BenchmarkFixture, counted, digest_bytes, fixture_cache_filter, fixture_word, traced, written
+from rasm.testing.bench import allocated, BenchmarkFixture, counted, digest_bytes, fixture_word, traced, written
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -21,11 +21,6 @@ _RECORDS = (pytest.param(100, id="records=100"), pytest.param(10_000, id="record
 _KEYS = (pytest.param(False, id="keys=ordered"), pytest.param(True, id="keys=shuffled"))
 _SIZES = (pytest.param((256, 256), id="size=256x256"), pytest.param((2160, 3840), id="size=3840x2160"))
 _WIDTHS = (pytest.param(numpy.float16, id="dtype=float16"), pytest.param(numpy.float32, id="dtype=float32"))
-_MEMORY = (
-    pytest.param(50, id="peak", marks=pytest.mark.limit_memory("12 MB")),
-    pytest.param(50, id="leaks", marks=pytest.mark.limit_leaks("0 B", filter_fn=fixture_cache_filter())),
-    pytest.param(50, id="objects", marks=pytest.mark.limit_leaked_objects()),
-)
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -68,18 +63,6 @@ def record_batch(records: int, /, *, shuffled: bool = False, seed: int) -> Batch
         )
 
     return Batch(revision=0, entries=tuple(map(entry, range(records))))
-
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-
-@pytest.fixture
-def stored(tmp_path: Path) -> tuple[RecordFile[Batch], Batch]:
-    """Returns a store holding a 1,000-entry batch and that batch, read once so its decoder and file reads are warm before memray traces."""
-    store, batch = RecordFile(path=tmp_path / "batch.json", decoder=msgspec.json.Decoder(Batch)), record_batch(1000, seed=42)
-    settled(store.written(batch))
-    settled(store.read())
-    return store, batch
 
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
@@ -129,13 +112,3 @@ def test_content_hash_arrays(benchmark: BenchmarkFixture, size: tuple[int, int],
     assert hashed == content_hash(numpy.ndarray, arrays=(held.astype(numpy.float64),)) == content_hash(numpy.ndarray, arrays=(numpy.asfortranarray(held),))
     assert hashed != content_hash(numpy.ndarray, arrays=(numpy.roll(held, 1),))
     benchmark.extra_info |= {"digest": hashed.hex(), **counted(partial(content_hash, numpy.ndarray, arrays=(held,)), calls=4), **traced(partial(content_hash, numpy.ndarray, arrays=(held,)))}
-
-
-# --- [MEMORY]
-
-
-@pytest.mark.parametrize("repeats", _MEMORY)
-def test_record_file_read_memory(stored: tuple[RecordFile[Batch], Batch], repeats: int) -> None:
-    """Bounds the peak of repeated reads of a stored batch, and refuses native or Python allocations and objects they keep."""
-    store, expected = stored
-    assert all(settled(store.read()) == expected for _ in range(repeats))

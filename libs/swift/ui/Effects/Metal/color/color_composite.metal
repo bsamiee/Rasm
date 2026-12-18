@@ -180,6 +180,14 @@ struct Tone_map {
     }
 };
 
+struct Film_stock {
+    Film_parameters record;
+
+    auto operator()(const Site at) const -> half4 {
+        return graded(at, false, [&](const float3 light) { return film_applied(light, record); });
+    }
+};
+
 struct Clarity {
     shader_clarity record;
 
@@ -242,12 +250,15 @@ struct Gradient_grade {
 
     auto operator()(const Site at) const -> half4 {
         const device float4* const ramp = at.items<float4>();
+        const device float* const stops = reinterpret_cast<const device float*>(ramp + record.stops);
         return graded(at, false, [&](const float3 rgb) {
             return ramp_mapped(rgb, rec709_luma_weights, [&](const float position) {
-                const float coordinate = metal::saturate(position) * float(record.stops - 1U);
-                const uint near = uint(coordinate);
-                const uint far = metal::min(near + 1U, record.stops - 1U);
-                const float4 color = metal::mix(ramp[near], ramp[far], coordinate - float(near));
+                const uint index = partition_point(0U, record.stops, [&](const uint i) { return stops[i] <= position; });
+                const auto interpolated = [&] {
+                    const float left = stops[index - 1U];
+                    return metal::mix(ramp[index - 1U], ramp[index], (position - left) / (stops[index] - left));
+                };
+                const float4 color = unpremultiply(index == 0U ? ramp[0U] : index == record.stops ? ramp[index - 1U] : interpolated());
                 return float4(color.rgb, color.a * record.amount);
             });
         });
@@ -343,6 +354,7 @@ INSTANTIATE_GRADE("color_mixer", color_effect, Color_mixer);
 INSTANTIATE_GRADE("tone_shape", color_effect, Tone_shape);
 INSTANTIATE_GRADE("rgb_curves", color_effect, Rgb_curves);
 INSTANTIATE_GRADE("tone_map", color_effect, Tone_map);
+INSTANTIATE_GRADE("film_stock", color_effect, Film_stock);
 INSTANTIATE_GRADE("clarity", layer_effect, Clarity);
 INSTANTIATE_GRADE("solid_color", color_effect, Color_blend);
 INSTANTIATE_GRADE("gradient_grade", color_effect, Gradient_grade);

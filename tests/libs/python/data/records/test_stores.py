@@ -14,6 +14,7 @@ import pytest
 
 from rasm.records import committed, content_hash, ContentHash, Count, existing, Fault, files_copied, folder_made, mirrored, Name, no_clobber_move, Outcome, Reason, RecordFile, removed
 from rasm.testing import refused, settled
+from rasm.testing.bench import fixture_cache_filter
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -41,6 +42,11 @@ class _Provider(msgspec.Struct, frozen=True, kw_only=True):
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 _DECODER = msgspec.json.Decoder(_Entry)
+_BOUNDED = (
+    pytest.param(50, id="peak", marks=pytest.mark.limit_memory("12 MB")),
+    pytest.param(50, id="leaks", marks=pytest.mark.limit_leaks("0 B", filter_fn=fixture_cache_filter())),
+    pytest.param(50, id="objects", marks=pytest.mark.limit_leaked_objects()),
+)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -340,3 +346,23 @@ def test_existing_returns_deepest_existing_ancestor_directory(tmp_path: Path) ->
     assert existing(base / "missing" / "deep" / "node") == base
     assert existing(regular) == base
     assert existing(regular / "under_file") == base
+
+
+# --- [MEMORY]
+
+
+@pytest.fixture
+def stored_batch(tmp_path: Path) -> tuple[RecordFile[tuple[_Entry, ...]], tuple[_Entry, ...]]:
+    """Returns a record file holding 1,000 tagged entries and those entries, read once so its decoder and file reads are warm before memray traces."""
+    store = RecordFile(path=tmp_path / "batch.json", decoder=msgspec.json.Decoder(tuple[_Entry, ...]))
+    batch = tuple(_Entry(zeta=f"entry-{index:05d}", alpha=index % 64 + 1, tags=frozendict({f"k{slot}": (index + slot) % 97 for slot in range(6)})) for index in range(1000))
+    settled(store.written(batch))
+    settled(store.read())
+    return store, batch
+
+
+@pytest.mark.parametrize("repeats", _BOUNDED)
+def test_record_file_reads_stay_bounded_and_keep_nothing(stored_batch: tuple[RecordFile[tuple[_Entry, ...]], tuple[_Entry, ...]], repeats: int) -> None:
+    """Repeated `read` of a stored batch peaks under 12 MB and keeps no native or Python allocation and no object past each result."""
+    store, batch = stored_batch
+    assert all(settled(store.read()) == batch for _ in range(repeats))

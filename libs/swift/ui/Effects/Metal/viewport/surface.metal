@@ -19,7 +19,9 @@ constant bool print_dots [[function_constant(1)]];
     const constant shader_surface_print& settings [[buffer(0)]],
     const uint2 p [[thread_position_in_grid]]) {
     const auto mark = print_dots ? viewport::Surface_mark::dots : viewport::Surface_mark::hatch;
-    output.write(viewport::surface_print(positions, normals, p, straight_luma(shade.read(p)), mark, settings.style, settings.cross, settings.paper, settings.ink, settings.projection), p);
+    const auto light = [&] { return straight_luma(shade.read(p)); };
+    output.write(
+        viewport::surface_print<viewport::Hatch_filter::stroke>(positions, normals, p, light, true, mark, settings.style, settings.cross, settings.paper, settings.ink, settings.projection), p);
 }
 
 [[kernel]] void viewport_reference_grid(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -67,8 +69,12 @@ constant bool print_dots [[function_constant(1)]];
     const metal::texture2d<float, metal::access::read> label_mask [[texture(3), function_constant(labeled_isolines)]],
     const constant shader_isoline_band& settings [[buffer(0)]],
     const uint2 p [[thread_position_in_grid]]) {
-    const auto scalar_at = [&](const int2 offset) { return float2(clamped(scalar, int2(p) + offset)[settings.channel], 1.0F); };
-    const float gap = labeled_isolines ? label_mask.read(p).r : 0.0F;
+    const int2 extent = int2(texture_extent(scalar));
+    const auto scalar_at = [&](const int2 offset) {
+        const int2 point = int2(p) + offset;
+        return metal::all(point >= 0 && point < extent) ? float2(scalar.read(uint2(point))[settings.channel], 1.0F) : float2(0.0F);
+    };
+    const auto gap = [&] { return labeled_isolines ? label_mask.read(p).r : 0.0F; };
     output.write(viewport::isoline_band(scalar_at, ramp, settings.style, settings.range, settings.origin, settings.index_width, settings.ink, gap), p);
 }
 
@@ -170,15 +176,30 @@ constant bool print_dots [[function_constant(1)]];
     const uint2 size = texture_extent(positions);
     const float4 world = positions.read(p);
     const auto stripe = [&]() {
-        const auto phase = [&](const int2 pixel) {
+        const auto phase = [&](const uint2 pixel) {
             const float3 ray = viewport::view_ray(view, size, float2(pixel) + 0.5F).direction;
-            const float3 direction = metal::reflect(ray, viewport::unit(clamped(normals, pixel).xyz));
+            const float3 direction = metal::reflect(ray, viewport::unit(normals.read(pixel).xyz));
             return metal::dot(direction, settings.axis.xyz) * settings.axis.w;
         };
-        const float center = phase(int2(p));
-        const float width = metal::abs(phase(int2(p) + int2(1, 0)) - center) + metal::abs(phase(int2(p) + int2(0, 1)) - center);
-        const float softness = metal::max(settings.dark.w, metal::min(0.5F, width));
-        const float mark = metal::smoothstep(0.25F - softness, 0.25F + softness, viewport::periodic_distance(center));
+        const float center = phase(p);
+        const auto adjacent = [&](const int2 direction) {
+            const int2 next = int2(p) + direction;
+            const int2 previous = int2(p) - direction;
+            const auto covered = [&](const int2 at) { return metal::all(at >= 0 && at < int2(size)) && positions.read(uint2(at)).w > 0.0F; };
+            return covered(next) ? phase(uint2(next)) : covered(previous) ? phase(uint2(previous)) : center;
+        };
+        const float footprint = metal::abs(adjacent(int2(1, 0)) - center) + metal::abs(adjacent(int2(0, 1)) - center);
+        const float width = metal::max(2.0F * settings.dark.w, footprint);
+        const float cycle = metal::fract(center + 0.25F);
+        const auto filtered = [&] {
+            const auto residual = [](const float edge) {
+                const float t = metal::fract(edge);
+                return -0.5F * metal::min(t, 1.0F - t);
+            };
+            const float span = metal::fract(0.5F * width);
+            return metal::saturate(0.5F + (residual(cycle + span) - residual(cycle - span)) / width);
+        };
+        const float mark = width > FLT_EPSILON ? filtered() : metal::step(0.5F, cycle);
         return viewport::with_coverage(float4(metal::mix(settings.dark.rgb, settings.light.rgb, mark), settings.light.w), world.w);
     };
     output.write(world.w > 0.0F ? stripe() : float4(0.0F), p);

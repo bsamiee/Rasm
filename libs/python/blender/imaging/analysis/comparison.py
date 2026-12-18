@@ -81,10 +81,14 @@ class Comparison(Frozen, frozen=True, kw_only=True, eq=False):
 
     @classmethod
     def of(cls, reference: NDArray[numpy.float32], test: NDArray[numpy.float32], config: PyOpenColorIO.Config, colorspace: str, *, data_range: float) -> Outcome["Comparison"]:
-        """Compares RGB codes of equal-shape planes with `data_range` for SSIM, and measures FLIP on the Rec.709 reference gamut."""
+        """Compares equal RGB or associated RGBA planes with peak code range for PSNR and SSIM, and measures FLIP in Rec.709."""
         match test.shape:
-            case shape if shape != reference.shape:
-                return Error(Fault.of(Reason.OUTSIDE, cls, shape, member=f"test planes of the reference shape {reference.shape}"))
+            case (height, width, 3 | 4) if test.shape == reference.shape and height and width:
+                pass
+            case shape:
+                return Error(Fault.of(Reason.OUTSIDE, cls, shape, member=f"nonempty RGB or RGBA planes of the reference shape {reference.shape}"))
+        if not math.isfinite(data_range) or data_range <= 0.0:
+            return Error(Fault.of(Reason.INVALID, cls, data_range, member="positive finite code range"))
         first, second = OpenImageIO.ImageBuf(reference[..., :3]), OpenImageIO.ImageBuf(test[..., :3])
 
         @numpy.errstate(divide="ignore", invalid="ignore")
@@ -92,14 +96,14 @@ class Comparison(Frozen, frozen=True, kw_only=True, eq=False):
             signal, difference, flip = parts
             reference_color, test_color = reference[..., :3].astype(numpy.float64), test[..., :3].astype(numpy.float64)
             normalized = float(normalized_root_mse(reference_color, test_color, normalization="euclidean"))
-            side = min(cls.structural_window, *reference.shape[:2])
+            side = min(cls.structural_window, height, width)
             window = side - 1 + side % 2
             structural = Some(structural_similarity(reference_color, test_color, data_range=data_range, channel_axis=-1, win_size=window, full=True)) if window >= 3 else NOTHING
             measures = {
                 Metric.MEAN_ERROR: signal.meanerror,
                 Metric.RMS_ERROR: signal.rms_error,
                 Metric.MAX_ERROR: signal.maxerror,
-                Metric.PSNR: signal.PSNR,
+                Metric.PSNR: 20.0 * (math.log10(data_range) - math.log10(signal.rms_error)) if signal.rms_error > 0.0 else math.inf,
                 **({Metric.NRMSE: normalized} if math.isfinite(normalized) else {}),
                 Metric.FLIP: float(flip.mean(dtype=numpy.float64)),
                 **dict(structural.map(lambda answer: (Metric.SSIM, float(answer[0]))).to_list()),

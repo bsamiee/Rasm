@@ -1,5 +1,6 @@
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Input.Custom;
 using Rhino.Runtime;
@@ -69,6 +70,13 @@ public sealed record Guide {
         ];
 
     // --- [MANAGED]
+
+    internal Option<Plane> Frame(GetPoint getter, Option<RhinoViewport> viewport, Point3d at)
+        => Constraint.Bind(held => held switch {
+            GuideConstraint.OnConstructionPlane or GuideConstraint.OnTargetPlane => viewport.Bind(port =>
+                Conversions.Present(getter.GetPlanarConstraint(ref port, out Plane plane) && plane.IsValid, plane with { Origin = at })),
+            _ => held.Frame(at),
+        });
 
     internal IO<Unit> Applied(GetPoint getter, Option<Point3d> start)
         => from configured in IO.lift(() => {
@@ -172,8 +180,11 @@ public closed record GuideConstraint {
             OnGeometry { Geometry: var geometry } => FaceHit.Framed(geometry, at),
             OnPlane { Plane: var plane } => Some(plane),
             OnVirtualPlane { Plane: var plane } => Some(plane),
-            OnLine or OnArc or OnCircle or OnSphere or OnCylinder or OnConstructionPlane or OnTargetPlane => None,
-        }).Map(frame => frame with { Origin = at });
+            OnArc { Arc: var arc } => Some(arc.Plane),
+            OnCircle { Circle: var circle } => Some(circle.Plane),
+            OnSphere { Sphere: var sphere } => Some(new Plane(at, at - sphere.Center)),
+            OnLine or OnCylinder or OnConstructionPlane or OnTargetPlane => None,
+        }).Filter(static frame => frame.IsValid).Map(frame => frame with { Origin = at });
 
     internal IO<Unit> Applied(GetPoint getter)
         => this switch {

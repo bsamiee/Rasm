@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using System.Text.Json.Serialization;
 using Arches.Profiles;
+using BitFaster.Caching.Lru;
 using MathNet.Numerics;
 using MathNet.Numerics.RootFinding;
 using Rasm.Geometry;
@@ -90,7 +91,11 @@ internal sealed record ArchRing(double Crown, double Depth) {
 
 internal sealed class RingSection {
     private readonly Lazy<Option<(double Inner, double Outer)>> _crownCut;
-    private readonly Lazy<Seq<Joint>> _sections;
+    private readonly Lazy<(Seq<double> Stations, Seq<Joint> Joints)> _sections;
+    private readonly Lazy<Seq<(Seq<Complex> Inner, Seq<Complex> Outer)>> _stoneOutlines;
+    private readonly Lazy<Seq<Seq<Complex>>> _stoneFaces;
+    private readonly Lazy<(Option<ArcChain> Arcs, Func<double, Complex> At, double End, Seq<double> Breaks)> _extrados;
+    private readonly Lazy<(Option<ArcChain> Arcs, Func<double, Complex> At, double End, Seq<double> Breaks)> _raisedExtrados;
 
     public RingSection(ArchShape shape, ArchRing ring) {
         (Shape, Profile, Aim) = (shape, shape.Profile, shape.Type.Focus.Map(focus => focus(ring.Slope)));
@@ -105,21 +110,30 @@ internal sealed class RingSection {
         Ring = ring.Keystone && ring.Crown > 0d && ring.Crown + ring.KeyProjection > KeystoneLimit
             ? ring with { Projection = double.Max(0d, KeystoneLimit / ring.Crown - 1d) }
             : ring;
-        Rim = memoUnsafe((double raised) => Offset(raised));
-        Cut = Profile is { Foiled: true, Line: ProfileLine.Struck { Half: var arcs } }
-            ? memoUnsafe((double station) => {
-                if (station is 0d or 1d or 2d)
-                    return station;
-
-                double share = double.Min(station, 2d - station);
-                (Complex point, Complex outward) = Bed(share);
-                double nearest = arcs.Crossings(point, outward).DefaultIfEmpty(share).MinBy(crossing => Complex.Abs(arcs.At(crossing).Point - point));
-                return station > 1d ? 2d - nearest : nearest;
-            })
-            : identity;
+        _extrados = new(() => Offset(0d));
+        _raisedExtrados = new(() => Offset(Ring.KeyProjection));
+        Cut = Profile is { Foiled: true, Line: ProfileLine.Struck { Half: var arcs } } ? FoilCuts(arcs) : identity;
 
         _crownCut = new(ResolveCrownCut);
-        _sections = new(() => toSeq(Generate.LinearSpacedMap(145, 0d, 2d, Across)).Strict());
+        _sections = new(() => {
+            Seq<double> stations = toSeq(Generate.LinearSpaced(145, 0d, 2d).Concat(Beds)
+                .Concat(Profile.Bedding.Stations.SelectMany(static station => Seq(station, 2d - station)))
+                .Distinct().Order()).Strict();
+            return (stations, stations.Map(Across).Strict());
+        });
+        _stoneOutlines = new(() => toSeq(Range(0, Ring.Count)).Map(OutlineAt).Strict());
+        _stoneFaces = new(() => StoneOutlines.Map(static edges => edges.Inner + edges.Outer.Rev() + edges.Inner[0]).Strict());
+    }
+
+    private Func<double, double> FoilCuts(ArcChain arcs) {
+        BitFaster.Caching.ICache<double, double> cache = new ConcurrentLruBuilder<double, double>()
+            .WithCapacity(4 * Ring.Count + arcs.Arcs.Count).WithAtomicGetOrAdd().Build();
+        return station => station is 0d or 1d or 2d ? station : cache.GetOrAdd(station, along => {
+            double share = double.Min(along, 2d - along);
+            (Complex point, Complex outward) = Bed(share);
+            double nearest = arcs.Crossings(point, outward).DefaultIfEmpty(share).MinBy(crossing => Complex.Abs(arcs.At(crossing).Point - point));
+            return along > 1d ? 2d - nearest : nearest;
+        });
     }
 
     public ArchShape Shape { get; }
@@ -140,7 +154,9 @@ internal sealed class RingSection {
 
     public Seq<double> Beds { get; }
 
-    public Seq<Joint> Sections => _sections.Value;
+    public Seq<Joint> Sections => _sections.Value.Joints;
+
+    internal Seq<double> Stations => _sections.Value.Stations;
 
     public Joint Across(double along) => new(Inner(along), Outer(along));
 
@@ -181,7 +197,8 @@ internal sealed class RingSection {
 
     // --- [EXTRADOS]
 
-    public Func<double, (Option<ArcChain> Arcs, Func<double, Complex> At, double End, Seq<double> Breaks)> Rim { get; }
+    public (Option<ArcChain> Arcs, Func<double, Complex> At, double End, Seq<double> Breaks) Rim(double raised)
+        => raised is 0d ? _extrados.Value : raised == Ring.KeyProjection ? _raisedExtrados.Value : Offset(raised);
 
     public double RimStation(double along, double raised = 0d) => Station(along, Rim(raised).End);
 
@@ -273,9 +290,36 @@ internal sealed class RingSection {
         }).Add(end).Map(point).Strict();
     }
 
-    public (Seq<Complex> Inner, Seq<Complex> Outer) StoneOutline(int stone) {
+    public Seq<(Seq<Complex> Inner, Seq<Complex> Outer)> StoneOutlines => _stoneOutlines.Value;
+
+    public (Seq<Complex> Inner, Seq<Complex> Outer) StoneOutline(int stone) => StoneOutlines[stone];
+
+    private (Seq<Complex> Inner, Seq<Complex> Outer) OutlineAt(int stone) {
         (double from, double to, double start, double end) = Limits(stone);
         return (Profile.Line.Sampled(from, to), ExtradosBetween(start, end, Raised(stone)));
+    }
+
+    public (double Inner, double Outer) EdgeLengths(int stone) {
+        (double from, double to, double start, double end) = Limits(stone);
+        (Option<ArcChain> arcs, Func<double, Complex> at, _, Seq<double> breaks) = Rim(Raised(stone));
+        double inside = double.Abs(to - from) * Profile.Line.Length;
+        double outside = Aim.IsSome ? Complex.Abs(at(end) - at(start)) :
+            arcs.Bind(chain => from first in chain.ParametersAt(at(start)).Head
+                               from last in chain.ParametersAt(at(end)).Last
+                               select double.Abs(last - first) * chain.Length)
+                .IfNone(() => {
+                    Seq<double> stops = start.Cons(breaks.Filter(knot => start < knot && knot < end)).Add(end).Strict();
+                    return stops.Zip(stops.Tail, LengthOfPanel).Sum();
+                });
+        return (inside, outside);
+
+        double LengthOfPanel(double first, double last)
+            => Integrate.GaussKronrod(parameter => {
+                double step = (last - first) * 1e-4;
+                double low = double.Max(first, parameter - step);
+                double high = double.Min(last, parameter + step);
+                return Complex.Abs(at(high) - at(low)) / (high - low);
+            }, first, last);
     }
 
     public Complex Haunch {
@@ -294,23 +338,28 @@ internal sealed class RingSection {
         return (Profile.Line.Sampled() + jamb.Rev().Map(static at => -Complex.Conjugate(at)) + back.Rev() + jamb + Strokes.Foot).Strict();
     }
 
-    public Seq<Complex> Face(int stone) {
-        (Seq<Complex> inside, Seq<Complex> outside) = StoneOutline(stone);
-        return (inside + outside.Rev() + inside[0]).Strict();
-    }
+    public Seq<Seq<Complex>> Faces => _stoneFaces.Value;
+
+    public Seq<Complex> Face(int stone) => Faces[stone];
 
     // --- [LOADS]
 
-    public Fin<MasonryRing> Masonry(Option<double> top) {
-        double gravity = Shape.Rise < 0d ? -1d : 1d;
-        Option<double> spandrel = Shape.Rise < 0d ? None : top;
-        return toSeq(Range(0, Ring.Count)).Map(StoneOutline)
-            .Traverse(outline =>
-                from stone in Load.Region(outline.Inner + outline.Outer.Rev(), 1d)
-                from fill in spandrel.Bind(height => Wall(outline.Outer, height)).Traverse(identity).As()
-                select (stone with { Force = gravity * stone.Force }).Cons(fill.ToSeq())).As()
-            .Bind(blocks => MasonryRing.Validated(Beds.Map(Across).Strict(), blocks, ArchProfile.Tolerance));
-    }
+    public Fin<MasonryRing> Masonry(Option<double> top)
+        => Masonry(top, new Complex(0d, Shape.Rise < 0d ? 1d : -1d));
+
+    public Fin<MasonryRing> Masonry(Option<double> top, Complex gravity)
+        => from projected in Fault.Unless(Complex.Abs(gravity) > ArchProfile.Tolerance && Complex.IsFinite(gravity), ArchReason.GravityOutsideSection, gravity)
+           from heights in top.Traverse(height => Fault.Unless(double.IsFinite(height), ArchReason.Degenerate, height).Map(_ => height)).As()
+           let fillHeight = heights.Filter(_ => gravity.Imaginary < 0d)
+           from blocks in StoneOutlines.Traverse(outline =>
+               from stone in Load.Region(outline.Inner + outline.Outer.Rev(), 1d)
+               from fill in fillHeight.Bind(height => Wall(outline.Outer, height)).Traverse(identity).As()
+               let ordered = fill.Match(
+                   Some: load => (Complex.Conjugate(load.At - stone.At) * gravity).Imaginary <= 0d ? Seq(stone, load) : Seq(load, stone),
+                   None: () => Seq(stone))
+               select ordered.Map(load => load with { Force = -load.Force.Imaginary * gravity }).Strict()).As()
+           from ring in MasonryRing.Validated(Beds.Map(Across).Strict(), blocks, ArchProfile.Tolerance)
+           select ring;
 
     private static Option<Fin<Load>> Wall(Seq<Complex> outer, double top) {
         (double area, double mx, double my) = outer.Zip(outer.Tail).Fold((Area: 0d, Mx: 0d, My: 0d), (sum, pair) => {
@@ -330,8 +379,12 @@ internal sealed class RingSection {
             return (
                 sum.Area + panel,
                 sum.Mx + width * (start.Real * (2d * h0 + h1) + end.Real * (h0 + 2d * h1)) / 6d,
-                sum.My + panel * top - width * (h0 * h0 + h0 * h1 + h1 * h1) / 6d);
+                sum.My + width * (h0 * h0 + h0 * h1 + h1 * h1) / 6d);
         });
-        return area > 0d ? Some(Load.Weight(area, new Complex(mx / area, my / area), 1d)) : None;
+        return area switch {
+            > 0d => Some(Load.Weight(area, new Complex(mx / area, top - my / area), 1d)),
+            0d => None,
+            _ => Some<Fin<Load>>(new GeometryError.Range<(double, double)>((top, area))),
+        };
     }
 }

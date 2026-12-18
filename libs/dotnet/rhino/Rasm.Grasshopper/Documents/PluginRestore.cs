@@ -46,7 +46,16 @@ public static class PluginRestore {
             None: () => source.Open(new Opening()).Bind(static document => Required(document)).Bracket()));
 
     public static IO<PluginRequirements> Required(Document document, FileContents contents = FileContents.All)
-        => IO.lift(() => PluginRequirements.FromDocument(document, contents.HasFlag(FileContents.SelectedObjects)));
+        => IO.lift(() => PluginRequirements.FromDocument(document, contents.HasFlag(FileContents.SelectedObjects))).OnMainThread;
+
+    public static IO<(Seq<RestoreReport> Packages, int Objects)> Restore(
+        Document document,
+        Installation installation = Installation.Permanent,
+        Option<IProgress<string>> log = default)
+        => from required in Required(document)
+           from packages in Restore(required, installation, log)
+           from restored in DocumentEdit.Exclusive(document, IO.lift(() => document.Methods.RestorePlaceholders()).OnMainThread)
+           select (packages, restored);
 
     public static IO<Seq<RestoreReport>> Restore(
         PluginRequirements requirements,

@@ -233,11 +233,15 @@ public final class Renderer: Sendable {
         }
     }
 
-    public init(device: any MTLDevice, depth: RingDepth = .triple, pipelineArchive: URL? = nil) throws(RenderingError) {
+    public convenience init(device: any MTLDevice, depth: RingDepth = .triple, pipelineArchive: URL? = nil) throws(RenderingError) {
+        try self.init(device: device, configuration: FrameRing.Configuration(depth: depth, label: "Rendering.Offscreen"), pipelineArchive: pipelineArchive)
+    }
+
+    public init(device: any MTLDevice, configuration: FrameRing.Configuration, pipelineArchive: URL? = nil) throws(RenderingError) {
         self.device = device
         self.pipelineArchive = pipelineArchive
         vectorPreparation = VectorPreparation(device: device)
-        offscreen = try FrameRing(device: device, depth: depth, label: "Rendering.Offscreen")
+        offscreen = try FrameRing(device: device, configuration: configuration)
     }
 
     public func pipelineLibrary(bundle: Bundle? = nil) throws(RenderingError) -> PipelineLibrary {
@@ -352,21 +356,18 @@ public final class Renderer: Sendable {
         switch passes.count {
         case 0: ordered = []
         case 1: ordered = [try await prepare(passes[0].operation, ring: ring, bundle: bundle)]
-        default:
-            let prepared = await passes.concurrentMap { [self] pass in await Result { () async throws(RenderingError) in try await prepare(pass.operation, ring: ring, bundle: bundle) } }
-            ordered = try prepared.map { outcome throws(RenderingError) in try outcome.get() }
+        default: ordered = try await passes.concurrentMap { [self] pass throws(RenderingError) in try await prepare(pass.operation, ring: ring, bundle: bundle) }
         }
-        let measurements = measurePasses && !ordered.isEmpty ? try PassMeasurements(labels: ordered.map(\.label), device: device) : nil
         return try await ring.submit(drawable: drawable, presentation: presentation, label: label, waitingFor: waitingFor, signaling: signaling, validate: validate) { graph throws(RenderingError) in
-            switch measurements {
-            case let measurements?:
-                graph.measurements = measurements
-                _ = try ordered.enumerated().map { index, pass throws(RenderingError) in
+            switch measurePasses && !ordered.isEmpty {
+            case true:
+                let measurements = try graph.measurePasses(labels: ordered.map(\.label))
+                for (index, pass) in ordered.enumerated() {
                     graph.writeTimestamp(counterHeap: measurements.heap, index: index * 2)
                     try pass.encode(into: &graph)
                     graph.writeTimestamp(counterHeap: measurements.heap, index: index * 2 + 1)
                 }
-            case nil: try Self.encodePrepared(ordered, into: &graph, label: label)
+            case false: try Self.encodePrepared(ordered, into: &graph, label: label)
             }
         }
     }

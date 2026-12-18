@@ -192,16 +192,15 @@ def converted_image(config: PyOpenColorIO.Config, target: str, file: ImageFile, 
     """Converts captured color to canonical `target`, retaining captured Data unchanged and native target failures."""
 
     def transformed() -> ImageFile:
-        built = config.getProcessor(
-            PyOpenColorIO.GroupTransform([*source.map(PyOpenColorIO.Processor.createGroupTransform).to_list(), PyOpenColorIO.ColorSpaceTransform(src=PyOpenColorIO.ROLE_INTERCHANGE_SCENE, dst=target)])
-        )
         match source:
             case Nothing():
                 return file
             case Some() if config.getColorSpace(target).isData():
                 return msgspec.structs.replace(file, colorspace=config.getCanonicalName(target))
             case Some():
-                return msgspec.structs.replace(file, pixels=applied(built.getDefaultCPUProcessor(), file.pixels), colorspace=config.getCanonicalName(target))
+                stages = [source.value.createGroupTransform(), PyOpenColorIO.ColorSpaceTransform(src=PyOpenColorIO.ROLE_INTERCHANGE_SCENE, dst=target)]
+                built = config.getProcessor(PyOpenColorIO.GroupTransform(stages)).getDefaultCPUProcessor()
+                return msgspec.structs.replace(file, pixels=file.pixels if built.isNoOp() else applied(built, file.pixels), colorspace=config.getCanonicalName(target))
 
     return called(transformed, target)
 

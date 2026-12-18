@@ -7,11 +7,6 @@
         <EnableRuntimePackDownload>false</EnableRuntimePackDownload> <!-- Framework-dependent runners need package assets for the shared lock and run on an installed runtime -->
     </PropertyGroup>
 
-    <PropertyGroup Label="Test Applications" Condition="'$(IsTestApplication)' == 'true'">
-        <TestingPlatformCommandLineArguments>$(TestingPlatformCommandLineArguments) --fail-skips on --fail-warns on</TestingPlatformCommandLineArguments>
-        <TestingPlatformCommandLineArguments Condition="'$(Configuration)' != 'Debug'">$(TestingPlatformCommandLineArguments) --report-trx --hangdump --hangdump-type Mini --hangdump-timeout 10m --crashdump --crashdump-type Mini --crash-report-if-supported</TestingPlatformCommandLineArguments>
-    </PropertyGroup>
-
     <PropertyGroup Label="Test Applications" Condition="'$(IsTestApplication)' != 'true'">
         <IsTestProject>false</IsTestProject>
     </PropertyGroup>
@@ -23,6 +18,7 @@
         <PackageReference Include="Microsoft.Testing.Extensions.HangDump" />
         <PackageReference Include="Microsoft.Testing.Extensions.TrxReport" />
         <PackageReference Include="xunit.v3.mtp-v2" />
+        <None Include="$(MSBuildThisFileDirectory)testconfig.json" TargetPath="$(AssemblyName).testconfig.json" CopyToOutputDirectory="IfDifferent" Visible="false" />
     </ItemGroup>
 
     <ItemGroup Label="Metal Validation" Condition="'$(IsTestApplication)' == 'true' and ('$(TestHost)' == 'metal' or '$(MetalValidation)' == 'true')">

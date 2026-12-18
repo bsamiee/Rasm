@@ -19,14 +19,16 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
     // --- [STATE]
 
     private readonly NSView? _pane;
-    private readonly Func<Act, bool> _performed;
+    private readonly Option<Key> _key;
+    private readonly Func<InputEvent, bool> _sent;
     private Seq<Act> _actions;
     private AccessRole _role = AccessRole.Group;
     private CGRect _frame;
+    private bool _writable;
 
-    internal AppKitAccessibility(NSView pane, Func<Act, bool> performed) => (_pane, _performed) = (pane, performed);
+    internal AppKitAccessibility(NSView pane, Key key, Func<InputEvent, bool> sent) => (_pane, _key, _sent) = (pane, Some(key), sent);
 
-    internal AppKitAccessibility(NativeHandle handle) : base(handle) => _performed = static _ => false;
+    internal AppKitAccessibility(NativeHandle handle) : base(handle) => _sent = static _ => false;
 
     // --- [SPEECH]
 
@@ -58,13 +60,14 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
         AccessibilityServesAsTitleForUIElements = [.. titles];
         AccessibilityHelp = node.Spoken.Help.ValueUnsafe();
         AccessibilityEnabled = !node.Phase.Has(StyleState.Disabled);
-        AccessibilityFocused = node.Phase.Has(StyleState.Focused);
+        base.AccessibilityFocused = node.Phase.Has(StyleState.Focused);
+        _writable = AccessibilityEnabled && ranged.Exists(static range => range.Settable);
         bool selected = node.Phase.Has(StyleState.Chosen);
         AccessibilitySelected = selected;
         AccessibilityModal = node.Role == AccessRole.Dialog;
         Option<string> description = value.Map(held => held.Spoken(format));
         AccessibilityValueDescription = description.ValueUnsafe();
-        AccessibilityValue = (node.Role == AccessRole.CheckBox || node.Role == AccessRole.Switch || node.Role == AccessRole.Radio || node.Role == AccessRole.Tab)
+        base.AccessibilityValue = (node.Role == AccessRole.CheckBox || node.Role == AccessRole.Switch || node.Role == AccessRole.Radio || node.Role == AccessRole.Tab)
             ? node.Phase.Has(StyleState.Mixed) ? NSNumber.FromInt32(2) : NSNumber.FromBoolean(selected)
             : (ranged.Map<NSObject>(static held => NSNumber.FromDouble(held.Value))
                 || (description || node.Spoken.Label.Filter(_ => node.Role == AccessRole.Text)).Map<NSObject>(static spoken => new NSString(spoken))).ValueUnsafe();
@@ -82,6 +85,16 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
     }
 
     public override CGRect AccessibilityFrame => _pane is { Window: not null } pane ? NSAccessibility.GetFrameInView(pane, _frame) : CGRect.Empty;
+
+    public override NSObject? AccessibilityValue {
+        get => base.AccessibilityValue;
+        set => ignore(_writable && value is NSNumber number && _key.Exists(key => _sent(new InputEvent.Assign(key, number.DoubleValue))));
+    }
+
+    public override bool AccessibilityFocused {
+        get => base.AccessibilityFocused;
+        set => ignore(value && Focusable && _key.Exists(key => _sent(new InputEvent.FocusRequested(key))));
+    }
 
     private static Option<string> Custom(Act act)
         => act.Map<Option<string>>(
@@ -125,6 +138,8 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
             "accessibilityPerformConfirm" => Offers(Act.Confirm),
             "accessibilityPerformPick" => Selectable && Offers(Act.Press),
             "accessibilityPerformDelete" => Offers(Act.Delete),
+            "setAccessibilityValue:" => _writable,
+            "setAccessibilityFocused:" => Focusable,
             _ => base.IsAccessibilitySelectorAllowed(selector),
         };
 
@@ -133,7 +148,9 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
 
     private bool Offers(Act act) => AccessibilityEnabled && _actions.Exists(action => action == act);
 
-    private bool Sent(Act act) => Offers(act) && _performed(act);
+    private bool Focusable => AccessibilityEnabled && !_actions.IsEmpty;
+
+    private bool Sent(Act act) => Offers(act) && _key.Exists(key => _sent(new InputEvent.Perform(act, new Target.Element(key))));
 
     public override bool AccessibilityPerformPress() => Sent(Act.Press);
 

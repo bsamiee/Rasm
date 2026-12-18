@@ -28,7 +28,8 @@ static inline auto coordinate_remainder(const float point, const float period) -
 
 static inline auto cubic_bspline(const metal::texture2d<float, metal::access::sample> image, const float2 uv) -> float4 {
     constexpr metal::sampler linear(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_edge);
-    const float2 extent = float2(texture_extent(image));
+    const uint2 size = texture_extent(image);
+    const float2 extent = float2(size);
     const float2 grid = uv * extent - 0.5F;
     const float2 whole = metal::floor(grid);
     const float2 share = grid - whole;
@@ -41,10 +42,10 @@ static inline auto cubic_bspline(const metal::texture2d<float, metal::access::sa
     const float2 far = c + d;
     const float2 first = whole - 0.5F + b / near;
     const float2 last = whole + 1.5F + d / far;
-    const float2 g0 = near * (1.0F / 6.0F);
-    const float2 g1 = far * (1.0F / 6.0F);
-    return g0.y * (g0.x * image.sample(linear, first) + g1.x * image.sample(linear, float2(last.x, first.y)))
-           + g1.y * (g0.x * image.sample(linear, float2(first.x, last.y)) + g1.x * image.sample(linear, last));
+    const float2 weight = far * (1.0F / 6.0F);
+    const auto row = [&](const float y) { return metal::mix(image.sample(linear, float2(first.x, y)), image.sample(linear, float2(last.x, y)), weight.x); };
+    const auto column = [&] { return metal::mix(image.sample(linear, float2(0.5F, first.y)), image.sample(linear, float2(0.5F, last.y)), weight.y); };
+    return size.x == 1U ? (size.y == 1U ? image.read(uint2(0U)) : column()) : size.y == 1U ? row(0.5F) : metal::mix(row(first.y), row(last.y), weight.y);
 }
 
 static inline auto folded(const metal_wrap_mode_code wrap, const float point, const float size, const float offset) -> float2 {

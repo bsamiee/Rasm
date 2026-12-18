@@ -1,58 +1,62 @@
-using Rasm.RhinoCommon.Documents.Host;
-
 namespace Rasm.RhinoCommon.Widgets;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+public closed record WireframeEdges {
+    public sealed record None : WireframeEdges;
+
+    public sealed record All : WireframeEdges;
+
+    public sealed record Boundary : WireframeEdges;
+
+    public sealed record Features : WireframeEdges {
+        public Features(double angle)
+            => Angle = angle is > 0d and <= double.Pi ? angle : throw new ArgumentOutOfRangeException(nameof(angle));
+
+        public double Angle { get; }
+    }
+}
+
 public sealed record WireframePreview {
-    private static readonly WidgetPaint s_clear = new WidgetPaint.Hsv(0d, 0d, 0d, 0d);
+    private static readonly WidgetStyle s_faces = new() { HaloWidth = 0d, Reveal = WidgetReveal.Always, Depth = WidgetDepth.Visible };
+
+    public WireframeEdges Edges { get; init; } = new WireframeEdges.All();
 
     public WidgetStyle Wires { get; init; } = new() {
         Stroke = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0.7d),
         Width = Some<Scalar>(1d),
         HaloWidth = 0d,
+        Depth = WidgetDepth.XRay,
         OccludedOpacity = 0.28d,
         OccludedDash = (2d, 3d),
         Reveal = WidgetReveal.Always,
     };
 
     public Option<WidgetPaint> Face { get; init; }
+    public WidgetStyle Faces { get; init; } = WidgetStyle.Empty;
+    public Option<WidgetMaterial> Material { get; init; }
+    public Option<WidgetStyle> Silhouette { get; init; }
 
     public Widget Of(params Seq<GeometryBase> geometry) {
         Seq<GeometryBase> parts = geometry.Strict();
-        return new Widget(Face.ToSeq().Map(fill => new WidgetPart(parts.Choose(Shade)) {
-            Role = WidgetRole.Preview,
-            Style = new WidgetStyle { Fill = Some(fill), Stroke = Some(s_clear), HaloWidth = 0d, Reveal = WidgetReveal.Always },
-        }).Add(new WidgetPart(parts.Map(Wire)) {
-            Role = WidgetRole.Preview,
-            Style = Wires with { Fill = Some(s_clear) },
-        }));
-    }
-
-    private static Option<Primitive> Shade(GeometryBase geometry)
-        => geometry switch {
-            Extrusion extrusion => Some<Primitive>(new Primitive.Built((nameof(Shade), extrusion),
-                _ => IO.lift(() => Optional(extrusion.ToBrep(splitKinkyFaces: true)).Map(static face => (GeometryBase)face).ToSeq()).OnMainThread)),
-            Brep or Surface or Mesh or SubD => Some<Primitive>(new Primitive.Geometry(geometry)),
-            _ => None,
+        Seq<GeometryBase> surfaces = parts.Filter(static shape => shape is Brep or Extrusion or Surface or Mesh or SubD).Strict();
+        (rhino_geometry_display display, double angle) = Edges switch {
+            WireframeEdges.None or WireframeEdges.All => (rhino_geometry_display.edges, 0d),
+            WireframeEdges.Boundary => (rhino_geometry_display.boundary, 0d),
+            WireframeEdges.Features feature => (rhino_geometry_display.features, feature.Angle),
         };
-
-    private static Primitive Wire(GeometryBase geometry) {
-        Option<Func<Seq<GeometryBase>>> traced = geometry switch {
-            Brep brep => Some<Func<Seq<GeometryBase>>>(() => [.. brep.DuplicateEdgeCurves()]),
-            Extrusion extrusion => Some<Func<Seq<GeometryBase>>>(() => WithBrep(extrusion.ToBrep(splitKinkyFaces: true))),
-            Surface surface => Some<Func<Seq<GeometryBase>>>(() => WithBrep(surface.ToBrep())),
-            Mesh { TopologyEdges: var edges } => Some<Func<Seq<GeometryBase>>>(() =>
-                toSeq(Range(0, edges.Count)).Map(index => (GeometryBase)new LineCurve(edges.EdgeLine(index))).Strict()),
-            SubD subd => Some<Func<Seq<GeometryBase>>>(() => [.. subd.DuplicateEdgeCurves()]),
-            _ => None,
-        };
-        return traced.Map<Primitive>(make => new Primitive.Built((nameof(Wire), geometry), _ => IO.lift(make).OnMainThread))
-            .IfNone(() => new Primitive.Geometry(geometry));
+        Seq<WidgetPart> faces = Face.Map(fill => Layer(surfaces.Map(shape => new Primitive.Geometry(shape) {
+            Display = rhino_geometry_display.faces, Material = Material,
+        }), (s_faces with { Fill = Some(fill) }).Combine(Faces))).ToSeq();
+        Seq<WidgetPart> edges = Edges is WireframeEdges.None ? [] : Seq(Layer(parts.Map(shape => new Primitive.Geometry(shape) {
+            Display = display, FeatureAngle = angle,
+        }), Wires));
+        Seq<WidgetPart> silhouette = Silhouette.Map(style => Layer(surfaces.Map(static shape => new Primitive.Geometry(shape) {
+            Display = rhino_geometry_display.silhouette,
+        }), (Wires with { Depth = WidgetDepth.Visible }).Combine(style))).ToSeq();
+        return new Widget(faces + edges + silhouette);
     }
 
-    private static Seq<GeometryBase> WithBrep(Brep? converted) {
-        using Brep? brep = converted;
-        return brep is null ? [] : [.. brep.DuplicateEdgeCurves()];
-    }
+    private static WidgetPart Layer(Seq<Primitive> primitives, WidgetStyle style)
+        => new(primitives) { Role = WidgetRole.Preview, Style = style };
 }

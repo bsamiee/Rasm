@@ -41,7 +41,7 @@ public sealed class ImageFileTests(ImageProbeFixture probe, Fixtures fixtures) {
         CancellationToken cancellation = TestContext.Current.CancellationToken;
 
         await using (FileStream stream = File.Create(path))
-            await new ImageFile.Raster(frame, Alpha: true, new RasterCodec.Png(wide)).Write(MetadataSamples.Studio, stream).RunAsync(cancellation);
+            await new ImageFile.Raster(frame, Alpha: true, new RasterCodec.Png(wide)).Write(FileMetadata.Empty, stream).RunAsync(cancellation);
 
         ImageReport reopened = await probe.ReadImageAsync(path, unassociatedAlpha: true, cancellation);
         double full = wide ? ushort.MaxValue : byte.MaxValue;
@@ -64,7 +64,7 @@ public sealed class ImageFileTests(ImageProbeFixture probe, Fixtures fixtures) {
         CancellationToken cancellation = TestContext.Current.CancellationToken;
 
         await using (FileStream stream = File.Create(path))
-            await new ImageFile.Raster(frame, Alpha: false, new RasterCodec.Png(Wide: true)).Write(MetadataSamples.Studio, stream).RunAsync(cancellation);
+            await new ImageFile.Raster(frame, Alpha: false, new RasterCodec.Png(Wide: true)).Write(FileMetadata.Empty, stream).RunAsync(cancellation);
 
         ImageReport reopened = await probe.ReadImageAsync(path, unassociatedAlpha: false, cancellation);
         double gray = double.Round(ushort.MaxValue * (1.055d * double.Pow(0.5d, 1d / 2.4d) - 0.055d), MidpointRounding.ToEven);
@@ -82,7 +82,7 @@ public sealed class ImageFileTests(ImageProbeFixture probe, Fixtures fixtures) {
         CancellationToken cancellation = TestContext.Current.CancellationToken;
 
         await using (FileStream stream = File.Create(path))
-            await new ImageFile.Raster(frame, Alpha: true, new RasterCodec.Png(Wide: true)).Write(MetadataSamples.Studio, stream).RunAsync(cancellation);
+            await new ImageFile.Raster(frame, Alpha: true, new RasterCodec.Png(Wide: true)).Write(FileMetadata.Empty, stream).RunAsync(cancellation);
 
         ImageReport reopened = await probe.ReadImageAsync(path, unassociatedAlpha: true, cancellation);
         Expect.Close([.. MemoryMarshal.Cast<Vector4, float>(samples.AsSpan()).ToArray().Select(static sample => sample * ushort.MaxValue)],
@@ -94,14 +94,44 @@ public sealed class ImageFileTests(ImageProbeFixture probe, Fixtures fixtures) {
         PixelFrame frame = PixelFrame.Row([Vector4.One], s_srgb).ThrowIfFail();
         string path = await fixtures.PathAsync("metadata.png");
         CancellationToken cancellation = TestContext.Current.CancellationToken;
-        const string Field = "Caption";
-        const string Value = "North: winter";
+        string longestKeyword = new('K', 79);
+        FileMetadata metadata = FileMetadata.Empty with { Fields = Map(("Caption", "North: winter"), (longestKeyword, "برف\nStudio\U0001f3d4")) };
 
         await using (FileStream stream = File.Create(path))
             await new ImageFile.Raster(frame, Alpha: false, new RasterCodec.Png(Wide: false))
-                .Write(MetadataSamples.Studio with { Fields = Map((Field, Value)) }, stream).RunAsync(cancellation);
+                .Write(metadata, stream).RunAsync(cancellation);
 
-        Assert.Equal(Value, (await probe.ReadImageAsync(path, unassociatedAlpha: false, cancellation)).Attributes[Field].GetString());
+        ImageReport report = await probe.ReadImageAsync(path, unassociatedAlpha: false, cancellation);
+        Assert.Equal("North: winter", report.Attributes["Caption"].GetString());
+        Assert.Equal("برف\nStudio\U0001f3d4", report.Attributes[longestKeyword].GetString());
+        Assert.Equal(metadata.Fields, (await ImageFile.Metadata(path).RunAsync(cancellation)).Fields);
+    }
+
+    public static TheoryData<string, string> UnrepresentablePngText { get; } = new() {
+        { "", "West" },
+        { " Caption", "West" },
+        { "Caption ", "West" },
+        { "North  view", "West" },
+        { "North\u00a0view", "West" },
+        { "North\u007fview", "West" },
+        { "North\u0100view", "West" },
+        { "North\0view", "West" },
+        { new string('K', 80), "West" },
+        { "Caption", "North\0West" },
+        { "Caption", "North\ud800West" },
+    };
+
+    [Theory]
+    [MemberData(nameof(UnrepresentablePngText), DisableDiscoveryEnumeration = true)]
+    public async Task PngRejectsUnrepresentableTextFieldsBeforeWriting(string key, string value) {
+        PixelFrame frame = PixelFrame.Row([Vector4.One], s_srgb).ThrowIfFail();
+        await using MemoryStream sink = new();
+        FileMetadata metadata = FileMetadata.Empty with { Fields = Map(("Author", "Studio"), (key, value)) };
+
+        Fault<ImagingReason> fault = await Expect.FailReasonAsync(
+            new ImageFile.Raster(frame, Alpha: false, new RasterCodec.Png(Wide: false)).Write(metadata, sink), ImagingReason.Malformed);
+        Assert.Equal(key, Assert.IsType<string>(fault.Subject));
+        Assert.Equal(0L, sink.Length);
     }
 
     public static TheoryData<RasterCodec, string> PackedRasters { get; } = new() {
@@ -117,12 +147,12 @@ public sealed class ImageFileTests(ImageProbeFixture probe, Fixtures fixtures) {
         Vector4 top = new(197f / 255f, 65f / 255f, 11f / 255f, 1f);
         Vector4 bottom = new(13f / 255f, 71f / 255f, 223f / 255f, 1f);
         PixelFrame frame = new(Point.Empty, extent, extent, s_srgb,
-            PixelSamples.Fill(PixelSamples.Create(extent.Width, extent.Height, at => at.Y is 0 ? top : bottom)));
+            PixelSamples.Fill(extent.Width, extent.Height, at => at.Y is 0 ? top : bottom));
         string path = await fixtures.PathAsync(fileName);
         CancellationToken cancellation = TestContext.Current.CancellationToken;
 
         await using (FileStream stream = File.Create(path))
-            await new ImageFile.Raster(frame, Alpha: false, codec).Write(MetadataSamples.Studio, stream).RunAsync(cancellation);
+            await new ImageFile.Raster(frame, Alpha: false, codec).Write(FileMetadata.Empty, stream).RunAsync(cancellation);
 
         ImageReport reopened = await probe.ReadImageAsync(path, unassociatedAlpha: false, cancellation);
         Assert.Equal((131, 2), (reopened.Width, reopened.Height));
@@ -143,13 +173,13 @@ public sealed class ImageFileTests(ImageProbeFixture probe, Fixtures fixtures) {
     public async Task JpegStoresTheRequestedHorizontalAndVerticalChromaSampling(JpegColor color, int x, int y) {
         PixelExtent extent = PixelExtent.Validated(33, 17).ThrowIfFail();
         PixelFrame frame = new(Point.Empty, extent, extent, s_srgb,
-            PixelSamples.Fill(PixelSamples.Create(extent.Width, extent.Height, static at => new(at.X / 32f, 0.5f, at.Y / 16f, 1f))));
+            PixelSamples.Fill(extent.Width, extent.Height, static at => new(at.X / 32f, 0.5f, at.Y / 16f, 1f)));
         string path = await fixtures.PathAsync("sampling.jpg");
         CancellationToken cancellation = TestContext.Current.CancellationToken;
         RasterCodec.Jpeg codec = RasterCodec.Jpeg.Validated(95, color).ThrowIfFail();
 
         await using (FileStream stream = File.Create(path))
-            await new ImageFile.Raster(frame, Alpha: false, codec).Write(MetadataSamples.Studio, stream).RunAsync(cancellation);
+            await new ImageFile.Raster(frame, Alpha: false, codec).Write(FileMetadata.Empty, stream).RunAsync(cancellation);
 
         JpegHeaderReport report = await probe.ReadJpegHeaderAsync(path, cancellation);
         Assert.Equal(new[] { x, y, 1, 1, 1, 1 }, report.Factors);
@@ -169,7 +199,7 @@ public sealed class ImageFileTests(ImageProbeFixture probe, Fixtures fixtures) {
         CancellationToken cancellation = TestContext.Current.CancellationToken;
 
         await using (FileStream stream = File.Create(path))
-            await new ImageFile.Raster(frame, Alpha: false, RasterCodec.Jpeg.Validated(95, color).ThrowIfFail()).Write(MetadataSamples.Studio, stream).RunAsync(cancellation);
+            await new ImageFile.Raster(frame, Alpha: false, RasterCodec.Jpeg.Validated(95, color).ThrowIfFail()).Write(FileMetadata.Empty, stream).RunAsync(cancellation);
 
         JpegHeaderReport report = await probe.ReadJpegHeaderAsync(path, cancellation);
         Assert.Equal(components, report.Factors.Length / 2);
@@ -194,7 +224,7 @@ public sealed class ImageFileTests(ImageProbeFixture probe, Fixtures fixtures) {
         PixelFrame frame = PixelFrame.Row([new(0.75f, 0.25f, 0.5f, 1f)], p3).ThrowIfFail();
         await using MemoryStream sink = new();
 
-        _ = await Expect.FailReasonAsync(new ImageFile.Raster(frame, Alpha: false, codec).Write(MetadataSamples.Studio, sink), ImagingReason.Unsupported);
+        _ = await Expect.FailReasonAsync(new ImageFile.Raster(frame, Alpha: false, codec).Write(FileMetadata.Empty, sink), ImagingReason.Unsupported);
         Assert.Equal(0L, sink.Length);
     }
 

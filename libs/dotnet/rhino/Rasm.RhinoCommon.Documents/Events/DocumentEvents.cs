@@ -1,13 +1,10 @@
 using System.Collections.Concurrent;
-using System.Text;
-using Rasm.Data;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.Commands;
 using Rhino.DocObjects;
 using Rhino.DocObjects.Tables;
-using Rhino.FileIO;
 using Rhino.Render;
 
 namespace Rasm.RhinoCommon.Documents.Events;
@@ -20,26 +17,22 @@ public enum RenderMeshChange {
     DocumentRenderMeshes = (int)rhino_render_mesh_change.document_render_meshes,
 }
 
-[Flags]
-public enum SceneInvalidation {
-    None = 0,
-    Light = 1 << 0,
-    Environment = 1 << 1,
-    Sun = 1 << 2,
-    Skylight = 1 << 3,
-    Ground = 1 << 4,
-}
-
-public enum ObjectChangeKind { Added, Moved, Modified, Removed }
-
 // --- [MODELS] --------------------------------------------------------------------------
+
+public sealed record ObjectRevision(Guid Id, uint RuntimeSerialNumber) {
+    public IO<Option<RhinoObject>> Resolve => IO.lift(() => RaisedEvent.Found(RuntimeSerialNumber)).OnMainThread;
+
+    internal static ObjectRevision Of(RhinoObject owner) => new(owner.Id, owner.RuntimeSerialNumber);
+}
 
 public closed record ObjectEvent {
     public sealed record MeshUpdated(RhinoObject Owner, MeshType Mesh) : ObjectEvent;
 
-    public sealed record Replaced(Option<RhinoObject> Deleted, RhinoObject Added) : ObjectEvent;
+    public sealed record Replaced(uint DocumentSerial, ObjectRevision Deleted, ObjectRevision Added) : ObjectEvent;
 
-    public sealed record SelectionChanged(RhinoDoc Document, Seq<RhinoObject> Selected, Seq<RhinoObject> Deselected, bool Cleared) : ObjectEvent;
+    public sealed record SelectionChanged(uint DocumentSerial, Seq<ObjectRevision> Selected, Seq<ObjectRevision> Deselected, Option<int> ClearedCount) : ObjectEvent {
+        public bool Cleared => ClearedCount.IsSome;
+    }
 
     public sealed record UserDataTransformed(RhinoObject Owner) : ObjectEvent;
 
@@ -49,11 +42,27 @@ public closed record ObjectEvent {
 
     public sealed record DecalChanged(RhinoObject Owner, Option<uint> Crc, Option<uint> Previous) : ObjectEvent;
 
+    private static readonly HostEvent<ObjectEvent> s_replaced = new(nameof(Replaced), deliver => Scopes.Attached(
+        from pending in IO.lift(static () => new ConcurrentDictionary<(uint Document, uint Serial), Replaced>())
+        from before in DocumentEvents.ObjectReplacing.WithHeadless().Choose(static args =>
+            from deleted in Optional(args.OldRhinoObject)
+            from added in Optional(args.NewRhinoObject)
+            select new Replaced(args.DocumentSerialNumber, ObjectRevision.Of(deleted), ObjectRevision.Of(added)))
+            .Subscribe(raised => pending[(raised.DocumentSerial, raised.Added.RuntimeSerialNumber)] = raised)
+        from after in (DocumentEvents.ObjectAdded.WithHeadless() + DocumentEvents.ObjectUndeleted.WithHeadless())
+            .Choose(args => from added in Optional(args.TheObject)
+                            from serial in Conversions.Serial(added.Document)
+                            from replaced in pending.TryRemove((serial, added.RuntimeSerialNumber), out Replaced? matched) ? Some<ObjectEvent>(matched) : None
+                            select replaced)
+            .Subscribe(deliver)
+        from idle in MainLoop.Idle.Choose(_ => Conversions.Present(!pending.IsEmpty, unit)).Subscribe(_ => pending.Clear())
+        select unit));
+
     public static EventFamily<ObjectEvent> Events { get; } = new(nameof(ObjectEvent),
         static change => change switch {
             MeshUpdated { Owner: var owner } => Conversions.Serial(owner.Document),
-            Replaced { Added: var added } => Conversions.Serial(added.Document),
-            SelectionChanged { Document: var document } => Conversions.Serial(document),
+            Replaced { DocumentSerial: var serial } => Conversions.Present(serial),
+            SelectionChanged { DocumentSerial: var serial } => Conversions.Present(serial),
             UserDataTransformed { Owner: var owner } => Conversions.Serial(owner.Document),
             CustomRenderMeshesChanged { Document: var document } => Conversions.Serial(document),
             TextureMappingChanged { Document: var document } => Conversions.Serial(document),
@@ -62,22 +71,24 @@ public closed record ObjectEvent {
         EventRow.Of<ObjectEvent, MeshUpdated>(rhino_event_kind.update_object_mesh,
             static raised => from owner in raised.Object select new MeshUpdated(owner, (MeshType)raised.Value)),
         EventRow.Of<ObjectEvent, Replaced>(rhino_event_kind.object_replaced,
-            static raised => from added in raised.Object select new Replaced(RaisedEvent.Found(raised.Previous), added)),
+            static raised => Some(new Replaced(raised.DocumentSerial,
+                new ObjectRevision(raised.Ids.Head.IfNone(Guid.Empty), raised.Previous), new ObjectRevision(raised.Id, raised.ObjectSerial)))) with { Fallback = Some(s_replaced) },
         EventRow.Of<ObjectEvent, SelectionChanged>(rhino_event_kind.change_object_select_state,
-            static raised => from document in raised.Document
-                             let selected = raised.Numbers.Take(raised.Split).Choose(RaisedEvent.Found).Strict()
-                             let deselected = raised.Numbers.Skip(raised.Split).Choose(RaisedEvent.Found).Strict()
-                             where !(selected.IsEmpty && deselected.IsEmpty)
-                             select new SelectionChanged(document, selected, deselected, Cleared: false)) with {
-            Fallback = Some(((HostEvent.Of<RhinoObjectSelectionEventArgs>(static h => RhinoDoc.SelectObjects += h, static h => RhinoDoc.SelectObjects -= h)
+            static raised => from serial in Conversions.Present(raised.DocumentSerial)
+                             let changes = raised.Ids.Zip(raised.Numbers, static (id, revision) => new ObjectRevision(id, revision)).Strict()
+                             where !changes.IsEmpty
+                             select new SelectionChanged(serial, changes.Take(raised.Split).Strict(), changes.Skip(raised.Split).Strict(), None)) with {
+            Fallback = Some((HostEvent.Of<RhinoObjectSelectionEventArgs>(static h => RhinoDoc.SelectObjects += h, static h => RhinoDoc.SelectObjects -= h)
                         + HostEvent.Of<RhinoObjectSelectionEventArgs>(static h => RhinoDoc.DeselectObjects += h, static h => RhinoDoc.DeselectObjects -= h))
-                    .Choose(static args => Optional(args.Document).Map(document => (args.Selected, Objects: Conversions.Rows(args.RhinoObjects)) switch {
-                        (true, var objects) => new SelectionChanged(document, objects, [], Cleared: false),
-                        (false, var objects) => new SelectionChanged(document, [], objects, Cleared: false),
-                    }))
-                + HostEvent.Of<RhinoDeselectAllObjectsEventArgs>(static h => RhinoDoc.DeselectAllObjects += h, static h => RhinoDoc.DeselectAllObjects -= h)
-                    .Choose(static args => Optional(args.Document).Map(static document => new SelectionChanged(document, [], [], Cleared: true))))
-                .Choose(static selection => Some<ObjectEvent>(selection))),
+                    .Choose(static args => Conversions.Serial(args.Document).Map<ObjectEvent>(serial => (args.Selected, Objects: Conversions.Rows(args.RhinoObjects).Map(ObjectRevision.Of).Strict()) switch {
+                        (true, var objects) => new SelectionChanged(serial, objects, [], None),
+                        (false, var objects) => new SelectionChanged(serial, [], objects, None),
+                    }))),
+        },
+        EventRow.Of<ObjectEvent, SelectionChanged>(rhino_event_kind.clear_object_selection,
+            static raised => Conversions.Present(raised.DocumentSerial).Map(serial => new SelectionChanged(serial, [], [], Some(raised.Index)))) with {
+            Fallback = Some(HostEvent.Of<RhinoDeselectAllObjectsEventArgs>(static h => RhinoDoc.DeselectAllObjects += h, static h => RhinoDoc.DeselectAllObjects -= h)
+                .Choose(static args => Conversions.Serial(args.Document).Map<ObjectEvent>(serial => new SelectionChanged(serial, [], [], Some(args.ObjectCount))))),
         },
         EventRow.Of<ObjectEvent, UserDataTransformed>(rhino_event_kind.user_data_transformed,
             static raised => from owner in raised.Object select new UserDataTransformed(owner)),
@@ -104,42 +115,9 @@ public sealed record TransformedObjects(
 
 public sealed record ContentTableChange(RenderContentKind Kind, RhinoDoc.RenderContentTableEventArgs Change);
 
-public sealed record ObjectChange(
-    Guid Id, ObjectChangeKind Kind, Option<string> Name, Option<BoundingBox> Before, Option<BoundingBox> After) {
-    public Seq<BoundingBox> Bounds => (Before.ToSeq() + After.ToSeq()).Filter(static box => box.IsValid);
-}
-
-public sealed record DocumentChanges(HashMap<Guid, ObjectChange> Objects, SceneInvalidation Scene) {
-    public static DocumentChanges Empty { get; } = new(HashMap<Guid, ObjectChange>(), SceneInvalidation.None);
-    public bool IsEmpty => Objects.IsEmpty && !Global;
-    public bool Global => Scene is not SceneInvalidation.None;
-    public int Count => Objects.Count + (Global ? 1 : 0);
-    public Seq<BoundingBox> Bounds => toSeq(Objects.Values).Bind(static change => change.Bounds).Strict();
-}
-
-public sealed record ObjectFingerprint(uint Crc, Option<string> Name, BoundingBox Bounds);
-
-public sealed record DocumentStamp(HashMap<Guid, ObjectFingerprint> Objects, uint SceneCrc) {
-    public HashMap<SceneInvalidation, uint> Scene { get; init; }
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-public sealed class DocumentMark(
-    IO<DocumentChanges> read, HostEvent<DocumentChanges> changed, IO<DocumentStamp> stamp, HostEvent<DocumentStamp> stamped,
-    IO<Unit> reset, IO<Unit> release) : IDisposable {
-    public IO<DocumentChanges> Read { get; } = read;
-    public HostEvent<DocumentChanges> Changed { get; } = changed;
-    public IO<DocumentStamp> Stamp { get; } = stamp;
-    public HostEvent<DocumentStamp> Stamped { get; } = stamped;
-    public IO<Unit> Reset { get; } = reset;
-
-    public void Dispose() => ignore(Session.Joined(release).IfFail(static error => Session.Failed(error, nameof(Dispose))));
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static unsafe class DocumentEvents {
+public static unsafe partial class DocumentEvents {
 
     private static readonly Seq<(rhino_rendering_info Setting, HostEvent<RenderPropertyChangedEvent> Changed)> s_renderPropertyEvents = [
         (rhino_rendering_info.render_channels, HostEvent.Of<RenderPropertyChangedEvent>(static h => RenderChannels.Changed += h, static h => RenderChannels.Changed -= h)),
@@ -148,11 +126,6 @@ public static unsafe class DocumentEvents {
         (rhino_rendering_info.skylight, HostEvent.Of<RenderPropertyChangedEvent>(static h => Skylight.Changed += h, static h => Skylight.Changed -= h)),
         (rhino_rendering_info.sun, HostEvent.Of<RenderPropertyChangedEvent>(static h => Sun.Changed += h, static h => Sun.Changed -= h)),
     ];
-
-    private static readonly WatchedEvent<RhinoDoc> s_lightingSettingsChanged = new EventFamily<RhinoDoc>(
-        nameof(RenderSettingsChanged), static doc => Some(doc.RuntimeSerialNumber),
-        RenderSettingsChanged<RhinoDoc, RhinoDoc>(static (doc, _) => doc, rhino_rendering_info.sun, rhino_rendering_info.skylight, rhino_rendering_info.ground_plane))
-        .Of<RhinoDoc>();
 
     // --- [DOCUMENTS]
 
@@ -340,166 +313,6 @@ public static unsafe class DocumentEvents {
             nameof(LayerDeleting),
             new rhino_watch { kinds = 1UL << (int)rhino_event_kind.delete_layer_check, headless = (rhino_headless_flags)headless, answers = true },
             raised => Answered(raised, answer)));
-
-    // --- [CHANGES]
-
-    public static IO<DocumentStamp> Stamp(RhinoDoc doc) => IO.lift(() => Captured(doc)).OnMainThread;
-
-    public static DocumentChanges Diff(DocumentStamp prior, DocumentStamp current) => Difference(prior, current);
-
-    public static IO<DocumentChanges> Diff(RhinoDoc doc, DocumentStamp prior) => Stamp(doc).Map(current => Diff(prior, current));
-
-    public static IO<DocumentMark> Since(RhinoDoc doc)
-        => (from opened in Stamp(doc)
-            from marks in atomIO((Baseline: opened, Current: opened, Changes: DocumentChanges.Empty))
-            from watched in Scopes.Owned(Touches(doc).PerTurn().Within(batch =>
-                from present in marks.ValueIO
-                let rescan = batch.Exists(static ids => ids.IsEmpty)
-                let touched = batch.Flatten().Distinct().Strict()
-                from current in IO.lift(() => rescan ? Captured(doc) : Revised(doc, present.Current, touched))
-                from stored in marks.SwapIO(held => (held.Baseline, current, rescan
-                    ? Diff(held.Baseline, current)
-                    : Difference(held.Baseline, current, touched, held.Changes.Objects)))
-                select unit, Delivery.Raised))
-            let changed = HostEvent.Of(marks).Choose(static mark => Some(mark.Changes)).Distinct(static _ => unit, static changes => changes)
-            let stamped = HostEvent.Of(marks).Choose(static mark => Some(mark.Current)).Distinct(static _ => unit, static stamp => stamp)
-            let reset = from baseline in Stamp(doc)
-                        from stored in marks.SwapIO(_ => (baseline, baseline, DocumentChanges.Empty))
-                        select unit
-            select new DocumentMark(marks.ValueIO.Map(static mark => mark.Changes), changed, marks.ValueIO.Map(static mark => mark.Current), stamped,
-                reset.OnMainThread, watched.Release.OnMainThread)).OnMainThread;
-
-    private static HostEvent<Seq<Guid>> Touches(RhinoDoc doc) {
-        HostEvent<RhinoObjectEventArgs> lifecycle = ObjectAdded.WithHeadless().In(doc) + ObjectUndeleted.WithHeadless().In(doc)
-            + ObjectDeleted.WithHeadless().In(doc) + ObjectPurged.WithHeadless().In(doc);
-        HostEvent<Seq<Guid>> local = lifecycle.Choose(static args => Some(Touched(args.TheObject, args.ObjectId)))
-            + ObjectReplacing.WithHeadless().In(doc).Choose(static args => Some(Touched(args.NewRhinoObject, args.ObjectId)))
-            + ObjectReplaced.WithHeadless().In(doc).Choose(static args => {
-                Seq<Guid> added = Touched(args.Added, args.Added.Id);
-                return Some(added.IsEmpty || args.Deleted.Exists(static previous => Touched(previous, previous.Id).IsEmpty)
-                    ? Seq<Guid>() : added + args.Deleted.Map(static previous => previous.Id).ToSeq());
-            })
-            + ObjectsTransformed.In(doc).Choose(args => {
-                Seq<Guid> ids = args.ObjectIds + args.GripOwnerIds;
-                return Some(ids.Exists(id => Touched(doc.Objects.FindId(id), id).IsEmpty) ? Seq<Guid>() : ids);
-            })
-            + AttributesChanged.In(doc).Choose(static args => Some(Touched(args.RhinoObject, args.RhinoObject.Id)))
-            + ObjectMeshed.WithHeadless().In(doc).Choose(static args => Some(Touched(args.Owner, args.Owner.Id)))
-            + UserDataTransformed.WithHeadless().In(doc).Choose(static args => Some(Touched(args.Owner, args.Owner.Id)))
-            + DecalsChanged.WithHeadless().In(doc).Choose(static args => Some(Touched(args.Owner, args.Owner.Id)))
-            + ObjectMappingChanged.WithHeadless().In(doc).Choose(static args => Some(args.Owner.Map(static owner => Touched(owner, owner.Id)).IfNone([])))
-            + RenderMeshesChanged.WithHeadless().In(doc).Choose(static args => Some(args.Owner.Map(static owner => Touched(owner, owner.Id)).IfNone([])));
-        HostEvent<Unit> global = LayersChanged.In(doc).Signal() + MaterialsChanged.In(doc).Signal() + BlocksChanged.In(doc).Signal()
-            + LightsChanged.In(doc).Signal() + ContentsChanged.In(doc).Signal() + PropertiesChanged.In(doc).Signal() + MappingChanged.In(doc).Signal()
-            + UndoRedone.In(doc).Signal() + WorksessionChanged.In(doc).Signal()
-            + s_lightingSettingsChanged.WithHeadless().In(doc).Signal()
-            + HostEvent.Of<RenderContentChangedEventArgs>(static h => RenderContent.ContentChanged += h, static h => RenderContent.ContentChanged -= h)
-                .Choose(args => Conversions.Present(args.Document?.RuntimeSerialNumber == doc.RuntimeSerialNumber, unit))
-            + HostEvent.Of<RenderContentEventArgs>(static h => RenderContent.CurrentEnvironmentChanged += h, static h => RenderContent.CurrentEnvironmentChanged -= h)
-                .Choose(args => Conversions.Present(args.Document?.RuntimeSerialNumber == doc.RuntimeSerialNumber, unit));
-        return local + global.Choose(static _ => Some(Seq<Guid>()));
-    }
-
-    private static Seq<Guid> Touched(RhinoObject? item, Guid id) => item is LightObject or { IsInstanceDefinitionGeometry: true } ? [] : Seq(id);
-
-    private static DocumentStamp Captured(RhinoDoc doc) {
-        HashMap<SceneInvalidation, uint> scene = Scene(doc);
-        Func<RhinoObject, uint> member = memo<RhinoObject, uint>(Appearance);
-        return new DocumentStamp(toHashMap(Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings {
-            NormalObjects = true, LockedObjects = true, ReferenceObjects = true,
-        })).Filter(Visible).Map(item => (item.Id, Fingerprint(item, member)))),
-            toSeq(scene.Keys.Order()).Fold(0u, (crc, kind) => RhinoMath.CRC32(crc, unchecked((int)scene[kind])))) {
-            Scene = scene,
-        };
-    }
-
-    private static DocumentStamp Revised(RhinoDoc doc, DocumentStamp current, Seq<Guid> ids) {
-        Func<RhinoObject, uint> member = memo<RhinoObject, uint>(Appearance);
-        return current with {
-            Objects = ids.Fold(current.Objects, (objects, id) => Optional(doc.Objects.FindId(id)).Filter(Visible)
-                .Map(item => objects.AddOrUpdate(id, Fingerprint(item, member))).IfNone(() => objects.Remove(id))),
-        };
-    }
-
-    private static bool Visible(RhinoObject item) => item is { IsDeleted: false, Visible: true, IsInstanceDefinitionGeometry: false } and not LightObject;
-
-    private static ObjectFingerprint Fingerprint(RhinoObject item, Func<RhinoObject, uint> member) {
-        (uint crc, BoundingBox bounds) = Placed(item, member, Transform.Identity, HashSet<Guid>());
-        return new(crc, Conversions.Present(item.Name), bounds);
-    }
-
-    private static (uint Crc, BoundingBox Bounds) Placed(RhinoObject item, Func<RhinoObject, uint> member, Transform placement, HashSet<Guid> visited) {
-        uint crc = member(item);
-        if (item is not InstanceObject { InstanceDefinition: { } definition } instance || visited.Contains(definition.Id))
-            return (crc, placement.IsIdentity ? item.Geometry.GetBoundingBox(accurate: false) : item.Geometry.GetBoundingBox(placement));
-
-        Transform world = placement * instance.InstanceXform;
-        HashSet<Guid> ancestors = visited.Add(definition.Id);
-        return toSeq(Conversions.Rows(definition.GetObjects()).OrderBy(static child => child.Id))
-            .Fold((Crc: crc, Bounds: BoundingBox.Empty), (held, child) => {
-                (uint memberCrc, BoundingBox bounds) = Placed(child, member, world, ancestors);
-                return (RhinoMath.CRC32(held.Crc, unchecked((int)memberCrc)), BoundingBox.Union(held.Bounds, bounds));
-            });
-    }
-
-    private static uint Appearance(RhinoObject item) {
-        Seq<bool> sides = [true, false];
-        return sides.Fold(AttributesCrc(item, item.Geometry.DataCRC(0u)), (crc, front) => {
-            using Material? material = item.GetMaterial(front);
-            uint legacy = material?.DataCRC(crc) ?? crc;
-            return Optional(item.GetRenderMaterial(front)).Fold(legacy, static (seed, paint) => RhinoMath.CRC32(seed, unchecked((int)paint.RenderHash)));
-        });
-    }
-
-    private static uint AttributesCrc(RhinoObject item, uint seed) => RhinoMath.CRC32(seed, Encoding.UTF8.GetBytes(item.Attributes.ToJSON(new SerializationOptions())));
-
-    private static HashMap<SceneInvalidation, uint> Scene(RhinoDoc doc) {
-        using RenderSettings settings = doc.RenderSettings;
-        using Sun sun = settings.Sun;
-        using Skylight skylight = settings.Skylight;
-        using GroundPlane ground = settings.GroundPlane;
-        uint lighting = uint.CreateTruncating(ContentKeys.Of(nameof(SceneInvalidation.Light), hash => hash
-            .Integer(settings.AmbientLight.ToArgb()).Integer(Convert.ToInt32(settings.UseHiddenLights))
-            .Rows(toSeq(Conversions.Rows(doc.Lights).Filter(static item => !item.IsDeleted).OrderBy(static item => item.Id)),
-                static (held, item) => held.Id(item.Id).Integer(AttributesCrc(item, item.LightGeometry.DataCRC(0u))))));
-        uint environment = uint.CreateTruncating(ContentKeys.Of(nameof(SceneInvalidation.Environment), hash => hash
-            .Integer((int)settings.BackgroundStyle).Integer(settings.BackgroundColorTop.ToArgb()).Integer(settings.BackgroundColorBottom.ToArgb())
-            .Integer(Convert.ToInt32(settings.TransparentBackground)).Integer(Convert.ToInt32(settings.ScaleBackgroundToFit))
-            .Rows(toSeq(Enum.GetValues<RenderSettings.EnvironmentUsage>()), (held, usage) => held.Integer((int)usage)
-                .Id(settings.RenderEnvironmentId(usage, RenderSettings.EnvironmentPurpose.ForRendering))
-                .Integer(Optional(settings.RenderEnvironment(usage, RenderSettings.EnvironmentPurpose.ForRendering)).Map(static entry => entry.RenderHash).IfNone(0u)))));
-        uint sky = RhinoMath.CRC32(RhinoMath.CRC32(0u, Convert.ToInt32(skylight.Enabled)), skylight.ShadowIntensity);
-        uint floor = uint.CreateTruncating(ContentKeys.Of(nameof(SceneInvalidation.Ground), hash => hash
-            .Integer(Convert.ToInt32(ground.Enabled)).Integer(Convert.ToInt32(ground.AutoAltitude)).Integer(Convert.ToInt32(ground.ShadowOnly))
-            .Integer(Convert.ToInt32(ground.ShowUnderside)).Number(ground.Altitude)
-            .Id(ground.MaterialInstanceId).Integer(Optional(doc.RenderMaterials.Find(ground.MaterialInstanceId)).Map(static material => material.RenderHash).IfNone(0u))
-            .Number(ground.TextureOffset.X).Number(ground.TextureOffset.Y).Number(ground.TextureSize.X).Number(ground.TextureSize.Y).Number(ground.TextureRotation)));
-        return toHashMap(Seq((SceneInvalidation.Light, lighting), (SceneInvalidation.Environment, environment),
-            (SceneInvalidation.Sun, uint.CreateTruncating(sun.Hash)), (SceneInvalidation.Skylight, sky), (SceneInvalidation.Ground, floor)));
-    }
-
-    private static DocumentChanges Difference(DocumentStamp prior, DocumentStamp current, Seq<Guid> ids = default, HashMap<Guid, ObjectChange> existing = default) {
-        Seq<Guid> touched = ids.IsEmpty ? (toSeq(prior.Objects.Keys) + toSeq(current.Objects.Keys)).Distinct().Strict() : ids;
-        HashMap<Guid, ObjectChange> changes = touched.Fold(existing, (held, id) => Change(id, prior.Objects.Find(id), current.Objects.Find(id))
-            .Map(change => held.AddOrUpdate(id, change)).IfNone(() => held.Remove(id)));
-        SceneInvalidation scene = prior.SceneCrc == current.SceneCrc ? SceneInvalidation.None : prior.Scene.IsEmpty
-            ? SceneInvalidation.Light | SceneInvalidation.Environment | SceneInvalidation.Sun | SceneInvalidation.Skylight | SceneInvalidation.Ground
-            : current.Scene.Filter((kind, crc) => prior.Scene.Find(kind) != Some(crc)).Keys.Aggregate(SceneInvalidation.None, static (flags, kind) => flags | kind);
-        return new DocumentChanges(changes, scene);
-    }
-
-    private static Option<ObjectChange> Change(Guid id, Option<ObjectFingerprint> before, Option<ObjectFingerprint> after)
-        => (before.IsSome, after.IsSome, before == after) switch {
-            (_, _, true) => None,
-            (false, true, false) => Changed(id, ObjectChangeKind.Added, before, after),
-            (true, false, false) => Changed(id, ObjectChangeKind.Removed, before, after),
-            (true, true, false) => Changed(id, (from old in before from now in after where old.Bounds.Center != now.Bounds.Center select now).IsSome
-                ? ObjectChangeKind.Moved : ObjectChangeKind.Modified, before, after),
-            (false, false, false) => None,
-        };
-
-    private static Option<ObjectChange> Changed(Guid id, ObjectChangeKind kind, Option<ObjectFingerprint> before, Option<ObjectFingerprint> after)
-        => new ObjectChange(id, kind, (after || before).Bind(static held => held.Name), before.Map(static held => held.Bounds), after.Map(static held => held.Bounds));
 
     // --- [FOLLOWING]
 

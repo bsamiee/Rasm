@@ -284,7 +284,7 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
     private static Func<Stream, IO<Unit>> Copied<T>(IO<T> opened) where T : Stream
         => stream => opened.Bind(source => IO.liftAsync(env => source.CopyToAsync(stream, env.Token).ToUnit())).Bracket();
 
-    private static IO<T> Locked<T>(FolderPath folder, IO<T> body)
+    internal static IO<T> Locked<T>(FolderPath folder, IO<T> body)
         => Serialized(folder.To(),
             (from created in IO.lift(() => Directory.CreateDirectory(folder))
              from held in use(() => new FileStream(Path.Join(folder.To(), FolderAddress.Lock), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))

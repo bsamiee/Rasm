@@ -32,13 +32,10 @@ internal sealed class TieredCacheInterpreter(IO<Instant> now, CacheTiers tiered,
                     token: env.Token))
                 .MapFail(ValkeyConnection.Faulted);
 
-        return Fault
-            .Unless(tiered.Valkey.IsSome || !tiered.Cache.HasDistributedCache || codec is StoreCodec<TValue>.Json,
-                DataReason.Unsupported, (Engine: typeof(TieredCacheInterpreter), Region: region, Codec: codec.Kind))
-            .Map(_ => (tiered.Valkey.IsSome
-                    ? Cached(() => factory().Bind(value => IO.lift(codec.Encode(value)))).Bind(bytes => IO.lift(codec.Decode(bytes)))
-                    : Cached(factory))
-                .Map(IO.pure));
+        return (tiered.Cache.HasDistributedCache
+                ? Cached(() => factory().Bind(value => IO.lift(codec.Encode(value)))).Bind(bytes => IO.lift(codec.Decode(bytes)))
+                : Cached(factory))
+            .Map(IO.pure);
     }
 
     protected override Fin<IO<IO<Unit>>> EvictKey(string region, string key) => Evicted(CacheTiers.Scoped(region, key), (name, token) => tiered.Cache.RemoveAsync(name, token: token));

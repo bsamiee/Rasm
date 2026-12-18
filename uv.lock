@@ -7642,7 +7642,7 @@ dependencies = [
     { name = "numpy" },
     { name = "pytest" },
     { name = "rasm-records" },
-    { name = "rasm-testing" },
+    { name = "rasm-testing", extra = ["bench"] },
 ]
 
 [[package]]
@@ -7774,7 +7774,7 @@ dependencies = [
     { name = "msgspec" },
     { name = "pytest" },
     { name = "rasm-records" },
-    { name = "rasm-testing", extra = ["fonts"] },
+    { name = "rasm-testing", extra = ["bench", "fonts"] },
     { name = "rasm-typography" },
     { name = "skia-pathops" },
     { name = "ufolib2" },

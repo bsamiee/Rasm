@@ -131,7 +131,7 @@ Each program owns a file set, runtime globals and emit policy. Vite and Vitest s
 - `playwrightConfig` of `@rasm/testing/playwright/config` retries no test and fails a run where a retried test passes
 - `@rasm/nx-vitest` infers `bench` where `*.bench.ts` files match and runs benchmarks serially without task caching
 - `@rasm/nx-typescript` infers `bench` on dependents of `benchHarness.package`, running `entry`
-- `bench` holds one configuration per mode `entry` exports in `modes`, and `paired` takes `--base-ref`
+- `bench` holds one configuration per mode `entry` exports in `modes`, `smoke` among them, and compares with the merge base by default
 
 ## [05]-[PUBLISHING]
 

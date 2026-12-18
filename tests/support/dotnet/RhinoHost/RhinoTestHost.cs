@@ -37,18 +37,23 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
 
     public async ValueTask DisposeAsync()
         => _ = await when(RhinoProcess.Booted, _abandoned.Value.IsSome
-                ? RhinoProcess.Stopped >> Usable
+                ? RhinoProcess.StopRequested >> Usable
                 : RhinoProcess.Finished(unitIO, "after the last test", Diagnose)).As()
-            .RunAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
+            .RunAsync(CancellationToken.None).ConfigureAwait(false);
 
     public async ValueTask OnTestStartingAsync(IXunitTest test)
         => _ = await (Usable >> RhinoFaults.Current.Checked($"before {test.TestDisplayName}", Diagnose)).RunAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
 
     public async ValueTask OnTestFinishedAsync(IXunitTest test) {
         CancellationToken cancellation = TestContext.Current.CancellationToken;
-        _ = _abandoned.Swap(held => cancellation.IsCancellationRequested ? held | Some(test.TestDisplayName) : held);
-        _ = await RhinoFaults.Current.Checked($"during {test.TestDisplayName}", static line => TestContext.Current.TestOutputHelper?.Write(line))
-            .RunAsync(cancellation).ConfigureAwait(false);
+        try {
+            if (!cancellation.IsCancellationRequested)
+                _ = await RhinoFaults.Current.Checked($"during {test.TestDisplayName}", static line => TestContext.Current.TestOutputHelper?.Write(line))
+                    .RunAsync(cancellation).ConfigureAwait(false);
+        } finally {
+            if (cancellation.IsCancellationRequested)
+                _ = _abandoned.Swap(held => held | Some(test.TestDisplayName));
+        }
     }
 
     private static void Diagnose(string line) => TestContext.Current.SendDiagnosticMessage(line);
@@ -66,9 +71,9 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
 
     public static IO<T> Observed<T>(HostEvent<T> notice, IO<Unit> trigger)
         => (from raised in IO.lift(static () => new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously))
-            from subscribed in notice.Subscribe(value => ignore(raised.TrySetResult(value))).OnMainThread
-            from started in trigger.OnMainThread
-            from received in Session.Waited(raised.Task.WaitAsync, notice.Label)
+            from scope in Scopes.Acquired(IO.lift(static () => EnvIO.New()), static held => IO.lift(held.Dispose).OnMainThread)
+            from started in (notice.Subscribe(value => ignore(raised.TrySetResult(value))) >> trigger).Scoped(scope.Resources).OnMainThread
+            from received in raised.Task.IsCompletedSuccessfully ? IO.liftAsync(() => raised.Task) : Session.Waited(raised.Task.WaitAsync, notice.Label)
             select received).Bracket();
 
     internal static IO<Unit> CancelBeforeResume(CancellationTokenSource source)
@@ -78,11 +83,15 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
             return unit;
         });
 
-    public static IO<Fixture<RhinoDoc>> Document { get; } =
-        RhinoProcess.Opened(RhinoPlatform.Mode).Map(static doc => new Fixture<RhinoDoc>(doc, result =>
-            IO.lift(static () => RhinoFaults.Current.Pending)
-                .Bind(pending => when(result is TestResult.Failed || pending, Attached(doc)).As())
-                .Ensuring(RhinoProcess.Closed(doc)).OnMainThread)).Uninterrupted.OnMainThread;
+    public static ValueTask<Fixture<RhinoDoc>> Document(CancellationToken cancellation)
+        => (IO.lift(cancellation.ThrowIfCancellationRequested) >> RhinoProcess.Opened(RhinoPlatform.Mode))
+            .Map(doc => {
+                uint serial = doc.RuntimeSerialNumber;
+                return new Fixture<RhinoDoc>(doc, result =>
+                    when(IO.lift(() => !cancellation.IsCancellationRequested),
+                        when(IO.lift(() => result is TestResult.Failed || RhinoFaults.Current.Pending), Attached(doc, serial)).As()
+                            .Ensuring(RhinoProcess.Closed(doc).OnMainThread)).As());
+            }).OnMainThread.RunAsync(CancellationToken.None);
 
     public static IO<T> Headless<T>(Func<RhinoDoc, IO<T>> body) => new DocumentSource.Headless().Use(doc => body(doc).OnMainThread);
 
@@ -94,14 +103,18 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
         => Expect.Close(expected, actual, tolerance, static (first, second) => first.IsValid && second.IsValid ? first.DistanceTo(second) : double.NaN, context);
 
     public static IO<Unit> Write(RhinoDoc doc, string path)
-        => use(static () => new FileWriteOptions { SuppressDialogBoxes = true, UpdateDocumentPath = false, WriteUserData = true })
-            .Bind(options => Calls.Accepted(() => doc.Write3dmFile(path, options))).Bracket().OnMainThread;
+        => IO.lift(() => {
+            using FileWriteOptions options = new() { SuppressDialogBoxes = true, SuppressAllInput = true, UpdateDocumentPath = false, WriteUserData = true };
+            return Fault.Unless(doc.Write3dmFile(path, options), RhinoReason.Declined, path);
+        }).OnMainThread;
 
-    private static IO<Unit> Attached(RhinoDoc doc)
-        => (from folder in use(Fixtures.Folder, static owned => owned.Settle(TestResult.Failed))
-            let file = Path.Combine(folder.Value.FullName, $"{doc.RuntimeSerialNumber}.3dm")
+    private static IO<Unit> Attached(RhinoDoc doc, uint serial)
+        => (from folder in use(static () => new TemporaryFolder())
+            let name = $"{serial}.3dm"
+            let file = Path.Join(folder.Root.FullName, name)
             from written in Write(doc, file)
-            from attached in IO.lift(() => TestContext.Current.AddAttachment(Path.GetFileName(file), File.ReadAllBytes(file)))
+            from bytes in IO.liftAsync(environment => File.ReadAllBytesAsync(file, environment.Token))
+            from attached in IO.lift(() => TestContext.Current.AddAttachment(name, bytes))
             select unit).Bracket();
 }
 

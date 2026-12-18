@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using MathNet.Numerics;
 using MathNet.Numerics.Interpolation;
 using MathNet.Numerics.RootFinding;
@@ -35,15 +36,22 @@ internal closed record ProfileLine {
 
     public Complex Outward(double along) => Bed(along).Outward;
 
-    public Seq<Complex> Sampled(double from = 0d, double to = 2d) {
+    public static Seq<double> Sampling(double from, double to, params Seq<ProfileLine> profiles) {
         int count = int.Max(2, (int)double.Ceiling(double.Abs(to - from) * 72d)) + 1;
         double direction = double.CopySign(1d, to - from);
-        Seq<double> stations = Stations;
+        Seq<double> stations = profiles.Bind(static profile => profile.Stations);
         return toSeq(Generate.LinearSpaced(count, from, to)
             .Concat(stations.Add(1d).Concat(stations.Map(static station => 2d - station))
                 .Where(station => direction * from < direction * station && direction * station < direction * to))
-            .Distinct().OrderBy(station => direction * station)).Map(At).Strict();
+            .Distinct().OrderBy(station => direction * station)).Strict();
     }
+
+    private static readonly ConditionalWeakTable<ProfileLine, Lazy<Seq<Complex>>> s_outlines = [];
+
+    public Seq<Complex> Sampled(double from = 0d, double to = 2d)
+        => (from, to) is (0d, 2d)
+            ? s_outlines.GetValue(this, static line => new(() => Sampling(0d, 2d, line).Map(line.At).Strict())).Value
+            : Sampling(from, to, this).Map(At).Strict();
 
     // --- [CASES]
 
@@ -302,11 +310,25 @@ internal static class Strokes {
         if (rise is 0.5)
             return new(new ProfileLine.Traced(double.Pi / 4d, AtParameter, Form));
 
-        Seq<double> at = toSeq(Generate.LinearSpaced(33, 0d, 1d));
-        Seq<double> reached = at.Zip(at.Tail).Scan(0d, (length, panel) =>
-            length + Integrate.GaussKronrod(t => Complex.Abs(AtParameter(t).Tangent), panel.First, panel.Second)).Strict();
+        double Speed(double t) => Complex.Abs(AtParameter(t).Tangent);
+        double[] at = Generate.LinearSpaced(33, 0d, 1d);
+        double[] reached = [.. toSeq(at).Zip(toSeq(at).Tail).Scan(0d, (length, panel) =>
+            length + Integrate.GaussKronrod(Speed, panel.First, panel.Second))];
         double total = reached[^1];
-        CubicSpline station = CubicSpline.InterpolatePchipSorted([.. reached], [.. at]);
-        return new(new ProfileLine.Traced(total, share => AtParameter(station.Interpolate(share * total)), Form));
+        CubicSpline station = CubicSpline.InterpolatePchipSorted(reached, at);
+        return new(new ProfileLine.Traced(total, share => {
+            double target = double.Clamp(share, 0d, 1d) * total;
+            int located = System.Array.BinarySearch(reached, target);
+            if (located >= 0)
+                return AtParameter(at[located]);
+
+            int high = ~located;
+            double first = at[high - 1];
+            double last = at[high];
+            double wanted = target - reached[high - 1];
+            double Corrected(double guess) => double.Clamp(guess - (Integrate.GaussKronrod(Speed, first, guess) - wanted) / Speed(guess), first, last);
+            double estimate = station.Interpolate(target);
+            return AtParameter(Corrected(Corrected(estimate)));
+        }, Form));
     }
 }

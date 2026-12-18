@@ -3,7 +3,7 @@ import { layer } from '@effect/platform-node/NodeFileSystem';
 import { Workload } from '@rasm/bench/workload';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
 import { Server } from '@rasm/mcp/server';
-import { Array, Duration, Effect, identity, Layer, Number, Schema, Struct } from 'effect';
+import { Array, Duration, Effect, Layer, Number, Schema, Struct } from 'effect';
 import { McpTest, Tool, Toolkit } from 'effect/ai';
 import { assert, describe, it } from 'vitest';
 
@@ -59,7 +59,6 @@ describe('@rasm/mcp', () => {
                                     held.map((handle) => [false, { handle, ...placed }, { handle, ...placed }]),
                                 ),
                             digest: (results) => results.map(({ structuredContent }) => decodeLayout(structuredContent)),
-                            cost: identity,
                         }),
                     ],
                 ),

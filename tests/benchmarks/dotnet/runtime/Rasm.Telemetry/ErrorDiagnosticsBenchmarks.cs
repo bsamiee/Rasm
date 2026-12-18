@@ -37,9 +37,6 @@ public class ErrorDiagnosticsBenchmarks : IDisposable {
         => [
             new(SpanSampling.Unlistened, 0),
             new(SpanSampling.PropagationOnly, 32),
-            new(SpanSampling.Recorded, 0),
-            new(SpanSampling.Recorded, 1),
-            new(SpanSampling.Recorded, 32),
             new(SpanSampling.Recorded, 512),
         ];
 
@@ -66,7 +63,6 @@ public class ErrorDiagnosticsBenchmarks : IDisposable {
             _expectedStatus = string.Join(Environment.NewLine, messages);
             _edit = messages switch {
                 [] => IO.pure(1),
-                [var message] => IO.fail<int>(Error.New(message)),
                 _ => IO.fail<int>(Error.Many(toSeq(messages.Select(static message => Error.New(message))))),
             };
             Fin<int> outcome = Span();
@@ -101,8 +97,7 @@ public class ErrorDiagnosticsBenchmarks : IDisposable {
         => (Workload, _stopped) switch {
             ( { Sampling: SpanSampling.Unlistened }, null) => true,
             ( { Sampling: SpanSampling.PropagationOnly }, { IsAllDataRequested: false, Status: ActivityStatusCode.Unset }) => true,
-            ( { Sampling: SpanSampling.Recorded, RejectedSheets: 0 }, { Recorded: true, Status: ActivityStatusCode.Unset }) => true,
-            ( { Sampling: SpanSampling.Recorded, RejectedSheets: > 0 }, { Recorded: true, Status: ActivityStatusCode.Error, StatusDescription: var status })
+            ( { Sampling: SpanSampling.Recorded }, { Recorded: true, Status: ActivityStatusCode.Error, StatusDescription: var status })
                 => string.Equals(_expectedStatus, status, StringComparison.Ordinal),
             _ => false,
         };

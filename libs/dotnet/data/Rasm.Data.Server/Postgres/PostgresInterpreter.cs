@@ -62,23 +62,21 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
 
     protected override IO<T> Opened<T>(SqlAccess access, Option<IsolationLevel> isolation, Func<DataConnection, IO<T>> body) {
         SqlAccess route = (access, isolation.Exists(static level => level is IsolationLevel.Serializable)) is (SqlAccess.Read, true) ? SqlAccess.Write : access;
-        NpgsqlTransactionOptions options = access is SqlAccess.Read ? NpgsqlTransactionOptions.ReadOnly | NpgsqlTransactionOptions.Deferrable : NpgsqlTransactionOptions.None;
-        return Connected(route, (connection, db) =>
-            from written in Sources.Written.ValueIO
-            from caught in when(
-                route is SqlAccess.Read && Sources.Replicated && written > default(NpgsqlLogSequenceNumber),
-                Reached(connection, written, Sources.Address.Limits.Statement, TargetSessionAttributes.PreferStandby))
-            from value in isolation.Match(Some: level => Transacted(connection, level, options, body), None: () => body(db))
-            from noted in when(access is SqlAccess.Write, Noted(db))
-            select value);
+        NpgsqlTransactionOptions options = access is SqlAccess.Read
+            ? isolation.Exists(static held => held is IsolationLevel.Serializable)
+                ? NpgsqlTransactionOptions.ReadOnly | NpgsqlTransactionOptions.Deferrable
+                : NpgsqlTransactionOptions.ReadOnly
+            : NpgsqlTransactionOptions.None;
+        return PostgresSources.Opened(Sources[route]).Using(
+            connection => when(route is SqlAccess.Read && Sources.Replicated, Sources.Written.ValueIO.Bind(written => when(
+                    written > default(NpgsqlLogSequenceNumber), Reached(connection, written, Sources.Address.Limits.Statement, WalPosition.StandbyReplay, primaryFallback: true))))
+                .Bind(_ => isolation.Match(Some: level => Transacted(connection, level, options, body), None: () => Connected(connection).Using(body))),
+            (connection, outcome) => when(access is SqlAccess.Write && outcome.IsSucc && Sources.Replicated, Connected(connection).Using(Noted))
+                .As().Ensuring(IO.liftVAsync(() => connection.DisposeAsync().ToUnit())));
     }
 
-    private IO<T> Connected<T>(SqlAccess access, Func<NpgsqlConnection, DataConnection, IO<T>> body)
-        => Connection(access).Using(connection =>
-            IO.lift(() => new DataConnection(Sources.Options.UseConnection(PostgresSources.Provider, connection, disposeConnection: false)))
-                .Using(db => body(connection, db)));
-
-    private IO<NpgsqlConnection> Connection(SqlAccess access) => PostgresSources.Opened(Sources[access]);
+    private IO<DataConnection> Connected(NpgsqlConnection connection)
+        => IO.lift(() => new DataConnection(Sources.Options.UseConnection(PostgresSources.Provider, connection, disposeConnection: false)));
 
     private IO<T> Transacted<T>(NpgsqlConnection connection, IsolationLevel level, NpgsqlTransactionOptions options, Func<DataConnection, IO<T>> body)
         => IO.liftVAsync(env => connection.BeginTransactionAsync(level, options, env.Token)).Using(transaction =>
@@ -133,20 +131,29 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
             from advanced in Sources.Written.SwapIO(held => held > lsn ? held : lsn)
             select unit).As();
 
-    internal Fin<IO<IO<Unit>>> WaitForReplay(NpgsqlLogSequenceNumber lsn, NodaTime.Duration timeout, Option<Scope> scope)
+    internal Fin<IO<IO<Unit>>> WaitForPosition(NpgsqlLogSequenceNumber lsn, NodaTime.Duration timeout, WalPosition position, Option<Scope> scope)
         => Fault.Unless(scope.IsNone && AmbientScope.IsNone, DataReason.Unsupported, (Scope: scope, Operation: nameof(PostgresAddress.WaitForLsn)))
-            .Map(_ => when(Sources.Replicated, Connection(SqlAccess.Read).Using(connection => Reached(connection, lsn, timeout, TargetSessionAttributes.Standby))).As()
+            .Map(_ => (position is WalPosition.PrimaryFlush ? Some(Sources.Direct) : Sources.Standby)
+                .Traverse(source => PostgresSources.Opened(source).Using(connection => Reached(connection, lsn, timeout, position))).As()
+                .Map(static _ => unit)
                 .MapFail(Faulted)
                 .Map(IO.pure));
 
-    private static IO<Unit> Reached(NpgsqlConnection connection, NpgsqlLogSequenceNumber lsn, NodaTime.Duration timeout, TargetSessionAttributes target)
-        => from status in IO.lift(() => new NpgsqlCommand($"WAIT FOR LSN '{lsn}' WITH (TIMEOUT '{Milliseconds(timeout)}', NO_THROW)", connection) {
+    private static IO<Unit> Reached(NpgsqlConnection connection, NpgsqlLogSequenceNumber lsn, NodaTime.Duration timeout, WalPosition position, bool primaryFallback = false) {
+        string mode = position switch {
+            WalPosition.StandbyReplay => "standby_replay",
+            WalPosition.StandbyWrite => "standby_write",
+            WalPosition.StandbyFlush => "standby_flush",
+            WalPosition.PrimaryFlush => "primary_flush",
+        };
+        return from status in IO.lift(() => new NpgsqlCommand($"WAIT FOR LSN '{lsn}' WITH (MODE '{mode}', TIMEOUT '{Milliseconds(timeout)}', NO_THROW)", connection) {
             CommandTimeout = 0,
-        }).Using(command => IO.liftAsync(env => command.ExecuteScalarAsync(env.Token)))
-           from replayed in guard<Error>(
-               status is "success" || (target, status) is (TargetSessionAttributes.PreferStandby, "not in recovery"),
-               () => Fault.Of(DataReason.Unavailable, (Lsn: lsn, Status: status)))
-           select unit;
+        }).Using(wait => IO.liftAsync(env => wait.ExecuteScalarAsync(env.Token)))
+               from replayed in guard<Error>(
+                   status is "success" || (primaryFallback && status is "not in recovery"),
+                   () => Fault.Of(DataReason.Unavailable, (Lsn: lsn, Status: status)))
+               select unit;
+    }
 
     internal static string Milliseconds(NodaTime.Duration span) => string.Create(CultureInfo.InvariantCulture, $"{(long)span.TotalMilliseconds}ms");
 
@@ -498,9 +505,7 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
     internal static Error MapFault(Error error)
         => error.IsExpected
             ? error
-            : toSeq(error.AsIterable())
-                .Choose(static leaf => leaf.Exception.Bind(Classified))
-                .Head
+            : error.Exception.Bind(Classified)
                 .Map<Error>(found => Fault.Of(found.Reason, found.Subject, inner: error))
                 .IfNone(error);
 
@@ -538,7 +543,7 @@ internal sealed class PostgresListener : IAsyncDisposable {
                     from missed in unless(first, IO.lift(() => _raise(""))).As()
                     from waited in IO.liftAsync(env => connection.WaitAsync(env.Token).ToUnit()).Repeat(Schedule.Forever)
                     select unit)
-                .RetryWhile(Reconnecting, static error => !error.Is(Errors.Cancelled) && !DataReason.Unsupported.IsCauseOf(error))
+                .RetryWhile(Reconnecting, static error => error.Is(Errors.TimedOut) || error.Exception.Exists(static thrown => thrown is NpgsqlException { IsTransient: true }))
                 .IfFail(error => IO.lift(() => {
                     _ = _ready.TrySetException(error.ToException());
                     _raise(error);
@@ -622,10 +627,8 @@ file sealed class PostgresFeed(LogicalReplicationConnection connection, string c
            }
            select notice;
 
-    public async ValueTask DisposeAsync() {
-        await _connection.DisposeAsync().ConfigureAwait(false);
-        await _messages.DisposeAsync().ConfigureAwait(false);
-    }
+    public ValueTask DisposeAsync() => new(IO.liftVAsync(() => _connection.DisposeAsync().ToUnit())
+        .Ensuring(IO.liftVAsync(() => _messages.DisposeAsync().ToUnit())).RunAsync(CancellationToken.None).AsTask());
 
     private static IO<Unit> Closed(Ref<Option<PostgresFeed>> open)
         => (from held in atomicIO(() => (Held: open.Value, Detached: open.Swap(static _ => None)).Held)

@@ -3,7 +3,6 @@ import { join, posix, resolve } from 'node:path';
 import process from 'node:process';
 import { DependencyType, escapeGlob, hashArray, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { getNamedInputs, hashObject, mergeTargetConfigurations } from '@nx/devkit/internal';
-import { BenchGate } from '@rasm/benchmark/gate';
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
@@ -335,10 +334,8 @@ const plugin = Plugin({
                 const registryFlags = registry === undefined ? [] : ['--registry', registry];
                 const nx = { implicitDependencies: [], platforms: [], tags: [], targets: {}, ...crate.metadata?.nx };
                 const benchmarks = crate.targets.flatMap((target) => (target.kind.includes('bench') ? [{ name: target.name, profile: Option.getOrElse(decodeHarness(target.name), () => 'timing' as const) }] : []));
-                const durable = benchmarks.some((row) => row.profile !== 'timing') || crate.dependencies.some((dep) => dep.name === 'criterion' || dep.name === 'tango-bench');
+                const durable = benchmarks.some((row) => row.profile !== 'timing') || crate.dependencies.some((dep) => dep.name === 'criterion');
                 const benchProfiles = Array.dedupe(benchmarks.map(Struct.get('profile')));
-                const counted = bench.Counts.literals.filter((mode) => benchProfiles.includes(mode));
-                const preferred = Array.isReadonlyArrayNonEmpty(counted) ? 'counts' : bench.Harness.literals.find((mode) => benchProfiles.includes(mode));
                 const exampleTargets = [...(built.some((kind) => kind !== 'bin') ? ['--lib'] : []), ...(kinds.has('bin') ? ['--bins'] : []), ...crate.targets.flatMap((t) => (t.test && t.kind.includes('test') ? ['--test', t.name] : [])), ...(kinds.has('bench') ? ['--benches'] : [])];
                 const features = [...(kinds.has('example') ? exampleTargets : ['--all-targets']), ...FEATURES];
                 const releaseProfile = installable && profiles.includes('dist') ? 'dist' : 'release';
@@ -383,19 +380,13 @@ const plugin = Plugin({
                 const packed = packable ? artifacts.map((artifact) => NxWorkspace.fileset(posix.join(artifact, 'package', `${name}-${version}.crate`))) : [];
                 const checkInputs = [...SOURCES, ...Array.take(nearest(CONFIGS.clippy, clippyDirs[0] ?? root), 1).map((at) => NxWorkspace.fileset(at)), ...lintInputs];
                 const selection = [...features, ...COMPILER_FLAGS];
-                const benchConfigs = {
-                    ...BenchGate.configurations,
-                    ...Record.fromIterableWith(benchProfiles, (mode) => [mode, { profile: mode }]),
-                    ...Record.fromIterableWith(counted, (mode) => [`update-${mode}`, { profile: mode, ...BenchGate.configurations.update }]),
-                    ...(benchProfiles.includes('timing') && { smoke: { profile: 'smoke' }, ...(!benchProfiles.includes('paired') && { paired: { profile: 'paired' } }) }),
-                };
                 const benchOutputDir = context.resolveOutput(options.benchOutputPath ?? posix.join(targetDir, 'bench', '{projectName}'), root, projectName);
                 const benchRows = Array.match(benchmarks, {
                     onEmpty: () => [],
                     onNonEmpty: (targets) => [
                         durable
-                            ? Plugin.bench(context, { inputs: SOURCES, options: { cwd, package: name, targets, ...(preferred !== undefined && { profile: preferred }), outputDir: benchOutputDir }, configurations: benchConfigs })
-                            : { verb: 'bench', target: cargoTarget('bench', { ...selected, commands: [{ args: Array.make('bench', '--locked', '--benches') }] }, { cache: false, parallelism: false }) },
+                            ? Plugin.bench(context, { inputs: SOURCES, options: { cwd, package: name, targets, outputDir: benchOutputDir }, configurations: Record.fromIterableWith(benchProfiles, (mode) => [mode, { profile: mode }]) })
+                            : { verb: 'bench', target: cargoTarget('bench', { ...selected, commands: [{ args: Array.make('bench', '--locked', '--benches') }] }, { cache: false, parallelism: false, configurations: { smoke: { commands: [{ args: Array.make('test', '--locked', '--benches') }] } } }) },
                     ],
                 });
                 const buildConfigs = Record.map({ ...Record.fromIterableBy(profiles, Function.identity), release: releaseProfile }, (held) => ({ commands: [{ args: Array.make('build', ...COMPILER_FLAGS, '--profile', held) }], outputs: outputs(products, held) }));
@@ -404,7 +395,7 @@ const plugin = Plugin({
                     env: { NEXTEST_EXPERIMENTAL_LIBTEST_JSON: '1', NEXTEST_FAILURE_OUTPUT: 'never' },
                     expectTestSuites: true,
                 };
-                const testCommands = nextested ? Array.make(nextestCmd, ...(doctested ? [{ args: Array.make('test', '--doc', '--locked', ...FEATURES) }] : [])) : Array.make({ args: nextest.length > 0 ? Array.make('test', '--doc', '--locked', ...FEATURES) : Array.make('test', '--locked', ...FEATURES) });
+                const testCommands = nextested ? Array.make(nextestCmd, ...(doctested ? [{ args: Array.make('test', '--doc', '--locked', '--no-fail-fast', ...FEATURES) }] : [])) : Array.make({ args: nextest.length > 0 ? Array.make('test', '--doc', '--locked', '--no-fail-fast', ...FEATURES) : Array.make('test', '--locked', '--no-fail-fast', ...FEATURES) });
                 const mutantsConfig = Option.match(mutation, {
                     onNone: () => ({}),
                     onSome: ({ folder }) => {
@@ -431,7 +422,7 @@ const plugin = Plugin({
                 const rows: readonly Plugin['TargetRow'][] = [
                     ...benchRows,
                     ...(built.length > 0 ? [{ verb: 'build', target: cargoTarget('build', { ...selected, commands: [{ args: Array.make('build', ...FEATURES, ...COMPILER_FLAGS) }], outputs: outputs(products, 'debug') }, { ...(artifacts.length > 0 && { cache: true }), configurations: buildConfigs }) }] : []),
-                    ...(tested || doctested ? [{ verb: 'test', target: cargoTarget(nextested ? 'nextest run' : 'test', { ...selected, commands: testCommands }, { cache: true, inputs: testInputs, configurations: testConfigs }) }] : []),
+                    ...(tested || doctested ? [{ verb: 'test', ...(crate.dependencies.some((dependency) => dependency.name === 'proptest') && { sampling: { environment: 'PROPTEST_RNG_SEED' } }), target: cargoTarget(nextested ? 'nextest run' : 'test', { ...selected, commands: testCommands }, { cache: true, inputs: testInputs, configurations: testConfigs }) }] : []),
                     { verb: 'check', target: cargoTarget('clippy', { ...dylintSelected, commands: [...lint(selection), ...(built.length > 0 ? [{ args: Array.make('doc', '--no-deps', ...FEATURES, ...COMPILER_FLAGS) }] : [])] }, { cache: true, inputs: checkInputs, configurations: checkConfigs }) },
                     { verb: 'fix', target: cargoTarget('clippy --fix', { ...dylintSelected, commands: lint(['--allow-dirty', ...selection], ['--fix']) }, { inputs: checkInputs }) },
                     ...(installable ? [{ verb: 'install', target: cargoTarget('install', { cwd, commands: [{ args: Array.make('install', '--path', posix.relative(cwd, root) || '.', ...COMPILER_FLAGS, '--profile', releaseProfile) }] }) }] : []),

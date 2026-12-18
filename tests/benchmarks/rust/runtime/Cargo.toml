@@ -13,18 +13,13 @@ path    = "timing.rs"
 harness = false
 
 [[bench]]
-name    = "alloc"
-path    = "alloc.rs"
+name    = "smoke"
+path    = "smoke.rs"
 harness = false
 
 [[bench]]
 name    = "counters"
 path    = "counters.rs"
-harness = false
-
-[[bench]]
-name    = "paired"
-path    = "paired.rs"
 harness = false
 
 [[bench]]
@@ -57,7 +52,6 @@ rasm-telemetry                     = { workspace = true, features = ["export", "
 serde                              = { workspace = true }
 serde_json                         = { workspace = true }
 strum                              = { workspace = true }
-tango-bench                        = { workspace = true }
 thiserror                          = { workspace = true }
 tokio                              = { workspace = true, features = ["io-util", "macros", "process", "rt", "time"] }
 tracing                            = { workspace = true }

@@ -9,12 +9,17 @@ namespace Rasm.Grasshopper.Components;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record SolveRemedy(string Name, string Info, Func<IDocumentObject, IO<Seq<DocumentEdit>>> Edits) {
-    internal MessageAction Action
-        => new((owner, _) => ignore(Session.Run(
-                from document in IO.lift(Conversions.Required(owner.Document, subject: owner.InstanceId))
-                from edits in Edits(owner)
+    internal MessageAction Action(SolutionId solution)
+        => new((owner, _) => ignore(Session.Run((
+                from current in IO.lift(() => Fault.Unless(owner.State is { Phase: Phase.Completed, CurrentId: var id } && id == solution,
+                    RhinoReason.Unavailable, (owner.InstanceId, solution)))
+                from document in IO.lift(() => Conversions.Required(owner.Document, subject: owner.InstanceId))
+                from edits in IO.lift(() => Edits(owner)).Flatten()
+                from attached in IO.lift(() => Fault.Unless(ReferenceEquals(owner.Document, document)
+                    && owner.State is { Phase: Phase.Completed, CurrentId: var id } && id == solution,
+                    RhinoReason.Unavailable, (owner.InstanceId, solution)))
                 from applied in DocumentEdit.Apply(document, (Name, owner.Nomen.Name), edits)
-                select unit)),
+                select unit).OnMainThread)),
             Name,
             Info);
 }
@@ -30,7 +35,7 @@ public sealed record SolveNotice(MessageLevel Level, string Text) {
     public static Seq<SolveNotice> Of(Error error, MessageLevel absent = MessageLevel.Error) => error.FoldM(leaf => Notice(leaf, absent).ToSeq()).As();
 
     private static Option<SolveNotice> Notice(Error leaf, MessageLevel absent)
-        => leaf.Is(Errors.Cancelled) ? None : Some(new SolveNotice(
+        => leaf.IsCancellation || leaf.Is(Errors.Cancelled) ? None : Some(new SolveNotice(
             leaf.Only(RhinoReason.Missing) ? absent : MessageLevel.Error,
             leaf.Message) { Details = leaf.Inner.Map(static cause => cause.Message) });
 
@@ -40,15 +45,18 @@ public sealed record SolveNotice(MessageLevel Level, string Text) {
             .As()
             .Run();
 
-    internal Unit Sent(IDataAccess access) {
-        MessageAction[] actions = [.. Remedies.Map(static remedy => remedy.Action)];
-        string? details = Details.ValueUnsafe();
-        return Level switch {
-            MessageLevel.Error => fun(() => access.AddError(Text, details, actions))(),
-            MessageLevel.Warning => fun(() => access.AddWarning(Text, details, actions))(),
-            MessageLevel.Remark or MessageLevel.None => fun(() => access.AddRemark(Text, details, actions))(),
+    internal Unit Sent(IDataAccess access) => Native(access.Solution.Id).Iter(access.AddMessage);
+
+    internal Option<Message> Native(SolutionId solution)
+        => Level switch {
+            MessageLevel.None => None,
+            MessageLevel.Error => Create(Message.Error, solution),
+            MessageLevel.Warning => Create(Message.Warning, solution),
+            MessageLevel.Remark => Create(Message.Remark, solution),
         };
-    }
+
+    private Message Create(Func<string, string, MessageAction[], Message> create, SolutionId solution)
+        => create(Text, Details.IfNone(string.Empty), Remedies.IsEmpty ? [] : [.. Remedies.Map(remedy => remedy.Action(solution))]);
 }
 
 public sealed record Reported<T>(T Value, params Seq<SolveNotice> Notices) where T : notnull;

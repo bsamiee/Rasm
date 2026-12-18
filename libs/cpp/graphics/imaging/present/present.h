@@ -2,6 +2,7 @@
 
 #include "../../shading/primitives.h"
 #include "../../shading/projections.h"
+#include "../../shading/color.h"
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -17,6 +18,13 @@ typedef struct Present_uniforms {
     Present_half_plane half_plane;
     packed_float4 clip;
 } Present_uniforms;
+
+typedef struct Present_color {
+    metal_pixel_encoding source;
+    metal_pixel_encoding destination;
+    float source_peak;
+    float destination_peak;
+} Present_color;
 
 typedef struct Present_projected_uniforms {
     metal_packed_float4x4 world_to_clip;
@@ -40,6 +48,7 @@ typedef struct World_position_parameters {
 
 static_assert(sizeof(Present_half_plane) == 16U && alignof(Present_half_plane) == 4U);
 static_assert(sizeof(Present_uniforms) == 44U && alignof(Present_uniforms) == 4U);
+static_assert(sizeof(Present_color) == 24U && alignof(Present_color) == 4U);
 static_assert(sizeof(Present_projected_uniforms) == 280U && alignof(Present_projected_uniforms) == 4U);
 static_assert(__builtin_offsetof(Present_projected_uniforms, presentation) == 236U);
 static_assert(sizeof(Depth_meters) == 4U && alignof(Depth_meters) == 4U);

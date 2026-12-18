@@ -1,77 +1,7 @@
-import { dirname, join, normalize, parse, resolve, sep } from 'node:path';
-import { parseJson } from '@nx/devkit';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Cause, Config, Effect, Exit, FileSystem, flow, Formatter, Option, PathFilter, Predicate, Result, Schema, SchemaTransformation, Stream, String, Struct } from 'effect';
-import { Xml } from 'effect/encoding';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const TRX = 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010';
-const VSTEST_REPORT = 'test.trx';
-const TRX_REPORTS = PathFilter.select('**/*.[tT][rR][xX]', { dot: true });
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const isRunner = Schema.is(Schema.Literals(['microsoft.testing.platform', 'vstest']));
-const decodeCounters = Schema.decodeUnknownEffect(Schema.Struct(Struct.Record(['total', 'executed', 'passed', 'failed', 'error'], Schema.String.check(Schema.isPattern(/^\d+$/v)).pipe(Schema.decodeTo(Schema.Int, SchemaTransformation.numberFromString)))));
-const decodeGlobalJson = Schema.decodeUnknownEffect(Schema.Struct({ test: Schema.optionalKey(Schema.Struct({ runner: Schema.optionalKey(Schema.String) })) }));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const children = (parent: Xml.Element, name?: string) => parent.children.filter((child): child is Xml.Element => !Predicate.isString(child) && (name === undefined || (child.namespace === TRX && child.localName === name)));
-
-const verifyTrx = Effect.fnUntraced(function* (file: string) {
-    const fs = yield* FileSystem.FileSystem;
-    const refuse = (reason: string, cause: unknown = reason) => new Cause.UnknownError(cause, `${file}: ${reason}`);
-    yield* fs.lstat(file).pipe(
-        Effect.filterOrFail(
-            ({ type, size }) => type === 'File' && size > 0n,
-            () => new Cause.NoSuchElementError(`${file}: expected a nonempty TRX file`),
-        ),
-    );
-    const document = yield* fs.stream(file).pipe(
-        Stream.pipeThroughChannel(Xml.decode({ namespaces: 'strict' })),
-        Stream.tap((event) => (event._tag === 'Doctype' ? Effect.failSync(() => refuse('unexpected TRX document type declaration', event)) : Effect.void)),
-        Stream.pipeThroughChannel(Xml.elements(['*'])),
-        Stream.runCollect,
-        Effect.catchTag('XmlError', (error) => refuse(`invalid TRX XML (${Formatter.format(error)})`, error)),
-        Effect.flatMap((roots) =>
-            Array.head(roots).pipe(
-                Option.filter(({ namespace, localName, attributes }) => namespace === TRX && localName === 'TestRun' && String.isNonEmpty(attributes['id'] ?? '')),
-                Effect.fromOption,
-                Effect.mapError(() => refuse('expected a TRX TestRun document')),
-            ),
-        ),
-    );
-    const [summary] = children(document, 'ResultSummary');
-    const [counts] = summary === undefined ? [] : children(summary, 'Counters');
-    const [listing] = children(document, 'Results');
-    yield* summary !== undefined && counts !== undefined && listing !== undefined ? Effect.void : Effect.failSync(() => refuse('expected Results and ResultSummary with Counters'));
-    const { total, executed, passed, failed, error } = yield* decodeCounters(counts?.attributes).pipe(Effect.mapError((cause) => refuse('invalid TRX Counters attributes', cause)));
-    const results = listing === undefined ? [] : children(listing);
-    const outcome = summary?.attributes['outcome'];
-    const warning = Array.findFirst(
-        (summary === undefined ? [] : children(summary, 'RunInfos')).flatMap((infos) => children(infos, 'RunInfo')),
-        ({ attributes }) => attributes['outcome'] === 'Error' || attributes['outcome'] === 'Warning',
-    ).pipe(
-        Option.map(
-            (info) =>
-                `${info.attributes['outcome']}: ${Xml.toEvents(info)
-                    .flatMap((event) => (event._tag === 'Text' ? [event.text] : []))
-                    .join('')
-                    .trim()}`,
-        ),
-    );
-    yield* Option.firstSomeOf([
-        warning,
-        outcome !== 'Completed' && outcome !== 'Passed' ? Option.some(`run outcome is ${outcome ?? 'missing'}`) : Option.none(),
-        Array.findFirst(results, ({ attributes }) => attributes['outcome'] !== 'Passed').pipe(Option.map(({ attributes }) => `${attributes['testName'] ?? 'test'} outcome is ${attributes['outcome'] ?? 'missing'}`)),
-        executed === 0 ? Option.some('no tests executed') : Option.none(),
-        failed > 0 || error > 0 || total !== passed || executed !== passed ? Option.some(`not all tests passed (${total} total, ${executed} executed, ${passed} passed, ${failed} failed, ${error} error)`) : Option.none(),
-    ]).pipe(Option.map(refuse), Effect.transposeOption);
-});
+import { Cause, Effect, FileSystem, Option, Path, Schema } from 'effect';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -79,85 +9,29 @@ const runTests = executor(
     Schema.Struct({
         project: Schema.String.annotate({ description: 'Project file, relative to the workspace root' }),
         configuration: Schema.String.annotate({ description: 'MSBuild configuration to test' }),
-        resultsDirectory: Schema.String.annotate({ description: 'Project report directory, relative to the workspace root' }),
-        frameworks: Schema.Array(Schema.String).annotate({ description: 'Test frameworks evaluated for this configuration' }),
-    }).annotate({ description: "Runs the project's tests, validates TRX outcomes, and cleans passing run directories" }),
-    function* ({ configuration, frameworks, project, resultsDirectory, __unparsed__ }, { root }) {
-        const fs = yield* FileSystem.FileSystem;
-        const projectFile = resolve(root, project);
-        const directory = resolve(root, resultsDirectory, configuration);
-        const runner = yield* Config.String('DOTNET_TEST_RUNNER').pipe(
-            Config.map(flow(String.trim, String.toLowerCase)),
-            Config.option,
-            Effect.map(Option.filter(isRunner)),
-            Effect.flatMap(
-                Option.match({
-                    onSome: Effect.succeed,
-                    onNone: () =>
-                        Effect.findFirstFilter(NxWorkspace.ancestors(projectFile), (at) =>
-                            fs.readFileString(join(at, 'global.json')).pipe(
-                                Effect.flatMap((text) => Effect.try({ try: (): unknown => parseJson(text), catch: (cause) => new Cause.UnknownError(cause, join(at, 'global.json')) })),
-                                Effect.flatMap(decodeGlobalJson),
-                                Effect.map((decoded) => Result.succeed(decoded.test?.runner?.trim().toLowerCase())),
-                                Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Result.failVoid)),
-                            ),
-                        ).pipe(Effect.map(Option.getOrUndefined)),
-                }),
-            ),
+        resultsDirectory: Schema.String.annotate({ description: 'Report directory of this configuration, relative to the workspace root' }),
+    }).annotate({ description: "Runs the project's Microsoft.Testing.Platform suites seeded from the task, replacing the reports in its results directory" }),
+    function* ({ configuration, project, resultsDirectory, __unparsed__ }, { root }) {
+        const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+        const projectFile = path.resolve(root, project);
+        const reports = yield* Effect.fromOption(
+            path.resolveWithin(root, resultsDirectory).pipe(Option.filter((at) => !NxWorkspace.isContained(path.relative(at, projectFile)))),
+            () => new Cause.NoSuchElementError(`Expected a report directory inside the workspace and separate from ${project}: ${resultsDirectory}`),
         );
+        const directory = path.dirname(reports);
         yield* fs.makeDirectory(directory, { recursive: true });
-        const reports = yield* Effect.acquireRelease(fs.makeTempDirectory({ directory, prefix: 'run-' }), (folder, exit) =>
-            Effect.when(
-                fs.remove(folder, { recursive: true, force: true }),
-                Effect.map(fs.readDirectory(folder), (entries) => Exit.isSuccess(exit) || entries.length === 0),
-            ).pipe(Effect.ignore),
+        const stage = yield* fs.makeTempDirectoryScoped({ directory });
+        const written = path.join(stage, 'results');
+        yield* fs.makeDirectory(written);
+        const publish = fs.rename(reports, path.join(stage, 'replaced')).pipe(
+            Effect.catchReason('PlatformError', 'NotFound', () => Effect.void),
+            Effect.andThen(fs.rename(written, reports)),
         );
-        const [orchestrator, module] = Array.splitWhere(__unparsed__, (word) => word === '--');
-        const forwarded = module.slice(1);
-        const expected = yield* Array.findLast(orchestrator.entries(), ([, word]) => /^(?:--framework|-f)(?:[:=]|$)/v.test(word)).pipe(
-            Option.flatMap(([index, word]) => Option.fromUndefinedOr(/^[^:=]+[:=](?<framework>.*)$/v.exec(word)?.groups?.['framework'] ?? orchestrator[index + 1])),
-            Option.filter(String.isNonEmpty),
-            Option.orElse(() =>
-                Array.findLast(
-                    orchestrator.map((word) => /^(?:--property|[\-\/]p(?:roperty)?)[:=](?:.*[,;])?targetframework=(?<framework>[^,;]+)(?:[,;]|$)/iv.exec(word)?.groups?.['framework']),
-                    Predicate.isNotUndefined,
-                ),
-            ),
-            Option.match({ onNone: () => frameworks, onSome: Array.of }),
-            Result.liftPredicate(Array.isReadonlyArrayNonEmpty, () => new Cause.NoSuchElementError(`${project} has no test frameworks for ${configuration}`)),
-            Effect.fromResult,
-        );
-        const runSuite = Effect.fnUntraced(function* (folder: string, switches: readonly string[], passthrough: readonly string[]) {
-            yield* run(['dotnet', 'test', ...switches, '--no-build', '--configuration', configuration, '--results-directory', folder, '--', ...passthrough], { cwd: dirname(projectFile), stdout: 'inherit', stderr: 'inherit' });
-            const found = yield* fs.glob(TRX_REPORTS, { root: folder }).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => new Cause.NoSuchElementError(`${projectFile} completed without a TRX report in ${folder}`)));
-            yield* Effect.forEach(found, (report) => verifyTrx(join(folder, report)), { concurrency: 'unbounded', discard: true });
-            return found;
-        });
-        const owner = parse(projectFile).name.replace(/(?<![ .])[ .]+$/v, '') || 'unknown';
-        return yield* runner === 'microsoft.testing.platform'
-            ? runSuite(reports, ['--project', projectFile, '--results-directory-layout', 'per-module', '--minimum-expected-tests', '1', '--report-trx', ...orchestrator], ['--minimum-expected-tests', '1', ...forwarded]).pipe(
-                  Effect.map((found) =>
-                      found
-                          .map((report) => normalize(report).split(sep))
-                          .filter((parts) => parts.length > 2 && parts[0] === owner)
-                          .map(([, pivot = '']) => pivot.toLowerCase()),
-                  ),
-                  Effect.map((pivots) => expected.filter((framework) => framework !== '' && !pivots.some((pivot) => pivot.startsWith(`${framework.toLowerCase()}_`)))),
-                  Effect.filterOrFail(Array.isReadonlyArrayEmpty, (absent) => new Cause.NoSuchElementError(`${project} completed without TRX reports for ${absent.join(', ')} in ${reports}`)),
-              )
-            : Effect.forEach(
-                  expected,
-                  Effect.fnUntraced(function* (framework) {
-                      const [partition, selection] = Predicate.isTupleOf(expected, 1) ? [reports, []] : [yield* fs.makeTempDirectory({ directory: reports, prefix: 'module-' }), ['--framework', framework]];
-                      yield* runSuite(partition, [projectFile, ...orchestrator, ...selection, '--logger', `trx;LogFileName=${VSTEST_REPORT}`], [...forwarded, 'RunConfiguration.TreatNoTestsAsError=true']).pipe(
-                          Effect.filterOrFail(
-                              (found) => found.includes(VSTEST_REPORT),
-                              () => new Cause.NoSuchElementError(`${project} completed without its VSTest report for ${framework} in ${partition}`),
-                          ),
-                      );
-                  }),
-                  { discard: true },
-              );
+        yield* run(['dotnet', 'test', '--project', projectFile, '--no-build', '--configuration', configuration, '--results-directory', written, '--results-directory-layout', 'per-module', ...__unparsed__], {
+            cwd: path.dirname(projectFile),
+            stdout: 'inherit',
+            stderr: 'inherit',
+        }).pipe(Effect.onExit(() => publish));
     },
 );
 

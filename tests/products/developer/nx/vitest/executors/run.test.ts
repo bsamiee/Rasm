@@ -77,13 +77,10 @@ expect([cwd(), env.PWD]).toEqual([directory, directory]);
     await expect(workspace.execute(run, { graph, project: 'a', target: 'test' })).resolves.toMatchObject({ success: true });
 });
 
-it.for([
-    { case: 'false', test: '{ passWithNoTests: false }', success: false },
-    { case: 'true', test: '{ passWithNoTests: true }', success: true },
-])('decides a run finding no test file from passWithNoTests $case', async ({ test, success }, { workspace }) => {
-    const graph = await workspace.write({ ...ROOT, 'libs/a/package.json': '{"name":"a","type":"module"}', 'libs/a/vitest.config.ts': `export default { test: ${test} };\n` }).graph(plugin);
+it('fails an empty task even when the configuration allows an empty run', async ({ workspace }) => {
+    const graph = await workspace.write({ ...ROOT, 'libs/a/package.json': '{"name":"a","type":"module"}', 'libs/a/vitest.config.ts': 'export default { test: { passWithNoTests: true } };\n' }).graph(plugin);
 
-    await expect(workspace.execute(run, { graph, project: 'a', target: 'test' })).resolves.toMatchObject({ success });
+    await expect(workspace.execute(run, { graph, project: 'a', target: 'test' })).resolves.toMatchObject({ success: false });
 });
 
 it.for([
@@ -137,7 +134,6 @@ it('prints the reason Vitest refuses to start a task run outside a batch', async
 });
 
 it('fails a worker that emits passing results and exits unsuccessfully', async ({ workspace }) => {
-    vi.stubEnv('VITEST', 'true');
     const graph = await workspace.write({ ...ROOT, 'libs/a/package.json': '{"name":"a","type":"module"}', 'libs/a/vitest.config.ts': "import process from 'node:process';\n\nprocess.once('beforeExit', () => { process.exitCode = 23; });\nexport default {};\n", 'libs/a/sum.test.ts': PASSING }).graph(plugin);
 
     const results = await workspace.batch(run, { graph, projects: ['a'], target: 'test' });
@@ -166,12 +162,12 @@ it('rejects a batch without project owners before either suite runs', async ({ w
     expect([existsSync(join(workspace.root, 'a-ran')), existsSync(join(workspace.root, 'b-ran'))]).toStrictEqual([false, false]);
 });
 
-it('runs every task of one configuration in one Vitest run, deciding each from its own projects and writing its attachments to its own folder', async ({ workspace }) => {
+it('isolates homes, errors and attachments across tasks sharing a configuration and replay seed', async ({ workspace }) => {
     const graph = await workspace
         .write({
             ...ROOT,
             'vitest.config.ts': "export default { test: { projects: ['packages/*'], reporters: ['default', './counted.ts'] } };\n",
-            'counted.ts': "import { appendFileSync } from 'node:fs';\n\nexport default class { onInit() { appendFileSync('runs.log', 'run\\n'); } }\n",
+            'counted.ts': "import { appendFileSync } from 'node:fs';\nimport { homedir } from 'node:os';\n\nexport default class { onInit() { appendFileSync('runs.log', homedir() + '\\n'); } }\n",
             'packages/a/package.json': '{"name":"a","type":"module"}',
             'packages/a/note.txt': 'a',
             'packages/a/a.test.ts': "import { expect, test } from 'vitest';\n\ntest('holds', async ({ annotate }) => { await annotate('kept', { path: 'note.txt' }); expect(1).toBe(1); });\n",
@@ -180,15 +176,15 @@ it('runs every task of one configuration in one Vitest run, deciding each from i
         })
         .graph(plugin, { outputPath: '.artifacts/vitest/{projectName}' });
 
-    const results = await workspace.batch(run, { graph, projects: ['a', 'b'], target: 'test' });
+    const results = await workspace.batch(run, { graph, projects: ['a', 'b'], target: 'test' }, { seed: 7 });
 
     expect(Record.map(results, ({ success }) => success)).toStrictEqual({ 'a:test': true, 'b:test': false });
     expect([results['a:test']?.terminalOutput.includes('stray'), results['b:test']?.terminalOutput.includes('FAIL b b.test.ts > breaks'), results['b:test']?.terminalOutput.includes('unhandled error')]).toStrictEqual([false, true, true]);
-    expect(readFileSync(join(workspace.root, 'runs.log'), 'utf-8')).toBe('run\n');
+    expect(new Set(readFileSync(join(workspace.root, 'runs.log'), 'utf-8').trim().split('\n')).size).toBe(2);
     expect([...workspace.files()].flatMap((file) => (file.startsWith('.artifacts/') ? [dirname(file)] : []))).toStrictEqual(['.artifacts/vitest/a/attachments']);
 });
 
-it('stamps each task with the span Vitest states for its own test modules, inside the run, a task with no module taking the span of the run', async ({ workspace }) => {
+it('reports the measured span of a test and the lifetime of a child with no tests', async ({ workspace }) => {
     const graph = await workspace
         .write({
             ...ROOT,
@@ -205,7 +201,8 @@ it('stamps each task with the span Vitest states for its own test modules, insid
     const after = vi.getRealSystemTime();
 
     expect(Record.map(results, ({ startTime = 0, endTime = 0 }) => [before, startTime, endTime, after].filter((at, index, times) => at < (times[index - 1] ?? at)))).toStrictEqual({ 'a:test': [], 'b:test': [] });
-    expect([(results['a:test']?.endTime ?? 0) - (results['a:test']?.startTime ?? 0) >= 300, (results['a:test']?.startTime ?? 0) > (results['b:test']?.startTime ?? Infinity)]).toStrictEqual([true, true]);
+    expect((results['a:test']?.endTime ?? 0) - (results['a:test']?.startTime ?? 0)).toBeGreaterThanOrEqual(300);
+    expect(Record.map(results, ({ success }) => success)).toStrictEqual({ 'a:test': true, 'b:test': false });
 });
 
 it('fails every task of a run Vitest refuses to start, each with the reason Vitest gives', async ({ workspace }) => {

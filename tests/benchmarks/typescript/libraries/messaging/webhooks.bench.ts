@@ -3,7 +3,7 @@ import { Workload } from '@rasm/bench/workload';
 import { Endpoint } from '@rasm/webhooks/endpoint';
 import { Receiver } from '@rasm/webhooks/receiver';
 import { Scheme } from '@rasm/webhooks/signing/scheme';
-import { Array, Duration, Effect, identity, Layer, Redacted, Record, Schema } from 'effect';
+import { Array, Duration, Effect, Layer, Redacted, Record, Schema } from 'effect';
 import { HttpClientRequest, HttpServerRequest } from 'effect/http';
 import { assert, describe, it } from 'vitest';
 
@@ -40,7 +40,7 @@ describe('@rasm/webhooks', () => {
                 };
             }).pipe(Effect.provide(context));
             yield* Effect.promise(() =>
-                Workload.measure(bench, inputs, (workload) => [workload('receiver.verify items', { work: ({ incoming }) => run(receiver.verify(incoming)), verify: ({ id, event }, { delivery }) => assert.deepStrictEqual({ id, event }, delivery), digest: ({ id, event }) => [id, event], cost: identity })]),
+                Workload.measure(bench, inputs, (workload) => [workload('receiver.verify items', { work: ({ incoming }) => run(receiver.verify(incoming)), verify: ({ id, event }, { delivery }) => assert.deepStrictEqual({ id, event }, delivery), digest: ({ id, event }) => [id, event] })]),
             );
         }).pipe(Effect.scoped, Effect.runPromise),
     );

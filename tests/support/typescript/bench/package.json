@@ -1,7 +1,7 @@
 {
     "name": "@rasm/bench",
     "private": true,
-    "description": "Benchmark harness for Vitest and hyperfine suites: workloads with cost and speed claims, providers, the sampler, command measurement, and the gate runner",
+    "description": "Benchmark harness for Vitest and hyperfine suites: workloads, providers, the sampler, command measurement, and the runner comparing suites with a merge base",
     "type": "module",
     "sideEffects": false,
     "imports": {
@@ -19,24 +19,35 @@
     "dependencies": {
         "@effect/platform-node": "catalog:",
         "@rasm/benchmark": "workspace:*",
+        "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
         "@rasm/testing": "workspace:*"
     },
     "devDependencies": {
+        "@nx/devkit": "catalog:",
         "@types/node": "catalog:",
         "@vitest/browser-playwright": "catalog:",
         "effect": "catalog:",
+        "nx": "catalog:",
         "tinybench": "catalog:",
         "vite": "catalog:",
         "vitest": "catalog:"
     },
     "peerDependencies": {
+        "@nx/devkit": "catalog:peers",
         "effect": "catalog:peers",
+        "nx": "catalog:peers",
         "tinybench": "catalog:peers",
         "vite": "catalog:peers",
         "vitest": "catalog:peers"
     },
     "peerDependenciesMeta": {
+        "@nx/devkit": {
+            "optional": true
+        },
+        "nx": {
+            "optional": true
+        },
         "tinybench": {
             "optional": true
         },

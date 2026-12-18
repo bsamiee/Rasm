@@ -24,7 +24,6 @@ from rasm.blender.settings import Attachment
 from rasm.blender.ui import (
     AreaQuery,
     Canvas,
-    captured,
     Child,
     Drawing,
     DrawingPart,
@@ -277,12 +276,12 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
     def reading(identity: Identity, state: _Following, canvas: Canvas) -> Option[float]:
         """Returns the stops metered ahead of the chain in the visible camera frame plus bias, through the composited formation's inverse with the Exposure gain divided out while the viewport composites and the view's inverse otherwise, `Nothing` outside a 3D View region."""
         reports = identity.reports
-        match bpy.context.scene, canvas.region, bpy.context.region_data:
-            case bpy.types.Scene() as scene, bpy.types.Region() as region, bpy.types.RegionView3D() as view:
-                rect = camera_frame(scene, region, view, canvas.extent) if view.view_perspective == "CAMERA" else Some(canvas.extent)
+        match bpy.context.scene, canvas.region, bpy.context.region_data, canvas.space:
+            case bpy.types.Scene() as scene, bpy.types.Region() as region, bpy.types.RegionView3D() as view, bpy.types.SpaceView3D() as space:
+                rect = camera_frame(scene, region, view, canvas.extent, space=space, depsgraph=bpy.context.evaluated_depsgraph_get()) if view.view_perspective == "CAMERA" else Some(canvas.extent)
                 return (
                     state.inverse
-                    .bind(lambda inverse: rect.bind(reports.reported(captured)).map(lambda plane: applied(inverse, plane) * numpy.array((*(state.compensation,) * 3, 1.0), numpy.float32)))
+                    .bind(lambda inverse: rect.bind(reports.reported(canvas.read)).map(lambda plane: applied(inverse, plane) * numpy.array((*(state.compensation,) * 3, 1.0), numpy.float32)))
                     .bind(reports.reported(partial(state.meter.stops, state.config)))
                     .bind(lambda stops: stops)
                     .map(lambda value: value + state.bias)
@@ -353,7 +352,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
                 Overlay[_Following](
                     drawing=Drawing(
                         area=_VIEWPORTS,
-                        part=DrawingPart(read=partial(self.following, identity), drawn=partial(self.metered, identity, step), draw_type="PRE_VIEW"),
+                        part=DrawingPart(read=partial(self.following, identity), drawn=partial(self.metered, identity, step), draw_type="POST_VIEW"),
                         refreshes=(_SIGNAL[identity], HandlerRefresh(handlers=bpy.app.handlers.depsgraph_update_post, ids=(bpy.types.Scene,))),
                     ),
                     respect_overlays=False,
@@ -395,6 +394,12 @@ def _metered(identity: Identity, scene: bpy.types.Scene, region: Region) -> Outc
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 _meter_pick: Final = picking("CROSSHAIR", Picked, pick_meter_region)
+meter: Final = Section(
+    key=AutoExposure.attachment.key,
+    title=Some("Exposure Meter"),
+    rows=(OperatorButton(target=_meter_pick), OperatorButton(target=meter_exposure)),
+    store=Some(Store(attachment=AutoExposure.attachment)),
+)
 rows: Final = (
     AutoExposure(),
     Tools(
@@ -403,12 +408,9 @@ rows: Final = (
         tools=(Tool(key="meter", operator=_meter_pick, icon="ops.generic.select_box", bindings=((Chord(type=Button.SELECT), Placement(_meter_pick)),)),),
         separator=True,
     ),
-    Panel(
-        section=Section(key=AutoExposure.attachment.key, rows=(OperatorButton(target=_meter_pick), OperatorButton(target=meter_exposure)), store=Some(Store(attachment=AutoExposure.attachment))),
-        at=Child(parent=RENDER_PT_color_management),
-    ),
+    Panel(section=meter, at=Child(parent=RENDER_PT_color_management)),
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["rows"]
+__all__ = ["meter", "rows"]

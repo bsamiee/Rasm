@@ -81,13 +81,15 @@ auto successor_of(const List& live, const std::shared_ptr<const Rows>& rows) -> 
         const bool writes = edit && edit->components.contains(component);
         const Value& shown = writes || shaped ? live.values[component] : fresh;
         const Value& kept = writes || identical(shown.requested, given) ? shown : fresh;
-        return Value{.current = kept.current, .initial = writes ? shown.initial : given, .requested = kept.requested, .from = kept.from, .changed = kept.changed, .transition = kept.transition};
+        Value successor = kept;
+        successor.initial = writes ? shown.initial : given;
+        return successor;
     };
     auto values = std::views::zip_transform(value_of, indices_of(rows->values), rows->values) | std::ranges::to<std::vector>();
     auto changes = resized(live.changes);
     const double longest = rows->longest_transition;
     const auto latest = [](std::ranges::input_range auto times) static { return std::ranges::fold_left(times, Clock::time_point{}, std::ranges::max); };
-    const auto settled = std::max(latest(values | std::views::transform([longest](const Value& value) { return Clock::after(value.changed, std::max(longest, span_of(value.transition))); })),
+    const auto settled = std::max(latest(values | std::views::transform([longest](const Value& value) { return Clock::after(value.changed, std::max(longest, value.duration)); })),
         latest(changes | std::views::transform([longest](const Change& change) { return Clock::after(change.at, longest); })));
     return {
         .rows = rows,
@@ -102,6 +104,7 @@ auto successor_of(const List& live, const std::shared_ptr<const Rows>& rows) -> 
             .station = live.interaction.station,
             .modifiers = live.interaction.modifiers,
             .hovered = remaining(live.interaction.hovered),
+            .hover_viewport = live.interaction.hover_viewport,
             .focused = remaining(live.interaction.focused),
             .pressed = live.interaction.pressed
         }
@@ -111,7 +114,7 @@ auto successor_of(const List& live, const std::shared_ptr<const Rows>& rows) -> 
 auto departure_of(List& live, const Rows& next, Clock::time_point now) -> std::optional<Departure> {
     const Rows& shown = *live.rows;
     const std::flat_set<std::uint64_t> staying{std::from_range, next.facts | std::views::transform(&Part_facts::drawn)};
-    const auto leave_of = [&shown](std::uint32_t part) { return span_of(shown.styles[shown.parts[part].style].leave); };
+    const auto leave_of = [&shown](std::uint32_t part) { return shown.style_spans[shown.parts[part].style].leave; };
     auto parts = indices_of(shown.parts) | std::views::filter([&](std::uint32_t part) { return leave_of(part) > 0.0 && !staying.contains(shown.facts[part].drawn); }) | std::ranges::to<std::vector>();
     const auto drawn = [](const Evaluation& held) static { return !held.complete && held.frame.has_value(); };
     const auto departed = [&] {
@@ -147,8 +150,11 @@ auto adopt(List& list, List_snapshot next, Clock::time_point now) -> void {
     const auto adoption = replacing ? std::optional{gestures::Event{.kind = rhino_display_event_kind_adopted}} : std::nullopt;
     std::ranges::for_each(adoption, [&list](const gestures::Event& event) { gestures::notify(list, event); });
     const std::shared_ptr<const Scene> state = list.state.lock();
-    std::ranges::for_each(values::borrowed(state.get()),
-        [&list, now](const Scene& held) { std::ranges::for_each(hosts_of(held, list.handle) | std::views::values, [now](const std::shared_ptr<Host>& host) { host->redefined(now); }); });
+    std::ranges::for_each(values::borrowed(state.get()), [&](const Scene& held) {
+        auto attached = hosts_of(held, list.handle) | std::views::values;
+        std::ranges::for_each(attached, [now](const std::shared_ptr<Host>& host) { host->redefined(now); });
+        replacing && !std::ranges::empty(attached) ? redraw(list) : static_cast<void>(0);
+    });
 }
 
 auto decode(const Scene& state, const rhino_display_list& spec, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal> {
@@ -159,13 +165,43 @@ auto decode(const Scene& state, const rhino_display_list& spec, std::optional<co
 
 // --- [REDRAWS]
 
+auto redraw_hint(const Scene& state, const List& list, const CRhinoViewport& view) -> std::optional<unsigned int> {
+    auto hosts = hosts_of(state, list.handle) | std::views::values;
+    auto shown = hosts | std::views::filter([&](const auto& host) { return host->shows(view); });
+    return std::ranges::empty(shown) ? std::nullopt
+         : std::ranges::all_of(shown, [](const auto& host) { return host->overlaid(); }) ? std::optional<unsigned int>{CRhinoView::refresh_display_hint}
+         : std::optional<unsigned int>{CRhinoView::regenerate_display_hint};
+}
+
 auto redraw(const List& list) -> void {
-    std::ranges::for_each(list.evaluations | std::views::transform([](const Evaluation& evaluation) {
-        return values::borrowed(CRhinoViewport::FromRuntimeSerialNumber(evaluation.viewport));
-    }) | std::views::join | std::views::transform([](const CRhinoViewport& viewport) {
-        return values::borrowed(viewport.ParentView());
-    }) | std::views::join,
-        [](CRhinoView& view) { view.Redraw(); });
+    const auto state = list.state.lock();
+    const bool hosted = state && !std::ranges::empty(hosts_of(*state, list.handle));
+    const auto parent = [](const Evaluation& evaluation) {
+        return values::borrowed(CRhinoViewport::FromRuntimeSerialNumber(evaluation.viewport)).and_then([](const CRhinoViewport& viewport) { return values::borrowed(viewport.ParentView()); });
+    };
+    const auto submitted = [&](CRhinoView& view) {
+        const auto bound = [&] {
+            auto ports = list.evaluations | std::views::transform([](const Evaluation& evaluation) { return values::borrowed(CRhinoViewport::FromRuntimeSerialNumber(evaluation.viewport)); })
+                         | std::views::join | std::views::filter([&view](const CRhinoViewport& port) { return port.ParentView() == &view; });
+            auto targets = std::views::concat(std::array{&view.ActiveViewport(), &view.MainViewport()}, ports | std::views::transform([](CRhinoViewport& port) { return &port; }));
+            return std::ranges::fold_left(std::move(targets) | std::views::transform([&](const CRhinoViewport* port) { return redraw_hint(*state, list, *port); }) | std::views::join,
+                std::optional<unsigned int>{}, [](std::optional<unsigned int> prior, unsigned int next) {
+                    return prior == CRhinoView::regenerate_display_hint ? prior : std::optional{next};
+                });
+        };
+        const auto hint = hosted ? bound() : std::optional<unsigned int>{CRhinoView::regenerate_display_hint};
+        std::ranges::for_each(hint, [&view](unsigned int mode) { view.Redraw(mode); });
+    };
+    const auto bound = [&] {
+        ON_SimpleArray<unsigned int> serials;
+        CRhinoView::GetViewList(CRhinoDoc::NullRuntimeSerialNumber, serials);
+        std::ranges::for_each(serials | std::views::transform([](unsigned int serial) { return values::borrowed(CRhinoView::FromRuntimeSerialNumber(serial)); }) | std::views::join, submitted);
+    };
+    const auto drawn = [&] {
+        std::flat_set<CRhinoView*> views{std::from_range, list.evaluations | std::views::transform(parent) | std::views::join | std::views::transform([](CRhinoView& view) { return &view; })};
+        std::ranges::for_each(views, [&](CRhinoView* view) { submitted(*view); });
+    };
+    hosted ? bound() : drawn();
 }
 
 auto redraw(const Host& host) -> void {

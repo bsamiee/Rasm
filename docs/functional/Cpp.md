@@ -1,6 +1,6 @@
 # [CPP]
 
-Functional, expression-oriented C++26 that LLVM 23 compiles, so without contracts, reflection, or senders.
+Expression-oriented C++ for the toolchains in [C++](../Cpp.md). Use the preset that compiles the consumer when selecting a language feature or library facility.
 
 ## [01]-[SHAPES]
 
@@ -27,7 +27,7 @@ auto current(std::optional<Built>& held [[clang::lifetimebound]], const Key& key
 - Keys hold inputs themselves, so a debugger names the one that changed, and a digest stands for inputs of varying length alone
 - Keys cost less than their hit saves, hold the inputs their build reads and no others, and hand any work done for them to the build
 - Storage refilled per frame is a member taking `points_.assign_range(rows)`, which keeps its capacity where `ranges::to` allocates each time
-- Key doubles sit in `std::array`, as `-Wfloat-equal` refuses them as members, and compare as `std::bit_cast` integers where one can be NaN
+- Give keys the same equivalence as the build. Reject non-finite measures during decoding when geometry requires finite inputs. Canonicalize signed zero or NaNs when the build treats those representations alike
 - Declared types enforce an invariant, name a case, own operations, or name fields a function returns, as `std::pair` and `std::tuple` name none
 - `enum class Layer_id : std::uint64_t {};` gives each id, unit, coordinate space, and clock its own type, and a mix of 2 fails to compile
 - Fields one state alone uses become an alternative of a `std::variant` beside shared fields
@@ -78,7 +78,7 @@ inline constexpr Overloaded decide{
 
 ## [04]-[ITERATION]
 
-Traversals name their result through the `std::ranges` or `std::views` member libc++ has, which lacks `chunk`, `slide`, and `cache_latest`:
+Choose ranges by the traversal's output and iterator requirements. Read `<version>` from the selected standard library for newly standardized views.
 
 | [INDEX] | [TRAVERSAL]             | [MEMBER]                                                                                           |
 | :-----: | :---------------------- | :------------------------------------------------------------------------------------------------- |
@@ -90,51 +90,29 @@ Traversals name their result through the `std::ranges` or `std::views` member li
 
 - Trees fold by `[](this const auto& self, const Line& line) -> double { ... }`, with `views::transform(self)` over the `std::vector<Line>` of an arm
 - Nearest folds into `std::optional<Hit>{}` by `!held || next < *held ? next : held`, as `nullopt` sorts lowest and `ranges::min` traps on no element
-- `transform(decode) | views::join` over `optional` results runs `decode` once, where `transform | filter | ranges::to` runs it up to 3 times
-- Steps of views, predicates, and folds write nothing outside themselves, as a view runs a step twice or never, and `for_each` holds effects
+- `transform(decode) | views::join` over prvalue optionals holds the current decoded value during a single traversal
+- Keep views pure. `filter` after `transform` can evaluate the transform at predicate evaluation and again when the consumer dereferences
+- Materialize results at the boundary that needs repeated traversal or stable references. Return an owning range if its source would expire
 - `-fexperimental-library` makes `optional` a range, which `views::join` flattens, and `for_each(row_at(t, i), effect)` calls once for a hit
 - Worklists and fixed points no member covers are one generic algorithm over `next` that callers pass steps to
-- `filter`, `drop_while`, and `chunk_by` cache `begin()` and refuse `const` iteration, so functions take views as `auto&&` or by value
+- Take a view by value or forwarding reference when its `begin()` needs a mutable cache. Keep the base range alive across iteration
 
 ## [05]-[FAILURE]
 
-Absence is `std::optional`, an expected failure `std::expected`, one function stops at a refusal, and one converts exceptions:
+Use `std::optional` for absence and `std::expected` for a refusal the caller handles. Choose a search when discovering a refusal should end traversal. This search inspects one row at a time and returns the first refusal with its diagnostics.
 
 ```cpp
-template <std::ranges::input_range Rows, typename Step, typename Out = std::remove_cvref_t<std::invoke_result_t<Step&, std::ranges::range_reference_t<Rows>>>>
-constexpr auto each(Rows&& rows, Step step) -> Out {
-    return std::ranges::fold_left(
-        std::forward<Rows>(rows), Out{}, [&step](Out held, auto&& row) { return std::move(held).and_then([&] { return std::invoke(step, std::forward<decltype(row)>(row)); }); });
-}
-
-template <std::ranges::sized_range Rows, typename Decode, typename Out = std::invoke_result_t<Decode&, std::ranges::range_reference_t<const Rows>>>
-constexpr auto traverse(const Rows& rows, Decode decode) -> std::expected<std::vector<typename Out::value_type>, typename Out::error_type> {
-    std::expected<std::vector<typename Out::value_type>, typename Out::error_type> seed{};
-    seed->reserve(std::ranges::size(rows));
-    return std::ranges::fold_left(rows, std::move(seed), [&decode](auto held, const auto& row) {
-        return std::move(held).and_then([&](auto values) {
-            return std::invoke(decode, row).transform([&values](auto value) {
-                values.push_back(std::move(value));
-                return std::move(values);
-            });
-        });
-    });
-}
-
-template <typename Refuse, typename Work, typename Error = std::invoke_result_t<Refuse&>>
-auto contain(Refuse refuse, Work work) noexcept -> decltype(std::expected<void, Error>{}.transform(work)) try {
-    return std::expected<void, Error>{}.transform([&work] { return std::invoke(work); });
-} catch (const std::exception& caught) {
-    return std::unexpected{std::invoke(refuse, caught)};
-} catch (...) {
-    return std::unexpected{std::invoke(refuse)};
+auto first_refusal(std::span<const Row> rows) -> std::optional<Refusal> {
+    auto refusals = rows | std::views::transform(refusal_for) | std::views::join;
+    const auto first = refusals.begin();
+    return first == refusals.end() ? std::nullopt : std::optional<Refusal>{std::move(*first)};
 }
 ```
 
-- `each(std::array{parts...}, std::identity{})` returns the first refusal of its parts, and an empty success where each one holds
-- `each` invokes each step once in row order, none after a refusal `fold_left` carries, so a step can consume its row or call a host setter
-- `traverse` decodes each row once into storage it reserves and moves from step to step, and decodes nothing after a refusal
-- `contain` lifts `void` and valued work alike through `transform`, and `refuse` names a cause by overload, one `catch` arm per type it tells apart
+- `refusal_for` returns `std::optional<Refusal>`. `join` keeps the current prvalue alive through extraction, and `first_refusal` returns an owning value
+- A fold carrying an `expected` still increments and dereferences the remaining input. Use a terminating traversal when later elements may perform I/O, run expensive projections, or belong to an unbounded source
+- Keep decoded values private until a complete decode succeeds. For a batch of host edits, finish validation before applying edits and use the host's transaction when execution can fail partway
+- Translate exceptions at the foreign entry point. Make its refusal path allocation-free wherever failure can mean exhausted memory
 - `require(holds, refusal)` returns `expected<void, E>` for `transform(build)`, and a lookup returns `expected<reference_wrapper<Row>, E>`
 - Errors hold an enumerator per cause a caller handles apart (`unsupported`, `failed`), which a boundary maps to its outcome (skip, exit code)
 - Unlike parts join as `width.and_then([&](double w) { return label.transform([&](const Text& text) { return Plate{w, text}; }); })`

@@ -53,6 +53,7 @@ import { evaluate } from '#/evaluate';
 import type { clean } from '#/executors/clean/executor';
 import type { releasePublish } from '#/executors/release-publish/executor';
 import type { upgrade } from '#/executors/upgrade/executor';
+import type { Launch } from '#/launch';
 import { Reach } from '#/reach';
 import type { Runtime } from '#/runtime';
 import { NxWorkspace } from '#/workspace';
@@ -62,7 +63,14 @@ import { NxWorkspace } from '#/workspace';
 type TargetNames = Readonly<Partial<Record<`${string}TargetName`, string>>>;
 type MaybeAsync<A> = A | Promise<A> | Effect.Effect<A, Error | readonly Error[], Runtime['Services']>;
 type CleanContribution = Omit<(typeof clean)['options']['Encoded'], 'cache' | 'dryRun'> & { readonly [Field in (typeof CLEAN_TARGET_FIELDS)[number]]?: TargetConfiguration[Field] };
-type TargetRow = ({ readonly name: string; readonly verb?: never; readonly tool?: never } | { readonly name?: never; readonly verb: string; readonly tool?: string }) & { readonly target: TargetConfiguration; readonly release?: boolean; readonly technology?: string | null; readonly merge?: boolean };
+type TargetRow = ({ readonly name: string; readonly verb?: never; readonly tool?: never } | { readonly name?: never; readonly verb: string; readonly tool?: string }) & {
+    readonly target: TargetConfiguration;
+    readonly release?: boolean;
+    readonly technology?: string | null;
+    readonly merge?: boolean;
+    readonly channels?: readonly (typeof Launch.Channel.Type)[];
+    readonly sampling?: typeof Launch.Sampling.Type;
+};
 type Described = Pick<TargetRow, 'technology'> & { readonly description?: string; readonly help?: string };
 type ProjectDefinition = Omit<ProjectConfiguration, 'root' | 'targets'> & { readonly targets?: Record.ReadonlyRecord<string, TargetConfiguration> | readonly TargetRow[]; readonly clean?: CleanContribution };
 type StampTrackers = { readonly sources: readonly string[]; readonly listings: readonly string[]; readonly installed: readonly string[]; readonly environment: readonly (string | { readonly ignoreCase: string })[]; readonly executables?: readonly string[] };
@@ -79,7 +87,8 @@ const TOOL_SEPARATOR = '--';
 const DIGEST_CACHE_KEY = '__plugin_digest__';
 const PROJECT_MANIFESTS = ['project.json', 'package.json'] as const;
 const SCOPED_EXECUTORS = new Set(['run', 'clean', 'upgrade'].map((n) => `${NxWorkspace.library.name}:${n}`));
-const SPREAD_OPTION_KEYS = new Set(['commands', 'directories', 'folders', 'patterns', 'cacheCommands', 'cacheFolders', 'cachePatterns']);
+const SPREAD_OPTION_KEYS = new Set(['commands', 'directories', 'folders', 'patterns', 'cacheCommands', 'cacheFolders', 'cachePatterns', 'channels']);
+const SUITES = new Set(['test', 'test-host']);
 const CLEAN_TARGET_FIELDS = ['configurations', 'dependsOn', 'parallelism', 'metadata'] as const;
 const PLATFORM_INPUT = { runtime: 'node -p process.platform+process.arch' } as const;
 const BENCH_TAGS = { hosted: 'bench:host', headless: 'bench:headless' } as const;
@@ -542,11 +551,22 @@ const Plugin = Object.assign(
             const evaluated = readings.map(({ file, stated }) => {
                 const own = Record.toEntries(stated.projects ?? {}).map(([root, project]) => {
                     const { clean, release, metadata } = project;
-                    const rows = (Array.isArray<ProjectDefinition['targets']>(project.targets) ? project.targets : Record.toEntries(project.targets ?? {}).map(([name, target]): TargetRow => ({ name, target }))).map((row) => {
-                        const target = row.verb === 'check' && row.target.executor === `${NxWorkspace.library.name}:run` && Predicate.isObject(row.target.options) ? { ...row.target, options: { keepGoing: true, ...row.target.options } } : row.target;
+                    const rows = (Array.isArray<ProjectDefinition['targets']>(project.targets) ? project.targets : Record.toEntries(project.targets ?? {}).map(([name, target]): TargetRow => ({ name, target }))).flatMap((row) => {
+                        const verb = row.verb ?? row.name;
+                        const suite = SUITES.has(verb);
+                        const launch = (suite || verb === 'bench' || row.channels !== undefined) && row.target.executor !== undefined && !row.target.executor.startsWith('nx:');
+                        const keepGoing = (launch || verb === 'check') && row.target.executor === `${NxWorkspace.library.name}:run`;
+                        const channels = row.target.executor === undefined && row.channels !== undefined ? extendDependencies(row.channels) : row.channels;
+                        const target = keepGoing || channels !== undefined ? { ...row.target, options: { ...(keepGoing && { keepGoing: true }), ...row.target.options, ...(channels !== undefined && { channels }) } } : row.target;
                         const base = row.merge === true ? spreadTarget(target) : target;
                         const annotated = { ...(row.technology !== undefined && row.technology !== null && { technologies: [row.technology] }), ...base.metadata };
-                        return { name: row.verb === undefined ? row.name : resolveTargetName(raw, row.verb, row.tool), target: { ...base, ...(Struct.keys(annotated).length > 0 && { metadata: annotated }) }, release: row.release === true, suppressed: row.technology === null };
+                        const name = row.verb === undefined ? row.name : resolveTargetName(raw, row.verb, row.tool);
+                        const policy = { ...Struct.pick(row, ['sampling']), ...(suite && { suite: resolveTargetName(raw, verb) }) };
+                        const details = launch ? { ...annotated, launch: policy } : annotated;
+                        const entry = { name, target: { ...base, ...(Struct.keys(details).length > 0 && { metadata: details }) }, release: row.release === true, suppressed: row.technology === null };
+                        return launch && suite && row.sampling !== undefined
+                            ? [entry, { ...entry, name: resolveTargetName(raw, 'explore'), target: { ...base, cache: false, metadata: { ...annotated, launch: { ...policy, fresh: true } } } }]
+                            : [entry];
                     });
                     const merged = Array.reduce(rows, Record.empty<string, TargetConfiguration>(), (held, { name, target }) => ({
                         ...held,
@@ -718,9 +738,9 @@ const Plugin = Object.assign(
             const inputs = configInputs({ workspaceRoot, root, input: context.input(root), loaded: evaluated.loaded, packages: deps.packages, folders: folders ?? [root], ...(codegen !== undefined && { codegen }) });
             return { root, evaluated, ...deps, ...inputs, sources: Array.dedupe([...evaluated.loaded, ...inputs.tsconfigs, ...extraSources].map(escapeGlob)) };
         }),
-        bench: (context: Pick<PluginContext<unknown>, 'executor'>, spec: Described & Pick<TargetConfiguration, 'executor' | 'dependsOn' | 'inputs' | 'outputs' | 'configurations'> & { readonly tool?: string; readonly options?: Record.ReadonlyRecord<string, unknown> }): TargetRow => {
+        bench: (context: Pick<PluginContext<unknown>, 'executor'>, spec: Described & Pick<TargetConfiguration, 'executor' | 'dependsOn' | 'inputs' | 'outputs' | 'configurations'> & Pick<TargetRow, 'channels'> & { readonly tool?: string; readonly options?: Record.ReadonlyRecord<string, unknown> }): TargetRow => {
             const target: TargetConfiguration = { ...Struct.pick(spec, ['dependsOn', 'inputs', 'outputs', 'configurations']), executor: spec.executor ?? context.executor('bench'), parallelism: false, options: spec.options ?? {}, metadata: describe(spec) };
-            return { verb: 'bench', ...(spec.tool !== undefined && { tool: spec.tool }), ...(spec.technology !== undefined && { technology: spec.technology }), target };
+            return { verb: 'bench', ...(spec.tool !== undefined && { tool: spec.tool }), ...(spec.technology !== undefined && { technology: spec.technology }), ...(spec.channels !== undefined && { channels: spec.channels }), target };
         },
     },
 );

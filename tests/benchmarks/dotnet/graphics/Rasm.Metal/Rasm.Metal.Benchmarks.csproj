@@ -2,7 +2,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Description>Metal pass encoding, pass graphs, filter, Fourier, sorting, statistics, and quantization passes, and denoising on an Apple silicon GPU</Description>
+        <Description>Metal pass encoding, pass graphs, filter, Fourier, sorting, statistics, and quantization passes on an Apple silicon GPU</Description>
     </PropertyGroup>
 
     <PropertyGroup Label="Compiler">

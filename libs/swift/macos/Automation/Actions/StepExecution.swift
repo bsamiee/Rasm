@@ -217,7 +217,9 @@ extension ActionStep {
                 case (nil, .window(let number)) where focusing && number != 0: .focused(number: number)
                 case (nil, _): entry
                 }
-            return switch allowed.contains(route.kind) && !(unrelated && route.kind == .focused) {
+            let unrelatedReceiver = route.number == entry.number ? unrelated : isUnrelated(window: route.number)
+            let receiving = !unrelatedReceiver || (barred && route.kind == .window && route.number == target)
+            return switch allowed.contains(route.kind) && receiving {
             case true: try await attempt(route, inputs, readBack, prepared, lifted: lifted, barred: barred)
             case false: throw .init(.undelivered(routes: [StepOutcome.Attempt(route: route.kind, failure: .init(.refused))]))
             }
@@ -290,19 +292,20 @@ extension ActionStep {
                                     case nil: try AXUIElementCreateApplication(process).elements(.focusedUIElement).first
                                     }
                                 return try aimed.map { element throws(AutomationError) in
-                                    let batch = element.attributeBatch([.value, .numberOfCharacters, .selectedTextRange])
+                                    let batch = element.attributeBatch([.subrole, .value, .numberOfCharacters, .selectedTextRange])
                                     let values: [NSAccessibility.Attribute: AttributeValue] =
                                         switch batch.answer {
                                         case .success: batch.values
                                         case let refused where refused.isAbsent: [:]
                                         case let refused: throw element.failure(refused)
                                         }
-                                    let value = values[.value]?.scalar
+                                    let secure = values[.subrole]?.text == NSAccessibility.Subrole.secureTextField.rawValue
+                                    let value = secure ? nil : values[.value]?.scalar
                                     let characters = values[.numberOfCharacters]?.integer
                                     let selection = values[.selectedTextRange]?.range.map { range in Control.TextRange(location: range.location, length: range.length) }
                                     let emptyValue = value == nil || value == .text("")
                                     let emptyCharacters = characters == nil || characters == 0
-                                    let marked: String? = try emptyValue && emptyCharacters ? element.markedText() : nil
+                                    let marked: String? = try !secure && emptyValue && emptyCharacters ? element.textViaMarkers() : nil
                                     return TextState(value: value, characters: characters, selection: selection, marked: marked)
                                 }
                             }
@@ -329,6 +332,7 @@ extension ActionStep {
                 let received = Atomic<Bool>(false)
                 let posted = try await route.post(
                     consume delivery, for: process, connection: session.connection, clock: environment.clock,
+                    landing: prepared.landing.flatMap { $0.number == route.number ? ($0.owner, $0.frame, environment.policy.landingTolerance) : nil },
                     onActivated: { activation, opened async throws(AutomationError) in try await activateAndPromote(activation, opened: opened, seeing: windowChanged) },
                     beforeKeyboard: { () async throws(AutomationError) in
                         switch (focusRef, focusEvents, focusNotices, focusWindowNotices) {
@@ -636,7 +640,7 @@ extension ActionStep {
                     try await session.perform(on: target.control) { element throws(AutomationError) in
                         let direct = try element?.value(attribute)?.scalar
                         return switch (attribute, masked, after, direct) {
-                        case (.value, false, .text, nil), (.value, false, .text, .text("")): try element?.markedText().map(AttributeValue.Scalar.text) ?? direct
+                        case (.value, false, .text, nil), (.value, false, .text, .text("")): try element?.textViaMarkers().map(AttributeValue.Scalar.text) ?? direct
                         default: direct
                         }
                     }
@@ -852,9 +856,14 @@ extension ActionStep {
     ) async throws(AutomationError) -> ReadyStep {
         let policy = environment.policy
         let process = session.instance.process.pid
-        let visible = Set(InstanceState.Window.listed(in: session.connection, reading: [], where: \.onScreen).map(\.number))
+        let rows = InstanceState.Window.listed(in: session.connection, reading: [], where: \.onScreen)
+        let namedWindows = Set(windows)
+        let scoped = rows.filter { row in namedWindows.contains(row.number) }
+        let owned = try InstanceState.Window.servers(among: scoped, for: process)
+        let visible = Set(rows.map(\.number))
         let shown = { (number: CGWindowID) -> Bool in visible.contains(number) }
-        let requested = windows.filter(shown)
+        let eligible = Set(scoped.filter { row in owned.contains(row.owner) || (!path.isEmpty && row.statusBar) }.map(\.number))
+        let requested = windows.filter(eligible.contains)
         switch (windows.isEmpty, requested.isEmpty) {
         case (false, true): throw .init(.notOpen(nearest: nil))
         case (true, _), (_, false): ()
@@ -929,6 +938,7 @@ extension ActionStep {
             }
         default: ()
         }
+        let revealing = InputRoute.Kind.allowed(from: from, through: policy.through).contains(.accessibility)
         let reached = try await Array(
             path.async.map { target in
                 await Result { () async throws(AutomationError) in
@@ -936,7 +946,7 @@ extension ActionStep {
                     case .point(let sample): (sample: sample, window: CGWindowID?.none, tried: [StepOutcome.Attempt](), scrolled: StepOutcome.Scrolled?.none)
                     case .element, .scoped:
                         switch target.binding {
-                        case let ref?: try await session.perform(on: ref) { element throws(AutomationError) in try Self.reach(element, by: contact) }
+                        case let ref?: try await session.perform(on: ref) { element throws(AutomationError) in try Self.reach(element, by: contact, revealing: revealing) }
                         case nil: throw .init(.absent)
                         }
                     }
@@ -948,6 +958,7 @@ extension ActionStep {
         let landing = try samples.first.flatMap { start throws(AutomationError) in
             try Self.window(holding: start, of: process, among: numbers, windowRecords: windowRecords, connection: session.connection, policy: policy)
         }
+        guard samples.isEmpty || landing != nil else { throw .init(.outsideWindow) }
         let pointedRef: Int? = samples.count == 1 ? path.first?.binding : nil
         let aimed: Int? =
             switch action.ref ?? pointedRef {

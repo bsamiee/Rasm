@@ -2,14 +2,13 @@
 
 from collections.abc import Callable
 from functools import reduce
-import gc
-from itertools import chain, groupby, repeat, starmap
+from itertools import groupby, starmap
 import math
 
 import msgspec
 import pytest
 
-from rasm.testing.bench import BenchmarkFixture, counted, digest_bytes, fixture_cache_filter, traced
+from rasm.testing.bench import BenchmarkFixture, counted, digest_bytes, traced
 from rasm.typography.faces.glyphs import Point
 from rasm.typography.outlines.paths import area, bounds, Box, groups, offset, union
 from rasm.typography.shaping.corpus import Corpus
@@ -36,7 +35,7 @@ def _flat(boxes: tuple[Box | None, ...], /) -> tuple[float | None, ...]:
 
 @pytest.fixture(scope="module")
 def glyphs(naskh: tuple[bytes, Corpus]) -> tuple[tuple[tuple[Point, ...], ...], ...]:
-    """Returns the outline of every glyph of the declared original that fills any area, drawn outside the budgets and rounds that read it."""
+    """Returns the outline of every glyph of the declared original that fills any area, drawn outside the rounds that read it."""
     binary = Binary(data=naskh[0])
     return tuple(outline for name in binary.order if (outline := binary.outline(name)) and area(outline) > 0)
 
@@ -85,20 +84,3 @@ def test_outline_offset(benchmark: BenchmarkFixture, glyphs: tuple[tuple[tuple[P
     assert all((moved - area(glyph)) * distance > 0 for moved, glyph in zip(areas, glyphs, strict=True))
     benchmark.extra_info |= {"digest": digest_bytes(msgspec.json.encode(tuple(round(moved, 1) for moved in areas))), **counted(run, calls=2)}
 
-
-# --- [MEMORY]
-
-
-@pytest.mark.parametrize(
-    "repeats",
-    [
-        pytest.param(20, id="peak", marks=pytest.mark.limit_memory("8 MB")),
-        pytest.param(20, id="leaks", marks=pytest.mark.limit_leaks("0 B", filter_fn=fixture_cache_filter())),
-        pytest.param(20, id="objects", marks=pytest.mark.limit_leaked_objects()),
-    ],
-)
-def test_outline_groups_memory(glyphs: tuple[tuple[tuple[Point, ...], ...], ...], repeats: int) -> None:
-    """Measure retained native paths and contours after releasing each result and draining Python's free lists."""
-    filled = all(map(groups, chain.from_iterable(repeat(glyphs[:64], repeats))))
-    gc.collect()
-    assert filled

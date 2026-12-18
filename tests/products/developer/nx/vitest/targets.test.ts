@@ -66,7 +66,7 @@ test('splits Vitest into test--vitest beside a playwright config, under the test
 test.for([
     { metadata: '{ "host": "adobe" }', ecosystem: 'adobe' },
     { metadata: '{}', ecosystem: undefined },
-])('keys the baselines of a benchmark project with metadata $metadata by its host ecosystem', async ({ metadata, ecosystem }, { workspace }) => {
+])('reports a benchmark project with metadata $metadata under its host ecosystem', async ({ metadata, ecosystem }, { workspace }) => {
     const graph = await workspace.write({ ...ROOT, 'benchmarks/suite/package.json': `{ "name": "suite", "type": "module", "nx": { "metadata": ${metadata} } }`, 'benchmarks/suite/vitest.config.ts': 'export default {};\n', 'benchmarks/suite/sum.bench.ts': 'export {};\n' }).graph(plugin);
 
     expect(Schema.decodeUnknownSync(Schema.Struct({ ecosystem: Schema.optionalKey(Schema.String) }))(graph.nodes['suite']?.data.targets?.['bench']?.options).ecosystem).toStrictEqual(ecosystem);

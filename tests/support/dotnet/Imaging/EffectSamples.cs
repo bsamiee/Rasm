@@ -8,11 +8,22 @@ using Xunit;
 namespace Rasm.Testing;
 
 internal static class EffectSamples {
-    public static EffectContext Context(Option<OutputDepth> depth = default) => new(PixelExtent.Validated(320, 180).ThrowIfFail(), Gamut.StandardRgb, DisplayDevice.Srgb) { Depth = depth };
+    private static readonly EffectContext s_context = new(PixelExtent.Validated(320, 180).ThrowIfFail(), Gamut.StandardRgb, DisplayDevice.Srgb);
 
-    public static Effect<T> Entry<T>(T state, Option<EffectStage> stage = default) where T : class, IEffect<T> {
-        EffectKind<T> kind = Assert.Single(EffectCatalog.Standard.Kinds.OfType<EffectKind<T>>(),
-            candidate => stage.ForAll(value => value == candidate.Stage) && candidate.Preset.IsNone);
-        return Assert.IsType<Effect<T>>(kind.First) with { Id = Guid.NewGuid(), State = state };
+    public static EffectContext Context(Option<OutputDepth> depth = default) => depth.IsNone ? s_context : s_context with { Depth = depth };
+
+    public static Effect<T> Entry<T>(T? state = null, Option<EffectStage> stage = default, Option<string> preset = default) where T : class, IEffect<T>
+        => Entry(Assert.Single(Templates<T>.Entries, entry => entry.Of.Preset == preset && (stage.IsNone || stage == Some(entry.Of.Stage))), state);
+
+    public static Effect<T> Entry<T>(EffectKind<T> kind, T? state = null) where T : class, IEffect<T>
+        => Entry(Assert.IsType<Effect<T>>(kind.First), state);
+
+    private static Effect<T> Entry<T>(Effect<T> template, T? state) where T : class, IEffect<T>
+        => template with { Id = Guid.NewGuid(), State = state ?? template.State };
+
+    private static class Templates<T> where T : class, IEffect<T> {
+        public static ImmutableArray<Effect<T>> Entries { get; } = [
+            .. EffectCatalog.Standard.Kinds.OfType<EffectKind<T>>().Select(static kind => Assert.IsType<Effect<T>>(kind.First)),
+        ];
     }
 }

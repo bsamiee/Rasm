@@ -2,7 +2,6 @@
 #error "Objective-C++ sources compile with -fobjc-arc"
 #endif
 
-#import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -73,19 +72,10 @@ TEST_CASE("Projected sheets obey source clipping and scene depth while discardin
         const auto [flipped, software] = GENERATE(table<unsigned, unsigned>({{0, 1}, {1, 0}}));
         const auto clipped = GENERATE(false, true);
         CAPTURE(worn, site, corner, sheet, flipped, software, clipped);
-        const Image image{.extent = MTLSizeMake(8, 8, 1)};
+        constexpr auto width = 16U;
+        constexpr auto height = 8U;
+        const Image image{.extent = MTLSizeMake(width, height, 1)};
         const auto device = image.gpu.device();
-        NSError* error = nil;
-        const auto path = test::metal::ns_string(TEST_METALLIB);
-        const auto library = [device newLibraryWithURL:[NSURL fileURLWithPath:path] error:&error];
-        REQUIRE(library != nil);
-        const auto descriptor = [MTLRenderPipelineDescriptor new];
-        descriptor.vertexFunction = [library newFunctionWithName:@"present_projected_vertex"];
-        descriptor.fragmentFunction = [library newFunctionWithName:@"present_projected_fragment"];
-        descriptor.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA32Float;
-        descriptor.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
-        const auto compiled = [device newRenderPipelineStateWithDescriptor:descriptor error:&error];
-        const auto pipeline = checked(test::metal::present(compiled, test::metal::Compute_failure::pipeline, "Projected sheet pipeline", error));
         const auto depth = [MTLDepthStencilDescriptor new];
         depth.depthCompareFunction = MTLCompareFunctionLessEqual;
         const auto state = [device newDepthStencilStateWithDescriptor:depth];
@@ -94,15 +84,7 @@ TEST_CASE("Projected sheets obey source clipping and scene depth while discardin
         const auto scene = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float width:target.width height:target.height mipmapped:NO];
         scene.storageMode = MTLStorageModePrivate;
         scene.usage = MTLTextureUsageRenderTarget;
-        const auto pass = [MTLRenderPassDescriptor renderPassDescriptor];
-        pass.colorAttachments[0].texture = target;
-        pass.colorAttachments[0].loadAction = MTLLoadActionClear;
-        pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
-        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
-        pass.depthAttachment.texture = [device newTextureWithDescriptor:scene];
-        REQUIRE(pass.depthAttachment.texture != nil);
-        pass.depthAttachment.loadAction = MTLLoadActionClear;
-        pass.depthAttachment.clearDepth = 0.625;
+        const auto scene_depth = checked(test::metal::present([device newTextureWithDescriptor:scene], test::metal::Compute_failure::texture, "Cannot allocate scene depth"));
         const std::array<std::array<_Float16, 4>, 4> light{{{0, 0, 1, 1}, {1, 0, 1, 1}, {0, 1, 1, 1}, {1, 1, 1, 1}}};
         const auto source = checked(image.gpu.texture(MTLSizeMake(2, 2, 1), MTLPixelFormatRGBA16Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{light})));
         const auto depths = std::views::indices(9UZ) | std::views::transform([&](std::size_t node) { return node == site ? corner : 2.0F; }) | std::ranges::to<std::vector>();
@@ -111,8 +93,8 @@ TEST_CASE("Projected sheets obey source clipping and scene depth while discardin
             metal_camera_parameters value{};
             value.view_to_world = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
             value.lens.kind = metal_projection_code_orthographic;
-            value.lens.width = 8;
-            value.lens.height = 8;
+            value.lens.width = width;
+            value.lens.height = height;
             value.lens.size = {2, 2};
             return value;
         }();
@@ -133,32 +115,33 @@ TEST_CASE("Projected sheets obey source clipping and scene depth while discardin
                 .clip = {clipped ? 0.125F : 0.0F, clipped ? 0.125F : 0.0F, clipped ? 0.875F : 1.0F, clipped ? 0.625F : 1.0F}
             }
         };
-        const auto queue = [device newCommandQueue];
-        const auto command = [queue commandBuffer];
-        const auto encoder = [command renderCommandEncoderWithDescriptor:pass];
-        REQUIRE(encoder != nil);
-        [encoder setRenderPipelineState:pipeline];
-        [encoder setDepthStencilState:state];
-        [encoder setVertexTexture:surface atIndex:0];
-        [encoder setFragmentTexture:source atIndex:0];
-        [encoder setVertexBytes:&uniforms length:sizeof(uniforms) atIndex:0];
-        [encoder setFragmentBytes:&uniforms length:sizeof(uniforms) atIndex:0];
-        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6UZ * uniforms.columns * uniforms.rows];
-        [encoder endEncoding];
-        [command commit];
-        [command waitUntilCompleted];
-        REQUIRE(command.status == MTLCommandBufferStatusCompleted);
-        REQUIRE(command.error == nil);
-        const auto actual = checked(image.gpu.read_texture<std::array<float, 4>>(target));
-        const auto ramp = [](std::size_t coordinate) { return std::clamp((static_cast<float>(coordinate) - 1.5F) / 8, 0.0F, 0.5F); };
-        std::ranges::for_each(std::views::indices(64UZ), [&](std::size_t pixel) {
-            const auto x = pixel % 8;
-            const auto y = pixel / 8;
-            const auto sample_y = flipped != 0 ? 7 - y : y;
-            const auto touches = [](std::size_t coordinate, std::size_t node) { return coordinate / 4 == node || coordinate / 4 + 1 == node; };
-            const bool hole = rejected && (!worn || (touches(x, site % 3) && touches(sample_y, site / 3)));
-            const bool visible = !clipped || (x >= 1 && x < 7 && y >= 1 && y < 5 && 2 * y < x + 4);
-            const auto expected = visible && !hole ? std::array{ramp(x), ramp(sample_y), 0.5F, 0.5F} : std::array<float, 4>{};
+        const auto parameters = checked(image.gpu.upload(std::array{uniforms}));
+        const std::array steps{Step{test::metal::Render_pass{
+            .colors = {{.texture = target}},
+            .draws = {{.vertex_entry = "present_projected_vertex",
+                .fragment_entry = "present_projected_fragment",
+                .vertex_buffers = {{.index = 0, .buffer = parameters}},
+                .fragment_buffers = {{.index = 0, .buffer = parameters}},
+                .fragment_textures = {{.index = 0, .texture = source}},
+                .vertex_count = 6UZ * uniforms.columns * uniforms.rows,
+                .vertex_textures = {{.index = 0, .texture = surface}},
+                .depth_stencil_state = state}},
+            .depth = test::metal::Depth_attachment{.texture = scene_depth, .clear = 0.625, .store = MTLStoreActionDontCare}
+        }}};
+        const auto actual = checked(image.gpu.run(steps).and_then([&](const auto&) { return image.gpu.read_texture<std::array<float, 4>>(target); }));
+        REQUIRE(actual.size() == width * height);
+        const auto center = [](std::size_t coordinate, std::size_t size) static { return (static_cast<float>(coordinate) + 0.5F) / static_cast<float>(size); };
+        const auto ramp = [](float location) static { return std::clamp(location - 0.25F, 0.0F, 0.5F); };
+        const auto touches = [](std::size_t cell, std::size_t node) static { return cell == node || cell + 1 == node; };
+        std::ranges::for_each(std::views::indices(width * height), [&](std::size_t pixel) {
+            const auto x = pixel % width;
+            const auto y = pixel / width;
+            const auto u = center(x, width);
+            const auto v = center(y, height);
+            const auto sample_y = flipped != 0 ? height - 1 - y : y;
+            const bool hole = rejected && (!worn || (touches(x / (width / 2), site % 3) && touches(sample_y / (height / 2), site / 3)));
+            const bool visible = !clipped || (u >= 0.125F && u < 0.875F && v >= 0.125F && v < 0.625F && 2 * v < u + 0.5F);
+            const auto expected = visible && !hole ? std::array{ramp(u), ramp(center(sample_y, height)), 0.5F, 0.5F} : std::array<float, 4>{};
             CAPTURE(x, y);
             CHECK_THAT(actual[pixel], Catch::Matchers::RangeEquals(expected, test::Tolerance{1e-6}));
         });

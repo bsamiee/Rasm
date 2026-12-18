@@ -148,6 +148,11 @@ extern "C" rhino_status rhino_documents_read(rhino_documents* documents) noexcep
     });
 }
 
+extern "C" rhino_status rhino_document_close(uint32_t document) noexcept {
+    return values::boundary(
+        [=] { return document_at(document).and_then([=](const CRhinoDoc& held) { return values::require(held.IsClosing() || CRhinoDoc::CloseDocument(document), values::Rhino_error::declined); }); });
+}
+
 extern "C" rhino_status rhino_document_write_read(uint32_t document, rhino_rows write) noexcept {
     return values::boundary(
         [document](const rhino_rows& receiver) {

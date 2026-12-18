@@ -52,14 +52,14 @@ public sealed class ArcChainTests {
                 ArcChain chain = ArcChain.About(Complex.One, [new ArcTurn.To(Complex.Zero, Complex.ImaginaryOne), row.Turn, new ArcTurn.To(row.Next, row.End)], 1e-9).ThrowIfFail();
 
                 Assert.Equal(row.Sweep, chain.Arcs[1].Sweep, 1e-12);
-                Expect.Close(row.End, chain.End, 1e-12, static (a, b) => Complex.Abs(a - b));
+                Expect.Close(row.End, chain.End, 1e-12);
             });
 
     [Fact]
     public void ACircleThroughTwoPointsIsCentredWhereTheGivenLineMeetsTheirBisector() {
         PlanarCircle circle = PlanarCircle.Centered(Complex.Zero, new(4, 0), new(-5, 3), Complex.One).ThrowIfFail();
 
-        Expect.Close(new Complex(2, 3), circle.Center, 1e-12, static (a, b) => Complex.Abs(a - b));
+        Expect.Close(new Complex(2, 3), circle.Center, 1e-12);
         Assert.Equal(double.Sqrt(13), circle.Radius, 1e-12);
     }
 
@@ -76,7 +76,7 @@ public sealed class ArcChainTests {
                 ArcChain moved = chain.Offset(distance, ArcCorner.Round).ThrowIfFail();
 
                 Assert.All(Seq((Moved: moved.Start, Path: chain.At(0d)), (Moved: moved.End, Path: chain.At(1d))), end =>
-                    Expect.Close(end.Path.Point + Complex.ImaginaryOne * end.Path.Tangent * distance, end.Moved, 1e-9, static (a, b) => Complex.Abs(a - b)));
+                    Expect.Close(end.Path.Point + Complex.ImaginaryOne * end.Path.Tangent * distance, end.Moved, 1e-9));
             });
 
     [Fact]
@@ -96,7 +96,7 @@ public sealed class ArcChainTests {
                 ArcChain offset = row.Chain.Offset(row.Distance, row.Corner).ThrowIfFail();
 
                 Assert.Equal(row.Arcs, offset.Arcs.Count);
-                Expect.Close(row.Apex, offset.At(0.5).Point, 1e-12, static (a, b) => Complex.Abs(a - b));
+                Expect.Close(row.Apex, offset.At(0.5).Point, 1e-12);
             });
     }
 }

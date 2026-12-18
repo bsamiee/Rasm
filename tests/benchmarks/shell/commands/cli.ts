@@ -1,17 +1,18 @@
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
 import { runBenchmarks } from '@rasm/bench/runner';
+import { run } from '@rasm/process/child/run';
 import { Effect } from 'effect';
 import { suites } from '#/suites';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const modes = { default: 'gated', update: 'update', profile: 'diagnostic', smoke: 'diagnostic' } as const;
+const modes = ['smoke', 'profile'] as const;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 if (import.meta.main) {
-    runMain(runBenchmarks({ project: import.meta.dirname, ecosystem: 'shell', modes, suites, install: ['uv', 'sync', '--locked', '--offline'] }).pipe(Effect.provide(layer)));
+    runMain(runBenchmarks({ project: import.meta.dirname, ecosystem: 'shell', modes, suites, prepare: (tree) => run(['uv', 'sync', '--locked', '--offline'], { cwd: tree }) }).pipe(Effect.provide(layer)));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

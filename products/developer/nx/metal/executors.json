@@ -1,6 +1,4 @@
 {
     "executors": {
-        "analyze": { "implementation": "./dist/executors/analyze/executor#analyze", "schema": "./executors/analyze/schema.json", "description": "Runs Metal static analysis and LLVM AIR recursion checks over shader groups" },
-        "bench": { "implementation": "./dist/executors/bench/executor#bench", "schema": "./executors/bench/schema.json", "description": "Measures compiled Metal pipeline binary sizes via metal-tt and metal-objdump and gates regressions" }
-    }
+        "analyze": { "implementation": "./dist/executors/analyze/executor#analyze", "schema": "./executors/analyze/schema.json", "description": "Runs Metal static analysis and LLVM AIR recursion checks over shader groups" }    }
 }

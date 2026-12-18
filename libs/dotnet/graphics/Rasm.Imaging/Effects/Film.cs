@@ -62,7 +62,7 @@ public sealed record FilmGrain(
               let draws = scores.Map(PixelPass (tile) => context.Field(new ProceduralField.Tiled(tile, Matrix3x2.CreateTranslation(origin), Some(seed))))
               from grained in GrainNoise.Multiplied(
                   input, draws, new Vector3(Red, Green, Blue) * Size, seed, Intensity, Chroma,
-                  (Shadows, Midtones, Highlights), (ShadowEdge, MidtoneSpan, HighlightSpan), context.Exposure, context.Working, window)
+                  (Shadows, Midtones, Highlights), (ShadowEdge, MidtoneSpan, HighlightSpan), context.Working, window)
               select Some<EffectResult>(grained);
 }
 
@@ -215,11 +215,12 @@ public sealed record FilmDamage(FilmSpots Specks, FilmSpots Dirt, FilmSpots Blot
 
     private bool Marked => Seq(Specks.Mark, Dirt.Mark, Blotches.Mark, Scratches.Mark, Hairs.Mark).Exists(static mark => mark.Likelihood > 0f);
 
-    public EffectNeeds Needs => Marked || Weave.Moves ? Clock.Needs : EffectNeeds.None;
+    public EffectNeeds Needs => Marked ? Clock.Needs + Specks.Elements.Needs + Dirt.Elements.Needs + Blotches.Elements.Needs
+        : Weave.Moves ? Clock.Needs : EffectNeeds.None;
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) {
         NodaTime.Duration time = Clock.At(context).Held;
-        PixelExtent extent = context.Extent;
+        PixelExtent extent = context.Window.Map(static window => window.Extent).IfNone(context.Extent);
         return from valid in Fault.Unless(
                    Scratches.Run > NodaTime.Duration.Zero && Scratches.Count is >= 0f and < float.PositiveInfinity && Scratches.Opacity is >= 0f and <= 1f
                    && Hairs.Count is >= 0f and < float.PositiveInfinity && float.IsFinite(Hairs.Curl)
@@ -234,11 +235,11 @@ public sealed record FilmDamage(FilmSpots Specks, FilmSpots Dirt, FilmSpots Blot
                            (float)Scratches.Width.Pixels(extent), (float)(time.TotalSeconds * Scratches.Rate),
                            (float)Scratches.Wander.Pixels(extent), (float)(time / Scratches.Run), Scratches.Opacity, Hairs.Mark.Marked(time, Seed), Hairs.Count,
                            (float)Hairs.Width.Pixels(extent), (float)Hairs.Length.Pixels(extent), Hairs.Curl,
-                           (float)(time.TotalSeconds * Hairs.Rate), Hairs.CurlOctaves, (float)Hairs.Gate.Pixels(extent))))
+                           (float)(time.TotalSeconds * Hairs.Rate), Hairs.CurlOctaves, (float)Hairs.Gate.Pixels(extent)) { Window = context.Window }))
                        .As()
                    : Option<PositionalOperation.DamageMarks>.None
                from shake in Weave.Moves
-                   ? PoseShake.Validated(Weave.Rate, new Vector2(Weave.Across.Share, Weave.Down.Share), 0f, 1f,
+                   ? PoseShake.Validated(Weave.Rate, new Vector2(Weave.Across.Share, Weave.Down.Share) * ((float)extent.ShortSide / context.Extent.ShortSide), 0f, 1f,
                        NoiseBasis.Perlin.Default.Noise.Octaves, HashSeed.Of(NoiseSequence.FilmWeave, Seed))
                        .Map(static shake => Some(shake))
                    : Option<PoseShake>.None

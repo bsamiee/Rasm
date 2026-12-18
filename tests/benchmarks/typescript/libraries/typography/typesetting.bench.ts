@@ -14,7 +14,7 @@ import { ParagraphStyle } from '@rasm/typography/style/paragraph';
 import { BidiInfo } from '@rasm/typography/text/bidi';
 import { Span } from '@rasm/typography/text/span';
 import { Point } from '@rasm/vector/primitives/point';
-import { Array, Effect, identity, Layer, Option, Order, Record, Stream, Struct } from 'effect';
+import { Array, Effect, Layer, Option, Order, Record, Stream, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 import { assert, describe, it } from 'vitest';
 import { passage } from '#/passage';
@@ -83,7 +83,6 @@ describe('@rasm/typography', () => {
                         );
                     },
                     digest: (runs) => runs.flatMap(({ shaped: { glyphs } }) => glyphs),
-                    cost: identity,
                 }),
             ],
         );
@@ -122,10 +121,9 @@ describe('@rasm/typography', () => {
                             texts,
                         ),
                     digest: (paragraphs) => layout(paragraphs.map((paragraph) => paragraph.compose(MEASURE))),
-                    cost: identity,
                 }),
-                workload('paragraph.compose first-fit paragraphs', { work: ({ firstFit }) => firstFit.map((paragraph) => paragraph.compose(MEASURE)), verify: (paragraphs, { texts }) => assertComposed(paragraphs, texts), digest: layout, cost: identity }),
-                workload('paragraph.compose total-fit paragraphs', { work: ({ totalFit }) => totalFit.map((paragraph) => paragraph.compose(MEASURE)), verify: (paragraphs, { texts }) => assertComposed(paragraphs, texts), digest: layout, cost: identity }),
+                workload('paragraph.compose first-fit paragraphs', { work: ({ firstFit }) => firstFit.map((paragraph) => paragraph.compose(MEASURE)), verify: (paragraphs, { texts }) => assertComposed(paragraphs, texts), digest: layout }),
+                workload('paragraph.compose total-fit paragraphs', { work: ({ totalFit }) => totalFit.map((paragraph) => paragraph.compose(MEASURE)), verify: (paragraphs, { texts }) => assertComposed(paragraphs, texts), digest: layout }),
             ],
             { iterations: 8, warmupIterations: 1, warmupTime: 0 },
         );
@@ -174,7 +172,6 @@ describe('@rasm/typography', () => {
                         assert.isNotEmpty(pairs);
                         assert.isTrue(pairs.every(({ kerning }) => kerning < 0));
                     },
-                    cost: identity,
                 }),
                 workload('Outline.text chars', {
                     work: ({ placed }) => Outline.text(placed, style.size, serif),
@@ -183,7 +180,6 @@ describe('@rasm/typography', () => {
                         assert.isAtLeast(path.contours.length, text.replaceAll(WHITE_SPACE, '').length);
                     },
                     digest: Struct.get('contours'),
-                    cost: identity,
                 }),
             ],
         );
@@ -202,7 +198,6 @@ describe('@rasm/typography', () => {
                             files.map((file) => file.readUInt16BE(12)),
                         ),
                     digest: (faces) => faces.map(({ glyphCount, unitsPerEm, axes }) => [glyphCount, unitsPerEm, axes.length]),
-                    cost: identity,
                 }),
             ],
         );
@@ -228,7 +223,6 @@ describe('@rasm/typography', () => {
                                     }),
                                 );
                             },
-                            cost: identity,
                         }),
                     ],
                 ),

@@ -120,29 +120,29 @@ internal sealed record Pointers {
 
     internal Pointers Hovering(StageLayout laid, StageLayout was, Pointers prior) {
         HitMap map = laid.Map;
+        if (was.Trees == laid.Trees && was.Map.Sampled == map.Sampled && prior.Pointer == Pointer && prior.Capture == Capture) return this;
         Seq<OpenedView> triggered = map.Triggers;
         Seq<Seq<Key>> hover = Pointer.Map(at => map.Hit(at.Pane, at.At)).Map(hits => Pressed.Match(
             Some: pressing => hits.Filter(hit => hit == pressing || (ActiveTrack.Exists(static track => track.Lifted.IsSome)
                 && hit.Inits.Exists(prefix => map.Node(prefix).Exists(static layout => layout.View.Behavior.Drop.IsSome)))),
             None: () => hits.Filter(hit => Thumb(map, hit).IsSome || hit.Inits.Exists(prefix => map.PartAt(prefix).IsSome || triggered.Exists(view => view.Anchor == prefix)
                 || map.Node(prefix).Exists(static layout => layout.View.Hovers))))).IfNone([]);
-        return (was.Trees == laid.Trees && prior.Pointer == Pointer && prior.Capture == Capture) switch {
-            true => this,
-            false => this with { Hover = hover },
-        };
+        return this with { Hover = hover };
     }
 
-    internal Pointers Nearing(StageLayout laid, StageLayout was, Pointers prior) {
+    internal Pointers Nearing(StageLayout laid, StageLayout was, Pointers prior, Option<Seq<Key>> focused) {
         HitMap map = laid.Map;
+        Option<Nearest> retained = Nearest.Filter(near => map.Node(near.Plot).Exists(static layout => layout.View is View.Plotted));
         return this with {
-            Nearest = (was.Trees == laid.Trees && prior.Pointer == Pointer) switch {
-                true => Nearest.Filter(near => map.Node(near.Plot).Exists(static layout => layout.View is View.Plotted)),
-                false => from at in Pointer
-                         from tree in laid.Trees.Find(at.Pane)
-                         where !map.Inert(tree.Pane)
-                         from layout in tree.Pointing.Find(layout => tree.Visible(layout.Path).Exists(shown => shown.Contains(at.At)))
-                         from near in map.Nearest(layout.Path, at.At)
-                         select near,
+            Nearest = (prior.Pointer == Pointer, was.Trees == laid.Trees && was.Map.Sampled == map.Sampled) switch {
+                (true, true) => retained.Filter(near => near.Position.IsSome || focused == Some(near.Plot)),
+                _ => retained.Filter(near => prior.Pointer == Pointer && near.Position.IsNone && focused == Some(near.Plot))
+                    || (from at in Pointer
+                        from tree in map.Presented(at.Pane)
+                        where !map.Inert(tree.Pane)
+                        from layout in tree.Pointing.Find(layout => tree.Visible(layout.Path).Exists(shown => shown.Contains(at.At)))
+                        from near in map.Nearest(layout.Path, at.At)
+                        select near),
             },
         };
     }

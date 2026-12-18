@@ -33,6 +33,21 @@ public closed record ToneCurveShape {
 
     // --- [FITS]
 
+    internal Fin<Unit> Validated()
+        => Fault.Unless(this switch {
+            Sigmoid curve => curve.White is > Metering.MiddleGray and < float.PositiveInfinity
+                && curve.Offset is >= 0f and < float.PositiveInfinity && Positive(curve.Exponent) && Positive(curve.Skew),
+            Segmented curve => curve.Toe.X is >= 0f && curve.Toe.Y is >= 0f && curve.Toe.X < curve.Shoulder
+                && curve.Shoulder < curve.End && Positive(curve.End) && Positive(curve.Gamma) && Positive(curve.White)
+                && Positive(curve.Top) && curve.Top > curve.Toe.Y + curve.Shoulder - curve.Toe.X,
+            Drago curve => curve.Bias is > 0f and <= 1f && Positive(curve.Scale) && ValidWhite(curve.White),
+            Reinhard => true,
+            ReinhardExtended curve => ValidWhite(curve.White),
+            Hable curve => curve.A is >= 0f and < float.PositiveInfinity && curve.B is >= 0f and < float.PositiveInfinity
+                && float.IsFinite(curve.C) && curve.D is >= 0f and < float.PositiveInfinity
+                && float.IsFinite(curve.E / curve.F) && Positive(curve.F) && ValidWhite(curve.White),
+        }, ImagingReason.Range, this);
+
     public static Fin<ToneCurveShape> Fitted(float contrast, float skew, float black, Luminance peak) {
         double white = WhiteTarget(peak);
         double paperPower = double.Pow(5d, -skew);
@@ -44,14 +59,8 @@ public closed record ToneCurveShape {
             : double.Log(Metering.MiddleGray / black) / slope + (SpecialFunctions.Log1p(-blackResponse) - SpecialFunctions.Log1p(-grayResponse)) / filmPower;
         double filmFog = black is 0f ? 0d : Metering.MiddleGray / (2d * double.Exp(delta / 2d) * double.Sinh(delta / 2d));
         Sigmoid curve = new((float)white, (float)filmFog, (float)filmPower, (float)paperPower);
-        return Fault.Unless(
-                curve is {
-                    White: > Metering.MiddleGray and < float.PositiveInfinity, Offset: >= 0f and < float.PositiveInfinity,
-                    Exponent: > 0f and < float.PositiveInfinity, Skew: > 0f and < float.PositiveInfinity,
-                }
-                && black is >= 0f and < Metering.MiddleGray,
-                ImagingReason.Range, (contrast, skew, black, peak))
-            .Map(ToneCurveShape (_) => curve);
+        return Fault.Unless(black is >= 0f and < Metering.MiddleGray, ImagingReason.Range, black)
+            .Bind(_ => curve.Validated()).Map(ToneCurveShape (_) => curve);
     }
 
     public static ToneCurveShape Piecewise(float toeStrength, float toeLength, float shoulderAngle, float gamma, float shoulderStrength, float shoulderLength) {
@@ -64,12 +73,14 @@ public closed record ToneCurveShape {
         return new Segmented(new Vector2((float)toeX, (float)toeY), (float)shoulderX, (float)(white * (1d + 2d * overshoot)), (float)(1d + 0.5d * overshoot), gamma, (float)white);
     }
 
-    public static Fin<ToneCurveShape> Biased(float bias, WhiteLevel white, Luminance peak)
-        => from _ in Fault.Unless(bias is > 0f and <= 1f, ImagingReason.Range, bias)
-           let target = (float)WhiteTarget(peak)
-           from valid in Fault.Unless(target is > 0f and < float.PositiveInfinity, ImagingReason.Range, peak)
-           from level in Fault.Unless(white is not WhiteLevel.Fixed fixedWhite || fixedWhite.Value is > 0f and < float.PositiveInfinity, ImagingReason.Range, white)
-           select (ToneCurveShape)new Drago(bias, white, target);
+    public static Fin<ToneCurveShape> Biased(float bias, WhiteLevel white, Luminance peak) {
+        Drago curve = new(bias, white, (float)WhiteTarget(peak));
+        return curve.Validated().Map(ToneCurveShape (_) => curve);
+    }
+
+    private static bool ValidWhite(WhiteLevel level) => level is not WhiteLevel.Fixed fixedWhite || Positive(fixedWhite.Value);
+
+    private static bool Positive(float value) => value is > 0f and < float.PositiveInfinity;
 
     private static double WhiteTarget(Luminance peak) => peak.Nits.ToDouble() / DynamicRange.Standard.WhiteLuminance;
 }

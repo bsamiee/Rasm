@@ -112,13 +112,24 @@ typedef struct rhino_mode_row {
     rhino_text value;
 } rhino_mode_row;
 
+typedef struct rhino_mode_light {
+    rhino_vector direction;
+    rhino_color color;
+} rhino_mode_light;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] rhino_status rhino_display_mode_rows_read(rhino_uuid mode, bool factory, rhino_rows rows);
 
 [[gnu::nothrow]] rhino_status rhino_display_mode_rows_write(rhino_uuid mode, const rhino_mode_row* _Nullable rows, size_t count);
 
+[[gnu::nothrow]] rhino_status rhino_display_mode_rows_rebase(rhino_uuid mode, rhino_uuid basis, bool factory, const rhino_mode_row* _Nullable rows, size_t count);
+
 [[gnu::nothrow]] rhino_status rhino_display_mode_draft_rows_read(const void* draft, rhino_rows rows);
+
+[[gnu::nothrow]] rhino_status rhino_display_mode_draft_defaults(void* draft);
+
+[[gnu::nothrow]] rhino_status rhino_display_mode_draft_lights(void* draft, const rhino_mode_light* lights, size_t count);
 
 [[gnu::nothrow]] rhino_status rhino_display_mode_draft_rows_write(void* draft, rhino_uuid mode, const rhino_mode_row* _Nullable rows, size_t count);
 
@@ -127,6 +138,10 @@ typedef struct rhino_mode_row {
 [[gnu::nothrow]] rhino_status rhino_display_mode_concept_read(rhino_uuid* mode);
 
 [[gnu::nothrow]] rhino_status rhino_display_mode_pipeline_read(rhino_uuid mode, rhino_uuid* pipeline);
+
+[[gnu::nothrow]] rhino_status rhino_display_mode_pipelines_read(rhino_rows rows);
+
+[[gnu::nothrow]] rhino_status rhino_display_pipeline_require(rhino_uuid pipeline);
 
 [[gnu::nothrow]] rhino_status rhino_display_pipelines_reset(uint32_t document);
 

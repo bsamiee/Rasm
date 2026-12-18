@@ -76,6 +76,15 @@ typedef struct rhino_frame_image {
     uint8_t reserved[6];
 } rhino_frame_image;
 
+typedef struct rhino_frame_mask {
+    rhino_frame_image_kind kind;
+    int32_t scale;
+    rhino_color mask;
+    rhino_color background;
+    bool ignores_transparency;
+    uint8_t reserved[7];
+} rhino_frame_mask;
+
 typedef struct rhino_frame_projection {
     const void* _Nullable projection;
     const void* _Nullable lights;

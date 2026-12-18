@@ -22,6 +22,8 @@
             "test": {
                 "inputs": [
                     "...",
+                    "{workspaceRoot}/{Directory.Build.props,Directory.Packages.props,global.json}",
+                    "{workspaceRoot}/tests/{Directory.Build.props,Directory.Build.targets,testconfig.json}",
                     "{workspaceRoot}/libs/typescript/developer/nx/msbuild/{*.cs,MsbuildAnalyzer.csproj,packages.lock.json}"
                 ]
             }

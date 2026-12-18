@@ -9,6 +9,8 @@ namespace Rasm.RhinoCommon.Documents.Benchmarks.Files;
 
 [BenchmarkCategory("Files")]
 public class ArchiveDiffBenchmarks {
+    private const int Replacements = 1;
+
     private ArchiveGraph? _before;
     private ArchiveGraph? _after;
     private HashSet<Guid> _added;
@@ -17,9 +19,6 @@ public class ArchiveDiffBenchmarks {
 
     [Params(512, 2_048, 8_192, 32_768)]
     public int Objects { get; init; }
-
-    [Params(1, 256)]
-    public int Replacements { get; init; }
 
     [GlobalSetup]
     public void Prepare() {

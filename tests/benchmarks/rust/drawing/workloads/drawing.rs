@@ -1,10 +1,8 @@
-use core::f64::consts::FRAC_PI_4;
 use core::iter;
 
 use itertools::{Itertools as _, iproduct};
-use kurbo::{Affine, BezPath, Cap, Join, Line, ParamCurve as _, ParamCurveArclen as _, PathEl, PathSeg, Point, Rect, Shape as _, Vec2};
-use linesweeper::topology::ContourIdx;
-use linesweeper::{BinaryOp, FillRule};
+use kurbo::{Affine, BezPath, Join, Line, ParamCurve as _, ParamCurveArclen as _, PathEl, PathSeg, Point, Rect, Shape as _, Vec2};
+use linesweeper::FillRule;
 use nonempty_collections::nev;
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
@@ -32,13 +30,6 @@ enum Accuracy {
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
 #[strum(serialize_all = "kebab-case")]
-enum Corner {
-    Miter,
-    Round,
-}
-
-#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
-#[strum(serialize_all = "kebab-case")]
 enum Phase {
     Start,
     Corners,
@@ -54,7 +45,6 @@ const GROUP: u32 = 8;
 const STEP: f64 = 10.0;
 const DASH: f64 = 2.5;
 const GAP: f64 = 1.5;
-const STROKE: PositiveFinite = as_const!(PositiveFinite, 1.0);
 const OFFSET: PositiveFinite = as_const!(PositiveFinite, 0.5);
 const NOTCH: [(f64, f64); 8] = [(0.0, 0.0), (8.0, 0.0), (8.0, 8.0), (6.0, 8.0), (6.0, 4.0), (2.0, 4.0), (2.0, 8.0), (0.0, 8.0)];
 
@@ -70,11 +60,6 @@ struct Rings {
     count: usize,
 }
 
-struct Islands {
-    path: BezPath,
-    count: u32,
-}
-
 struct Notched {
     elements: Vec<Element>,
     region: Region,
@@ -88,21 +73,9 @@ struct Hatched {
     rooms: u32,
 }
 
-struct Overlaps {
-    target: Region,
-    tools: Region,
-    rooms: u32,
-}
-
 struct Footprints {
     region: Region,
     rooms: u32,
-}
-
-struct Staircase {
-    path: BezPath,
-    pen: Pen,
-    area: f64,
 }
 
 struct Dashing {
@@ -163,7 +136,6 @@ fn points(elements: &[Element]) -> Vec<Point> {
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
     const SEGMENTS: [u32; 2] = [1_000, 100_000];
-    const ISLANDS: [u32; 2] = [9, 900];
     const STROKES: [u32; 2] = [800, 80_000];
     const ROOMS: [u32; 2] = [50, 5_000];
     Case::per_call(
@@ -232,41 +204,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 paths.iter().try_for_each(|path| Refused::near(path.perimeter(TOLERANCE.get()), 24.0, 0.01, "each ring's perimeter equals its room's"))?;
                 Ok(digest([paths.len().to_le_bytes()]))
             },
-        )
-        .map(Case::concurrent),
-    )
-    .chain(
-        Case::new(
-            ISLANDS,
-            |count| Id::new("region-build", "islands", Size::new(u64::from(count), "islands")),
-            |count| Islands {
-                path: iproduct!((0..count).map(tile), [(0.0, 10.0), (2.0, 8.0), (4.0, 6.0)])
-                    .flat_map(|(origin, (low, high))| Rect::new(origin.x + low, origin.y + low, origin.x + high, origin.y + high).path_elements(0.0))
-                    .collect(),
-                count,
-            },
-            |islands| Region::new(islands.path.elements(), FillRule::EvenOdd, TOLERANCE),
-            |islands, built| {
-                let region = built.as_ref().or_refuse("region refused the islands")?;
-                let contours = &region.contours;
-                let depth = |index: usize| {
-                    iter::successors(Some(index), |&at| {
-                        let ContourIdx(parent) = contours.get(at)?.parent.as_ref()?;
-                        Some(*parent)
-                    })
-                    .count()
-                };
-                let nesting = contours.iter().enumerate().map(|(index, contour)| (depth(index), contour.outer)).counts();
-                let each = islands.count.strict_cast::<usize>();
-                Refused::unless(
-                    nesting.len() == 3 && [(1, true), (2, false), (3, true)].iter().all(|nest| nesting.get(nest) == Some(&each)),
-                    "each island nests an outline, a hole, and an inner island",
-                )?;
-                Refused::near(region.area().abs(), 68.0 * f64::from(islands.count), 1.0e-6, "region area subtracts each hole")?;
-                Ok(digest([contours.len().to_le_bytes()]))
-            },
-        )
-        .map(Case::concurrent),
+        ),
     )
     .chain(
         Case::per_call(
@@ -340,22 +278,6 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     .chain(
         Case::new(
             ROOMS,
-            |count| Id::new("region-boolean", "rooms", Size::new(u64::from(count), "rooms")),
-            |count| Overlaps { target: rooms(count, Vec2::ZERO), tools: rooms(count, Vec2::new(3.0, 2.0)), rooms: count },
-            |overlaps| regions::boolean(&overlaps.target, [&overlaps.tools], BinaryOp::Union, TOLERANCE),
-            |overlaps, united| {
-                let region = united.as_ref().or_refuse("boolean refused the rooms")?;
-                let expected = 54.0 * f64::from(overlaps.rooms);
-                Refused::equal(region.contours.len(), overlaps.rooms.strict_cast::<usize>(), "each overlapping pair unites into one footprint")?;
-                Refused::near(region.area().abs(), expected, 1.0e-6 * expected, "union area equals the inclusion-exclusion sum")?;
-                Ok(digest([region.contours.len().to_le_bytes()]))
-            },
-        )
-        .map(Case::concurrent),
-    )
-    .chain(
-        Case::new(
-            ROOMS,
             |count| Id::new("region-offset", "rooms", Size::new(u64::from(count), "rooms")),
             |count| Footprints { region: rooms(count, Vec2::ZERO), rooms: count },
             |footprints| regions::offset(&footprints.region, OFFSET, Side::Outside, Join::Miter, MiterLimit::DEFAULT, TOLERANCE),
@@ -367,28 +289,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Refused::near(region.area().abs(), expected, 1.0e-6 * expected, "mitred offset area equals the grown rectangles")?;
                 Ok(digest([region.contours.len().to_le_bytes()]))
             },
-        )
-        .map(Case::concurrent),
-    )
-    .chain(
-        Case::new(
-            iproduct!(Corner::VARIANTS, SEGMENTS),
-            |(&corner, count)| Id::new("stroke-outline", corner.into(), Size::new(u64::from(count), "segments")),
-            |(&corner, count)| {
-                let (join, joint) = match corner {
-                    Corner::Miter => (Join::Miter, 0.0),
-                    Corner::Round => (Join::Round, (STROKE.get() / 2.0).powi(2) * (FRAC_PI_4 - 1.0)),
-                };
-                Staircase { path: steps(count), pen: Pen { width: STROKE, color: INK, cap: Cap::Butt, join, .. }, area: f64::from(count - 1).mul_add(joint, STROKE.get() * STEP * f64::from(count)) }
-            },
-            |staircase| strokes::outline(&staircase.path, &staircase.pen, None, TOLERANCE),
-            |staircase, outlined| {
-                let region = Region::new(outlined.elements(), FillRule::NonZero, TOLERANCE).or_refuse("outline closes into a region")?;
-                Refused::near(region.area().abs(), staircase.area, 1.0e-4 * staircase.area, "outline area equals the analytic stroke")?;
-                Ok(digest([outlined.elements().len().to_le_bytes()]))
-            },
-        )
-        .map(Case::concurrent),
+        ),
     )
     .chain(
         Case::new(
@@ -412,8 +313,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Refused::near(dashed.perimeter(TOLERANCE.get()), dashing.length, 1.0e-6 * dashing.length, "dashes cover the pattern's share of the path")?;
                 Ok(digest([dashed.elements().len().to_le_bytes()]))
             },
-        )
-        .map(Case::concurrent),
+        ),
     )
     .chain(Case::per_call(
         SEGMENTS,

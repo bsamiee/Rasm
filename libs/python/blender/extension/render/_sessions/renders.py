@@ -86,6 +86,15 @@ class RenderCall(msgspec.Struct, frozen=True, kw_only=True):
         """Returns only settings accepted by the native render operators."""
         return {"animation": self.animation, "write_still": self.write_still, "layer": self.layer, "frame_start": self.frame_start, "frame_end": self.frame_end}
 
+    def frames(self, scene: bpy.types.Scene, /) -> Outcome[range]:
+        """Resolves the native inclusive animation range or the current still frame."""
+        match self.animation:
+            case False:
+                return Ok(range(scene.frame_current, scene.frame_current + 1))
+            case True:
+                start, end = self.frame_start.default_value(scene.frame_start), self.frame_end.default_value(scene.frame_end)
+                return Ok(range(start, end + 1, scene.frame_step)) if start <= end else Error(Fault.of(Reason.OUTSIDE, scene, (start, end), member="animation frame range"))
+
 
 class Launch(bpy.types.PropertyGroup):
     """Render options and destination slot."""
@@ -268,17 +277,22 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     .map(lambda _: None)
                 )
 
-            def slotted(rollback: ExitStack, version: int) -> Outcome[None]:
+            def slotted(rollback: ExitStack, version: int) -> Outcome[Option[str]]:
                 title = f"{member} v{version}"
 
-                def changed(image: bpy.types.Image) -> Outcome[None]:
+                def changed(image: bpy.types.Image) -> Outcome[Option[str]]:
                     slots = image.render_slots
                     rollback.callback(written, slots, ("active_index",), slots.active_index)
                     match TargetSlot[record.slot]:
                         case TargetSlot.DISPLAYED:
-                            return option.of_optional(slots.active).map(renamed).default_value(Ok(None))
+                            return option.of_optional(slots.active).map(lambda slot: renamed(slot).map(lambda _: NOTHING)).default_value(Ok(Some(title)))
                         case TargetSlot.NEW:
-                            return catch(slots.new, exception=RuntimeError)(name=title).map_error(partial(Fault.of, Refusal.REFUSED, f"{image!r}.render_slots.new")).bind(partial(added, image))
+                            return (
+                                catch(slots.new, exception=RuntimeError)(name=title)
+                                .map_error(partial(Fault.of, Refusal.REFUSED, f"{image!r}.render_slots.new"))
+                                .bind(partial(added, image))
+                                .map(lambda _: NOTHING)
+                            )
 
                 def renamed(slot: bpy.types.RenderSlot) -> Outcome[None]:
                     rollback.callback(written, slot, ("name",), slot.name)
@@ -288,7 +302,7 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     rollback.callback(dropped, image, slot)
                     return written(image.render_slots, ("active",), slot).map(lambda _: None)
 
-                return option.of_optional(scene.render_image).to_result_with(partial(Fault.of, Reason.ABSENT, scene, member="render_image")).bind(changed)
+                return option.of_optional(scene.render_image).map(changed).default_value(Ok(Some(title)))
 
             def dropped(image: bpy.types.Image, slot: bpy.types.RenderSlot) -> Outcome[None]:
                 return (
@@ -297,10 +311,19 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     .map(lambda _: None)
                 )
 
-            def rendered(_: None) -> Outcome[Done]:
+            def rendered(title: Option[str]) -> Outcome[Done]:
                 options = RenderCall(animation=record.animation, write_still=record.write_still and not record.animation, layer=chosen)
-                outcome = render(identity, scene, options)
-                return outcome.bind(lambda _: bound.restored(day, scene)).map(lambda _: Done())
+
+                def named(name: str) -> Outcome[None]:
+                    return (
+                        option
+                        .of_optional(scene.render_image)
+                        .bind(lambda image: option.of_optional(image.render_slots.active))
+                        .map(lambda slot: written(slot, ("name",), name).map(lambda _: None))
+                        .default_value(Ok(None))
+                    )
+
+                return render(identity, scene, options).bind(lambda _: title.map(named).default_value(Ok(None))).bind(lambda _: bound.restored(day, scene)).map(lambda _: Done())
 
             with ExitStack() as rollback:
                 outcome = retained(

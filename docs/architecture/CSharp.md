@@ -16,7 +16,9 @@ Assemblies are the packages .NET references, versions, packs, and hides behind `
 - Products reference libraries and the projects of their own product
 - Assemblies split where a part needs a dependency other consumers must not load (host SDK, UI toolkit, native library, exporter, target framework)
 - Split parts adding a dependency reference the part every consumer loads, which keeps the concept's name
-- Contracts outside packages implement split into an `.Abstractions` assembly free of implementation dependencies
+- Keep provider contracts with the types that state their invariants. Split an `.Abstractions` package when independent implementers need it alone
+- Public contracts describe who owns resources, which operations can perform I/O, and how cancellation and failures reach callers
+- Preserve distinctions across serialization and provider projections, including absent values, guarded writes, and values whose schema another system owns
 - Assemblies that can fail own one reason type, and the generic error over reason types sits in the library owning its capability (diagnostics)
 
 | [INDEX] | [SMELL]                                                         | [REBUILD]                                                    |

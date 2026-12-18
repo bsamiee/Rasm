@@ -1,8 +1,10 @@
 using Eto.Drawing;
 using Grasshopper2.Components;
 using Grasshopper2.Data;
+using Grasshopper2.Data.Meta;
 using Grasshopper2.Doc;
 using Grasshopper2.Parameters;
+using Grasshopper2.Parameters.Standard;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Objects;
@@ -50,6 +52,49 @@ internal sealed class CutLength : IDefined<ObjectDefinition> {
 
 [Collection(typeof(Grasshopper2PlugIn))]
 public sealed class ComponentTests {
+    [Fact]
+    public Task ACancelledReadLeavesThePublishedOutputAvailableToTheNextReader()
+        => RhinoHost.RunAsync((
+            from graph in Definition.With<Subtraction>(Garden.TreeFromList([19d]), Garden.TreeFromList([2d]))
+            from solved in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from observed in IO.lift(() => {
+                IParameter output = graph.Component.Parameters.Output(0);
+                Assert.True(GrasshopperHost.Output<double>(output, new CancellationToken(canceled: true)).RequireFailure().Is(Errors.Cancelled));
+                Assert.Equal(17d, Assert.Single(Definition.Output<double>(graph.Component).NonNullItems));
+            })
+            select unit).Bracket());
+
+    [Fact]
+    public Task ReadingAnUntypedOutputRetainsItsSitesAndRejectsNumericCoercionAtTheSourceSite()
+        => RhinoHost.RunAsync((
+            from document in GrasshopperHost.Inert
+            let paths = Paths.CreateConsecutive(2, new Grasshopper2.Data.Path(7, 4), 1)
+            let marker = new MetaData(("Gauge", 17))
+            from output in IO.lift(() => {
+                GenericParameter parameter = new() {
+                    PersistentDataWeak = Garden.TreeFromTwigs(paths, [
+                        Garden.TwigFromPears<object>([Garden.Pear<object>(19d, marker), null, Garden.Pear<object>(7d)]),
+                        Garden.TwigEmpty<object>(),
+                    ]),
+                };
+                Assert.True(document.Objects.Add(parameter));
+                return parameter;
+            }).OnMainThread
+            from solved in Solutions.Solve(document, SolutionMode.Headless)
+            from observed in IO.lift(() => {
+                CancellationToken token = TestContext.Current.CancellationToken;
+                Tree<double> read = GrasshopperHost.Output<double>(output, token).ThrowIfFail();
+                Assert.Equal(paths.Forwards, read.Paths.Forwards);
+                Assert.Equal([3, 0], read.AllTwigs.Select(static twig => twig.LeafCount));
+                Assert.True(read.Twigs[0].NullAt(1));
+                Assert.Equal([19d, 7d], read.NonNullItems);
+                Assert.Equal(marker, read.Twigs[0].MetaAt(0));
+
+                Fault<RhinoReason> refusal = Expect.FailedReason(GrasshopperHost.Output<int>(output, token), RhinoReason.Mismatched);
+                Assert.Equal((output.InstanceId, new Site(paths[0], 0), typeof(double), typeof(int)), refusal.Subject);
+            })
+            select unit).Bracket());
+
     [Fact]
     public async Task ARejectedFrameStopsOnlyItsIterationAndLeavesSignedGridCountsAlone() {
         (SolutionReport report, int[] values) = await RhinoHost.RunAsync((

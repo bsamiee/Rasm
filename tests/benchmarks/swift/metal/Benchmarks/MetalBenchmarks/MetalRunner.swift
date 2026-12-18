@@ -97,43 +97,50 @@ internal actor PipelinedSession {
         let renderer = try Renderer.shared
         let ring = try FrameRing(device: renderer.device, depth: .triple, label: "MetalBench.\(workload.label)")
         let residency = try requestedResidency(workload.trackedAllocations, on: ring.commandQueue)
-        let first = try await ring.frameDigest(of: workload, frame: 0, on: renderer)
-        let second = try await ring.frameDigest(of: workload, frame: 1, on: renderer)
-        let digests = try alternating(first, second, for: workload.label)
-        let session = PipelinedSession(workload: workload, renderer: renderer, ring: ring, residency: residency, digests: digests, inFlight: try await ring.submitted(workload, frame: 0))
-        switch Measurement.current {
-        case .smoke: ()
-        case .timed, .counted, .instructions: try await session.settle()
+        do {
+            let first = try await ring.frameDigest(of: workload, frame: 0, on: renderer)
+            let second = try await ring.frameDigest(of: workload, frame: 1, on: renderer)
+            let digests = try alternating(first, second, for: workload.label)
+            let session = PipelinedSession(workload: workload, renderer: renderer, ring: ring, residency: residency, digests: digests, inFlight: try await ring.submitted(workload, frame: 0))
+            switch Measurement.current {
+            case .smoke: ()
+            case .timed, .counted, .instructions: try await session.settle()
+            }
+            return session
+        } catch {
+            releaseResidency(residency, from: ring.commandQueue)
+            throw error
         }
-        return session
     }
 
     internal func step(_ benchmark: Benchmark) async throws(any Error) {
-        let sample = try await advance()
+        let sample = try await advance(submittingSuccessor: Measurement.current != .smoke)
         benchmark.stopMeasurement()
         benchmark.measurement(MetalMetrics.gpuNs, sample.gpuNs)
         benchmark.measurement(MetalMetrics.encodeNs, sample.encodeNs)
-        benchmark.measurement(MetalMetrics.gpuAllocatedBytes, max(0, renderer.device.currentAllocatedSize - allocatedBytes))
+        if benchmark.configuration.metrics.contains(MetalMetrics.gpuAllocatedBytes) {
+            benchmark.measurement(MetalMetrics.gpuAllocatedBytes, max(0, renderer.device.currentAllocatedSize - allocatedBytes))
+        }
         benchmark.measurement(MetalMetrics.gpuBytes, sample.gpuBytes)
         benchmark.measurement(MetalMetrics.gpuPasses, sample.gpuPasses)
     }
 
     internal func finish() async throws(any Error) {
+        defer { releaseResidency(residency, from: ring.commandQueue) }
         _ = try await ring.awaitCompletion(inFlight.submission)
         let last = try await digest(of: inFlight.output, for: workload.label, on: renderer)
-        ring.commandQueue.removeResidencySet(residency)
-        residency.endResidency()
         try requireWorkload(workload.evolves || last == digests[inFlight.frame], or: .frameChanged(workload.label))
     }
 
-    private func advance() async throws(any Error) -> Sample {
+    private func advance(submittingSuccessor: Bool = true) async throws(any Error) -> Sample {
         let prior = inFlight
-        inFlight = try await ring.submitted(workload, frame: 1 - prior.frame)
+        if submittingSuccessor {
+            inFlight = try await ring.submitted(workload, frame: 1 - prior.frame)
+        }
         let metrics = try await ring.awaitCompletion(prior.submission)
-        let seconds = metrics.gpuEndTime - max(metrics.gpuStartTime, gpuEnd)
+        let gpuNs = try gpuNanoseconds(metrics, after: gpuEnd, for: workload.label)
         gpuEnd = metrics.gpuEndTime
-        try requireWorkload(metrics.gpuStartTime > 0 && seconds > 0, or: .intervalMissing(workload.label))
-        return Sample(gpuNs: Int((seconds * 1e9).rounded()), encodeNs: prior.encodeNs, gpuBytes: prior.gpuBytes, gpuPasses: prior.gpuPasses)
+        return Sample(gpuNs: gpuNs, encodeNs: prior.encodeNs, gpuBytes: prior.gpuBytes, gpuPasses: prior.gpuPasses)
     }
 
     private func settle() async throws(any Error) {
@@ -161,6 +168,15 @@ internal actor PipelinedSession {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal func elapsedNanoseconds(_ duration: Duration) -> Int { Int(duration / .nanoseconds(1)) }
+
+internal func gpuNanoseconds(_ metrics: GPUCommitMetrics, after previousEnd: CFTimeInterval = 0, for label: @autoclosure () -> String) throws(WorkloadFailure) -> Int {
+    let seconds = metrics.gpuEndTime - max(previousEnd, metrics.gpuStartTime)
+    let nanoseconds = Int(exactly: (seconds * Double(BenchmarkTimeUnits.nanoseconds.factor)).rounded())
+    return switch nanoseconds {
+    case let value? where metrics.gpuStartTime > 0 && value > 0: value
+    default: throw .intervalMissing("\(label()): GPU interval \(metrics.gpuStartTime)...\(metrics.gpuEndTime) after \(previousEnd)")
+    }
+}
 
 internal func requireWorkload(_ holds: Bool, or failure: @autoclosure () -> WorkloadFailure) throws(WorkloadFailure) {
     let outcome: Result<Void, WorkloadFailure> = holds ? .success(()) : .failure(failure())
@@ -236,6 +252,11 @@ private func requestedResidency(_ allocations: [any MTLAllocation], on queue: an
     set.requestResidency()
     queue.addResidencySet(set)
     return set
+}
+
+private func releaseResidency(_ set: any MTLResidencySet, from queue: any MTL4CommandQueue) {
+    queue.removeResidencySet(set)
+    set.endResidency()
 }
 
 extension FrameRing {

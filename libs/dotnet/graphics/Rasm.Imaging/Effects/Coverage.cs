@@ -63,6 +63,11 @@ public sealed record Coverage(params Seq<CoverageLayer> Layers) {
 
     public static implicit operator Coverage(CoverageSource source) => new([new CoverageLayer(source)]);
 
+    public Coverage Edited(Func<CoverageLayer, bool> matches, Func<Option<CoverageLayer>, Option<CoverageLayer>> change)
+        => Layers.Map((layer, index) => (Layer: layer, Index: index)).Find(row => matches(row.Layer)).Match(
+            Some: prior => new Coverage(Layers.Map((layer, index) => index == prior.Index ? change(Some(layer)) : Some(layer)).Somes().Strict()),
+            None: () => new Coverage(Layers + change(None).ToSeq()));
+
     // --- [TITLES]
 
     public string Title(Func<Guid, Option<string>> ownerName, Func<UnitsNet.Length, string> formatLength, bool brief = false, Option<CultureInfo> culture = default) {
@@ -86,6 +91,7 @@ public sealed record Coverage(params Seq<CoverageLayer> Layers) {
             CoverageSource.Materials { Ids: var ids } => Owners(ids, "material", 1, inverted, brief, ownerName, language),
             CoverageSource.Distance { Near: var near, Far: var far } => Bounds(near, far, 0d, inverted, "within", "beyond", "", formatLength),
             CoverageSource.Elevation { Low: var low, High: var high } => Bounds(low, high, double.NegativeInfinity, inverted, "below", "above", " high", formatLength),
+            CoverageSource.Light { LuminanceRamp: true } => inverted ? "toward the shadows" : "toward the highlights",
             CoverageSource.Light { Levels: var levels } => (float.IsFinite(levels.Low), float.IsFinite(levels.High), inverted) switch {
                 (true, false, false) or (false, true, true) => "the brighter part",
                 (true, false, true) or (false, true, false) => "the darker part",
@@ -144,6 +150,17 @@ public sealed record Coverage(params Seq<CoverageLayer> Layers) {
     public EffectNeeds Needs => Layers.Fold(EffectNeeds.None, static (needs, layer) => needs + layer.Source.Needs);
 
     public Fin<Seq<Mask>> Masks(PixelPass input, EffectContext context) => Layers.Traverse(layer => layer.Mask(input, context)).As().Map(static masks => masks.Somes());
+
+    internal Fin<Seq<Mask>> Masks(PixelPass input, EffectContext context, Coverage modulation)
+        => modulation.Layers.IsEmpty ? Masks(input, context)
+            : Layers.IsEmpty ? modulation.Masks(input, context)
+            : from placement in Masks(input, context)
+              from strength in modulation.Masks(input, context)
+              from combined in placement.IsEmpty ? strength
+                  : strength.ForAll(static mask => mask.Operation == MaskOperation.Multiply) ? placement + strength
+                  : Plane(strength, context.Extent).Map(plane => placement +
+                      plane.Map(matte => new Mask(MaskOperation.Multiply, new MaskKey.Lightness(context.Working), Some(matte), Inverted: false)).ToSeq())
+              select combined;
 
     public Fin<Option<PixelPass>> Plane(PixelPass input, EffectContext context) => Masks(input, context).Bind(masks => Plane(masks, context.Extent));
 
@@ -215,6 +232,9 @@ public closed record CoverageSource {
         LevelRange Levels,
         [property: Description("Softness of the coverage transition around each bound")][property: Range(0d, 2d)] float Softness = 1f) : CoverageSource {
         public static Light Default { get; } = new(EdgeChannel.Luma, new LevelRange(Metering.MiddleGray, float.PositiveInfinity));
+
+        [Description("Increase continuously between two positive luminance bounds, spaced in stops")]
+        public bool LuminanceRamp { get; init; }
     }
 
     public sealed record Color(HueRange Range) : CoverageSource {
@@ -222,7 +242,17 @@ public closed record CoverageSource {
 
         public static Color GreenScreen { get; } = Screen(Vector3.UnitY).ThrowIfFail();
 
+        [Description("Key the source picture before grading")]
+        public bool FromSource { get; init; }
+
         public static Fin<Color> Screen(Vector3 light, float tolerance = 0.18f, float softness = 0.12f) => HueRange.Screen(light, tolerance, softness).Map(static range => new Color(range));
+
+        public static Fin<Color> Hue(Vector3 light, float width, float feather)
+            => from chromatic in Fault.Unless(HueRange.HasHue(light), ImagingReason.Range, light)
+               from range in HueRange.TryCreate(Vector3.Zero, new Vector3(width, float.PositiveInfinity, float.PositiveInfinity),
+                   new Vector3(feather, 0f, 0f), out HueRange? made, out Fault<ImagingReason>? fault) ? Fin.Succ(made) : fault
+               from sampled in range.Around(light)
+               select new Color(sampled);
     }
 
     public sealed record Peaks(
@@ -296,12 +326,19 @@ public closed record CoverageSource {
             Image { Path: var path } => path.Traverse(context.Image).As().Map(found => found.Map(frame => Leveled(
                 new PixelPass.Filtered(PixelPass.Of(frame.As(new PixelContent.Values())), new ImageFilter.Scale(context.Extent, Sampling.Linear)),
                 context.Working.Luminance, 0f, 1f))),
+            Light { LuminanceRamp: true, Channel: var channel, Levels: var stops } =>
+                Fault.Unless(channel == EdgeChannel.Luma && stops.Low is > 0f && float.IsFinite(stops.High) && float.Log2(stops.High) > float.Log2(stops.Low),
+                    ImagingReason.Range, stops)
+                .Map(_ => Some(ProjectedLevel(Linear(input.Straight, context), context.Working.Luminance, [
+                    new ColorTransform.Log(LogCurve.Allocation(float.Log2(stops.Low), float.Log2(stops.High), 0f)),
+                    new ColorTransform.Range(Some((0f, 0f)), Some((1f, 1f))),
+                ]))),
             Light { Channel: var channel, Levels: var levels, Softness: var softness } =>
                 !float.IsFinite(levels.Low) && !float.IsFinite(levels.High)
                     ? Option<PixelPass>.None
                     : Some(context.Field(new ProceduralField.LevelKey(Linear(input, context), channel.Plane(context.Working), levels, softness))),
-            Color { Range: var range } => Some(new PixelPass.Point(
-                input.Straight, ColorTransform.Of([context.Signal.Decode, range.Weight(GradingStyle.Linear, context.Working)])).Opaque),
+            Color { Range: var range, FromSource: var fromSource } =>
+                Some(KeyedColor((fromSource ? context.SourceColor : None).IfNone((input, context.Encoding)), range)),
             Peaks { Size: var size, Stops: var stops, Within: var within } =>
                 Some<PixelPass>(Peaked(input, size.Pixels(context.Extent) / (4d * double.Sqrt(2d)), stops, within, context)),
             Sky { Beyond: var beyond } => context.Guide(GuideRole.Depth)
@@ -335,6 +372,11 @@ public closed record CoverageSource {
 
     private static PixelPass LinearSrgb(PixelPass input, EffectContext context) => context.Encoding == s_linearSrgb ? input : new PixelPass.Point(input, context.Encoding.To(s_linearSrgb));
 
+    private static PixelPass KeyedColor((PixelPass Pass, ColorEncoding Encoding) source, HueRange range)
+        => new PixelPass.Point(source.Pass.Straight, ColorTransform.Of([
+            source.Encoding.Transfer.Decode, range.Weight(GradingStyle.Linear, source.Encoding.Gamut),
+        ])).Opaque;
+
     private static Fin<PixelPass> Coarse(EffectContext context, Func<Matrix3x2, ProceduralField> field)
         => PixelExtent.Validated((context.Extent.Width + 3) / 4, (context.Extent.Height + 3) / 4).Map(PixelPass (extent) => new PixelPass.Generated(extent, field(
             Matrix3x2.CreateTranslation(new Vector2(0.5f))
@@ -352,10 +394,13 @@ public closed record CoverageSource {
     }
 
     private static PixelPass Leveled(PixelPass plane, Vector3 weights, float low, float high)
+        => ProjectedLevel(plane, weights, [new ColorTransform.Range(Some((low, 0f)), Some((high, 1f)))]);
+
+    private static PixelPass ProjectedLevel(PixelPass plane, Vector3 weights, Seq<ColorTransform> transforms)
         => new PixelPass.Point(plane, ColorTransform.Of([
             new ColorTransform.Affine(new Matrix4x4(
                 weights.X, weights.X, weights.X, 0f, weights.Y, weights.Y, weights.Y, 0f, weights.Z, weights.Z, weights.Z, 0f, 0f, 0f, 0f, 1f)),
-            new ColorTransform.Range(Some((low, 0f)), Some((high, 1f))),
+            .. transforms,
         ])).Opaque;
 
     private static PixelPass KeyedSky(PixelPass input, EffectContext context) {

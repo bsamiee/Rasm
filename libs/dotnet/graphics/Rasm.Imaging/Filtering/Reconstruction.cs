@@ -11,6 +11,12 @@ public enum DenoiseQuality {
     High = 2,
 }
 
+public enum DenoiseColorEncoding {
+    HdrLinear,
+    LdrLinear,
+    LdrSrgb,
+}
+
 public enum UpscaleColorMode {
     Perceptual,
     Linear,
@@ -22,8 +28,11 @@ public enum UpscaleColorMode {
 public closed record DenoiseFilter {
     public sealed record Beauty(Option<DenoiseGuides> Guides) : DenoiseFilter {
         public float InputScale { get; init; }
+        public DenoiseColorEncoding Encoding { get; init; }
     }
-    public sealed record Lightmap(bool Directional) : DenoiseFilter;
+    public sealed record Lightmap(bool Directional) : DenoiseFilter {
+        public float InputScale { get; init; }
+    }
     public sealed record Albedo : DenoiseFilter;
     public sealed record Normal : DenoiseFilter;
 }

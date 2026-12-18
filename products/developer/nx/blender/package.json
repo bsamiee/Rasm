@@ -32,10 +32,12 @@
     },
     "devDependencies": {
         "@nx/devkit": "catalog:",
-        "@types/node": "catalog:"
+        "@types/node": "catalog:",
+        "nx": "catalog:"
     },
     "peerDependencies": {
-        "@nx/devkit": "catalog:peers"
+        "@nx/devkit": "catalog:peers",
+        "nx": "catalog:peers"
     },
     "executors": "./executors.json"
 }

@@ -45,27 +45,6 @@ describe(Workload, { timeout: 120_000 }, () => {
         expect(queryObjects(Input, { format: 'count' })).toBe(0);
     });
 
-    it('refuses a claim that one of two identical workloads is faster', async (context) => {
-        const values = Array.range(1, 1000);
-        const claim = (factor: number) =>
-            Workload.measure(measuredBy(context), [[values.length, values]], (workload) => [workload('first', { work: total, verify: (sum) => assert.strictEqual(sum, 500_500), faster: { than: workload('second', { work: total, verify: (sum) => assert.strictEqual(sum, 500_500) }), by: () => factor } })]);
-
-        await expect(claim(0.5)).resolves.toBeUndefined();
-        await expect(claim(2)).rejects.toThrow(/^second 1000 takes .+ times first 1000 /v);
-    });
-
-    it('refuses quadratic work under a linear cost and accepts it under its own', async (context) => {
-        const grown = (cost: (size: number) => number) =>
-            Workload.measure(
-                measuredBy(context),
-                [100, 1000].map((size) => [size, Array.range(1, size)] as const),
-                (workload) => [workload('pairs', { work: (values) => Number.sumAll(values.map((left) => values.reduce((sum, right) => sum + (left ^ right), 0))), verify: (sum) => assert.isAbove(sum, 0), cost })],
-            );
-
-        await expect(grown(identity)).rejects.toThrow(/^pairs 1000 takes .+ times pairs 100 /v);
-        await expect(grown((size) => size ** 2)).resolves.toBeUndefined();
-    });
-
     it('surfaces the assertion of a failing verify under the name of its workload', async (context) => {
         const broken = Workload.measure(measuredBy(context), [[3, [1, 2, 3]]], (workload) => [workload('broken', { work: total, verify: (sum) => assert.strictEqual(sum, 7, 'total is wrong') })]);
 

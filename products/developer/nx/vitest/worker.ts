@@ -39,6 +39,7 @@ const handle = Effect.fnUntraced(function* ({ entry, pluginName }: { readonly en
                 loaded: resolved.configFileDependencies,
                 suite: {
                     attachmentsDir,
+                    seedFlag: Object.hasOwn(resolved.test, 'seed') ? '--seed' : '--sequence.seed',
                     reports: reporters.flatMap((reporter) => {
                         const [named, options] = Array.isArray(reporter) ? reporter : [reporter, {}];
                         const decoded = decodeReporter(options);
@@ -54,6 +55,7 @@ const handle = Effect.fnUntraced(function* ({ entry, pluginName }: { readonly en
                             : [
                                   {
                                       project: parents.get(viteConfig) ?? name,
+                                      sequential: projectConfig.sequence.groupOrder > 0 && projectConfig.maxWorkers === 1,
                                       base: Option.match(decodeProjectDir(projectConfig), { onNone: () => projectConfig.root, onSome: ({ dir }) => resolve(projectConfig.root, dir) }),
                                       loaded: viteConfig.configFileDependencies,
                                       setup: [...setupFiles, ...Array.ensure(globalSetup)],

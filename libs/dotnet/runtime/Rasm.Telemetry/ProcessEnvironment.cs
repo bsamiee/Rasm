@@ -27,11 +27,26 @@ public static class ProcessEnvironment {
     }
 
     public static ActivityContext Extract(Option<string> program) {
-        PropagationContext parent = Propagators.DefaultTextMapPropagator.Extract(
-            default, program, static (held, field) => Optional(Environment.GetEnvironmentVariable(Key(held, field))).ToSeq());
+        PropagationContext parent = Read(program);
         Baggage.Current = parent.Baggage;
         return parent.ActivityContext;
     }
+
+    public static T WithInherited<T>(Option<string> program, Func<ActivityContext, T> operation) {
+        PropagationContext parent = Read(program);
+        Baggage previous = Baggage.Current;
+        try {
+            if (parent.Baggage.Count is > 0 || parent.ActivityContext.TraceId != default)
+                Baggage.Current = parent.Baggage;
+            return operation(parent.ActivityContext);
+        } finally {
+            Baggage.Current = previous;
+        }
+    }
+
+    private static PropagationContext Read(Option<string> program)
+        => Propagators.DefaultTextMapPropagator.Extract(
+            default, program, static (held, field) => Optional(Environment.GetEnvironmentVariable(Key(held, field))).ToSeq());
 
     public static string Key(Option<string> program, string name)
         => program.Match(Some: held => $"{held}_{name}", None: () => name) switch {

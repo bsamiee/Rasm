@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using AppKit;
 using CoreAnimation;
@@ -54,9 +55,11 @@ internal sealed class AppKitPaneView : NSView {
     private SKRect _frame;
     private SKRect _clip;
     private float _opacity = 1f;
-    private Option<SKRect> _sampling;
+    private Seq<BackdropShape> _sampling;
     private bool _eraser;
     private bool _deep;
+    private bool _presenting;
+    private bool _dirty;
     private int _references = 1;
 
     internal AppKitPaneView(AppKitPaneHost host, Key key) : base(CGRect.Empty) {
@@ -68,7 +71,9 @@ internal sealed class AppKitPaneView : NSView {
 
     internal bool Focused { get; set; }
 
-    internal bool Stale { get => field && _painting.IsSome && Window is not null && !Bounds.IsEmpty; private set; }
+    internal bool Stale => _dirty && !_presenting && _painting.IsSome && _opacity > 0f && !_clip.IsEmpty && !VisibleRect().IsEmpty
+        && !IsHiddenOrHasHiddenAncestor && Window is { IsVisible: true, IsMiniaturized: false } window
+        && window.OcclusionState.HasFlag(NSWindowOcclusionState.Visible);
 
     internal bool Shifted { get; private set; }
 
@@ -102,26 +107,43 @@ internal sealed class AppKitPaneView : NSView {
     // --- [CHANGES]
 
     internal Unit Moved(SKRect frame, SKRect clip, float opacity) {
-        (_frame, _clip, _opacity, Shifted) = (frame, clip, opacity, true);
-        _metal.PresentsWithTransaction = true;
+        _dirty |= !_sampling.IsEmpty && (_frame != frame || _clip != clip);
+        (_frame, _clip, _opacity) = (frame, clip, opacity);
         return unit;
     }
 
-    internal Unit Laid(CGRect seat, float scale) {
+    internal Unit Laid(NSView seat, CGRect frame, float scale) {
         SKRect reach = Reach;
         NSView root = Root;
         bool embedded = !ReferenceEquals(root, this);
-        root.Frame = seat;
-        root.AlphaValue = _opacity;
-        (AlphaValue, Frame) = embedded ? (1f, root.Bounds) : (_opacity, seat);
-        Bounds = new CGRect(reach.Left, reach.Top, reach.Width, reach.Height);
-        _mask.Frame = new CGRect(_clip.Left - _frame.Left, _clip.Top - _frame.Top, _clip.Width, _clip.Height);
+        CGRect aligned = embedded || frame.IsEmpty ? frame : seat.BackingAlignedRect(frame, NSAlignmentOptions.AllEdgesOutward);
+        NFloat top = seat.IsFlipped ? aligned.Y - frame.Y : frame.Bottom - aligned.Bottom;
+        CGRect bounds = new(reach.Left + aligned.X - frame.X, reach.Top + top, aligned.Width, aligned.Height);
+        CGSize pixels = embedded
+            ? new(Math.Ceiling(aligned.Width * scale), Math.Ceiling(aligned.Height * scale))
+            : new(Math.Round(aligned.Width * scale, MidpointRounding.ToEven), Math.Round(aligned.Height * scale, MidpointRounding.ToEven));
+        bool resized = Bounds != bounds || _metal.DrawableSize != pixels || _metal.ContentsScale != scale;
+        if (root.Frame != aligned) root.Frame = aligned;
+        if (root.AlphaValue != _opacity) root.AlphaValue = _opacity;
+        if (embedded) {
+            if (AlphaValue != 1f) AlphaValue = 1f;
+            if (Frame != root.Bounds) Frame = root.Bounds;
+        }
+
+        if (Bounds != bounds) Bounds = bounds;
+        CGRect clip = new(_clip.Left - _frame.Left, _clip.Top - _frame.Top, _clip.Width, _clip.Height);
+        if (_mask.Frame != clip) _mask.Frame = clip;
         _metal.Mask = _mask;
-        _metal.ContentsScale = scale;
-        _metal.DrawableSize = new CGSize(float.Ceiling(reach.Width * scale), float.Ceiling(reach.Height * scale));
-        Stale = true;
+        if (resized) {
+            _metal.ContentsScale = scale;
+            _metal.DrawableSize = pixels;
+            InvalidateGeometry();
+        }
+
         return unit;
     }
+
+    private void InvalidateGeometry() => (_dirty, Shifted) = (true, true);
 
     internal void Painted(Painting painting) {
         Some(painting.Extended).Filter(extended => _painting.ForAll(prior => prior.Extended != extended)).Iter(extended => {
@@ -130,19 +152,19 @@ internal sealed class AppKitPaneView : NSView {
             _metal.PixelFormat = pixels;
             _metal.ColorSpace = colors;
             _metal.WantsExtendedDynamicRangeContent = extended;
+            InvalidateGeometry();
         });
-        (_painting, Stale) = (painting, true);
+        (_painting, _dirty) = (painting, true);
     }
 
     internal Unit Backed(Seq<BackdropShape> shapes) {
         _backdrop = AppKitBackdrop.Reconciled(_backdrop, shapes, _frame.Size, this);
-        Seq<SKRect> areas = _backdrop.IsSome ? []
-            : shapes.Filter(static shape => shape.Backdrop is Backdrop.Blur or Backdrop.Glass).Map(static shape => shape.Frame).Strict();
-        _sampling = areas.Head.Map(first => areas.Tail.Fold(first, SKRect.Union));
+        _sampling = _backdrop.IsSome ? [] : shapes.Filter(static shape => shape.Backdrop is Backdrop.Blur or Backdrop.Glass).Strict();
+        _dirty = true;
         return unit;
     }
 
-    internal void RedrawBackdrop() => Stale |= _sampling.IsSome;
+    internal void RedrawBackdrop() => _dirty |= !_sampling.IsEmpty;
 
     internal Unit Touched(Seq<TouchShape> shapes) => ignore(_touches = shapes);
 
@@ -161,7 +183,7 @@ internal sealed class AppKitPaneView : NSView {
     internal Unit Spoke(AccessibilityTree tree, Seq<AccessibilityNotice> notices) {
         Seq<AccessibilityNode> nodes = tree.Flattened.Strict();
         HashMap<Key, AppKitAccessibility> kept = toHashMap(nodes.Map(node =>
-            (node.Key, _elements.Find(node.Key).IfNone(() => new AppKitAccessibility(this, act => Sent(new InputEvent.Perform(act, new Target.Element(node.Key))))))));
+            (node.Key, _elements.Find(node.Key).IfNone(() => new AppKitAccessibility(this, node.Key, Sent)))));
         Func<AccessibilityNode, NSObject> element = node => _placed.Controls.Find(node.Key).Map(static NSObject (slot) => slot.Control.View).IfNone(() => kept[node.Key]);
         HashMap<Key, AccessibilityNode> parents = tree.Parents;
         HashMap<Key, AccessibilityNode> keyed = toHashMap(nodes.Map(static node => (node.Key, node)));
@@ -177,11 +199,23 @@ internal sealed class AppKitPaneView : NSView {
         return notices.Iter(notice => ignore(AppKitAccessibility.Posted(notice, this, key => kept.Find(key).Map(static NSObject (held) => held))));
     }
 
-    internal IO<Unit> Placed(PaneChange.Placed placed) => _placed.Reconciled(placed, _tree).Bind(next => IO.lift(() => ignore(_placed = next)));
+    internal IO<Unit> Placed(PaneChange.Placed placed) => _placed.Reconciled(placed, _tree).Bind(next => IO.lift(() => {
+        bool changed = _placed.Controls.Count != next.Controls.Count || next.Controls.Exists((key, _) => !_placed.Controls.ContainsKey(key));
+        _placed = next;
+        return _tree.Filter(_ => changed).Iter(tree => ignore(Spoke(tree, [])));
+    }));
 
     internal Unit Entered(Option<TextSession> session) {
-        Option<(AppKitTextInput Client, NSTextInputContext Context)> prior = _entering;
-        _entering = session.Map(next => prior.Match(
+        Option<(AppKitTextInput Client, NSTextInputContext Context)> kept = _entering.Filter(open => session.Exists(next =>
+            open.Client.Session.Exists(prior => prior.Field == next.Field)));
+        _entering.Filter(_ => kept.IsNone).Iter(static open => {
+            open.Client.Detached();
+            open.Context.DiscardMarkedText();
+            open.Context.Deactivate();
+            open.Context.Dispose();
+            open.Client.Dispose();
+        });
+        _entering = session.Map(next => kept.Match(
             Some: open => {
                 if (open.Client.Followed(next)) open.Context.DiscardMarkedText();
                 open.Context.InvalidateCharacterCoordinates();
@@ -191,10 +225,7 @@ internal sealed class AppKitPaneView : NSView {
                 AppKitTextInput client = new(this, next, Sent, Struck);
                 return (client, new NSTextInputContext(client));
             }));
-        return prior.Filter(_ => session.IsNone).Iter(static open => {
-            open.Context.Dispose();
-            open.Client.Dispose();
-        });
+        return unit;
     }
 
     internal Fin<Unit> Lifted(PaneChange.Lifted lifted, AppKitTransfer transfer, Option<NSImage> preview) {
@@ -204,22 +235,24 @@ internal sealed class AppKitPaneView : NSView {
 
     internal Option<(AppKitPaneView Pane, ICAMetalDrawable Drawable, SKColorType Color, SKColorSpace? Space, Action<SKCanvas> Paint)> Framed(IMTLDevice device,
         Func<bool, Painter> painter, Func<SKRect, Option<(SKImage Image, SKRect Frame)>> underlay) {
-        _metal.Device = device;
+        if (!device.Equals(_metal.Device)) _metal.Device = device;
+        _metal.PresentsWithTransaction = Shifted;
         return _painting.Bind(painting => Optional(_metal.NextDrawable()).Map(drawable => {
-            float scale = (float)_metal.ContentsScale;
-            CGPoint origin = Bounds.Location;
+            CGRect bounds = Bounds;
+            float scaleX = drawable.Texture.Width / (float)bounds.Width;
+            float scaleY = drawable.Texture.Height / (float)bounds.Height;
             (_, _, SKColorType color, SKColorSpace? space) = Formatted(painting.Extended);
             Action<SKCanvas> paint = canvas => {
-                canvas.Scale(scale);
-                canvas.Translate(-(float)origin.X, -(float)origin.Y);
+                canvas.Scale(scaleX, scaleY);
+                canvas.Translate(-(float)bounds.X, -(float)bounds.Y);
+                SKRect clip = SKRect.Create(_clip.Location - _frame.Location, _clip.Size);
+                Seq<SKRect> areas = _sampling.Choose(shape => shape.Sampling(clip)).Strict();
                 Option<(SKImage Image, SKRect Frame)> backdrop =
-                    from area in _sampling
-                    let visible = SKRect.Intersect(SKRect.Create(area.Location + _frame.Location, area.Size), _clip)
-                    where visible is { Width: > 0f, Height: > 0f }
-                    from held in underlay(visible)
+                    from area in areas.Head.Map(first => areas.Tail.Fold(first, SKRect.Union))
+                    from held in underlay(SKRect.Create(area.Location + _frame.Location, area.Size))
                     select (held.Image, SKRect.Create(held.Frame.Location - _frame.Location, held.Frame.Size));
                 using SKImage? image = backdrop.Map(static held => held.Image).ValueUnsafe();
-                painter(painting.Extended).Draw(canvas, painting, [], backdrop).Run();
+                painter(painting.Extended).Draw(canvas, painting, [], backdrop, _backdrop.IsSome).Run();
             };
             return (this, drawable, color, space, paint);
         }));
@@ -227,8 +260,13 @@ internal sealed class AppKitPaneView : NSView {
 
     internal void Shown() {
         _references++;
-        (Stale, Shifted) = (false, false);
-        _metal.PresentsWithTransaction = false;
+        (_dirty, Shifted, _presenting) = (false, false, true);
+    }
+
+    internal void Finished(bool failed) {
+        _presenting = false;
+        _dirty |= failed;
+        Relinquish();
     }
 
     internal void Relinquish() {
@@ -281,6 +319,12 @@ internal sealed class AppKitPaneView : NSView {
 
     public override bool AcceptsFirstResponder() => Focused || _entering.IsSome;
 
+    public override bool ResignFirstResponder() {
+        bool resigned = base.ResignFirstResponder();
+        _held.Filter(_ => resigned).Iter(held => held.Host.Unfocused(held.Key, this));
+        return resigned;
+    }
+
     public override NSTextInputContext? InputContext => _entering.Map(static held => held.Context).ValueUnsafe();
 
     public override void KeyDown(NSEvent theEvent) => Routed(_entering.Exists(held => held.Context.HandleEvent(theEvent)) || Struck(theEvent), theEvent, static (below, held) => below.KeyDown(held));
@@ -296,7 +340,12 @@ internal sealed class AppKitPaneView : NSView {
     // --- [POINTER]
 
     public override bool AcceptsFirstMouse(NSEvent? theEvent)
-        => theEvent is { Type: NSEventType.LeftMouseDown } press && Takes(ConvertPointFromView(press.LocationInWindow, aView: null), Touches.Press);
+        => theEvent is { } press && (press.Type switch {
+            NSEventType.LeftMouseDown => Takes(ConvertPointFromView(press.LocationInWindow, aView: null), PointerButton.Primary.Takes),
+            NSEventType.RightMouseDown => Takes(ConvertPointFromView(press.LocationInWindow, aView: null), PointerButton.Secondary.Takes),
+            NSEventType.OtherMouseDown => Takes(ConvertPointFromView(press.LocationInWindow, aView: null), PointerButton.Auxiliary.Takes),
+            _ => false,
+        });
 
     public override void UpdateTrackingAreas() {
         base.UpdateTrackingAreas();
@@ -340,14 +389,15 @@ internal sealed class AppKitPaneView : NSView {
     public override void MouseExited(NSEvent theEvent) => Hovered(theEvent, None, static (below, held) => below.MouseExited(held));
 
     private void Hovered(NSEvent theEvent, Option<SKPoint> at, Action<NSResponder, NSEvent> passed) {
-        _hovered = at;
-        Routed(Sent(new InputEvent.Hover(at) { Modifiers = Modifiers(theEvent.ModifierFlags) }), theEvent, passed);
+        Option<SKPoint> prior = _hovered;
+        _hovered = at.Filter(point => Takes(new CGPoint(point.X, point.Y), Touches.None));
+        Routed((prior.IsSome || _hovered.IsSome) && Sent(new InputEvent.Hover(_hovered) { Modifiers = Modifiers(theEvent.ModifierFlags) }), theEvent, passed);
     }
 
     public override void ScrollWheel(NSEvent theEvent)
         => Routed(
-            _held.Exists(held => held.Host.Latched(this, theEvent, Sent(new InputEvent.Scroll(
-                Phased(theEvent.MomentumPhase switch { NSEventPhase.None => theEvent.Phase, var coasting => coasting }),
+            theEvent.Phase is not NSEventPhase.MayBegin && _held.Exists(held => held.Host.Latched(this, theEvent, Sent(new InputEvent.Scroll(
+                held.Host.Scrolling(this, theEvent),
                 At(theEvent.LocationInWindow),
                 new Vector2(-(float)theEvent.ScrollingDeltaX, -(float)theEvent.ScrollingDeltaY)) {
                 Coasting = theEvent.MomentumPhase is not NSEventPhase.None,
@@ -421,7 +471,8 @@ internal sealed class AppKitPaneView : NSView {
         NSEventSubtype kind = (NSEventSubtype)theEvent.Subtype;
         _eraser = kind switch { NSEventSubtype.TabletProximity => theEvent.PointingDeviceType is NSPointingDeviceType.Eraser, _ => _eraser };
         Option<(PointerButton Button, NSEvent Event)> prior = _dragged;
-        bool owns = prior.ForAll(held => held.Button == button);
+        bool captured = prior.Exists(held => held.Button == button);
+        bool owns = phase == EditPhase.Begin ? prior.IsNone : captured;
         _deep = _deep && (!owns || phase == EditPhase.Step);
         _dragged = (owns, phase) switch {
             (false, _) => prior,
@@ -436,8 +487,18 @@ internal sealed class AppKitPaneView : NSView {
             Modifiers = Modifiers(theEvent.ModifierFlags),
         });
         _dragged = owns && !taken && phase == EditPhase.Begin ? prior : _dragged;
-        Routed(taken, theEvent, passed);
+        Routed(taken || captured, theEvent, passed);
     }
+
+    internal void CancelInput() {
+        Option<(PointerButton Button, NSEvent Event)> drag = _dragged;
+        Option<SKPoint> hover = _hovered;
+        (_dragged, _hovered, _deep) = (None, None, false);
+        drag.Iter(held => ignore(Sent(new InputEvent.Pointer(EditPhase.Cancel, At(held.Event.LocationInWindow), held.Button, 0))));
+        hover.Iter(_ => ignore(Sent(new InputEvent.Hover(None))));
+    }
+
+    internal void CancelScroll() => ignore(Sent(new InputEvent.Scroll(EditPhase.Cancel, _hovered.IfNone(SKPoint.Empty), Vector2.Zero)));
 
     private void Routed(bool taken, NSEvent theEvent, Action<NSResponder, NSEvent> passed)
         => _held.Filter(_ => !taken).Bind(held => held.Host.Covered(this, theEvent)).Iter(below => passed(below, theEvent));
@@ -470,10 +531,7 @@ internal sealed class AppKitPaneView : NSView {
     // --- [RELEASE]
 
     protected override void Dispose(bool disposing) {
-        _entering.Filter(_ => disposing).Iter(static open => {
-            open.Context.Dispose();
-            open.Client.Dispose();
-        });
+        if (disposing) ignore(Entered(None));
         _elements.Filter(_ => disposing).Iter(static (_, held) => held.Dispose());
         _backdrop.Filter(_ => disposing).Iter(static held => held.Dispose());
         (_entering, _backdrop) = (None, None);

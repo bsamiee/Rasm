@@ -59,6 +59,8 @@ typedef enum __attribute__((flag_enum)) rhino_gumball_menu_flags : uint32_t {
 
 typedef enum rhino_gumball_drag_kind : uint32_t { rhino_gumball_drag_kind_stepped, rhino_gumball_drag_kind_whole } rhino_gumball_drag_kind;
 
+typedef enum rhino_gumball_object_snap : uint32_t { rhino_gumball_object_snap_host, rhino_gumball_object_snap_off, rhino_gumball_object_snap_on } rhino_gumball_object_snap;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 // --- [FRAMES]
@@ -123,10 +125,13 @@ typedef struct rhino_gumball {
     size_t direction_count;
     double move_step;
     double turn_step;
+    double scale_step;
     uint32_t document;
     rhino_gumball_menu_flags menu;
     rhino_gumball_drag_kind kind;
-    uint32_t reserved;
+    rhino_gumball_object_snap object_snap;
+    bool prefer_geometry;
+    uint8_t reserved[7];
     rhino_gumball_preview preview;
     const rhino_xform* _Nullable pre_transform;
     rhino_text prompt;

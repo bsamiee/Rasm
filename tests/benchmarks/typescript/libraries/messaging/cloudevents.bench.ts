@@ -2,7 +2,7 @@ import { Workload } from '@rasm/bench/workload';
 import { CloudEvent } from '@rasm/cloudevents/event';
 import { JsonFormat } from '@rasm/cloudevents/formats/json';
 import { ProtobufFormat } from '@rasm/cloudevents/formats/protobuf';
-import { Array, DateTime, Effect, identity, Option, Result, Schema, Stream } from 'effect';
+import { Array, DateTime, Effect, Option, Result, Schema, Stream } from 'effect';
 import { assert, describe, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -40,10 +40,10 @@ describe('@rasm/cloudevents', () => {
                 return [count, { records, events, json: encodeJson(records), protobuf: Result.getOrThrow(ProtobufFormat.batch.encode(events)) }] as const;
             }),
             (workload) => [
-                workload('JsonFormat.batch.encode events', { work: ({ events }) => Result.getOrThrow(JsonFormat.batch.encode(events)), verify: (text, { records }) => assert.deepStrictEqual(decodeJson(text), records), cost: identity }),
-                workload('JsonFormat.batch.decode events', { work: ({ json }) => Result.getOrThrow(JsonFormat.batch.decode(json)), verify: (events, { records }) => assert.deepStrictEqual<unknown>(received(events), records), digest: received, cost: identity }),
-                workload('ProtobufFormat.batch.encode events', { work: ({ events }) => Result.getOrThrow(ProtobufFormat.batch.encode(events)), verify: (bytes, { records }) => assert.deepStrictEqual<unknown>(ProtobufFormat.batch.decode(bytes).pipe(Result.getOrThrow, received), records), cost: identity }),
-                workload('ProtobufFormat.batch.decode events', { work: ({ protobuf }) => Result.getOrThrow(ProtobufFormat.batch.decode(protobuf)), verify: (events, { records }) => assert.deepStrictEqual<unknown>(received(events), records), digest: received, cost: identity }),
+                workload('JsonFormat.batch.encode events', { work: ({ events }) => Result.getOrThrow(JsonFormat.batch.encode(events)), verify: (text, { records }) => assert.deepStrictEqual(decodeJson(text), records) }),
+                workload('JsonFormat.batch.decode events', { work: ({ json }) => Result.getOrThrow(JsonFormat.batch.decode(json)), verify: (events, { records }) => assert.deepStrictEqual<unknown>(received(events), records), digest: received }),
+                workload('ProtobufFormat.batch.encode events', { work: ({ events }) => Result.getOrThrow(ProtobufFormat.batch.encode(events)), verify: (bytes, { records }) => assert.deepStrictEqual<unknown>(ProtobufFormat.batch.decode(bytes).pipe(Result.getOrThrow, received), records) }),
+                workload('ProtobufFormat.batch.decode events', { work: ({ protobuf }) => Result.getOrThrow(ProtobufFormat.batch.decode(protobuf)), verify: (events, { records }) => assert.deepStrictEqual<unknown>(received(events), records), digest: received }),
             ],
         );
     });
@@ -57,7 +57,7 @@ describe('@rasm/cloudevents', () => {
                 return [count, { records, chunks: Array.makeBy(Math.ceil(bytes.length / CHUNK), (index) => bytes.subarray(index * CHUNK, (index + 1) * CHUNK)) }] as const;
             }),
             (workload) => [
-                workload('JsonFormat.decodeStream events', { work: ({ chunks }) => Effect.runPromise(JsonFormat.decodeStream(Stream.fromIterable(chunks)).pipe(Stream.runCollect)), verify: (events, { records }) => assert.deepStrictEqual<unknown>(received(events), records), digest: received, cost: identity }),
+                workload('JsonFormat.decodeStream events', { work: ({ chunks }) => Effect.runPromise(JsonFormat.decodeStream(Stream.fromIterable(chunks)).pipe(Stream.runCollect)), verify: (events, { records }) => assert.deepStrictEqual<unknown>(received(events), records), digest: received }),
             ],
         );
     });

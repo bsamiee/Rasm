@@ -1,4 +1,5 @@
 using System.Data;
+using System.Globalization;
 using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
@@ -44,6 +45,7 @@ internal sealed record SqliteDatabase(SqliteAddress Address, SqlDialect Dialect,
 
 internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database, Option<(DataConnection Db, Scope Scope)> ambient)
     : SqlInterpreter(now, database.Dialect, database, ambient) {
+    private static readonly ConditionalWeakTable<StoreSchema, Lazy<Fin<SqliteSchema>>> s_schemas = [];
     private static readonly ConditionalWeakTable<sqlite3, string> s_extensions = [];
     private static readonly HashMap<int, DataReason> s_reasons = toHashMap(Seq<(DataReason Reason, Seq<int> Codes)>(
             (DataReason.Contended, [raw.SQLITE_BUSY, raw.SQLITE_LOCKED]),
@@ -72,7 +74,8 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
     protected override StoreCapabilities Capabilities => base.Capabilities | StoreCapabilities.Maintain | StoreCapabilities.Events | StoreCapabilities.Search;
 
     internal static IO<StoreInterpreter> Open(SqliteAddress address, IO<Instant> now, Option<string> vector)
-        => from schema in IO.lift(() => SqliteSchema.Of(Owned(address.Schema.IfNone(StoreSchema.Empty), s_dialect), s_dialect, vector))
+        => from schema in IO.lift(() => s_schemas.GetValue(address.Schema.IfNone(StoreSchema.Empty), declared => new Lazy<Fin<SqliteSchema>>(
+               () => SqliteSchema.Of(Owned(declared, s_dialect), s_dialect, vector))).Value)
            let source = address.BusyTimeout.Fold(
                address.Path.Match(
                    Some: static path => new SqliteConnectionStringBuilder { DataSource = path.To(), ForeignKeys = true },
@@ -81,7 +84,7 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
                    DefaultTimeout = int.Max(1, int.CreateSaturating(double.Ceiling(span.TotalSeconds))),
                }).ConnectionString
            let busyMs = address.BusyTimeout.Map(static span => int.CreateSaturating(double.Ceiling(span.TotalMilliseconds)))
-           let reader = new SqliteConnectionStringBuilder(source) { Mode = SqliteOpenMode.ReadOnly }.ConnectionString
+           let reader = new SqliteConnectionStringBuilder(source) { Mode = SqliteOpenMode.ReadOnly, Pooling = address.PoolReaders }.ConnectionString
            let writerSource = new SqliteConnectionStringBuilder(source) { Pooling = false }.ConnectionString
            let json = address.JsonOptions.IfNone(static () => StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver()))
            from opened in (
@@ -94,18 +97,30 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
            select opened;
 
     private IO<Unit> Prepared(DataConnection db)
-        => from configured in (Seq("PRAGMA auto_vacuum = INCREMENTAL;")
-                   + (Database.Address.Path.IsSome ? Seq("PRAGMA journal_mode = WAL;", "PRAGMA synchronous = NORMAL;") : []))
-               .MapM(db.Executed)
+        => from vacuum in db.Executed("PRAGMA auto_vacuum = INCREMENTAL;")
+           from journal in when(Database.Address.Path.IsSome, Wal(db)).As()
+           from synchronous in (Database.Address.Synchronous || Some(SqliteSynchronous.Normal).Filter(_ => Database.Address.Path.IsSome))
+               .Traverse(level => db.Executed($"PRAGMA synchronous = {level};")).As()
+           from checkpoint in Database.Address.WalAutoCheckpointPages
+               .Traverse(pages => db.Executed(string.Create(CultureInfo.InvariantCulture, $"PRAGMA wal_autocheckpoint = {pages};"))).As()
            from optimized in db.Executed("PRAGMA optimize = 0x10002;").MapFail(Faulted)
                | @catch(DataReason.Contended.IsCauseOf, static _ => IO.pure(unit))
            from applied in Database.Schema.Reconcile(db, SchemaMode.ApplySafe).Map(static _ => unit)
                | @catch(DataReason.SchemaBlocked.IsCauseOf, static _ => IO.pure(unit))
            select unit;
 
+    private static IO<Unit> Wal(DataConnection db)
+        => from current in IO.lift(() => db.Execute<string>("PRAGMA journal_mode;"))
+           from updated in string.Equals(current, "wal", StringComparison.OrdinalIgnoreCase)
+               ? IO.pure(current)
+               : IO.lift(() => db.Execute<string>("PRAGMA journal_mode = WAL;"))
+           from enabled in guard<Error>(string.Equals(updated, "wal", StringComparison.OrdinalIgnoreCase),
+               () => Fault.Of(DataReason.Unavailable, (Expected: "wal", Actual: updated)))
+           select unit;
+
     private static IO<SqliteConnection> Connected(string source, Option<string> vec0, Option<int> busyTimeoutMs)
         => (from connection in use(() => new SqliteConnection(source))
-            from opened in IO.liftAsync(env => connection.OpenAsync(env.Token).ToUnit())
+            from opened in IO.lift(connection.Open)
             from handle in IO.lift(SqliteDatabase.Handle(connection))
             from timed in busyTimeoutMs.Traverse(ms => Timeout(handle, ms)).As()
             from extended in vec0.Traverse(module => Load(connection, handle, module)).As()
@@ -128,21 +143,32 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
             SqlAccess.Read => use(Connected(Database.Reader, Database.Schema.Vec0, Database.BusyTimeoutMs)),
             SqlAccess.Write or SqlAccess.Direct => use(IO.liftAsync(env => Database.Gate.EnterAsync(env.Token))).Map(_ => Database.Writer),
         };
-        return connection.Bind(open => isolation.Traverse(level => use(() => open.BeginTransaction(level, deferred: access is SqlAccess.Read))).As()
+        return connection.Bind(open => isolation.Traverse(level => use(Begin(open, level, deferred: access is SqlAccess.Read))).As()
             .Bind(transaction => Attached(open, transaction, body))
             .Bracket()).Bracket();
     }
+
+    private static IO<SqliteTransaction> Begin(SqliteConnection connection, IsolationLevel isolation, bool deferred)
+        => IO.lift(env => {
+            using SqliteInterrupt interrupt = new(connection, env.Token);
+            return connection.BeginTransaction(isolation, deferred);
+        });
 
     private IO<T> Attached<T>(SqliteConnection open, Option<SqliteTransaction> transaction, Func<DataConnection, IO<T>> body)
         => IO.lift(() => new DataConnection(transaction.Map(held => Database.Options.UseTransaction(Dialect.Provider, held))
                 .IfNone(() => Database.Options.UseConnection(Dialect.Provider, open, disposeConnection: false))))
             .Using(db =>
-                from interrupt in use(env => env.Token.Register(() => Optional(open.Handle).Iter(raw.sqlite3_interrupt)))
+                from interrupt in use(env => new SqliteInterrupt(open, env.Token))
                 from value in body(db)
                 from committed in transaction.Traverse(Committed).As()
                 select value);
 
-    private static IO<Unit> Committed(SqliteTransaction transaction) => IO.liftAsync(env => transaction.CommitAsync(env.Token).ToUnit());
+    private static IO<Unit> Committed(SqliteTransaction transaction)
+        => IO.lift(env => {
+            env.Token.ThrowIfCancellationRequested();
+            transaction.Commit();
+            return unit;
+        });
 
     private static Option<SqliteException> Unwrapped(Exception thrown)
         => thrown switch {
@@ -245,24 +271,29 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
         IQueryable<EventRow> matching = stream.Fold(
             db.GetTable<EventRow>().Where(row => row.Sequence > fromSequence && row.Type == type),
             static (rows, key) => rows.Where(row => row.Stream == key));
-        IQueryable<EventRow> ordered = tags.Fold(matching, (rows, tag) => rows.Where(row => db.GetTable<EventTagRow>()
+        ITable<EventTagRow> tagRows = db.GetTable<EventTagRow>();
+        IQueryable<EventRow> ordered = tags.Fold(matching, (rows, tag) => rows.Where(row => tagRows
                 .Any(held => held.Sequence == row.Sequence && held.Kind == tag.Kind && held.Value == tag.Value)))
             .OrderBy(static row => row.Sequence);
-        return IO.liftAsync(env => limit.Fold(ordered, static (rows, count) => rows.Take(count))
-                .Select(row => new { Row = row, Tags = db.GetTable<EventTagRow>().Where(tag => tag.Sequence == row.Sequence).ToArray() })
-                .ToArrayAsync(env.Token))
-            .Map(static found => toSeq(found).Map(static held => (held.Row, held.Tags)))
-            .Bind(found => IO.lift(found.Traverse(Decode).As()));
+        IQueryable<EventRow> page = limit.Fold(ordered, static (rows, count) => rows.Take(count));
+        return from events in IO.liftAsync(env => page.ToArrayAsync(env.Token))
+               from labels in events.Length is 0
+                   ? IO.pure<EventTagRow[]>([])
+                   : IO.liftAsync(env => tagRows.Where(tag => page.Select(static row => row.Sequence).Contains(tag.Sequence))
+                       .OrderBy(static tag => tag.Kind).ThenBy(static tag => tag.Value).ToArrayAsync(env.Token))
+               let bySequence = labels.ToLookup(static tag => tag.Sequence, static tag => (tag.Kind, tag.Value))
+               from decoded in IO.lift(toSeq(events).Traverse(row => Decode(row, toSeq(bySequence[row.Sequence]))).As())
+               select decoded;
 
-        Fin<RecordedEvent<TEvent>> Decode((EventRow Row, EventTagRow[] Tags) held)
-            => codec.Decode(new EncodedBytes(CodecKind.Json, held.Row.Data))
+        Fin<RecordedEvent<TEvent>> Decode(EventRow row, Seq<(string Kind, string Value)> labels)
+            => codec.Decode(new EncodedBytes(CodecKind.Json, row.Data))
                 .Map(data => new RecordedEvent<TEvent>(
-                    held.Row.Stream,
-                    held.Row.Version,
-                    held.Row.Sequence,
-                    held.Row.At,
+                    row.Stream,
+                    row.Version,
+                    row.Sequence,
+                    row.At,
                     data,
-                    toSeq(held.Tags).Map(static tag => (tag.Kind, tag.Value))));
+                    labels));
     }
 
     private static Fin<Unit> Admitted(StreamKey stream, Option<Precondition> condition, Option<long> held)
@@ -353,4 +384,24 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
                            .Select(static row => new { row.RowId, row.Distance }))
                    .ToArrayAsync(env.Token))
                .Map(found => toSeq(found).Map(hit => (hit.RowId, SearchIndex.Similarity(index.Metric, hit.Distance)))));
+}
+
+file sealed class SqliteInterrupt : IDisposable {
+    private readonly sqlite3? _handle;
+    private readonly CancellationTokenRegistration _registration;
+
+    internal SqliteInterrupt(SqliteConnection connection, CancellationToken token) {
+        token.ThrowIfCancellationRequested();
+        if (token.CanBeCanceled && connection.Handle is { } handle) {
+            _handle = handle;
+            raw.sqlite3_progress_handler(handle, 1_000, static state => ((CancellationToken)state).IsCancellationRequested ? 1 : 0, token);
+            _registration = token.UnsafeRegister(static state => raw.sqlite3_interrupt((sqlite3)state!), handle);
+        }
+    }
+
+    public void Dispose() {
+        _registration.Dispose();
+        if (_handle is { } handle)
+            raw.sqlite3_progress_handler(handle, 0, func: null, v: null);
+    }
 }

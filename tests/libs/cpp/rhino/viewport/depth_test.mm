@@ -112,6 +112,30 @@ TEST_CASE("An invalid band cannot erase either buffer", "[rhino][viewport]") {
     CHECK(std::ranges::equal(depths, std::views::repeat(-1.0, depths.size())));
 }
 
+TEST_CASE("Cancellation leaves both buffers intact and a retry renders the same captured scene", "[rhino][viewport]") {
+    const auto camera = projection(20.0);
+    std::unique_ptr<rhino_depth_scene, decltype(&rhino_depth_scene_destroy)> scene{nullptr, rhino_depth_scene_destroy};
+    constexpr unsigned column = 2U;
+    constexpr unsigned row = 3U;
+    constexpr std::uint32_t object_id = 23U;
+    constexpr double elevation = 5.0;
+    const ON_Point point{ON_3dPoint{column + 0.5 - width / 2.0, height / 2.0 - row - 0.5, elevation}};
+    const rhino_depth_object captured{.geometry = &point, .mesh_parameters = nullptr, .id = object_id, .reserved = 0U};
+    REQUIRE(rhino_depth_scene_create(&camera, width, height, &captured, 1U, nullptr, 0U, std::out_ptr(scene)) == rhino_status_done);
+    std::array<double, pixels> depths{};
+    std::array<std::uint32_t, pixels> ids{};
+    depths.fill(-1.0);
+    ids.fill(53U);
+    const rhino_cancellation cancellation{.context = nullptr, .requested = [](void*) static { return true; }};
+    CHECK(rhino_depth_scene_render_interruptible(scene.get(), 0U, height, depths.data(), ids.data(), pixels, cancellation) == rhino_status_declined);
+    CHECK(std::ranges::equal(depths, std::views::repeat(-1.0, depths.size())));
+    CHECK(std::ranges::equal(ids, std::views::repeat(53U, ids.size())));
+    REQUIRE(rhino_depth_scene_render(scene.get(), 0U, height, depths.data(), ids.data(), pixels) == rhino_status_done);
+    CHECK(ids[row * width + column] == object_id);
+    CHECK(std::ranges::count(ids, 0U) == std::ssize(ids) - 1);
+    CHECK_THAT(depths[row * width + column], Catch::Matchers::WithinAbs(camera.CameraLocation().z - elevation, ON_ZERO_TOLERANCE));
+}
+
 TEST_CASE("Mesh capture preserves every face and matches an unsplit SDK image", "[rhino][viewport]") {
     const auto camera = projection(20.0);
     std::unique_ptr<ON_Mesh> ground{RhinoMeshPlane(ON_Plane{ON_3dPoint{0.0, 0.0, -2.0}, ON_3dVector::XAxis, ON_3dVector::YAxis}, ON_Interval{-7.0, 7.0}, ON_Interval{-5.5, 5.5}, 14, 11)};

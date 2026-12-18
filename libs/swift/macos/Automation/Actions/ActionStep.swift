@@ -42,16 +42,16 @@ public struct ActionPolicy: Sendable {
         public var replyLimit: Duration
         public var maximumCadence: Duration
         public var textStrokeSpacing: Duration
-        public var dragStepPixels: Double
+        public var dragStepPoints: Double
         public var dragStepRange: ClosedRange<Int>
         public var settle: Duration
 
         public init(
-            replyLimit: Duration = .seconds(120), maximumCadence: Duration = .milliseconds(80), textStrokeSpacing: Duration = .milliseconds(1), dragStepPixels: Double = 24,
+            replyLimit: Duration = .seconds(120), maximumCadence: Duration = .milliseconds(80), textStrokeSpacing: Duration = .milliseconds(1), dragStepPoints: Double = 24,
             dragStepRange: ClosedRange<Int> = 3...12, settle: Duration = .milliseconds(250)
         ) {
-            (self.replyLimit, self.maximumCadence, self.textStrokeSpacing, self.dragStepPixels, self.dragStepRange, self.settle) = (
-                replyLimit, maximumCadence, textStrokeSpacing, dragStepPixels, dragStepRange, settle
+            (self.replyLimit, self.maximumCadence, self.textStrokeSpacing, self.dragStepPoints, self.dragStepRange, self.settle) = (
+                replyLimit, maximumCadence, textStrokeSpacing, dragStepPoints, dragStepRange, settle
             )
         }
     }
@@ -155,7 +155,7 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
                 case (let frame?, _) where !frame.isEmpty: CGPoint(x: frame.midX, y: frame.midY)
                 case (_, _): nil
                 }
-            return point.map { point in Self(at: SIMD2(point.x, point.y)) }
+            return point.flatMap { point in Float(point.x).isFinite && Float(point.y).isFinite ? Self(at: SIMD2(point.x, point.y)) : nil }
         }
 
         public var description: String { at.coordinates }

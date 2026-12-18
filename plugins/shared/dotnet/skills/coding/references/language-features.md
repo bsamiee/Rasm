@@ -102,7 +102,7 @@ internal static class Arrays {
 
 ## [04]-[FIELD_BACKED_PROPERTIES]
 
-`field` names a property's backing field inside its accessors, and normalization on write and cached derivations declare no field. `init` accessors run for object initializers, constructor assignments, and `with`, every copy holds the normalized value:
+Use `field` for normalization on assignment or a memoized derivation from immutable inputs. `with` runs an `init` accessor for amended members and copies the others.
 
 ```csharp
 internal sealed class Profile {
@@ -115,6 +115,7 @@ internal sealed class Profile {
 
 - Normalizations that cannot fail (trim, case, rounding) sit in `init`, and a rule that rejects input belongs in its type's `From` factory
 - Cached getters (`field ??= …`) sit in a class, a record compares its cache and `with` copies a stale one
+- Use `Lazy<T>` when initializing the same value twice would publish two owners or repeat an effect
 - Value objects mark a cached member `[IgnoreMember]`
 - Positional record parameters passed through a property initializer (`= Name`) skip its accessor's normalization
 
@@ -147,34 +148,12 @@ internal static class Faces {
 
 ## [06]-[UNSAFE_ACCESSORS]
 
-Typed `[UnsafeAccessor]` externs replace reflection by string for every non-public host member, each declared on the type that owns its subject. Each owner cites proof that no public member, setting, or command states the same fact. `Viewport` is a host type with private `_scale` field and `Invalidate(bool)` method, `Host.Views` an internal type with static `Find(int)`:
+Use the host's public API for host operations. Use `[UnsafeAccessor]` only at a boundary with an explicit contract covering the nonpublic member and signature.
 
-```csharp
-internal static class Viewports {
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod)]
-    private static extern Viewport? Find([UnsafeAccessorType("Host.Views, Host")] object? owner, int serial);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_scale")]
-    private static extern ref double Scale(Viewport view);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method)]
-    private static extern void Invalidate(Viewport view, bool deep);
-
-    public static IO<Option<Viewport>> Open(int serial) => IO.lift(() => Optional(Find(owner: null, serial)));
-
-    public static IO<Unit> Zoomed(Viewport view, double factor)
-        => from scaled in IO.lift(() => Scale(view) *= factor)
-           from invalidated in IO.lift(() => Invalidate(view, deep: false))
-           select invalidated;
-}
-```
-
-- Externs named after their member omit `Name`, a member name the naming rules refuse an extern (`_scale`) sets it
-- `ref` returns write a field in place
-- Static member externs take their owner as an ignored first argument
-- `[UnsafeAccessorType]` names an owner, parameter, or return type no reference reaches by assembly-qualified name, typed `object?` at the call
-- Generics instantiated over an inaccessible type name it in their assembly-qualified name and read through a non-generic interface (`IDictionary`)
-- Renamed or removed members throw `MissingFieldException` or `MissingMethodException` at first call
+- Bind properties through their accessor methods. Match the declaring type, signature, and generic constraints
+- Pass a static target's declaring type as the first parameter. The runtime uses its type and ignores its value
+- Bind inaccessible signature types with `[UnsafeAccessorType]` on the relevant parameter or return value
+- Treat a missing member as a contract failure at the boundary. Make host capabilities depend on supported operations
 
 ## [07]-[CALLER_INFORMATION]
 
@@ -200,15 +179,19 @@ internal static class Searches {
 
 ## [08]-[CLOSED_TYPES]
 
-`closed` on a record or class limits its cases to its own assembly, and a switch naming each case needs no discard. `union` converts implicitly from each listed type, and one parameter replaces an overload per input type:
+Use `closed` for cases with a shared base. Use `union` for alternatives among existing input or output types.
 
-```csharp
-internal union Due(Instant, Duration) {
-    public Instant From(Instant now) => this switch { Instant at => at, Duration span => now + span };
-}
-```
+- Declare direct descendants in the base assembly and module. Seal terminal cases and mark further closed branches explicitly
+- Use every case type parameter in its closed base specification so the compiler can enumerate cases for a constructed base
+- Match cases explicitly in switch expressions. Give guarded cases an unguarded arm when the guard can fail
+- Handle the empty value of a generated union where default initialization can reach its consumer. Exhaustiveness alone permits that empty value
+- For value cases on allocation-sensitive paths, use typed `TryGetValue` and `HasValue` on an unboxed layout. Reading `Value` can still box
+- Use framework compiler types or PolySharp on a target lacking them. Match generated APIs against that project's reference assemblies
 
-- Switches missing a case report CS8509, and a `_` or `var` arm after every case hides the case a later change adds
-- Generic cases of a `closed` base use their type parameter in that base (CS9383), and an error base with generic cases stays `abstract`
-- `closed` needs `IsClosedTypeAttribute`, and `union` `UnionAttribute` and `IUnion`, from the target framework or a polyfill (PolySharp)
-- Projects with neither source of those types declare a Thinktecture `[RegularUnion]` or `[AdHocUnion]` type in place of `closed` and `union`
+## [09]-[UNION_SERIALIZATION]
+
+- Use explicit discriminator values for an owned wire schema whose cases can evolve independently. Keep tags stable when code names change
+- Use union token classification for discriminator-free contracts with disjoint token kinds. Read number handling before declaring them disjoint
+- Use `JsonUnionTypeStructuralClassifier` for object cases distinguishable by root property names. Classification must leave one case
+- Use a `JsonTypeClassifierFactory` when selection depends on a value, nested shape, or other evidence the root property classifier cannot use
+- Decode an empty union separately when `null` on the wire represents absence. Keep the wire case selection separate from domain validation

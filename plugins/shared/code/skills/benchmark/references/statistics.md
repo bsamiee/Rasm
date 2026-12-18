@@ -54,9 +54,9 @@ Wide spread takes its cause before more rounds, read from raw values in acquisit
 
 ## [03]-[COUNTS]
 
-Sampled counts come from separate groups of fresh processes with no pairing, as a stored record has no partner round:
-- Rank sum test counts (record, run) pairs with a higher run value, a tie counting half
-- Typical shift is the median of all differences between a run value and a record value, with limits cut from them once sorted
+Sampled counts compare 2 independent groups of fresh processes, one per build, as their noise is each process's own draw and holds no drift a pair cancels:
+- Rank sum test counts (base, head) pairs with a higher head value, a tie counting half
+- Typical shift is the median of all differences between a head value and a base value, with limits cut from them once sorted
 - Groups of equal size separate best, and `C(2r, r)` arrangements of labels bound the smallest probability they reach
 - Counts taking few distinct values tie often, and permuting labels over average ranks keeps probability exact where a table assumes none tie
 - Counts that jump between fixed levels (an allocator growing, a tier compiled) compare as shares of processes at each level

@@ -162,6 +162,8 @@ public enum ImageColorStep: Sendable {
     case contours(ContoursParameters, light: any MTLTexture, above: ImageColorTable, below: ImageColorTable, burn: ImageColorTable)
     case isolation(IsolationParameters, mask: any MTLTexture, outline: ImageColorTable, hatch: ImageColorTable? = nil)
 
+    public static func film(_ stock: FilmStock) -> Self { .film(stock.parameters) }
+
     func encode() throws(RenderingError) -> (function: String, record: ImageRecord) {
         let empty = ImageRecord()
         return switch self {

@@ -5,7 +5,8 @@ import { describe, expect } from 'vitest';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decode = (benchmarks: readonly object[], context: object = {}) => Effect.map(Report.decode(Formatter.formatJson({ context, benchmarks }), 'kernels', 'kernels.json'), ({ suite }) => suite);
+const read = (benchmarks: readonly object[], context: object = {}) => Report.decode(Formatter.formatJson({ context, benchmarks }), 'kernels', 'kernels.json');
+const decode = (benchmarks: readonly object[], context: object = {}) => Effect.map(read(benchmarks, context), ({ suite }) => suite);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -44,7 +45,54 @@ describe('Google Benchmark report', () => {
             );
 
             expect(suite.benchmarks[0]?.metrics).toMatchObject({ alloc_count: { samples: [2], budget: 'zero-tolerance' }, heap_growth: { samples: [-64], unit: 'bytes', sampling: 'context' }, blur_ms: { samples: [0.4], unit: 'ms' } });
-            expect(suite.forGate('stored').benchmarks.map(({ name }) => name)).toStrictEqual(['BM_Counted']);
+            expect(suite.comparable().benchmarks.map(({ name }) => name)).toStrictEqual(['BM_Counted']);
+        }),
+    );
+
+    it.effect('uses timing from the plain process and allocations from the counting process', () =>
+        Effect.gen(function* () {
+            const classes = { 'metrics/measurement': '{"invalid":{"sampling":"context"},"alloc_count":{"budget":"zero-tolerance"}}' };
+            const timed = yield* read(
+                [
+                    { name: 'Settled', cpu_time: 100, real_time: 110 },
+                    { name: 'Interrupted', cpu_time: 200, real_time: 210, invalid: 1 },
+                ],
+                classes,
+            );
+            const counted = yield* read(
+                [
+                    { name: 'Settled', cpu_time: 1000, real_time: 1100, alloc_count: 0 },
+                    { name: 'Interrupted', cpu_time: 2000, real_time: 2100, alloc_count: 3 },
+                ],
+                classes,
+            );
+
+            expect(timed.beside(counted).suite.comparable().benchmarks.map(({ name, metrics }) => [name, Record.map(metrics, ({ samples }) => samples)])).toStrictEqual([
+                ['Settled', { cpu_ns: [100], wall_ns: [110], alloc_count: [0] }],
+                ['Interrupted', { alloc_count: [3] }],
+            ]);
+        }),
+    );
+
+    it.effect('refuses cases skipped independently by the counting process', () =>
+        Effect.gen(function* () {
+            const timed = yield* read([{ name: 'OnlyTimed', real_time: 100 }, { name: 'Skipped', real_time: 3 }]);
+            const counted = yield* read([{ name: 'Skipped', skipped: true, skip_message: 'fixture unavailable' }]);
+
+            expect(timed.beside(counted).suite.erroredEntries()).toStrictEqual([
+                { benchmark: 'OnlyTimed', message: 'the counting process skipped it' },
+                { benchmark: 'Skipped', message: 'fixture unavailable' },
+            ]);
+        }),
+    );
+
+    it.effect('refuses to attach counts from a different workload', () =>
+        Effect.gen(function* () {
+            const classes = { 'metrics/measurement': '{"oracle":{"sampling":"context"},"alloc_count":{"budget":"zero-tolerance"}}' };
+            const timed = yield* read([{ name: 'Alternating', real_time: 100, oracle: 14 }], classes);
+            const counted = yield* read([{ name: 'Alternating', alloc_count: 0, oracle: 15 }], classes);
+
+            expect(timed.beside(counted).suite.erroredEntries()).toStrictEqual([{ benchmark: 'Alternating', message: 'workload digest differs between timing and counting processes' }]);
         }),
     );
 

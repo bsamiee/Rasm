@@ -81,7 +81,8 @@ INSTANTIATE_STITCHABLE("eetf", rgb_step, eetf_applied);
 INSTANTIATE_STITCHABLE("negative_desaturation", rgb_step, negative_desaturation_applied);
 INSTANTIATE_STITCHABLE("pbr_neutral", rgb_step, pbr_neutral_applied);
 INSTANTIATE_STITCHABLE("photoreceptor", rgb_step, photoreceptor_applied);
-INSTANTIATE_STITCHABLE("film", rgb_step, film_applied);
+
+[[stitchable]] auto film(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 { return metal::all(color == 0.0F) ? color : stepped(color, step, film_applied); }
 
 // --- [ACES]
 

@@ -265,7 +265,7 @@ impl Proxy {
             async |notifier| Ok::<_, !>(Relay { command, launch: Mutex::default(), state: watch::Sender::new(state), demand: Notify::new(), progress: ProgressDispatcher::new(), notifier });
         let hub = Hub::new(build).await.into_ok();
         let http = hub.http(bound, Arc::default(), StreamableHttpServerConfig::default());
-        Arc::new(Self { hub, http, timeouts, stopping })
+        Arc::new(Self { hub, timeouts, http, stopping })
     }
 
     #[must_use]

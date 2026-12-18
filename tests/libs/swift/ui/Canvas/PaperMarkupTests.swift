@@ -10,7 +10,7 @@ import Testing
 
 // --- [SUITE] ---------------------------------------------------------------------------
 
-@Suite(.enabled(if: Bundle.main.bundleIdentifier != nil, "PencilKit PKReplicaManager requires a bundled test host with CFBundleIdentifier")) @MainActor struct PaperMarkupTests {
+@MainActor struct PaperMarkupTests {
     private func pixels(of drawing: PKDrawing, in bounds: CGRect) throws -> Data {
         let nsImage = drawing.image(from: bounds, scale: 1)
         let cgImage = try #require(unsafe nsImage.cgImage(forProposedRect: nil, context: nil, hints: nil))

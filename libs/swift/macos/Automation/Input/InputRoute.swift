@@ -241,15 +241,17 @@ extension InputRoute {
 
     func post<Proof: Sendable>(
         _ input: consuming sending Input.Timeline, for process: pid_t, connection: ServerConnection, clock: some Clock<Duration>,
+        landing: (owner: pid_t, frame: CGRect, tolerance: CGFloat)? = nil,
         onActivated: (WindowActivation, Bool) async throws(AutomationError) -> AutomationError? = { activation, _ in Self.promote(activation) },
         beforeKeyboard: () async throws(AutomationError) -> Void = {}, matching verify: @escaping @Sendable ((userData: ClosedRange<Int64>, stateID: Int64)?) async throws(AutomationError) -> Proof,
         onReleased: (Input.Control) -> Void = { _ in }, onPosted: (Release?) -> Void = { _ in }
     ) async throws(AutomationError) -> (proof: Result<Proof, AutomationError>, posted: Int, restored: AutomationError?) {
         let failure = { @Sendable (reason: AutomationError.Reason) in AutomationError(reason) }
-        let (source, timeline) = (input.source, input.events)
+        let (source, timeline, dwell) = (input.source, input.events, input.dwellAfterLastEvent)
         let clear = { (transition: Input.Transition?) throws(AutomationError) in
             switch transition {
-            case .press(.button) where Self.buttons.contains(where: connection.holdsHardwareButton): throw failure(.hardwareButtonHeld)
+            case .press(.button(let button, _)) where Self.buttons.contains(where: connection.holdsHardwareButton) || (!Self.buttons.contains(button) && connection.holdsHardwareButton(button)):
+                throw failure(.hardwareButtonHeld)
             case .press, .update, .release, nil: ()
             }
         }
@@ -264,8 +266,8 @@ extension InputRoute {
         let points = timeline.filter { sample in !Self.keyed.contains(sample.event.type) }.map(\.event.location)
         let target =
             switch self {
-            case .window(let number): try Self.aimed(window: number, host: process, focusing: false, pointing: points, authenticating: keyboard, connection: connection)
-            case .focused(let number): try Self.aimed(window: number, host: process, focusing: true, pointing: points, authenticating: keyboard, connection: connection)
+            case .window(let number): try Self.aimed(window: number, host: process, focusing: false, pointing: points, landing: landing, authenticating: keyboard, connection: connection)
+            case .focused(let number): try Self.aimed(window: number, host: process, focusing: true, pointing: points, landing: landing, authenticating: keyboard, connection: connection)
             }
         let receiving = target.process
         let receiver = receiving.pid
@@ -297,7 +299,10 @@ extension InputRoute {
             var delivery = DeliveryState(start: clock.now)
             do throws(AutomationError) {
                 for (index, sample) in timeline.indexed() {
-                    try await AutomationError.catching(as: { (_: any Error) in .cancelled }, { try await clock.sleep(until: delivery.start.advanced(by: sample.offset), tolerance: .zero) })
+                    let deadline = delivery.start.advanced(by: sample.offset)
+                    if clock.now < deadline {
+                        try await AutomationError.catching(as: { (_: any Error) in .cancelled }, { try await clock.sleep(until: deadline, tolerance: .zero) })
+                    }
                     try AutomationError.checkCancellation()
                     var start = delivery.start
                     switch keyboard {
@@ -310,7 +315,9 @@ extension InputRoute {
                     try clear(sample.transition)
                     let leadEvent = index == pointed ? lead : nil
                     switch leadEvent {
-                    case let lead?: try deliver(lead, id(capacity - 1)).get()
+                    case let lead?:
+                        try deliver(lead, id(capacity - 1)).get()
+                        delivery.led = true
                     case nil: ()
                     }
                     try deliver(sample.event, id(index)).get()
@@ -324,7 +331,9 @@ extension InputRoute {
                     }
                     delivery.start = start
                     delivery.sent += 1
-                    delivery.led = delivery.led || leadEvent != nil
+                }
+                if dwell > .zero {
+                    try await AutomationError.catching(as: { (_: any Error) in .cancelled }, { try await clock.sleep(for: dwell, tolerance: .zero) })
                 }
             } catch { delivery.stopped = error }
             let (sent, led, stopped, pending) = (delivery.sent, delivery.led, delivery.stopped, delivery.pending)
@@ -366,13 +375,20 @@ extension InputRoute {
     // --- [RESOLUTION]
 
     private static func aimed(
-        window number: CGWindowID, host: pid_t, focusing: Bool, pointing points: [CGPoint], authenticating keyboard: Int?, connection: ServerConnection
+        window number: CGWindowID, host: pid_t, focusing: Bool, pointing points: [CGPoint], landing: (owner: pid_t, frame: CGRect, tolerance: CGFloat)?, authenticating keyboard: Int?,
+        connection: ServerConnection
     ) throws(AutomationError) -> Target {
         let described: WindowRecord =
             switch connection.window(id: number, reading: []) {
             case let described?: described
             case nil: throw .init(.absent)
             }
+        if let landing {
+            let actual = described.bounds
+            let expected = landing.frame
+            let drift = max(abs(actual.minX - expected.minX), abs(actual.minY - expected.minY), abs(actual.maxX - expected.maxX), abs(actual.maxY - expected.maxY))
+            guard described.ownerPID == landing.owner, drift <= landing.tolerance else { throw .init(.notOpen(nearest: nil)) }
+        }
         switch points.allSatisfy({ point in described.bounds.contains(point) }) {
         case true: ()
         case false: throw .init(.outsideWindow)

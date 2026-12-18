@@ -179,7 +179,7 @@ What each kind of application reports:
 | [INDEX] | [APPLICATION]        | [NOTICES]                                                                                  |
 | :-----: | :------------------- | :----------------------------------------------------------------------------------------- |
 |  [01]   | Target               | Everything: windows, dialogs, hides, announcements, exits                                  |
-|  [02]   | Attached, not target | Windows and dialogs with text and buttons, consent prompts, hangs and their reports, exits |
+|  [02]   | Attached, not target | Windows, dialog openings and closures, consent prompts, hangs and their reports, exits |
 |  [03]   | Not attached         | Nothing                                                                                    |
 
 Dialogs in an attached application other than the target name `applications open <application>` as their answer, as `act` reaches only the target. Applications no call has ever named reach no agent, so an agent working in an application launched elsewhere (a script, a test, another MCP server) names it once through `applications`.
@@ -187,10 +187,13 @@ Dialogs in an attached application other than the target name `applications open
 ## [08]-[STEPS]
 
 `act` sends a step to the selected application and returns the evidence it received:
-- Select the element's Accessibility action when available. For canvas input, capture the window with `view` and pass its window number as `in`
+- Select an Accessibility action when available. For canvas input, pass the `image` ID returned by `view` as `space`. Use `in` to select a window
+- `act`, `view` rectangles, and `inspect` point queries share the same pixel transform. Set `space: "screen"` for absolute screen points
+- A window's next capture replaces its image ID. Capture again after a window moves or closes before using image pixels
+- `inspect` with `at: [x, y]` reports the role, attributes, and actions from an Accessibility hit test. Pass its session reference to `act` to address the hit
 - Set `through: "window"` to exclude temporary window promotion. Set `from: "focused"` to request it when the target needs local focus
 - Background focus, chrome buttons, `Cmd+<key>`, and Chromium `contenteditable` route through `InputRoute.withActivation` or keyboard entry
-- Extension-owned windows resolve to their remote input window through `inputWindow`, and Chromium inputs fall back to `markedText()` on read-back
+- Extension-owned windows resolve to their remote input window through `inputWindow`, and Chromium inputs fall back to `textViaMarkers()` on read-back
 - `observe: ["pixels"]` checks for a drawing change in the element or window when visual feedback is the expected effect
 - `accepted` records action acknowledgement. `posted` records the send and `delivered` confirms process receipt
 - `change` and `value` report an observed result. Read the affected window or value when dispatch stops at `unanswered` or `unansweredMayHaveRun`

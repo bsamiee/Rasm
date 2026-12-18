@@ -42,13 +42,22 @@ struct PassMeasurements: Sendable {
     let heap: any MTL4CounterHeap
     let frequency: UInt64
 
-    init(labels: [String], device: any MTLDevice) throws(RenderingError) {
-        let descriptor = MTL4CounterHeapDescriptor()
-        descriptor.type = .timestamp
-        descriptor.count = labels.count * 2
-        self.labels = labels
+    init(labels: [String], device: any MTLDevice, reusing recycled: (any MTL4CounterHeap)?) throws(RenderingError) {
+        let count = labels.count * 2
         let mapError: (NSError) -> RenderingError.Reason = { error in .creationFailed(.counterHeap, error) }
-        self.heap = try RenderingError.bridging(as: mapError) { try device.makeCounterHeap(descriptor: descriptor) }
+        self.labels = labels
+        self.heap =
+            switch recycled {
+            case let heap? where heap.count >= count: heap
+            default:
+                try RenderingError.bridging(as: mapError) {
+                    let descriptor = MTL4CounterHeapDescriptor()
+                    descriptor.type = .timestamp
+                    descriptor.count = count
+                    return try device.makeCounterHeap(descriptor: descriptor)
+                }
+            }
+        heap.invalidateCounterRange(0..<count)
         self.frequency = device.queryTimestampFrequency()
     }
 

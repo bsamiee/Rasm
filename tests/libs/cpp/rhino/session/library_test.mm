@@ -78,3 +78,34 @@ TEST_CASE("A stale or off-thread release cannot retire the replacement display r
     library.ownership.reset();
     CHECK(released == std::array{1U, 1U});
 }
+
+TEST_CASE("Reopening a product leaves its closed session and registrations retired", "[rhino][session]") {
+    ON::Begin();
+    std::array released{0U, 0U};
+    test::Library_session first;
+    REQUIRE(first.opened == rhino_status_done);
+    auto* const closed = first.ownership.get();
+    rhino_display_list list{};
+    list.scale = 1.0;
+    rhino_display_callbacks callbacks{
+        .on = [](void*, const rhino_display_event*) static { return rhino_status_done; },
+        .released = [](void* context) static { ++*static_cast<unsigned*>(context); },
+        .context = &released.front()
+    };
+    rhino_handle retired{};
+    REQUIRE(rhino_display_list_add(closed, &list, callbacks, &retired) == rhino_status_done);
+    first.ownership.reset();
+    CHECK(released == std::array{1U, 0U});
+
+    const test::Library_session reopened{.product = first.product};
+    REQUIRE(reopened.opened == rhino_status_done);
+    callbacks.context = &released.back();
+    rhino_handle current{};
+    REQUIRE(rhino_display_list_add(reopened.ownership.get(), &list, callbacks, &current) == rhino_status_done);
+    CHECK(rhino_release(closed, current) == rhino_status_missing);
+    CHECK(rhino_release(reopened.ownership.get(), retired) == rhino_status_mismatched);
+    rhino_close(closed);
+    CHECK(released == std::array{1U, 0U});
+    REQUIRE(rhino_release(reopened.ownership.get(), current) == rhino_status_done);
+    CHECK(released == std::array{1U, 1U});
+}

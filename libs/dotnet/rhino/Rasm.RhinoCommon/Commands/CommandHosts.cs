@@ -21,10 +21,25 @@ public sealed record PromptState(string Text, string Default, Seq<LocalizeString
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class ActiveCommands {
+    public static IO<Seq<Guid>> Stack { get; } = IO.lift(ReadStack).OnMainThread;
+
+    public static IO<Option<Guid>> Current => Stack.Map(static stack => stack.Last);
+
+    public static Condition<Option<RhinoDoc>> IsCurrent(CommandDefinition command)
+        => new(document => IO.lift(() => (
+            HasDocument: document.ForAll(doc => doc.RuntimeSerialNumber == RhinoDoc.ActiveDoc?.RuntimeSerialNumber),
+            Id: Command.LookupCommandId(command.EnglishName, searchForEnglishName: true)))
+            .Bind(target => Current.Map(current => target.HasDocument && target.Id != Guid.Empty && current == Some(target.Id))).OnMainThread) {
+            Changed = static _ => Changed.Signal(),
+            Menus = true,
+        };
+
     public static HostEvent<Seq<Guid>> Changed { get; } =
         (HostEvent.Of<CommandEventArgs>(static handler => Command.BeginCommand += handler, static handler => Command.BeginCommand -= handler)
             + HostEvent.Of<CommandEventArgs>(static handler => Command.EndCommand += handler, static handler => Command.EndCommand -= handler))
-        .Choose(static _ => Some(Conversions.Rows(Command.GetCommandStack()).Strict()));
+        .PerTurn().Choose(static _ => Some(ReadStack()));
+
+    private static Seq<Guid> ReadStack() => Conversions.Rows(Command.GetCommandStack()).Strict();
 
     public static HostEvent<PromptState> Prompted { get; } =
         HostEvent.Of<CommandPromptChangedEventArgs>(static handler => RhinoApp.CommandPromptChanged += handler, static handler => RhinoApp.CommandPromptChanged -= handler)

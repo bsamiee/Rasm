@@ -238,10 +238,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
             ? Some<Shortcut>(new Shortcut.Pressed(ConsoleKey.D1 + index) { Modifiers = KeyModifiers.None })
             : None;
         View name = Captioned(held, face, new Text(face.Name) { Role = TypeRole.Label, MaxLines = 1 });
-        Option<View> caption = Arrangement is Arrangement.Sheets { Callouts: true } ? None
-            : Some((film?.CaptionMin ?? None).Map(width => (View)new Fitted(name with {
-                BoxSizing = BoxSizing.Content with { Width = Sizing.Fill with { Limits = new Limits(width, None) } },
-            }, new Layers())).IfNone(name));
+        Option<View> caption = Arrangement is Arrangement.Sheets { Callouts: true } ? None : Some(name);
         Seq<View> body = Arrangement is Arrangement.Sheets ? [] : Bodied(face, held, row.Key, Layout, Relaid, Pictures);
         Item<T> shown = Arrangement is Arrangement.Sheets || film is { CaptionMin.IsSome: true }
             ? face with { Actions = [], Note = Arrangement is Arrangement.Sheets { Callouts: true } ? None : face.Note }
@@ -369,11 +366,14 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
                 };
             }).Strict();
             Option<View> track = Track.Filter(_ => !shown.IsEmpty).Map<View>(draw => {
-                Seq<float> starts = widths.Scan(0f, (left, width) => left + width + spacing);
-                Seq<(T Item, float Start, float End)> spans = shown.Zip(widths).Zip(starts, static (pair, start) => (pair.First.Item.Item, start, start + pair.Second)).Strict();
+                Ruler ruler = Ruler.Of(widths, spacing);
+                Seq<(T Item, float Start, float End)> spans = shown.Map((row, index) => {
+                    (float start, float extent) = ruler.At(index);
+                    return (row.Item.Item, start, start + extent);
+                }).Strict();
                 View below = draw(spans);
                 return new Layers(below.Stretched(PhysicalAxis.Horizontal)) {
-                    BoxSizing = new BoxSizing(new Sizing.Fixed(new Metric.Points(spans[^1].End)), Sizing.Content),
+                    BoxSizing = new BoxSizing(new Sizing.Fixed(new Metric.Points(ruler.Total)), Sizing.Content),
                 };
             });
             View Tile(OutlineRow<(T Item, Item<T> Face)> row, int index, float width) {

@@ -122,20 +122,25 @@ public sealed record Dispatch(Seq<PaneChange> Changes, Seq<IO<Unit>> Effects, Fr
         return new Dispatch(changes, Effects + gone.Choose(prior.Trees.Find).Map(static tree => IO.lift(tree.Outlines.Dispose)), schedule) { Taken = Taken, Lifted = Lifted };
     }
 
-    private static Seq<TouchShape> Touching(PaneTree tree)
-        => from layout in tree.Index.Values.ToSeq()
-           let interactive = Interactive(layout)
-           where (interactive || layout.View.Hovers) && !layout.Path.Inits.Exists(prefix => prefix.Count > 0
-               && prefix.Count < layout.Path.Count && tree.Index.Find(prefix).Exists(Interactive))
-           from frame in tree.Visible(layout.Path).ToSeq()
-           select new TouchShape(frame, layout.Corners, interactive
-               ? layout.Preorder.Fold(Touches.Press, static (flags, node) =>
-                   flags | (!node.View.Behavior.Menu.IsEmpty || node.View is View.Opening { Trigger: Trigger.Secondary or Trigger.Held }
-                       || node.View.Behavior.Part.Exists(static part => part is Part.Press { Secondary.IsSome: true }) ? Touches.Menu : Touches.None)
-                       | (node.View.Behavior.Part.Exists(static part => part is Part.Navigate) ? Touches.Scroll | Touches.Magnify
-                           : node.View.Case<View.Scroll>().IsSome ? Touches.Scroll : Touches.None))
-               : Touches.None);
+    private static Seq<TouchShape> Touching(PaneTree tree) {
+        return Within(tree.Layout);
 
-    private static bool Interactive(LayoutNode node)
-        => node.HasBackground || node.View.Behavior.Part.IsSome || node.View.Behavior.Drop.IsSome || !node.View.Behavior.Menu.IsEmpty || node.View is View.Opening;
+        Seq<TouchShape> Within(LayoutNode layout)
+            => layout.View.Behavior switch {
+                _ when !layout.Visible => [],
+                var behavior when layout.HasBackground || behavior.Part.IsSome || behavior.Drop.IsSome || !behavior.Menu.IsEmpty || layout.View is View.Opening
+                    => Frame(layout, TouchKinds(layout)),
+                _ => (layout.View.Hovers ? Frame(layout, Touches.None) : []) + layout.Children.Bind(Within),
+            };
+
+        Seq<TouchShape> Frame(LayoutNode layout, Touches kinds)
+            => tree.Visible(layout.Path).Map(frame => new TouchShape(frame, layout.Corners, kinds)).ToSeq();
+
+        static Touches TouchKinds(LayoutNode layout)
+            => layout.Preorder.Fold(Touches.Press, static (flags, node) =>
+                flags | (!node.View.Behavior.Menu.IsEmpty || node.View is View.Opening { Trigger: Trigger.Secondary or Trigger.Held }
+                    || node.View.Behavior.Part.Exists(static part => part is Part.Press { Secondary.IsSome: true }) ? Touches.Menu : Touches.None)
+                    | (node.View.Behavior.Part.Exists(static part => part is Part.Navigate) ? Touches.Scroll | Touches.Magnify
+                        : node.View is View.Scroll ? Touches.Scroll : Touches.None));
+    }
 }

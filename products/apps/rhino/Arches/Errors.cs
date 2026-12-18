@@ -26,6 +26,7 @@ internal sealed partial class ArchReason : IFaultReason {
     public static readonly ArchReason CamberPassed = new("More camber and it is a segmental arch");
     public static readonly ArchReason SpanFollows = new("Smaller and the span is no opening");
     public static readonly ArchReason LobesFew = new("Two lobes is the fewest");
+    public static readonly ArchReason LobesMany = new("The profile has too many lobes");
 
     // --- [PLACE]
 
@@ -37,6 +38,8 @@ internal sealed partial class ArchReason : IFaultReason {
     public static readonly ArchReason NoArch = new("One arch is the least");
     public static readonly ArchReason RingsOverlap = new("Closer and the rings overlap");
     public static readonly ArchReason CurveShort = new("The curve is too short for these arches");
+    public static readonly ArchReason CurveSetsSpan = new("The curve, bay count and piers set the span");
+    public static readonly ArchReason ModelViewport = new("Place the arch in a model viewport or an active layout detail");
 
     // --- [STONES]
 
@@ -59,6 +62,7 @@ internal sealed partial class ArchReason : IFaultReason {
     public static readonly ArchReason Degenerate = new("Span has no length or runs along its normal");
     public static readonly ArchReason Line = new("This arch is a line. Pull it outward to make stones first");
     public static readonly ArchReason JointMissed = new("A joint crosses no edge of the ring");
+    public static readonly ArchReason GravityOutsideSection = new("Gravity acts across the arch face");
     public static readonly ArchReason WallMissed = new("No arch stands in the wall");
 
     public string Message { get; }

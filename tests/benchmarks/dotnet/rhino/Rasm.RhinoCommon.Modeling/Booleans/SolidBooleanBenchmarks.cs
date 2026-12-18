@@ -4,13 +4,6 @@ using Rasm.RhinoCommon.Modeling.Booleans;
 
 namespace Rasm.RhinoCommon.Modeling.Benchmarks.Booleans;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-public enum BooleanPreparation {
-    Direct = 0,
-    Prepared = 1,
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Booleans")]
@@ -25,9 +18,6 @@ public class SolidBooleanBenchmarks {
     [Params(4, 16, 64)]
     public int Openings { get; init; }
 
-    [ParamsAllValues]
-    public BooleanPreparation Preparation { get; init; }
-
     [GlobalSetup]
     public void Prepare() {
         const double Bay = 3d;
@@ -41,8 +31,7 @@ public class SolidBooleanBenchmarks {
             return Brep.CreateFromBox(new BoundingBox(center - width / 2d, -Thickness, 0.9d, center + width / 2d, 2d * Thickness, 2.7d));
         }).Strict();
         _volume = (Openings * Bay * Height - widths.Sum() * 1.8d) * Thickness;
-        _difference = new SolidBoolean(SetOperation.Difference) { Prepare = Preparation is BooleanPreparation.Prepared }
-            .Run(ModelGrid.Model, new Operands<Brep>([_wall], _voids));
+        _difference = new SolidBoolean(SetOperation.Difference).Run(ModelGrid.Model, new Operands<Brep>([_wall], _voids));
     }
 
     [Benchmark]

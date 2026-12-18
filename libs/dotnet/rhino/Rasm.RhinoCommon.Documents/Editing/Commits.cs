@@ -50,12 +50,26 @@ public static class Commits {
             from outcome in IO.liftVAsync(() => edit.RunAsync(scope)).Try().Run().As()
             from ended in IO.lift(() => Fault.Unless(doc.EndUndoRecord(serial), RhinoReason.Declined, serial)).OnMainThread
                 .MapFail(failure => outcome.Match(_ => failure, original => Error.Many(Seq(original, failure))))
-            from recorded in IO.lift(() => doc.GetUndoRecords() is [var first, ..] && first.SerialNumber == serial).OnMainThread
+            from position in IO.lift(() => System.Array.FindIndex(doc.GetUndoRecords(), record => record.SerialNumber == serial)).OnMainThread
             from committed in outcome.Match(
-                Succ: value => IO.pure(new Committed<T>(value, recorded ? new Recording.Own(serial) : new Recording.Empty())),
-                Fail: error => when(recorded, UndoRecords.Undo(doc) >> IO.lift(doc.ClearRedoRecords).OnMainThread).As()
+                Succ: value => IO.pure(new Committed<T>(value, position >= 0 ? new Recording.Own(serial) : new Recording.Empty())),
+                Fail: error => Rollback(doc, serial, position)
                     .MapFail(failure => Error.Many(Seq(error, failure))) >> IO.fail<Committed<T>>(error))
             select committed).Uninterrupted);
+
+    private static IO<Unit> Rollback(RhinoDoc doc, uint serial, int position)
+        => position switch {
+            < 0 => unitIO,
+            0 => (from owned in IO.lift(() => Fault.Unless(doc.GetUndoRecords() is [var first, ..] && first.SerialNumber == serial, RhinoReason.Mismatched, serial))
+                  from undone in UndoRecords.Undo(doc)
+                  from redone in IO.lift(() => doc.GetRedoRecords() switch {
+                      [var only] when only.SerialNumber == serial => IO.lift(doc.ClearRedoRecords),
+                      [] => unitIO,
+                      _ => IO.fail<Unit>(Fault.Of(RhinoReason.Mismatched, serial)),
+                  }).Flatten()
+                  select unit).OnMainThread,
+            _ => IO.fail<Unit>(Fault.Of(RhinoReason.Mismatched, serial, position)),
+        };
 
     // --- [REDRAW]
 

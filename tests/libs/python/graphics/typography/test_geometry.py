@@ -1,15 +1,19 @@
 """Outline geometry the rebuilds share: Mohreh Italic boolean regressions, affine area/winding equivariance, boolean inclusion-exclusion, and analytic mitered offset laws."""
 
-from itertools import pairwise
+import gc
+from itertools import chain, pairwise, repeat
 import math
 
 from fontTools.misc.transform import Transform
 from hypothesis import given, strategies
 import pytest
 
+from rasm.testing.bench import fixture_cache_filter
+from rasm.testing.fonts import probe_font
 from rasm.typography.faces.glyphs import Point
 from rasm.typography.outlines.measure import perimeter
-from rasm.typography.outlines.paths import area, offset, union
+from rasm.typography.outlines.paths import area, groups, offset, union
+from rasm.typography.shaping.runs import Binary
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -19,6 +23,11 @@ _ELL_AREA = 240.0 * 80.0 + 90.0 * 240.0
 _COORD = strategies.floats(min_value=-200.0, max_value=200.0, allow_nan=False)
 _EXTENT = strategies.floats(min_value=20.0, max_value=200.0, allow_nan=False)
 _RECTANGLE = strategies.tuples(_COORD, _COORD, _EXTENT, _EXTENT)
+_BOUNDED = (
+    pytest.param(20, id="peak", marks=pytest.mark.limit_memory("8 MB")),
+    pytest.param(20, id="leaks", marks=pytest.mark.limit_leaks("0 B", filter_fn=fixture_cache_filter())),
+    pytest.param(20, id="objects", marks=pytest.mark.limit_leaked_objects()),
+)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -175,3 +184,21 @@ def test_offset_zero_and_float32_underflow_preserve_shape(distance: float) -> No
 def test_offset_full_erosion_empties_outline() -> None:
     """Eroding past half the shorter side empties the rectangle."""
     assert not offset(_rect(10.0, 20.0, 90.0, 180.0), -45.0)
+
+
+# --- [MEMORY]
+
+
+@pytest.fixture(scope="module")
+def glyphs() -> tuple[tuple[tuple[Point, ...], ...], ...]:
+    """Returns the outline of every probe glyph that fills any area, drawn outside the budgets that read it."""
+    binary = Binary(data=probe_font(22, with_features=True)[0])
+    return tuple(outline for name in binary.order if (outline := binary.outline(name)) and area(outline) > 0)
+
+
+@pytest.mark.parametrize("repeats", _BOUNDED)
+def test_groups_stay_bounded_and_keep_no_native_path(glyphs: tuple[tuple[tuple[Point, ...], ...], ...], repeats: int) -> None:
+    """Fill groups of every probe glyph, taken again and again, peak under 8 MB and keep no native path, contour, or Python object once each result is released and the free lists drained."""
+    filled = all(map(groups, chain.from_iterable(repeat(glyphs, repeats))))
+    gc.collect()
+    assert filled

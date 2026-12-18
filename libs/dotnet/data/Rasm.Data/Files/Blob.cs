@@ -51,7 +51,14 @@ public closed record BlobSource {
 }
 
 public sealed record FileReceipt(string Key, long ByteCount, ContentDigest Digest, Option<(ulong VolumeId, ulong FileId)> FileId = default,
-    Option<Revision> Revision = default);
+    Option<Revision> Revision = default) {
+    public Operation<bool> Confirm()
+        => Blob.Read(Key, (metadata, content) => metadata.ByteCount == ByteCount
+            ? metadata.Digest.Filter(digest => digest.Kind == Digest.Kind).Match(
+                Some: held => IO.pure(held == Digest),
+                None: () => ContentDigest.Compute(Digest.Kind, content).Map(held => held == Digest))
+            : IO.pure(value: false)).Map(static found => found.Exists(identity));
+}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

@@ -54,14 +54,15 @@ Reuse binary archives across configurations through `VCPKG_BINARY_SOURCES`. vcpk
 
 ## [04]-[EXPORT]
 
-Use one export set for the installed targets, Common Package Specification metadata, and software bill of materials.
+Use one export set for installed targets and derive package metadata and the software bill of materials from that set.
 
 ```cmake
 install(PACKAGE_INFO core EXPORT core DEFAULT_TARGETS core)
 install(SBOM core EXPORTS core)
 ```
 
-- Declare version, license, and homepage on the package's `project()`. Use metadata options on install rules when package metadata differs
-- Install a script config with `install(EXPORT ...)` and a package config file for consumers requiring CMake scripts
-- Use namespaced targets from `find_package()` for exported dependencies. A static library's private link dependencies can still reach consumers
-- Enclose build-only dependencies in `$<BUILD_LOCAL_INTERFACE:...>` and keep dependencies required by installed consumers
+- Keep package metadata in `project()` and supply install metadata only when it differs from the project
+- Publish a script config with `install(EXPORT ...)` when consumers require CMake setup beyond declarative package metadata. Resolve imported dependency targets before loading the generated targets file
+- Keep exported dependencies as imported targets. Static archives leave link-only dependencies for the final consumer to resolve, including dependencies linked privately
+- Scope targets used only within the current build to `$<BUILD_LOCAL_INTERFACE:...>`. Express installed include roots relative to the prefix so moving it preserves dependency resolution
+- Generate the SBOM from export membership. Keep link dependencies visible as targets, with conditional link-only requirements under `LINK_ONLY` where the generator requires it

@@ -19,7 +19,6 @@ struct Site {
     float pixel;
     metal_display_encoding encoding;
     half4 color;
-    metal::half2x4 slope;
     const device half4* colors;
     const device uchar* payload;
     metal::texture2d<half> image;
@@ -135,18 +134,16 @@ template <typename Effect, typename At>
 
 // --- [VIEWS]
 
-template <typename Effect>
 [[gnu::always_inline]] static inline auto view_site(
-    const float2 position, const half4 color, const float4 bounds, const device void* const record, const device half4* const palette, const metal::texture2d<half> image) -> Site {
+    const float2 position, const half4 color, const float4 bounds, const device uchar* const payload, const device half4* const palette, const metal::texture2d<half> image) -> Site {
     return {
         bounds,
         position,
         swiftui_pixel_width(position),
         swiftui_display_encoding(palette[0], palette[1]),
         color,
-        metal::half2x4(metal::dfdx(color), metal::dfdy(color)),
         palette + 2,
-        payload_of<Effect>(record),
+        payload,
         image
     };
 }
@@ -159,7 +156,7 @@ template <typename Effect, typename At>
 template <typename Effect>
 [[stitchable]] half4 color_effect(
     const float2 position, const half4 color, const float4 bounds, const device void* const record, const int size, const device half4* const palette, const int, const metal::texture2d<half> image) {
-    return whole<Effect>(view_site<Effect>(position, color, bounds, record, palette, image), record, size);
+    return whole<Effect>(view_site(position, color, bounds, payload_of<Effect>(record), palette, image), record, size);
 }
 
 template <typename Effect>
@@ -173,7 +170,7 @@ template <typename Effect>
     const metal::texture2d<half> image,
     const device void* const limit,
     const int limit_size) {
-    return applied<Effect>(view_site<Effect>(position, color, bounds, record, palette, image), record, size, image, limit, limit_size);
+    return applied<Effect>(view_site(position, color, bounds, payload_of<Effect>(record), palette, image), record, size, image, limit, limit_size);
 }
 
 template <typename Effect>
@@ -185,7 +182,7 @@ template <typename Effect>
     const device half4* const palette,
     const int,
     const metal::texture2d<half> image) {
-    return whole<Effect>(Layer_site{view_site<Effect>(position, half4(0.0H), bounds, record, palette, image), layer}, record, size);
+    return whole<Effect>(Layer_site{view_site(position, half4(0.0H), bounds, payload_of<Effect>(record), palette, image), layer}, record, size);
 }
 
 template <typename Effect>
@@ -199,7 +196,7 @@ template <typename Effect>
     const metal::texture2d<half> image,
     const device void* const limit,
     const int limit_size) {
-    return applied<Effect>(Layer_site{view_site<Effect>(position, half4(0.0H), bounds, record, palette, image), layer}, record, size, image, limit, limit_size);
+    return applied<Effect>(Layer_site{view_site(position, half4(0.0H), bounds, payload_of<Effect>(record), palette, image), layer}, record, size, image, limit, limit_size);
 }
 
 #define INSTANTIATE_EFFECT(name, form, ...) \
@@ -219,20 +216,7 @@ static inline auto texture_site(const uint2 pixel,
     const float2 texel = 0.5F / float2(source.get_width(), source.get_height());
     const float2 position = (float2(pixel) + 0.5F) * frame.pixel;
     const SwiftUI::Layer layer{source, {float2(scale.x, 0.0F), float2(0.0F, scale.y), float2(0.0F), texel, 1.0F - texel}};
-    const auto read = [&](const float2 offset) { return layer.sample(position + offset * frame.pixel); };
-    const half4 color = read(float2(0.0F));
-    return {
-        {float4(float2(0.0F), float2(extent) * frame.pixel),
-            position,
-            frame.pixel,
-            frame.encoding,
-            color,
-            metal::half2x4(read(float2(1.0F, 0.0F)) - color, read(float2(0.0F, 1.0F)) - color),
-            colors,
-            payload,
-            image},
-        layer
-    };
+    return {{float4(float2(0.0F), float2(extent) * frame.pixel), position, frame.pixel, frame.encoding, layer.sample(position), colors, payload, image}, layer};
 }
 
 template <typename Effect>

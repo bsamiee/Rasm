@@ -20,27 +20,37 @@ typedef enum __attribute__((flag_enum)) metal_denoise_flags : uint32_t {
     metal_denoise_flags_none = 0U,
     metal_denoise_flags_clean_aux = 1U << 0U,
     metal_denoise_flags_directional = 1U << 1U,
-    metal_denoise_flags_ldr_srgb = 1U << 2U
+    metal_denoise_flags_ldr_srgb = 1U << 2U,
+    metal_denoise_flags_ldr_linear = 1U << 3U
 } metal_denoise_flags;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+typedef struct metal_denoise_plane {
+    void* _Nullable buffer;
+    uint64_t byte_offset;
+    uint64_t row_bytes;
+    metal_pixel_format format;
+} metal_denoise_plane;
+
 typedef struct metal_denoise_request {
-    void* _Nullable image_buffer;
-    void* _Nullable output_buffer;
-    void* _Nullable albedo_buffer;
-    void* _Nullable normal_buffer;
+    metal_denoise_plane image;
+    metal_denoise_plane output;
+    metal_denoise_plane albedo;
+    metal_denoise_plane normal;
     uint32_t width;
     uint32_t height;
     float input_scale;
-    metal_pixel_format format;
     metal_denoise_kind kind;
     metal_denoise_quality quality;
     metal_denoise_flags flags;
+    uint32_t memory_budget_mib;
     uint32_t reserved;
 } metal_denoise_request;
 
-static_assert(sizeof(metal_denoise_request) == 64U);
+static_assert(sizeof(metal_denoise_plane) == 32U);
+static_assert(alignof(metal_denoise_plane) == 8U);
+static_assert(sizeof(metal_denoise_request) == 160U);
 static_assert(alignof(metal_denoise_request) == 8U);
 
 // --- [ERRORS] --------------------------------------------------------------------------

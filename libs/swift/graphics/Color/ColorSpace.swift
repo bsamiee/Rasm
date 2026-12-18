@@ -715,6 +715,10 @@ extension ColorGamut {
     fileprivate var fromXYZMatrix: simd_double3x3 { basis.fromXYZ }
     private var lmsToLinearMatrix: simd_double3x3 { basis.lmsToLinear }
 
+    public func convertLinear(_ components: SIMD3<Double>, to destination: Self) -> SIMD3<Double> {
+        self == destination ? components : destination.fromXYZMatrix * (toXYZMatrix * components)
+    }
+
     public func decodeTransfer(_ encoded: SIMD3<Double>) -> SIMD3<Double> {
         switch self {
         case .sRGB, .displayP3:

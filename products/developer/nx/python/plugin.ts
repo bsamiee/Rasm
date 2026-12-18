@@ -2,7 +2,6 @@ import { lstatSync, readdirSync, readlinkSync, statSync } from 'node:fs';
 import { basename, dirname, join, posix, resolve } from 'node:path';
 import { escapeGlob, hashArray, type TargetConfiguration } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
-import { BenchGate } from '@rasm/benchmark/gate';
 import { NxError } from '@rasm/nx/errors';
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
@@ -338,7 +337,10 @@ const plugin = Plugin({
                                 const d = manifests[id]?.project;
                                 return (matches.includes(STUBS) || !(d?.classifiers ?? []).includes('Typing :: Stubs Only')) && Array.match(Record.keys(d?.['entry-points'] ?? {}), { onEmpty: Function.constTrue, onNonEmpty: loads });
                             });
-                            return { group: group?.name, selection, importInputs: [...dirInputs, ...fileInputs], plugins: localNames(plugins, context.readProjectName).filter((n) => n !== nxName) };
+                            const includes = (name: string) => Option.exists(Option.fromUndefinedOr(providers.get(name)), (ids) =>
+                                !declaredClosure.isDisjointFrom(ids) || groups.some((id) => !groupClosures.getOrInsertComputed(id, () => reachDeclared([id])).isDisjointFrom(ids)),
+                            );
+                            return { group: group?.name, selection, includes, importInputs: [...dirInputs, ...fileInputs], plugins: localNames(plugins, context.readProjectName).filter((n) => n !== nxName) };
                         });
                     const check = (
                         command: Array.NonEmptyReadonlyArray<string>,
@@ -362,7 +364,7 @@ const plugin = Plugin({
                     ) =>
                         Option.gen(function* () {
                             yield* Array.isReadonlyArrayNonEmpty(folders) ? Option.some(folders) : Option.none();
-                            const { group, selection, importInputs, plugins } = yield* select(matches);
+                            const { group, selection, includes, importInputs, plugins } = yield* select(matches);
                             const venv = UndefinedOr.map(environmentPath, (at) => posix.relative(root, posix.join(at, toolchain, hashArray([root, ...selection]), group ?? '.venv')));
                             const entryEnv = { ...assignments, ...(scoped && { UV_LOCKED: 'true' }), ...UndefinedOr.match(venv, { onUndefined: () => ({ VIRTUAL_ENV: '' }), onDefined: (at) => ({ UV_PROJECT_ENVIRONMENT: at }) }) };
                             const uv = (verb: 'run' | 'sync', extra: readonly string[], project: string) => ['uv', verb, ...extra, locked ? '--locked' : '--frozen', '--no-active', '--project', project, ...selection, '--all-extras', '--no-default-groups', ...flag('--group', group)];
@@ -402,7 +404,7 @@ const plugin = Plugin({
                                     const args = [...command, ...list([...folders, ...extraFiles].map((at) => NxWorkspace.relativize(cwd, at))), ...scopedArgs];
                                     const matchedAny = globs.flatMap((p) => hits.get(p) ?? []).some((f) => !skipped.has(f) && (!scoped || outside.isDisjointFrom(new Set(NxWorkspace.ancestors(f)))));
                                     return matchedAny
-                                        ? Option.some({ prefix, sync, entry: { command: [...prefix, ...args], cwd, env: entryEnv }, noSyncEntry: { command: [...noSyncPrefix, ...args], cwd, env: entryEnv }, inputs: [...baseInputs, ...excluded.map(excluding)], help: Plugin.help(`uv run ${command.join(' ')} --help`) })
+                                        ? Option.some({ prefix, sync, includes, entry: { command: [...prefix, ...args], cwd, env: entryEnv }, noSyncEntry: { command: [...noSyncPrefix, ...args], cwd, env: entryEnv }, inputs: [...baseInputs, ...excluded.map(excluding)], help: Plugin.help(`uv run ${command.join(' ')} --help`) })
                                         : Option.none();
                                 },
                             };
@@ -558,7 +560,10 @@ const plugin = Plugin({
                             const publishOpts = { commands: Array.make(Array.make('uv', '--project', root, 'publish', ...publishIndex, '{args.file}')), preview: [Array.make('uv', '--project', root, 'publish', '--dry-run', ...publishIndex, '{args.file}')], credentials: ['ACTIONS_ID_TOKEN_REQUEST_URL'] };
                             const publishTarget = publishable ? context.publish({ dependsOn: [context.targetName('build')], files: ['**/*.whl', '**/*.tar.gz'], options: publishOpts, help: 'uv publish --help' }) : undefined;
                             const testTarget = planned.test.pipe(
-                                Option.map((t) => ({ verb: 'test', target: { executor: 'nx:run-commands', cache: true, options: t.entry, inputs: Array.dedupe(t.inputs), metadata: { help: t.help } } satisfies TargetConfiguration })),
+                                Option.map((t) => {
+                                    const flags = [...(t.includes('hypothesis') ? ['--hypothesis-seed'] : []), ...(t.includes('pytest-randomly') ? ['--randomly-seed'] : [])];
+                                    return { verb: 'test', ...(flags.length > 0 && { sampling: { flags } }), target: { executor: context.nxExecutor('run'), cache: true, options: { commands: [t.entry] }, inputs: Array.dedupe(t.inputs), metadata: { help: t.help } } satisfies TargetConfiguration };
+                                }),
                                 Option.getOrUndefined,
                             );
                             const benchOut = resolvePath(context.options.benchmarkPath) ?? posix.join(root, '.benchmarks');
@@ -568,7 +573,7 @@ const plugin = Plugin({
                                     Plugin.bench(context, {
                                         inputs: Array.dedupe(t.inputs),
                                         options: { cwd: t.entry.cwd, uvArgs: t.prefix, targets: leaves.map((at) => NxWorkspace.relativize(t.entry.cwd, at)), cacheDir: cachePath('pytest'), ...benchTimeout, env: t.entry.env, outputDir: benchOut, suite: member.name },
-                                        configurations: { ...BenchGate.configurations, paired: { mode: 'paired' }, smoke: { mode: 'smoke' }, memory: { mode: 'memory' } },
+                                        configurations: { smoke: { smoke: true } },
                                         help: 'uv run pytest --help',
                                     }),
                                 ),

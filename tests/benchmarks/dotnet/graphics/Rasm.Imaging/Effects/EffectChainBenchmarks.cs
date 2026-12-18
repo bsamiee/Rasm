@@ -50,11 +50,14 @@ public class EffectChainBenchmarks {
         EffectGraph graph = Lower();
         EffectChain decoded = Deserialize();
         int sceneIndex = Stages - 3;
+        double exposure = _context.Exposure + _chain.Effects.OfType<Effect<SceneExposure>>().Sum(static effect => (double)effect.State.Stops);
+        double rounding = Stages * (double.BitIncrement(1d) - 1d);
         DigestValidator.Require(nameof(Apply), edited.Effects.Count == Stages && _chain.Effects[sceneIndex].Mix is 1f
             && edited.Effects.Zip(_chain.Effects).Index().All(entry =>
                 entry.Item.First == (entry.Index == sceneIndex ? entry.Item.Second with { Mix = 0.5f } : entry.Item.Second)));
-        DigestValidator.Require(nameof(Lower), graph.Steps.Count == Stages && graph.Context.Formed && graph.Context.Exposure > 0d
+        DigestValidator.Require(nameof(Lower), graph.Steps.Count == Stages && graph.Context.Formed
             && graph.Steps.Map(static step => step.Effect.Id).SequenceEqual(_chain.Effects.Map(static effect => effect.Id)));
+        DigestValidator.RequireFiniteInRange($"{nameof(Lower)} exposure in stops", graph.Context.Exposure, exposure - rounding, exposure + rounding);
         DigestValidator.Require(nameof(Deserialize), decoded.Unread.IsEmpty && decoded.Effects.Count == Stages
             && decoded.Effects.Map(static effect => effect.Id).SequenceEqual(_chain.Effects.Map(static effect => effect.Id))
             && JsonSerializer.SerializeToUtf8Bytes(decoded, EffectCatalog.Standard.Info).AsSpan().SequenceEqual(_json));

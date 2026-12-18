@@ -3,6 +3,7 @@ using Amazon.S3;
 using Amazon.S3.Model;
 using Amazon.S3.Transfer;
 using NodaTime;
+using Rasm.Data.Files;
 
 namespace Rasm.Data.S3;
 
@@ -28,7 +29,23 @@ public sealed record S3Address(Uri Endpoint, string Bucket, string Region, Optio
 
     public Option<int> ConcurrentServiceRequests { get; init; }
 
+    /// <summary>Use the SDK's multipart downloader for whole objects.</summary>
+    public bool ParallelDownloads { get; init; }
+
+    public Option<Action<AmazonS3Config>> ConfigureClient { get; init; }
+
     public TimeSpan StageLeaseDuration { get; init; } = TimeSpan.FromMinutes(1);
+
+    /// <summary>Consume an object stream while S3 holds the requested ETag precondition.</summary>
+    public static Operation<Option<T>> Read<T>(string key, Revision revision, Func<BlobMeta, Stream, IO<T>> consume, Option<BlobRead> read = default)
+        => Operation.For<S3Interpreter, Option<T>>(Replay.Once, (store, _) => store.Read(key, revision, read.IfNone(static () => new BlobRead.Full()), consume));
+
+    public static Operation<Uri> Presign(string key, HttpVerb verb, NodaTime.Duration expiry, Action<GetPreSignedUrlRequest> configure)
+        => Operation.For<S3Interpreter, Uri>(Replay.Idempotent, (store, _) => store.Presign(key, verb, expiry, Some(configure)));
+
+    /// <summary>Visit objects in listing order and return the number visited. Returning false stops pagination.</summary>
+    public static Operation<long> Scan(Page page, Func<BlobMeta, IO<bool>> visit)
+        => Operation.For<S3Interpreter, long>(Replay.Once, (store, _) => store.Scan(page, visit));
 
     public static Operation<Seq<(string Key, string UploadId, Instant InitiatedAt)>> PendingUploads(Option<string> prefix = default)
         => Operation.For<S3Interpreter, Seq<(string Key, string UploadId, Instant InitiatedAt)>>(
@@ -56,14 +73,15 @@ public sealed record S3Address(Uri Endpoint, string Bucket, string Region, Optio
                 TransferUtilityConfig transfers = new();
                 PartSizeBytes.Iter(size => transfers.MinSizeBeforePartUpload = size);
                 ConcurrentServiceRequests.Iter(count => transfers.ConcurrentServiceRequests = count);
-                return new Bucket(this, protocol, transfers, new AmazonS3Client(new AmazonS3Config {
-                    ServiceURL = Endpoint.AbsoluteUri,
-                    AuthenticationRegion = Region,
-                    DefaultAWSCredentials = Credentials.ValueUnsafe(),
-                    ForcePathStyle = ForcePathStyle,
-                    RequestChecksumCalculation = RequestChecksumCalculation,
-                    ResponseChecksumValidation = ResponseChecksumValidation,
-                }));
+                AmazonS3Config client = new();
+                ConfigureClient.Iter(overrideConfig => overrideConfig(client));
+                client.ServiceURL = Endpoint.AbsoluteUri;
+                client.AuthenticationRegion = Region;
+                Credentials.Iter(credentials => client.DefaultAWSCredentials = credentials);
+                client.ForcePathStyle = ForcePathStyle;
+                client.RequestChecksumCalculation = RequestChecksumCalculation;
+                client.ResponseChecksumValidation = ResponseChecksumValidation;
+                return new Bucket(this, protocol, transfers, new AmazonS3Client(client));
             })
             .As()))
             .Bind(bucket => bucket.Open().Map<StoreInterpreter>(_ => new S3Interpreter(now, bucket, new S3StageBackend(bucket))))

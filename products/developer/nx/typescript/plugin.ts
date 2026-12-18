@@ -9,7 +9,6 @@ import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Cause, Effect, Function, Match, Option, Order, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
-import { getBaseRef } from 'nx/src/utils/command-line-utils';
 import { Tsconfig } from '#/tsconfig';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -68,7 +67,7 @@ const OxlintNodeSchema: Schema.Codec<OxlintNode> = Schema.suspend(() =>
 );
 const OxlintReply = Schema.Struct({ oxlint: OxlintNodeSchema });
 const StylelintReply = Schema.Struct({ specifiers: Schema.Array(Schema.String) });
-const BenchReply = Schema.Struct({ modes: Schema.Record(Schema.String, Schema.Literals(['gated', 'update', 'diagnostic'])) });
+const BenchReply = Schema.Struct({ modes: Schema.NonEmptyArray(Schema.NonEmptyString) });
 const OxlintJsonRaw = Schema.Struct({
     jsPlugins: Schema.Union([Schema.String, Schema.Struct({ specifier: Schema.String })]).pipe(Schema.Array, Schema.NullOr, Schema.optionalKey),
     extends: Schema.Array(Schema.String).pipe(Schema.optionalKey),
@@ -683,18 +682,11 @@ const plugin = Plugin({
                     ),
                     ...Option.toArray(harness).map(({ entry, modes }) =>
                         Plugin.bench(context, {
-                            executor: 'nx:run-commands',
-                            description: `Measures the suites of benchmark harness ${entry} against the committed baseline`,
+                            executor: context.nxExecutor('run'),
+                            description: `Measures the suites of benchmark harness ${entry} against the merge base`,
                             help: `node ${entry} --help`,
-                            options: { command: ['node', entry], cwd: root },
-                            configurations: {
-                                ...Record.mapEntries(Record.remove(modes, 'default'), (_, mode) => [mode, { args: [`--mode=${mode}`] }]),
-                                ...Record.mapEntries(
-                                    Record.filter(modes, (role, mode) => role === 'update' && mode !== 'default'),
-                                    (_, mode) => [`${mode}-force`, { args: [`--mode=${mode}`, '--forceBaselineReset'] }],
-                                ),
-                                ...(modes['default'] === 'gated' && { paired: { args: [`--base-ref=${getBaseRef(context.nxJsonConfiguration)}`] } }),
-                            },
+                            options: { commands: [['node', entry]], cwd: root },
+                            configurations: Record.fromIterableWith(modes, (mode) => [mode, { commands: [['node', entry, `--mode=${mode}`]] }]),
                         }),
                     ),
                 ];

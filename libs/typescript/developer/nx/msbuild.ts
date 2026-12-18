@@ -1,6 +1,7 @@
-import { dirname, format, join, parse, posix, relative, resolve } from 'node:path';
+import { hash } from 'node:crypto';
+import { basename, dirname, format, join, parse, posix, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { escapeGlob, normalizePath } from '@nx/devkit';
+import { escapeGlob, hashArray, normalizePath } from '@nx/devkit';
 import { FileLock, globWithWorkspaceContext, isCI } from '@nx/devkit/internal';
 import { run } from '@rasm/process/child/run';
 import { Array, Config, Duration, Effect, FileSystem, Function, Match, Option, Record, Result, Schema, SchemaGetter, Stream, String, Struct } from 'effect';
@@ -19,7 +20,7 @@ const VERSION = /^<Version\b(?:[^"'>]|"[^"]*"|'[^']*')*>(?<body>(?:<!--[\s\S]*?-
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Mode = Schema.Struct({ ...Struct.Record(['configuration', 'packed'], Schema.String), ...Struct.Record(['outputs', 'published', 'documents', 'testFrameworks'], Schema.Array(Schema.String)) });
+const Mode = Schema.Struct({ ...Struct.Record(['configuration', 'packed'], Schema.String), ...Struct.Record(['outputs', 'published', 'documents'], Schema.Array(Schema.String)) });
 const Report = Schema.fromJsonString(
     Schema.Struct({
         nodes: Schema.Array(
@@ -77,23 +78,41 @@ const launch = Effect.fnUntraced(function* (workspaceRoot: string, { dotnet, edi
             Effect.andThen(Effect.addFinalizer(() => Effect.sync(() => lock.unlock()))),
         );
     });
-    const publish = yield* Effect.cached(run([dotnet, 'publish', PROJECT, '--artifacts-path', artifacts, '-property:RunAnalyzers=false'], { cwd: project, env: ENVIRONMENT }));
+    const runtime = yield* Effect.cached(
+        editable
+            ? Effect.gen(function* () {
+                  const published = join(artifacts, 'tools');
+                  yield* fs.makeDirectory(published, { recursive: true });
+                  yield* fs.makeDirectory(dirname(lockPath), { recursive: true });
+                  const staged = yield* fs.makeTempDirectoryScoped({ directory: published });
+                  yield* locked;
+                  const { subject, stdout, stderr } = yield* run([dotnet, 'publish', PROJECT, '--artifacts-path', artifacts, '--output', staged, '-property:RunAnalyzers=false'], { cwd: project, env: ENVIRONMENT });
+                  const entry = basename(PACKAGED);
+                  yield* fs.access(join(staged, entry)).pipe(Effect.catchReason('PlatformError', 'NotFound', () => NxError.of({ _tag: 'Missing', expected: entry }, subject, `${stdout}${stderr}`)));
+                  const files = yield* fs.glob('**/*', { root: staged });
+                  const fingerprints = yield* Effect.forEach(
+                      files.toSorted(),
+                      (file) => {
+                          const path = join(staged, file);
+                          return fs.stat(path).pipe(Effect.flatMap(({ type }) => (type === 'File' ? fs.readFile(path).pipe(Effect.map((bytes) => [file, hash('sha256', bytes)])) : Effect.succeed(Array.empty<string>()))));
+                      },
+                      { concurrency: 'unbounded' },
+                  );
+                  const directory = join(published, hashArray(fingerprints.flat()));
+                  const binary = join(directory, entry);
+                  yield* (yield* fs.exists(binary)) ? Effect.void : fs.rename(staged, directory);
+                  return binary;
+              }).pipe(Effect.scoped)
+            : Effect.succeed(PACKAGED),
+    );
     const identity =
         editable && NxWorkspace.isContained(folder) ? { sources: [posix.join(escapeGlob(folder), SOURCES)], installed: [host] } : { sources: Array.empty<string>(), installed: [host, ...(editable ? (yield* fs.glob([SOURCES, '!{bin,obj,dist}/**'], { root: project })).map((file) => join(project, file)) : [PACKAGED])] };
     return {
-        execute: (args: readonly string[], options: Parameters<typeof run>[1]) => {
-            const evaluate = run([dotnet, PACKAGED, ...args], { env: ENVIRONMENT, ...options });
-            return (
-                editable
-                    ? fs.makeDirectory(dirname(PACKAGED), { recursive: true }).pipe(
-                          Effect.andThen(locked),
-                          Effect.andThen(publish),
-                          Effect.flatMap(({ subject, stdout, stderr }) => evaluate.pipe(Effect.catchTag('ExitError', (error) => Effect.flatMap(fs.exists(PACKAGED), (present) => Effect.fail(present ? error : NxError.of({ _tag: 'Missing', expected: PACKAGED }, subject, `${stdout}${stderr}`)))))),
-                          Effect.scoped,
-                      )
-                    : evaluate
-            ).pipe(Effect.timeoutOrElse({ duration: limit, orElse: () => expired(PACKAGED) }));
-        },
+        execute: (args: readonly string[], options: Parameters<typeof run>[1]) =>
+            runtime.pipe(
+                Effect.flatMap((binary) => run([dotnet, binary, ...args], { env: ENVIRONMENT, ...options }).pipe(Effect.map((result) => ({ ...result, binary })))),
+                Effect.timeoutOrElse({ duration: limit, orElse: () => expired(PACKAGED) }),
+            ),
         identity,
     };
 });
@@ -166,7 +185,8 @@ const MSBuild = {
             onFailure: (error) => Effect.succeed(Result.fail({ error, stamp: makeStamp({ sources: [], installed: [PACKAGED] }) })),
             onSuccess: Effect.fnUntraced(function* (found) {
                 const { execute, identity } = yield* launch(workspaceRoot, found);
-                const decoded = yield* execute([workspaceRoot, ...cachedSolutions], { cwd: workspaceRoot, stdin: Stream.encodeText(Stream.make(matched.join('\n'))) }).pipe(Effect.flatMap(({ stdout }) => NxWorkspace.decode(Report, NxWorkspace.relativize(workspaceRoot, PACKAGED))(stdout)));
+                const { stdout, binary } = yield* execute([workspaceRoot, ...cachedSolutions], { cwd: workspaceRoot, stdin: Stream.encodeText(Stream.make(matched.join('\n'))) });
+                const decoded = yield* NxWorkspace.decode(Report, NxWorkspace.relativize(workspaceRoot, binary))(stdout);
                 const probed = Array.dedupe(decoded.probed.map((at) => NxWorkspace.relativize(workspaceRoot, at)).filter((at) => NxWorkspace.isContained(at) && at !== '.'));
                 const candidates = Array.dedupe([...probed, ...decoded.nodes.flatMap(({ inputs, testInputs }) => [...inputs, ...testInputs]), ...Record.values(decoded.solutions).flatMap(({ inputs, upgrade }) => [...inputs, ...upgrade])]);
                 const tracked = new Set(yield* Array.match(candidates, { onEmpty: () => Effect.succeed(Array.empty<string>()), onNonEmpty: (globs) => Effect.promise(() => globWithWorkspaceContext(workspaceRoot, globs.map(escapeGlob))) }));
@@ -174,12 +194,12 @@ const MSBuild = {
                 return Result.succeed({
                     report: { ...decoded, nodes: decoded.nodes.map((node) => ({ ...node, inputs: track(node.inputs), testInputs: track(node.testInputs) })), solutions: Record.map(decoded.solutions, (solution) => ({ ...solution, inputs: track(solution.inputs), upgrade: track(solution.upgrade) })) },
                     stamp: makeStamp(
-                        identity,
+                        { ...identity, installed: Array.dedupe([...identity.installed, binary]) },
                         probed.filter((at) => !tracked.has(at)),
                         decoded.variables,
                     ),
                     upgrade: (root: string, solution: string, workloads?: string) => {
-                        const apply = ['dotnet', normalizePath(relative(resolve(workspaceRoot, root), PACKAGED)), 'upgrade', solution, ...(workloads === undefined ? [] : ['--workloads', posix.relative(root, workloads)])] as const;
+                        const apply = ['dotnet', normalizePath(relative(resolve(workspaceRoot, root), binary)), 'upgrade', solution, ...(workloads === undefined ? [] : ['--workloads', posix.relative(root, workloads)])] as const;
                         return { apply, preview: [...apply, '--dry-run'] as const, env: ENVIRONMENT };
                     },
                 });

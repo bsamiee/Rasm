@@ -15,6 +15,19 @@ public enum SelectionFilter {
     Unselected = (int)rhino_selection_scope.unselected,
 }
 
+[Flags]
+public enum WireframeLines {
+    None = (int)rhino_wireframe_lines.none,
+    Edges = (int)rhino_wireframe_lines.edges,
+    Boundary = (int)rhino_wireframe_lines.boundary,
+    NonManifold = (int)rhino_wireframe_lines.nonmanifold,
+    Isocurves = (int)rhino_wireframe_lines.isocurves,
+    MeshWires = (int)rhino_wireframe_lines.mesh_wires,
+    SmoothSubD = (int)rhino_wireframe_lines.smooth_subd,
+    TangentEdges = (int)rhino_wireframe_lines.tangent_edges,
+    TangentSeams = (int)rhino_wireframe_lines.tangent_seams,
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record ObjectScope {
@@ -81,6 +94,7 @@ public closed record LookEffect {
         } = 1;
 
         public Fraction FaceOpacity { get; init; }
+        public Option<WireframeLines> Lines { get; init; }
     }
 
     internal rhino_look_effect Row
@@ -95,9 +109,14 @@ public closed record LookEffect {
                 => new() { kind = rhino_look_kind.edged, data = new() { edges = new() { edge = Native.Argb(edge), silhouette = Native.Argb(silhouette) } } },
             Placed { Motion: var motion } => new() { kind = rhino_look_kind.placed, data = new() { pose = motion } },
             Hidden => new() { kind = rhino_look_kind.hidden },
-            Wireframe { Wire: var wire, Width: var width, FaceOpacity: var faceOpacity } => new() {
+            Wireframe { Wire: var wire, Width: var width, FaceOpacity: var faceOpacity, Lines: var lines } => new() {
                 kind = rhino_look_kind.wireframe,
-                data = new() { wireframe = new() { wire = Native.Argb(wire), width = width, face_opacity = (float)faceOpacity } },
+                data = new() {
+                    wireframe = new() {
+                        wire = Native.Argb(wire), width = width, face_opacity = (float)faceOpacity,
+                        lines = (rhino_wireframe_lines)lines.IfNone(WireframeLines.None), override_lines = lines.IsSome,
+                    },
+                },
             },
         };
 }

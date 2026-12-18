@@ -4,7 +4,7 @@ import { Inspection } from '@rasm/pdf/content/inspection';
 import { Text } from '@rasm/pdf/content/text';
 import { Document } from '@rasm/pdf/document';
 import { Structure } from '@rasm/pdf/interchange/structure';
-import { Array, Effect, identity, Option, Stream, Struct } from 'effect';
+import { Array, Effect, Option, Stream, Struct } from 'effect';
 import { assert, describe, it } from 'vitest';
 import { specSheets } from '#/spec-sheets';
 
@@ -47,7 +47,6 @@ describe('@rasm/pdf', () => {
                                 texts.map((text) => text.trim().split(/\s+/v).toSorted()),
                                 words.map((page) => page.toSorted()),
                             ),
-                        cost: identity,
                     }),
                     workload('Inspection.inventory pages', {
                         work: ({ document }) => run(Effect.forEach(Document.indices(document), (index) => Inspection.inventory(document, index)).pipe(Effect.map((inventories) => inventories.map((inventory) => ({ widths: inventory.strokes.map(Struct.get('width')), transparent: inventory.transparent() }))))),
@@ -55,7 +54,6 @@ describe('@rasm/pdf', () => {
                             assert.strictEqual(inventories.length, words.length);
                             assert.isTrue(inventories.every(({ widths, transparent }) => transparent && [0.4, 0.75].every((drawn, index) => widths.filter((width) => Math.abs(width - drawn) < 1e-3).length === [8, 1][index])));
                         },
-                        cost: identity,
                     }),
                     workload('Comparison.text pages', {
                         work: ({ document, revised }) => run(Comparison.text(document, revised)),
@@ -64,7 +62,6 @@ describe('@rasm/pdf', () => {
                                 changes.map((change) => (Comparison.Change.guards.Replaced(change) ? [change.before, change.after].map((passages) => passages.map(({ page, words: changed }) => [page, ...changed.map(Struct.get('text'))])) : change._tag)),
                                 words.map((_, page) => [[[page, 'steel']], [[page, 'brass']]]),
                             ),
-                        cost: identity,
                     }),
                     workload('Comparison.pixels pages', {
                         work: ({ document, revised }) => run(Comparison.pixels(document, revised, Comparison.PixelOptions.make({ resolution: 72 })).pipe(Stream.runCollect)),
@@ -73,7 +70,6 @@ describe('@rasm/pdf', () => {
                             assert.isTrue(differences.every((difference) => Comparison.PageDifference.guards.Compared(difference) && difference.regions.length > 0 && difference.regions.every(({ minX, maxX, minY, maxY }) => minX >= 56 && maxX <= 304 && minY >= 842 - 700 - 12 && maxY <= 842 - 700 + 6)));
                         },
                         digest: (differences) => differences.map((difference) => (Comparison.PageDifference.guards.Compared(difference) ? difference.mismatched : difference._tag)),
-                        cost: identity,
                     }),
                 ]),
             );
@@ -113,7 +109,6 @@ describe('@rasm/pdf', () => {
                             ),
                         ),
                     verify: (read, forest) => assert.deepStrictEqual(read, outline(forest)),
-                    cost: identity,
                 }),
             ],
         );

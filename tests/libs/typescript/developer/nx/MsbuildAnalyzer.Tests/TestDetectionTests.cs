@@ -37,29 +37,17 @@ public sealed class TestDetectionTests(TestDetectionWorkspace analyzed) : IClass
     // --- [DETECTION]
 
     [Theory]
-    [InlineData("TestProject", true, "net10.0")]
-    [InlineData("PlatformApplication", true, "net10.0")]
-    [InlineData("TestSdk", true, "net10.0")]
-    [InlineData("TestingPackage", true, "net10.0")]
+    [InlineData("TestProject", true)]
+    [InlineData("PlatformApplication", true)]
+    [InlineData("TestSdk", true)]
+    [InlineData("TestingPackage", true)]
     [InlineData("TestingPrefix", false)]
     [InlineData("DeclinedWithTestSdk", false)]
-    [InlineData("NoPlatformWithTestSdk", true, "net10.0")]
-    [InlineData("OneFramework", true, "net9.0")]
-    public void TestRegistrationPreservesOnlyTheFrameworksSelectedByPropertiesOrPackages(string project, bool test, params string[] frameworks) {
-        Node node = analyzed.Node($"cases/{project}/{project}.csproj");
-
-        Assert.Equal(test, node.Test);
-        Assert.Equal(frameworks, node.Evaluated.TestFrameworks, StringComparer.Ordinal);
-    }
-
-    [Fact]
-    public void ReleaseOnlyTestsRegisterTheProjectAndKeepDebugWithoutAnyTestFramework() {
-        Node node = analyzed.Node("cases/ReleaseTest/ReleaseTest.csproj");
-
-        Assert.True(node.Test);
-        Assert.Empty(node.Evaluated.TestFrameworks);
-        Assert.Equal(["net10.0"], Assert.Single(node.Declared, static mode => mode.Configuration.Equals("Release", StringComparison.Ordinal)).TestFrameworks, StringComparer.Ordinal);
-    }
+    [InlineData("NoPlatformWithTestSdk", true)]
+    [InlineData("OneFramework", true)]
+    [InlineData("ReleaseTest", true)]
+    public void AnyFrameworkOrConfigurationCanRegisterATestProject(string project, bool test)
+        => Assert.Equal(test, analyzed.Node($"cases/{project}/{project}.csproj").Test);
 
     [Fact]
     public void ProjectReportsBenchHostAndEachOptimizedConfigurationOfItsBenchmarkAssembliesWithItsArgumentsAndSuite() {

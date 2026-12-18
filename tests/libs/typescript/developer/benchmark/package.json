@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-benchmark",
     "private": true,
-    "description": "@rasm/benchmark suites over rank statistics, gate policy, suite merges, baseline ratchets, merge-base trees, and the decision ledger",
+    "description": "@rasm/benchmark suites over rank statistics, comparison policy, suite merges, merge-base trees, and interleaved comparison reports",
     "type": "module",
     "imports": {
         "#/*": "./*.ts"

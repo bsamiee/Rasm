@@ -10,7 +10,7 @@ import { suites } from '#/suites';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const modes = { default: 'gated', update: 'update', smoke: 'diagnostic' } as const;
+const modes = ['smoke'] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

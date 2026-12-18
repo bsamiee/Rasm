@@ -32,6 +32,8 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
         return dropped;
     }
 
+    internal void Detached() => Session = None;
+
     // --- [RANGES]
 
     public NSRange SelectedRange => Session.Map(static held => Ranged(held.Selection.Range)).IfNone(Ranged((0, 0)));
@@ -86,15 +88,18 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
 
     public void InsertText(NSObject text, NSRange replacementRange) {
         _settled = true;
-        ignore(Written(text).Map(written => Sent(new InputEvent.Inserted(written) {
+        ignore(Session.Bind(_ => Written(text)).Map(written => Sent(new InputEvent.Inserted(written) {
             Replaced = Within(replacementRange),
         })));
     }
 
     public void SetMarkedText(NSObject text, NSRange selectedRange, NSRange replacementRange)
-        => ignore(from written in Written(text)
+        => ignore(from session in Session
+                  from written in Written(text)
                   let selected = Within(selectedRange, written.Length).IfNone((written.Length, written.Length))
-                  select Sent(new InputEvent.Composed(new TextSelection(written, selected.Start, selected.End)) { Replaced = Within(replacementRange) }));
+                  select Sent(new InputEvent.Composed(new TextSelection(written, selected.Start, selected.End)) {
+                      Replaced = Within(replacementRange, session.Selection.Text.Length),
+                  }));
 
     public void UnmarkText() {
         _settled = true;

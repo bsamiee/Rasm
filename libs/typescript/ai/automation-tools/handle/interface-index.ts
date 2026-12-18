@@ -66,6 +66,21 @@ class InterfaceIndex extends Data.Class<{
     static readonly list = (read: InterfaceIndex) => walk(read).nodes;
     static readonly recall = (read: InterfaceIndex, within?: string): readonly Node[] => UndefinedOr.match(within, { onUndefined: () => remember(read).nodes, onDefined: (at) => Option.getOrElse(Record.get(remember(read).under, at), Array.empty<Node>) });
     static readonly route = (read: InterfaceIndex, ref: typeof Element.Ref.Type) => HashMap.get(read.routes, ref);
+    static readonly region = (read: InterfaceIndex, at: number | readonly [number, number, ...number[]], windows: readonly number[]) => {
+        const regions = walk(read).nodes.flatMap(({ element, containers }) =>
+            Option.gen(function* () {
+                const control = yield* Option.filter(Option.liftPredicate(element, Element.isAnyOf(['control'])), ({ kind }) => kind === 'region');
+                const frame = yield* Option.fromUndefinedOr(control.frame);
+                const window = containers.findLast((each) => each.window !== undefined)?.window;
+                const eligible = !HashMap.has(read.unvisited, element.ref) && (windows.length === 0 || (window !== undefined && windows.includes(window)));
+                const [[left, top], [width, height]] = frame;
+                const matches = Predicate.isNumber(at) ? element.ref === at : at[0] >= left && at[0] < left + width && at[1] >= top && at[1] < top + height;
+                const locator = yield* eligible && matches && width > 0 && height > 0 ? InterfaceIndex.route(read, element.ref) : Option.none();
+                return { locator, center: [left + width / 2, top + height / 2] as const, window };
+            }).pipe(Option.toArray),
+        );
+        return Option.liftPredicate(regions, Predicate.isTupleOf(1)).pipe(Option.map(Array.headNonEmpty));
+    };
     static readonly narrow = (read: InterfaceIndex, elements: readonly Element[]) => new InterfaceIndex({ ...read, tree: { ...read.tree, elements }, unvisited: HashMap.empty() });
     static readonly intern = Effect.fnUntraced(function* (instance: Instance['instance'], nodes: Array.NonEmptyReadonlyArray<Node>) {
         const recalled = Array.dedupe(Array.filterMap(nodes, (node) => (node.live ? Result.failVoid : Result.succeed(node.element.locator))));
@@ -146,13 +161,15 @@ class InterfaceIndex extends Data.Class<{
     static readonly resolve = (read: InterfaceIndex, at: number | string): ReturnType<typeof seek> =>
         Option.flatMap(Option.liftPredicate(at, Predicate.isString), (given) => Option.map(Record.get(remember(read).paths, given), (found) => ({ given, found, lost: !found.live && Option.contains(found.path, given) && Result.isFailure(InterfaceIndex.open(read, found)) }))).pipe(
             Option.match({
-                onNone: () => seek(read, at, Option.none()).pipe(Result.orElse(() => seek(read, at, read.pipe(remember, Option.some)))),
+                onNone: () => seek(read, at, Option.none()).pipe(Result.orElse((error) => (isSearchError(error) && error.reason._tag === 'Ambiguous' ? Result.fail(error) : seek(read, at, read.pipe(remember, Option.some))))),
                 onSome: ({ given, found, lost }) =>
-                    Option.some(dedupeMenuContainers(walk(read).nodes.filter(({ path }) => Option.exists(path, (title) => Query.default.equivalence(title, given))))).pipe(
-                        Option.filter(Predicate.isTupleOf(1)),
-                        Option.orElse(() => (lost ? Option.some(remember(read).nodes.filter((node) => Option.contains(node.path, given) && Result.isSuccess(InterfaceIndex.open(read, node)))).pipe(Option.filter(Predicate.isTupleOf(1))) : Option.none())),
-                        Option.match({ onNone: () => Result.succeed(found), onSome: ([only]) => Result.succeed(only) }),
-                    ),
+                    Array.match(dedupeMenuContainers(walk(read).nodes.filter(({ path }) => Option.exists(path, (title) => Query.default.equivalence(title, given)))), {
+                        onNonEmpty: (matching) => (Predicate.isTupleOf(matching, 1) ? Result.succeed(matching[0]) : seek(read, at, Option.none())),
+                        onEmpty: () => {
+                            const reachable = lost ? remember(read).nodes.filter((node) => Option.contains(node.path, given) && Result.isSuccess(InterfaceIndex.open(read, node))) : [];
+                            return Predicate.isTupleOf(reachable, 1) ? Result.succeed(reachable[0]) : Result.succeed(found);
+                        },
+                    }),
             }),
         );
     static readonly close = (read: InterfaceIndex, { sequence, ref, facts }: { readonly sequence: number; readonly ref: typeof Element.Ref.Type; readonly facts: readonly string[] }) =>
@@ -260,6 +277,7 @@ class InterfaceIndex extends Data.Class<{
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isContainer = Element.isAnyOf(['container']);
+const isSearchError = Schema.is(SearchError);
 const label = flow(Option.fromUndefinedOr<string | undefined>, Option.map(flow(String.replaceAll(/\s+/gv, ' '), String.trim, String.replace(/ ?[:：]$/v, ''))), Option.filter(String.isNonEmpty));
 const trace = (above: readonly string[], name: Option.Option<string>) => ({ above, name, path: Option.map(Option.liftPredicate([...above, ...Option.toArray(name)], Array.isReadonlyArrayNonEmpty), Array.join(' > ')) }) as const;
 const sameLast = (trail: readonly string[], title: Option.Option<string>) => Option.exists(title, (text) => Option.exists(Array.last(trail), (previous) => Query.default.equivalence(previous, text)));

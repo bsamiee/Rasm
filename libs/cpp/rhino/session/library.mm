@@ -102,14 +102,15 @@ namespace {
 
 class Sessions {
 public:
-    static auto open(const ON_UUID& product) -> std::expected<std::reference_wrapper<rhino_session>, values::Rhino_error> {
+    static auto open(const ON_UUID& product) -> std::expected<rhino_session*, values::Rhino_error> {
         auto& sessions = registry();
         const auto next = sessions.next_pool_ + decltype(pools)::ends.back();
         return values::require(std::in_range<std::uint32_t>(next - 1U), values::Rhino_error::out_of_range).transform([&] {
             const auto first = static_cast<std::uint32_t>(std::exchange(sessions.next_pool_, next));
             const auto owner = std::make_shared<rhino_session>(product, first);
-            sessions.gate_.run([&] { sessions.live_.emplace(std::bit_cast<std::uintptr_t>(owner.get()), owner); });
-            return std::ref(*owner);
+            const auto identity = static_cast<std::uintptr_t>(first);
+            sessions.gate_.run([&] { sessions.live_.emplace(identity, owner); });
+            return reinterpret_cast<rhino_session*>(identity);
         });
     }
 
@@ -198,7 +199,7 @@ extern "C" void rhino_close(rhino_session* _Nullable session) noexcept {
     values::contain([session] { std::ranges::for_each(session_key_of(session), Sessions::close); });
 }
 
-extern "C" rhino_status rhino_release(rhino_session* session, rhino_handle handle) noexcept { return values::boundary(with_session(session_key_of(session), std::bind_back(pools, handle))); }
+extern "C" rhino_status rhino_release(rhino_session* session, rhino_handle handle) noexcept { return entry(session_key_of(session), std::bind_back(pools, handle)); }
 
 // --- [HOLDS]
 
@@ -355,17 +356,17 @@ extern "C" rhino_status rhino_host_widgets_read(rhino_session* session, rhino_ob
 
 extern "C" rhino_status rhino_panel_visible(uint32_t document, rhino_uuid panel, bool selected, bool* visible) noexcept {
     return values::boundary(values::borrowed(visible), [=] {
-        return values::require_main_thread()
-            .and_then([=] { return values::document_of(document); })
-            .transform([=](const CRhinoDoc& doc) { return RhinoUiIsTabVisible(doc, std::bit_cast<ON_UUID>(panel), selected); });
+        return values::require_main_thread().and_then([=] { return values::document_of(document); }).transform([=](const CRhinoDoc& doc) {
+            return RhinoUiIsTabVisible(doc, std::bit_cast<ON_UUID>(panel), selected);
+        });
     });
 }
 
 extern "C" rhino_status rhino_panel_open(uint32_t document, rhino_uuid panel, bool selected) noexcept {
     return values::boundary([=] {
-        return values::require_main_thread()
-            .and_then([=] { return values::document_of(document); })
-            .transform([=](const CRhinoDoc& doc) { RhinoUiShowDockbarTab(doc, std::bit_cast<ON_UUID>(panel), true, selected); });
+        return values::require_main_thread().and_then([=] { return values::document_of(document); }).transform([=](const CRhinoDoc& doc) {
+            RhinoUiShowDockbarTab(doc, std::bit_cast<ON_UUID>(panel), true, selected);
+        });
     });
 }
 

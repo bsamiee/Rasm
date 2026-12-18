@@ -301,8 +301,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok(digest(temperatures.into_iter().map(|temperature| (temperature * 1.0e6).round().to_le_bytes())))
             },
-        )
-        .map(Case::concurrent),
+        ),
     )
 }
 

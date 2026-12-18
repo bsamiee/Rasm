@@ -70,6 +70,8 @@ typedef struct rhino_grip_drag {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+[[gnu::nothrow]] rhino_status rhino_object_attributes_crc(uint32_t document, uint32_t serial, uint32_t seed, uint32_t* crc);
+
 [[gnu::nothrow]] rhino_status rhino_overrides_read(uint32_t document, const rhino_uuid* _Nullable ids, size_t count, rhino_rows overrides);
 
 [[gnu::nothrow]] rhino_status rhino_default_override_remove(rhino_archive staged, rhino_rows edited);

@@ -29,7 +29,20 @@ struct Objc_traffic {
 
 // --- [RECORDING] -----------------------------------------------------------------------
 
-auto moved(std::size_t taken, std::size_t released, const std::array<const void*, bench_stack_depth>& stack) noexcept -> void;
+class Allocation_event final {
+public:
+    Allocation_event() noexcept;
+    Allocation_event(Allocation_event&&) = delete;
+    auto operator=(Allocation_event&&) -> Allocation_event& = delete;
+    ~Allocation_event();
+
+    explicit operator bool() const noexcept { return admitted_; }
+
+    auto moved(std::size_t taken, std::size_t released, const std::array<const void*, bench_stack_depth>& stack) const noexcept -> void;
+
+private:
+    bool admitted_;
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

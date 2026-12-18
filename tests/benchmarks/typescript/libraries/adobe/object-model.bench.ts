@@ -2,7 +2,7 @@ import { Workload } from '@rasm/bench/workload';
 import { Containment } from '@rasm/object-model/containment';
 import { encode } from '@rasm/object-model/encode.es5';
 import { Specifier } from '@rasm/object-model/specifier';
-import { Array, Effect, identity, Option, Schema, Struct } from 'effect';
+import { Array, Effect, Option, Schema, Struct } from 'effect';
 import { assert, describe, it } from 'vitest';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -52,9 +52,9 @@ describe('@rasm/object-model', () => {
                 return [count, { root, encoded: decodeJson(encodeJson(root)), containment, leaves, last: { ...last, specifier: decodeSpecifier(last.path) } }] as const;
             }),
             (workload) => [
-                workload('containment.reference layers', { work: ({ containment, leaves }) => leaves.map(({ leaf }) => Option.getOrThrow(containment.reference(leaf)).specifier), verify: (paths, { leaves }) => assert.deepStrictEqual(paths, leaves.map(Struct.get('path'))), cost: identity }),
-                workload('containment.resolve last of layers', { work: ({ containment, last }) => Effect.runPromise(containment.resolve(last.specifier)), verify: (found, { last }) => assert.strictEqual<object>(found, last.leaf), cost: identity }),
-                workload('encode layers', { work: ({ root }) => encode(root), verify: (value, { encoded }) => assert.deepStrictEqual(value, encoded), cost: identity }),
+                workload('containment.reference layers', { work: ({ containment, leaves }) => leaves.map(({ leaf }) => Option.getOrThrow(containment.reference(leaf)).specifier), verify: (paths, { leaves }) => assert.deepStrictEqual(paths, leaves.map(Struct.get('path'))) }),
+                workload('containment.resolve last of layers', { work: ({ containment, last }) => Effect.runPromise(containment.resolve(last.specifier)), verify: (found, { last }) => assert.strictEqual<object>(found, last.leaf) }),
+                workload('encode layers', { work: ({ root }) => encode(root), verify: (value, { encoded }) => assert.deepStrictEqual(value, encoded) }),
             ],
         );
     });

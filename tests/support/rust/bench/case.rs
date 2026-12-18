@@ -11,7 +11,7 @@ use tokio::runtime::Runtime;
 use validated::Validated;
 
 use crate::error::{Fault, InvalidCase};
-use crate::{BenchError, Tally, must};
+use crate::{BenchError, must};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -20,7 +20,6 @@ pub(crate) trait Workload {
     fn stage(&mut self) {}
     fn call(&mut self);
     fn check(&mut self) -> Result<u64, Refused>;
-    fn discard(&mut self);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -30,20 +29,8 @@ pub enum Threads {
     Pool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Pairing {
-    Concurrent,
-    Alternating,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Staging {
-    Shared,
-    PerCall,
-}
-
 pub trait Label {
-    fn parts(self) -> (Id, Throughput, Option<Allocation>);
+    fn parts(self) -> (Id, Throughput);
 }
 
 pub trait Refuse<T> {
@@ -113,65 +100,25 @@ impl Display for Id {
 }
 
 impl Label for Id {
-    fn parts(self) -> (Id, Throughput, Option<Allocation>) {
+    fn parts(self) -> (Id, Throughput) {
         let throughput = match self.size {
             Size::Count { count, .. } => Throughput::Elements(count),
             Size::Bytes(bytes) => Throughput::Bytes(bytes),
             Size::Each { count, bytes, .. } => Throughput::Bytes(count * bytes),
         };
-        (self, throughput, None)
+        (self, throughput)
     }
 }
 
 impl Label for (Id, Throughput) {
-    fn parts(self) -> (Id, Throughput, Option<Allocation>) { (self.0, self.1, None) }
-}
-
-impl Label for (Id, Allocation) {
-    fn parts(self) -> (Id, Throughput, Option<Allocation>) {
-        let (id, throughput, _) = self.0.parts();
-        (id, throughput, Some(self.1))
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Allocation {
-    Zero,
-    Bounded { blocks: usize, bytes: usize },
-    Balanced,
-    Retaining { bytes: usize },
-}
-
-impl Allocation {
-    pub(crate) const fn admits(self, tally: Tally) -> bool {
-        match self {
-            Self::Zero => tally.alloc_count == 0,
-            Self::Bounded { blocks, bytes } => tally.alloc_count <= blocks && tally.alloc_bytes <= bytes,
-            Self::Balanced => tally.live_bytes == 0,
-            Self::Retaining { bytes } => tally.live_bytes <= bytes,
-        }
-    }
-}
-
-impl Display for Allocation {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match *self {
-            Self::Zero => f.write_str("zero allocation"),
-            Self::Bounded { blocks, bytes } => write!(f, "at most {blocks} blocks and {bytes} bytes"),
-            Self::Balanced => f.write_str("balanced allocation"),
-            Self::Retaining { bytes } => write!(f, "at most {bytes} retained bytes"),
-        }
-    }
+    fn parts(self) -> (Id, Throughput) { self }
 }
 
 pub struct Case {
     pub id: Id,
     pub throughput: Throughput,
-    pub allocation: Allocation = Allocation::Balanced,
     pub threads: Threads = Threads::One,
-    pub pairing: Pairing = Pairing::Alternating,
     pub measurement_time: Option<Duration> = None,
-    pub(crate) staging: Staging = Staging::Shared,
     prepare: Box<dyn Fn() -> Result<Box<dyn Workload>, Fault>>,
 }
 
@@ -181,7 +128,6 @@ impl Case {
     fn family<P, L>(
         points: impl IntoIterator<Item = P>,
         label: fn(P) -> L,
-        staging: Staging,
         prepare: impl Fn(Id, P) -> Result<Box<dyn Workload>, Fault> + Copy + 'static,
     ) -> impl Iterator<Item = Self>
     where
@@ -189,12 +135,8 @@ impl Case {
         L: Label,
     {
         points.into_iter().map(move |point| {
-            let (id, throughput, allocation) = label(point).parts();
-            let case = Self { id, throughput, staging, prepare: Box::new(move || prepare(id, point)), .. };
-            match allocation {
-                Some(allocation) => case.allocating(allocation),
-                None => case,
-            }
+            let (id, throughput) = label(point).parts();
+            Self { id, throughput, prepare: Box::new(move || prepare(id, point)), .. }
         })
     }
 
@@ -205,7 +147,7 @@ impl Case {
         I: 'static,
         O: 'static,
     {
-        Self::family(points, label, Staging::Shared, move |_, point| {
+        Self::family(points, label, move |_, point| {
             Ok(Box::new(Staged {
                 input: input(point),
                 ready: None,
@@ -231,7 +173,7 @@ impl Case {
         I: Clone + 'static,
         O: 'static,
     {
-        Self::family(points, label, Staging::PerCall, move |_, point| {
+        Self::family(points, label, move |_, point| {
             Ok(Box::new(Staged {
                 input: input(point),
                 ready: None,
@@ -257,7 +199,7 @@ impl Case {
         I: 'static,
         O: 'static,
     {
-        Self::family(points, label, Staging::Shared, move |_, point| Ok(Box::new(Stateful { input: input(point), output: None, run, check })))
+        Self::family(points, label, move |_, point| Ok(Box::new(Stateful { input: input(point), output: None, run, check })))
     }
 
     pub fn per_call<P, L, S, R, O>(
@@ -275,7 +217,7 @@ impl Case {
         R: 'static,
         O: 'static,
     {
-        Self::family(points, label, Staging::PerCall, move |_, point| {
+        Self::family(points, label, move |_, point| {
             Ok(Box::new(Staged { input: input(point), ready: None, output: None, setup, run, check: move |subject: &S, output: O| check(subject, &output), batch: BatchSize::PerIteration }))
         })
     }
@@ -295,7 +237,7 @@ impl Case {
         R: 'static,
         O: 'static,
     {
-        Self::family(points, label, Staging::PerCall, move |_, point| Ok(Box::new(Staged { input: input(point), ready: None, output: None, setup, run, check, batch: BatchSize::PerIteration })))
+        Self::family(points, label, move |_, point| Ok(Box::new(Staged { input: input(point), ready: None, output: None, setup, run, check, batch: BatchSize::PerIteration })))
     }
 
     pub fn warm_per_call<P, L, S, M, R, O>(
@@ -314,7 +256,7 @@ impl Case {
         R: 'static,
         O: 'static,
     {
-        Self::family(points, label, Staging::PerCall, move |_, point| {
+        Self::family(points, label, move |_, point| {
             let (input, mut state) = input(point);
             Ok(Box::new(Staged {
                 input,
@@ -344,7 +286,7 @@ impl Case {
         G: AsyncFn(P) -> Result<I, Refused> + Copy + 'static,
         F: AsyncFn(&I) -> O + Copy + 'static,
     {
-        Self::family(points, label, Staging::Shared, move |id, point| {
+        Self::family(points, label, move |id, point| {
             let runtime = runtime().map_err(Fault::host(id))?;
             Ok(Box::new(Awaited {
                 input: runtime.block_on(input(point)).map_err(|refusal| Fault::Refused { id, refusal })?,
@@ -377,7 +319,7 @@ impl Case {
         G: AsyncFn(P) -> Result<S, Refused> + Copy + 'static,
         F: AsyncFn(&S, R) -> O + Copy + 'static,
     {
-        Self::family(points, label, Staging::PerCall, move |id, point| {
+        Self::family(points, label, move |id, point| {
             let runtime = runtime().map_err(Fault::host(id))?;
             Ok(Box::new(Awaited {
                 input: runtime.block_on(input(point)).map_err(|refusal| Fault::Refused { id, refusal })?,
@@ -393,24 +335,8 @@ impl Case {
     }
 
     #[must_use]
-    pub const fn allocating(mut self, allocation: Allocation) -> Self {
-        self.allocation = allocation;
-        self
-    }
-
-    #[must_use]
     pub const fn pooled(mut self) -> Self {
         self.threads = Threads::Pool;
-        self.pairing = Pairing::Alternating;
-        self
-    }
-
-    #[must_use]
-    pub const fn concurrent(mut self) -> Self {
-        self.pairing = match (self.threads, self.staging) {
-            (Threads::One, Staging::Shared) => Pairing::Concurrent,
-            (Threads::Pool, Staging::Shared | Staging::PerCall) | (Threads::One, Staging::PerCall) => Pairing::Alternating,
-        };
         self
     }
 
@@ -456,11 +382,8 @@ impl fmt::Debug for Case {
         f.debug_struct("Case")
             .field("id", &self.id)
             .field("throughput", &self.throughput)
-            .field("allocation", &self.allocation)
             .field("threads", &self.threads)
-            .field("pairing", &self.pairing)
             .field("measurement_time", &self.measurement_time)
-            .field("staging", &self.staging)
             .finish_non_exhaustive()
     }
 }
@@ -563,8 +486,6 @@ where
     fn call(&mut self) { self.output = Some((self.run)(black_box(&self.input), self.ready.take().unwrap_or_else(|| (self.setup)(&self.input)))) }
 
     fn check(&mut self) -> Result<u64, Refused> { self.output.take().ok_or(Refused::Uncalled).and_then(|output| (self.check)(&self.input, output)) }
-
-    fn discard(&mut self) { self.output = None }
 }
 
 struct Stateful<I, O> {
@@ -580,8 +501,6 @@ impl<I, O> Workload for Stateful<I, O> {
     fn call(&mut self) { self.output = Some((self.run)(black_box(&mut self.input))) }
 
     fn check(&mut self) -> Result<u64, Refused> { self.output.take().ok_or(Refused::Uncalled).and_then(|output| (self.check)(&self.input, &output)) }
-
-    fn discard(&mut self) { self.output = None }
 }
 
 struct Awaited<S, R, O, F> {
@@ -611,6 +530,4 @@ where F: AsyncFn(&S, R) -> O
     }
 
     fn check(&mut self) -> Result<u64, Refused> { self.output.take().ok_or(Refused::Uncalled).and_then(|output| (self.check)(&self.input, &output)) }
-
-    fn discard(&mut self) { self.output = None }
 }

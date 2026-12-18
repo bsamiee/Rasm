@@ -42,7 +42,7 @@ public sealed class ScalerCoreImagePresenterTests(TestHost host, ViewportTarget 
         using MPSCommandBuffer command = await encoder.Encode(spatial, new FrameTextures(input, output, [])).RunAsync(token);
         _ = await PassEncoder.Completed(command).RunAsync(token);
         Assert.Equal(MTLCommandBufferStatus.Completed, command.Status);
-        Vector4[] actual = TextureSamples.Read(output, s_high);
+        Vector4[] actual = TextureSamples.Read(output);
         Vector4[] interiors = [
             actual[s_high.Width * (s_high.Height / 4) + s_high.Width / 4],
             actual[s_high.Width * (s_high.Height / 4) + s_high.Width * 3 / 4],
@@ -247,8 +247,10 @@ public sealed class ViewportTarget(TestHost host) : IDisposable {
 
     public Vector4[] Render(
         Vector4 clear, Option<double> sceneDepth, MTLCompareFunction depthCompare, bool blend, Action<ViewportPresenter, IMTLRenderCommandEncoder, PresentTarget> draw) {
-        using IMTLTexture color = Target(MTLPixelFormat.RGBA32Float, MTLStorageMode.Shared);
-        using IMTLTexture? depth = sceneDepth.IsSome ? Target(MTLPixelFormat.Depth32Float, MTLStorageMode.Private) : null;
+        using IMTLTexture color = TextureSamples.Allocate(host.Device, Extent, MTLPixelFormat.RGBA32Float, MTLTextureUsage.RenderTarget);
+        using IMTLTexture? depth = sceneDepth.IsSome
+            ? TextureSamples.Allocate(host.Device, Extent, MTLPixelFormat.Depth32Float, MTLTextureUsage.RenderTarget, MTLStorageMode.Private)
+            : null;
         using IMTLCommandBuffer? command = _queue.CommandBuffer();
         Assert.NotNull(command);
         using MTLRenderPassDescriptor pass = new();
@@ -271,18 +273,11 @@ public sealed class ViewportTarget(TestHost host) : IDisposable {
         command.Commit();
         command.WaitUntilCompleted();
         Assert.Equal(MTLCommandBufferStatus.Completed, command.Status);
-        return TextureSamples.Read(color, Extent);
+        return TextureSamples.Read(color);
     }
 
     public void Dispose() {
         _presenter.Dispose();
         _queue.Dispose();
-    }
-
-    private IMTLTexture Target(MTLPixelFormat format, MTLStorageMode storage) {
-        using MTLTextureDescriptor descriptor = MTLTextureDescriptor.CreateTexture2DDescriptor(format, (nuint)Extent.Width, (nuint)Extent.Height, mipmapped: false);
-        descriptor.StorageMode = storage;
-        descriptor.Usage = MTLTextureUsage.RenderTarget;
-        return host.Device.CreateTexture(descriptor) ?? throw new InvalidOperationException(nameof(IMTLDevice.CreateTexture));
     }
 }

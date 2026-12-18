@@ -271,7 +271,6 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Ok(digest([blocks.iter().map(|block| block.runs.len()).sum::<usize>().to_le_bytes()]))
         },
     )
-    .map(Case::concurrent)
     .chain(Case::warm_per_call(
         iproduct!(Writing::VARIANTS, RUNS),
         |(&writing, count)| Id::new("glyph-outline", writing.into(), Size::new(u64::from(count), "runs")),
@@ -347,8 +346,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Refused::equal(elements().filter(|element| matches!(element, Element::Fill { region, .. } if region.area().abs() > dot)).count(), 2 * tight, "tight spans substitute dot terminators")?;
                 Ok(digest(annotating.labels.iter().flat_map(|label| [label.as_bytes(), &[0_u8]])))
             },
-        )
-        .map(Case::concurrent),
+        ),
     )
     .chain(
         Case::new(
@@ -373,8 +371,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Rendering::Bearing(angular) => readings.values.iter().map(|&value| notation::bearing(angular, Angle::new::<degree>(value))).join("\n"),
             },
             Readings::checked,
-        )
-        .map(Case::concurrent),
+        ),
     )
     .chain(
         Case::warm_per_call(

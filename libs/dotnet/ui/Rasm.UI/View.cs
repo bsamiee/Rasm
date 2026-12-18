@@ -88,6 +88,7 @@ public closed record View {
         };
 
     internal Option<Figure> Traced => Case<Mark>().Map(static mark => mark.Figure);
+    internal Option<Figure> Inspectable => Case<Mark>().Filter(static mark => mark.Inspect).Map(static mark => mark.Figure);
 
     internal bool Clips(View child) => this is Scroll || (this is Plotted && child is Mark);
 
@@ -147,7 +148,9 @@ public closed record View {
         public Option<Func<Nearest, View>> Crosshair { get; init; }
     }
 
-    public sealed record Mark(Figure Figure) : View;
+    public sealed record Mark(Figure Figure) : View {
+        public bool Inspect { get; init; } = true;
+    }
 
     public sealed record Text(params Seq<Span> Spans) : View {
         public Option<TypeRole> Role { get; init; }
@@ -172,6 +175,10 @@ public closed record View {
     public abstract record Component : View {
         public abstract View Drawn(Context context);
     }
+
+    public sealed record Adaptive(Func<Context, View> Draw) : Component {
+        public override View Drawn(Context context) => Draw(context);
+    }
 }
 
 public sealed record Pinned(Vector2 At, View View) {
@@ -186,7 +193,16 @@ public sealed record ImageRules {
     public Option<ColorRamp> Scale { get; init; }
 }
 
-public sealed record Context(SolvedTheme Theme, Phase Phase, Tier Tier, QuantityFormat Format, float Width);
+public sealed record Context(SolvedTheme Theme, Phase Phase, Tier Tier, QuantityFormat Format, float Width) {
+    internal Option<Cascade> Enclosing { get; init; }
+
+    public SKSize Measure(View view, SKSize offered) {
+        LayoutPass pass = new([], [], Theme.Host.Shaping, Format, Tier, float.Min(offered.Width, Width));
+        Cascade cascade = Enclosing.IfNone(() => Cascade.Root(Theme, Theme.Over(Tier, None), Tier));
+        LayoutNode node = Layouts.Built(pass, cascade, [view.Key.IfNone(Key.Slot.Tools)], view, None);
+        return Layouts.Preferred(pass, node, offered);
+    }
+}
 
 public sealed record Look(Option<StyleRole> Role) {
     public static Look None { get; } = new(Option<StyleRole>.None);
@@ -249,7 +265,9 @@ public closed record Trigger {
 
     public sealed record Secondary : Trigger;
 
-    public sealed record Typed : Trigger;
+    public sealed record Typed : Trigger {
+        public Option<Key> Scope { get; init; }
+    }
 
     public sealed record Held : Trigger;
 }

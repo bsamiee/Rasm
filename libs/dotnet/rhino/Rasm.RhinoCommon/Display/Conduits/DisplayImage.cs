@@ -15,18 +15,18 @@ namespace Rasm.RhinoCommon.Display.Conduits;
 
 [SmartEnum<uint>]
 public sealed partial class DisplayPixelFormat {
-    public static readonly DisplayPixelFormat Rgba32f = new(0u, SKColorType.RgbaF32);
-    public static readonly DisplayPixelFormat Rgba16f = new(1u, SKColorType.RgbaF16);
-    public static readonly DisplayPixelFormat Rgba8 = new(2u, SKColorType.Rgba8888);
-    public static readonly DisplayPixelFormat Bgra8 = new(3u, SKColorType.Bgra8888);
+    public static readonly DisplayPixelFormat Rgba32f = new((uint)rhino_pixel_format.rgba32f, SKColorType.RgbaF32);
+    public static readonly DisplayPixelFormat Rgba16f = new((uint)rhino_pixel_format.rgba16f, SKColorType.RgbaF16);
+    public static readonly DisplayPixelFormat Rgba8 = new((uint)rhino_pixel_format.rgba8, SKColorType.Rgba8888);
+    public static readonly DisplayPixelFormat Bgra8 = new((uint)rhino_pixel_format.bgra8, SKColorType.Bgra8888);
 
     public SKColorType Layout { get; }
 
-    internal Fin<int> Stride(Size size, nuint stride, nuint length)
+    internal Fin<(PixelExtent Extent, int Stride)> Storage(Size size, nuint stride, nuint length)
         => PixelExtent.Validated(size.Width, size.Height).Bind(extent => stride <= int.MaxValue && length <= int.MaxValue
             && (long)stride % Layout.GetBytesPerPixel() == 0 && (long)stride / Layout.GetBytesPerPixel() >= extent.Width
             && (long)stride * extent.Height == (long)length
-                ? Fin.Succ((int)stride)
+                ? Fin.Succ((extent, (int)stride))
                 : Fault.Of(RhinoReason.OutOfRange, (size, stride, length)));
 }
 
@@ -93,8 +93,9 @@ public closed record DisplayImage {
         }
 
         internal Fin<int> Stride
-            => Format.Stride(Size, RowBytes.Match(
-            Some: static bytes => (nuint)bytes, None: () => (nuint)Size.Width * (nuint)Format.Layout.GetBytesPerPixel()), (nuint)Data.Length);
+            => Format.Storage(Size, RowBytes.Match(
+                Some: static bytes => (nuint)bytes, None: () => (nuint)Size.Width * (nuint)Format.Layout.GetBytesPerPixel()), (nuint)Data.Length)
+                .Map(static storage => storage.Stride);
 
         internal Fin<DisplayBitmap> Bitmap()
             => Stride.Bind(stride => Try.lift(() => {
@@ -142,7 +143,7 @@ public closed record DisplayImage {
                                 length = (nuint)pixels.Data.Length,
                                 stride = (nuint)stride,
                                 region = new Rectangle(System.Drawing.Point.Empty, pixels.Size),
-                                format = pixels.Format.Key,
+                                format = (rhino_pixel_format)pixels.Format.Key,
                                 pixel_size = (uint)pixels.Format.Layout.GetBytesPerPixel(),
                                 bottom_up = pixels.BottomUp,
                             },

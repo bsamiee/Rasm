@@ -41,14 +41,17 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
            let window = Region.IfNone(() => new Rectangle(System.Drawing.Point.Empty, size))
            from valid in IO.lift(Fault.Unless(RenderRegion.Fits(window, size), RhinoReason.OutOfRange, (window, size)))
            from cropped in IO.lift(PixelExtent.Validated(window.Width, window.Height))
+           from registration in IO.lift(Position ? (Camera.Pixels == size ? Fin.Succ(Camera) : Camera.Sized(size)).Bind(camera => camera.Cropped(window))
+               .Bind(static camera => camera.Imaging).Map(Some) : Fin.Succ(Option<Camera>.None))
            let asked = channels.IfNone(() => held.Requested.Map<RenderChannel>(static id => new RenderChannel.Standard(RenderWindow.StandardChannelForGuid(id))))
-               .Choose(static channel => channel is RenderChannel.Standard { Channel: var standard }
-                   && (channel.Wireframe || standard is RenderWindow.StandardChannels.DistanceFromCamera or RenderWindow.StandardChannels.NormalXYZ
-                       or RenderWindow.StandardChannels.AlbedoRGB or RenderWindow.StandardChannels.MaterialIds or RenderWindow.StandardChannels.ObjectIds)
-                       ? Some(standard)
-                       : None)
+               .Choose(static channel => channel is RenderChannel.Standard { Channel: var standard } && standard is not (
+                       RenderWindow.StandardChannels.None or RenderWindow.StandardChannels.Wireframe or RenderWindow.StandardChannels.RGB or RenderWindow.StandardChannels.RGBA)
+                   ? Some(standard)
+                   : None)
            let read = (Position ? asked.Add(RenderWindow.StandardChannels.DistanceFromCamera) : asked)
                .Filter(channel => held.Holds(new RenderChannel.Standard(channel))).Distinct().Strict()
+           from ready in IO.lift(Fault.Unless(!Position || read.Exists(static channel => channel is RenderWindow.StandardChannels.DistanceFromCamera),
+               RhinoReason.Missing, RenderWindow.StandardChannels.DistanceFromCamera))
            let meters = (float)LengthUnit.Scale(Camera.Unit, in LengthUnit.Meters)
            from frames in read.MapM(channel => frame.Read(channel, Some(window)).Map(pixels => (Channel: channel, Frame: Framed(
                pixels,
@@ -59,12 +62,15 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
                extent,
                window.Location))))
            from planes in IO.lift(() => {
-               Seq<RhinoObject> objects = read.Exists(channel => Mattes.Exists(matte => matte == channel)) ? Objects(Document) : [];
-               return frames.Traverse(row => Planes(row.Channel, row.Frame, meters, objects)
-                   .Map(layers => (row.Channel, layers.Planes, layers.Mattes))).As();
+               Option<GradedFrame> captured = frame is GradedFrame graded ? Some(graded) : None;
+               Seq<RhinoObject> objects = captured.IsNone && read.Exists(channel => Mattes.Contains(channel)) ? Objects(Document) : [];
+               return frames.Traverse(row => {
+                   Seq<(ushort Id, Guid Owner, Func<(Option<string> Name, Color Color)> Shown)> owners = Mattes.Contains(row.Channel)
+                       ? captured.Map(kept => Captured(kept, row.Channel)).IfNone(() => Owners(Document, objects, row.Channel))
+                       : [];
+                   return Planes(row.Channel, row.Frame, meters, owners, registration).Map(layers => (row.Channel, layers.Planes, layers.Mattes));
+               }).As();
            }).OnMainThread
-           from ready in IO.lift(Fault.Unless(!Position || read.Exists(static channel => channel is RenderWindow.StandardChannels.DistanceFromCamera),
-               RhinoReason.Missing, RenderWindow.StandardChannels.DistanceFromCamera))
            from rendered in planes.MapM(row =>
                from samples in row.Planes.MapM(layer => Rendered(layer, window.Location, cropped, extent))
                from mattes in row.Mattes.MapM(layer => Rendered(layer, window.Location, cropped, extent))
@@ -72,7 +78,8 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
            select rendered;
 
     private Fin<(Seq<ExrLayer<PixelPass>> Planes, Seq<ExrLayer<PixelPass>> Mattes)> Planes(
-        RenderWindow.StandardChannels channel, PixelFrame frame, float meters, Seq<RhinoObject> objects)
+        RenderWindow.StandardChannels channel, PixelFrame frame, float meters,
+        Seq<(ushort Id, Guid Owner, Func<(Option<string> Name, Color Color)> Shown)> owners, Option<Camera> registration)
         => from view in ViewSpace && channel is RenderWindow.StandardChannels.NormalXYZ ? Camera.Imaging.Map(static camera => Some(camera)) : Option<Camera>.None
            let plane = toSeq(GuideRole.Items).Find(role => role.Channel == new RenderChannel.Standard(channel))
                .Map(role => role.Measured(PixelPass.Of(frame), frame.Size, Some(meters)))
@@ -84,15 +91,22 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
                RenderWindow.StandardChannels.AlbedoRGB => Seq(new ExrLayer<PixelPass>("DiffCol", plane, ExrChannels.Rgb)),
                RenderWindow.StandardChannels.MaterialIds => Seq(new ExrLayer<PixelPass>("IndexMA", plane, ExrChannels.V)),
                RenderWindow.StandardChannels.ObjectIds => Seq(new ExrLayer<PixelPass>("IndexOB", plane, ExrChannels.V)),
-               var wire => Seq(new ExrLayer<PixelPass>(wire.ToString(), plane, ExrChannels.Rgba)),
+               var auxiliary => Seq(new ExrLayer<PixelPass>(auxiliary.ToString(), plane,
+                   new RenderChannel.Standard(auxiliary).Wireframe ? ExrChannels.Rgba : ExrChannels.V)),
            }
-           from position in Position && channel is RenderWindow.StandardChannels.DistanceFromCamera
-               ? Camera.Imaging.Map(camera => Seq(Naming.Position(plane, camera)))
-               : Seq<ExrLayer<PixelPass>>()
-           from mattes in Mattes.Exists(matte => matte == channel)
-               ? Matted(channel, plane, Identified(Owners(Document, objects, channel), Present(frame.View)))
+           let position = registration.Filter(_ => channel is RenderWindow.StandardChannels.DistanceFromCamera).Map(camera => Naming.Position(plane, camera)).ToSeq()
+           from mattes in !owners.IsEmpty
+               ? Matted(channel, plane, Identified(owners, Present(frame.View)))
                : Seq<ExrLayer<PixelPass>>()
            select (named + position, mattes);
+
+    private Seq<(ushort Id, Guid Owner, Func<(Option<string> Name, Color Color)> Shown)> Captured(GradedFrame frame, RenderWindow.StandardChannels channel)
+        => frame.CapturedOwnerIds.Filter(owner => owner.Channel == channel).Bind(owner => owner.Owners
+            .Map(id => (owner.Id, id, fun(() => channel == RenderWindow.StandardChannels.ObjectIds
+                ? Optional(Document.Objects.FindId(id)).Map(item => (Name(item), item.Attributes.DrawColor(Document)))
+                    .IfNone(() => (Some(id.ToString("D", CultureInfo.InvariantCulture)), Color.White))
+                : Optional(Document.RenderMaterials.Find(id)).Map(Simulated)
+                    .IfNone(() => (Some(id.ToString("D", CultureInfo.InvariantCulture)), Color.White))))));
 
     private static Fin<Seq<ExrLayer<PixelPass>>> Matted(RenderWindow.StandardChannels channel, PixelPass plane, Seq<(ushort Id, Option<string> Name, Vector3 Color)> identities)
         => toSeq(identities.GroupBy(static owner => owner.Name.IfNone(() => owner.Id.ToString(CultureInfo.InvariantCulture)), StringComparer.Ordinal))

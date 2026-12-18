@@ -3328,6 +3328,9 @@ importers:
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
+      nx:
+        specifier: 'catalog:'
+        version: 24.2.0-beta.6(patch_hash=76a39292c0a7b20f8abee00b99980891d877a8dcaae0ea42cadf03d19ea30fb8)(@typescript/typescript6@6.0.2)
 
   products/developer/nx/chrome:
     dependencies:
@@ -3441,12 +3444,12 @@ importers:
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
+      nx:
+        specifier: 'catalog:'
+        version: 24.2.0-beta.6(patch_hash=76a39292c0a7b20f8abee00b99980891d877a8dcaae0ea42cadf03d19ea30fb8)(@typescript/typescript6@6.0.2)
 
   products/developer/nx/metal:
     dependencies:
-      '@rasm/benchmark':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/developer/benchmark
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/nx
@@ -3535,6 +3538,9 @@ importers:
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
+      nx:
+        specifier: 'catalog:'
+        version: 24.2.0-beta.6(patch_hash=76a39292c0a7b20f8abee00b99980891d877a8dcaae0ea42cadf03d19ea30fb8)(@typescript/typescript6@6.0.2)
 
   products/developer/nx/rhino:
     dependencies:
@@ -6849,6 +6855,9 @@ importers:
       '@rasm/benchmark':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/benchmark
+      '@rasm/nx':
+        specifier: workspace:*
+        version: link:../../../../libs/typescript/developer/nx
       '@rasm/process':
         specifier: workspace:*
         version: link:../../../../libs/typescript/system/process
@@ -6856,6 +6865,9 @@ importers:
         specifier: workspace:*
         version: link:../testing
     devDependencies:
+      '@nx/devkit':
+        specifier: 'catalog:'
+        version: 24.2.0-beta.6(nx@24.2.0-beta.6(patch_hash=76a39292c0a7b20f8abee00b99980891d877a8dcaae0ea42cadf03d19ea30fb8)(@typescript/typescript6@6.0.2))
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -6865,6 +6877,9 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=74fcceda85cc66acdde288377053519af1e1ce96e300d844f6ca2f671a05f907)
+      nx:
+        specifier: 'catalog:'
+        version: 24.2.0-beta.6(patch_hash=76a39292c0a7b20f8abee00b99980891d877a8dcaae0ea42cadf03d19ea30fb8)(@typescript/typescript6@6.0.2)
       tinybench:
         specifier: 'catalog:'
         version: 6.2.5

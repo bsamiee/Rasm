@@ -1,7 +1,8 @@
 """Layer stack composition over the effects an extension offers: presets, the operator of every stack command, menus, the editor section with its layer list, the preset popover, the scene look pick tiling the presets, and the layered document of formed color and raw mask coverage with its export."""
 
 from collections.abc import Callable, Generator, Mapping
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, ExitStack, nullcontext
+from contextvars import ContextVar
 from functools import cached_property, partial
 from pathlib import Path
 from types import GenericAlias, MappingProxyType
@@ -29,7 +30,7 @@ from ...data._ids.store import Handle
 from ...data._lifecycle.identity import Identity, Key
 from ...data._lifecycle.registration import Acquisitions, Declaration, Handler, Resource, Subscription
 from ...data._lifecycle.reports import Refusal
-from ...data._rna.descriptors import Value
+from ...data._rna.descriptors import Value, written
 from ...data._rna.paths import id_data, root_in, rooted, Struct
 from ...data._rna.properties import Callbacks, Changed, choices, EnumItem, IconedItem, rebound, titled
 from ...nodes._addressing import grouped_value, InterfaceKeys, owned
@@ -201,6 +202,10 @@ class LayerStackExtension(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     # --- [LOOKS]
 
     @cached_property
+    def _picking(self) -> ContextVar[bool]:
+        return ContextVar(f"{OWNERSHIP.key}_picking", default=False)
+
+    @cached_property
     def looking(self) -> Attachment[StackLook]:
         """Scene pick of a stack preset and its strength, its items the presets under their tiles, a pick or strength change writing the preset over the head stack."""
         return Attachment(
@@ -241,6 +246,20 @@ class LayerStackExtension(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             )
         )
 
+    def applied_look(self, identity: Identity, context: bpy.types.Context, key: str, strength: int, /) -> Outcome[bool]:
+        """Applies a saved look and writes its scene selection inside the caller's undo boundary."""
+
+        def applied(scene: bpy.types.Scene) -> Outcome[bool]:
+            def selected(pick: StackLook, *, changed: bool) -> Outcome[bool]:
+                with ExitStack() as scope:
+                    scope.callback(self._picking.reset, self._picking.set(True))
+                    return accumulated((written(pick, ("look",), key), written(pick, ("strength",), strength))).map(lambda fields: changed or any(field.is_some() for field in fields))
+
+            desired = Ok(False) if key == _UNPICKED else joined(lambda stack, preset: stack.looked(scene, preset, strength, context), self.bound(identity), self.preset.loaded(identity, key))
+            return joined(lambda changed, pick: selected(pick, changed=changed), desired, self.looking.read(identity, scene))
+
+        return rooted(bpy.types.Scene, context).bind(applied)
+
     @contextmanager
     def picking(self, identity: Identity) -> Generator[Changed]:
         """Holds the deferred preset write a pick or strength change queues."""
@@ -259,7 +278,7 @@ class LayerStackExtension(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return handle.resolve().bind(lambda scene: joined(partial(applied, scene), self.looking.read(identity, scene), self.bound(identity)))
 
         with identity.reports.deferred(write) as deferred:
-            yield lambda owner, _context: id_data(bpy.types.Scene, owner).map(lambda scene: deferred(Handle.of(scene))).to_optional()
+            yield lambda owner, _context: None if self._picking.get() else id_data(bpy.types.Scene, owner).map(lambda scene: deferred(Handle.of(scene))).to_optional()
 
     # --- [COMMANDS]
 

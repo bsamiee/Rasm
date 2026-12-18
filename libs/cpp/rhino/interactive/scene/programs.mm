@@ -312,6 +312,11 @@ auto with_refreshes(Rows rows, std::span<const Reads> frames, std::span<const Re
         return as<rhino_field>(primitive).has_value() || as<rhino_inset>(primitive).has_value()
                || as<rhino_ruler>(primitive).transform([](const rhino_ruler& ruler) { return ruler.reach > 0.0 || ruler.major_reach > 0.0 || ruler.minor_reach > 0.0; }).value_or(false);
     });
+    const auto near = [&](std::uint32_t part) {
+        const std::uint32_t style = rows.parts[part].style;
+        return rows.styles[style].reveal == rhino_reveal_near || rows.styles[style + rows.alternate].reveal == rhino_reveal_near;
+    };
+    rows.nearby = rows.tracks_pointer ? std::vector<std::uint32_t>{} : every | std::views::filter(near) | std::ranges::to<std::vector>();
     rows.rulers = primitives_where(
         rows, {.first = 0U, .count = static_cast<std::uint32_t>(rows.primitives.size())}, values::Overloaded{[](const rhino_ruler&) static { return true; }, [](const auto&) static { return false; }});
     rows.referencing = std::ranges::any_of(rows.primitives, [](const Primitive& primitive) static { return as<rhino_uuid>(primitive).has_value(); });

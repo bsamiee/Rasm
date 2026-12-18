@@ -50,7 +50,14 @@ auto geometries_of(const rhino_display_list& list, std::span<const Geometry> pri
     return pool_of<rhino_display_pool_geometries, const void*>(list).transform_error(refused_in(rhino_display_pool_geometries)).and_then([prior](std::span<const void* const> pointers) {
         return values::traverse(indices_of(pointers), [prior, pointers](std::uint32_t index) {
             const auto* const pointer = static_cast<const ON_Geometry*>(pointers[index]);
-            auto adopted = pointer != nullptr     ? adopt(*pointer, std::type_identity<Geometry::variant>{})
+            auto adopted = pointer != nullptr     ? [&]() -> std::expected<Geometry, values::Rhino_error> {
+                const ON_Extrusion* extrusion = ON_Extrusion::Cast(pointer);
+                const auto converted = [&]() -> std::expected<Geometry, values::Rhino_error> {
+                    const std::shared_ptr<const ON_Brep> form{extrusion->BrepForm()};
+                    return form ? std::expected<Geometry, values::Rhino_error>{form} : std::unexpected{values::Rhino_error::declined};
+                };
+                return extrusion != nullptr ? converted() : adopt(*pointer, std::type_identity<Geometry::variant>{});
+            }()
                            : index < prior.size() ? std::expected<Geometry, values::Rhino_error>{prior[index]}
                                                   : std::unexpected{values::Rhino_error::out_of_range};
             return std::move(adopted).transform_error(refused_in(rhino_display_pool_geometries, index));

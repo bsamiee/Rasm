@@ -7,6 +7,7 @@ using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using NodaTime.Serialization.SystemTextJson;
 using Rasm.Imaging.Pixels;
+using Rasm.UI.Editing.Values;
 using Thinktecture.Text.Json.Serialization;
 using UnitsNet.Serialization.SystemTextJson;
 using UnitsNet.Serialization.SystemTextJson.Value;
@@ -456,6 +457,7 @@ file sealed record EffectEntry(Guid Id, Guid Kind, JsonNode State) {
     public Option<float> Exposure { get; init; }
     public BlendingMode Blend { get; init; } = BlendingMode.Normal;
     public Coverage Where { get; init; } = Coverage.Whole;
+    public Option<Coverage> Modulation { get; init; }
     public Seq<Motion> Motions { get; init; }
 
     public static EffectEntry Of(Effect effect, JsonSerializerOptions options)
@@ -465,14 +467,32 @@ file sealed record EffectEntry(Guid Id, Guid Kind, JsonNode State) {
             Exposure = effect.Kind.Exposure.Map(_ => effect.Exposure),
             Blend = effect.Blend,
             Where = effect.Where,
+            Modulation = effect.Modulation.Layers.IsEmpty && !effect.Where.Layers.Exists(LegacyModulation)
+                ? None : Some(effect.Modulation),
             Motions = effect.Motions,
         };
 
     public Fin<Effect> Read(EffectCatalog catalog, JsonSerializerOptions options)
         => from kind in catalog.Find(Kind).ToFin(Fault.Of(ImagingReason.Missing, Kind))
            from effect in kind.Decoded(Id, State, options)
-           from supported in (effect with { On = On, Mix = Mix, Exposure = Exposure.IfNone(effect.Exposure), Blend = Blend, Where = Where, Motions = Motions }).Supported
+           let legacy = Modulation.IsSome ? [] : toSeq(Where.Layers.Rev().TakeWhile(LegacyModulation)).Rev().Strict()
+           from supported in (effect with {
+               On = On,
+               Mix = Mix,
+               Exposure = Exposure.IfNone(effect.Exposure),
+               Blend = Blend,
+               Motions = Motions,
+               Where = legacy.IsEmpty ? Where : new Coverage(Where.Layers.Take(Where.Layers.Count - legacy.Count)),
+               Modulation = Modulation.IfNone(() => new Coverage(legacy)),
+           }).Supported
            select supported;
+
+    private static bool LegacyModulation(CoverageLayer layer)
+        => layer.Operation == MaskOperation.Multiply && layer.Response.Knots is
+               [{ X: var start, Y: var first }, { X: var middle, Y: var mid }, { X: var end, Y: var last }]
+            && start == Fraction.MinValue && middle == Fraction.Half && end == Fraction.MaxValue
+            && (first == Fraction.MaxValue || last == Fraction.MaxValue)
+            && mid == Fraction.Clamped(float.Lerp((float)first, (float)last, (float)middle));
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------

@@ -380,6 +380,17 @@ auto grips_of(const rhino_object& object) -> std::expected<std::reference_wrappe
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+extern "C" rhino_status rhino_object_attributes_crc(uint32_t document, uint32_t serial, uint32_t seed, uint32_t* crc) noexcept {
+    return values::boundary(values::borrowed(crc), [=] {
+        return values::require_main_thread()
+            .and_then([=] { return values::present(CRhinoObject::FromRuntimeSerialNumber(document, serial), values::Rhino_error::missing); })
+            .and_then([=](const CRhinoObject& found) {
+                ON_Write3dmBufferArchive archive{0U, 0U, ON_BinaryArchive::CurrentArchiveVersion(), ON::Version()};
+                return values::require(archive.WriteObject(found.Attributes()), values::Rhino_error::failed).transform([&] { return ON_CRC32(seed, archive.SizeOfArchive(), archive.Buffer()); });
+            });
+    });
+}
+
 extern "C" rhino_status rhino_overrides_read(uint32_t document, const rhino_uuid* _Nullable ids, size_t count, rhino_rows overrides) noexcept {
     return values::boundary(
         [=](const rhino_rows& receiver) {

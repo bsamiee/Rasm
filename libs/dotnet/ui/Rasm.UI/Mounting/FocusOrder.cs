@@ -25,12 +25,14 @@ internal sealed class FocusOrder(Seq<PaneFrame> frames, HashMap<Key, Accessibili
 
     private bool Docked { get; } = frames.Exists(static frame => frame.Plane == PanePlane.Docked);
 
-    private Seq<Seq<AccessibilityNode>> Stops { get; } =
-        from frame in frames
-        from tree in spoken.Find(frame.Pane).ToSeq()
-        from root in tree.Roots
-        from stop in Stopped(root)
-        select stop.Map(node => node with { Frame = NodePlace.Absolute(node.Frame, frame.Frame.Location) });
+    private readonly Lazy<Seq<Seq<AccessibilityNode>>> _stops = new(() =>
+        (from frame in frames
+         from tree in spoken.Find(frame.Pane).ToSeq()
+         from root in tree.Roots
+         from stop in Stopped(root)
+         select stop.Map(node => node with { Frame = NodePlace.Absolute(node.Frame, frame.Frame.Location) }).Strict()).Strict());
+
+    private Seq<Seq<AccessibilityNode>> Stops => _stops.Value;
 
     internal Option<Seq<Key>> Entered(OpenedView view) => Stops.Find(stop => stop.Exists(node => view.Holds(node.Path))).Bind(static stop => Entry(stop, 1)).Map(static node => node.Path);
 

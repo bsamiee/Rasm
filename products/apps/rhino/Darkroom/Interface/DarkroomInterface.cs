@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.InteropServices;
 using Rasm.Data.Files;
 using Rasm.RhinoCommon.Commands;
@@ -31,6 +32,7 @@ internal static class DarkroomInterface {
     internal static TimingCurve.Eased Move { get; } = new(NodaTime.Duration.FromMilliseconds(460), Easing.Validated(0.22d, 0.8d, 0.24d, 1d).ThrowIfFail());
 
     internal static Key Picture { get; } = new Key.Named(nameof(Picture));
+    internal static Key Render { get; } = new Key.Named(nameof(Render));
     internal static Key Views { get; } = new Key.Named(nameof(Views));
     internal static Key Files { get; } = new Key.Named(nameof(Files));
 
@@ -55,14 +57,18 @@ internal static class DarkroomInterface {
         static room => DarkroomPanel.Interface.Show(room.Document, expand: true).Bind(static shown => shown.Session.Show(static session => {
             SessionLayout look = session.Layout with { Tool = Picture };
             return session with {
-                Layout = look with { Queries = look.Queries.AddOrUpdate(look.Query, "") },
+                Layout = look with { Queries = look.Queries.TryAdd(look.Query, "") },
+                Hidden = false,
                 Focused = look.Query,
             };
-        }))) with { Keys = Some<Shortcut>(new Shortcut.Pressed('k') { Modifiers = KeyModifiers.Primary | KeyModifiers.Option }) };
+        }))) with {
+            Keys = Some<Shortcut>(new Shortcut.Pressed('k') { Modifiers = KeyModifiers.Primary | KeyModifiers.Option }),
+            Shown = static room => !room.RenderingPreview && room.View.Naming.IsNone,
+        };
 
     public static Interface<DarkroomState> Definition { get; } = new(
         new Tool<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Files.Layer.Render"), EffectRows.Render) {
-            Key = new Key.Named(nameof(EffectRows.Render)),
+            Key = Render,
         },
         new Tool<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Picture.Look"), EffectRows.Groups) {
             Key = Picture,
@@ -121,44 +127,36 @@ internal static class DarkroomInterface {
     // --- [PANEL]
 
     private static View Panel(SessionView session, Tool<DarkroomState> page, Option<View> tabs, TextField search, Form<DarkroomState> form) {
-        SKSize size = session.Stage.Panel.Map(static panel => panel.Frame.Size).IfNone(session.Stage.Bounds.Size);
+        SKSize size = session.Stage.Panel.Map(static panel => panel.Frame.Size).IfNone(SKSize.Empty);
+        CultureInfo culture = form.State.Format.Culture;
         bool look = page.Key == Picture;
-        PhysicalAxis axis = size.Width > size.Height ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical;
-        bool ready = look && form.State.Targets.Head.Exists(static room => !room.RenderingPreview && room.View.Naming.IsNone);
-        bool layers = ready && form.State.Targets.Head.Exists(static room =>
-            !room.Walking && room.Picture.Frame.IsSome && room.View.Held<PictureTool.Layers>().IsSome);
-        bool finding = ready && !layers && search.Value.Value.IsSome;
-        bool field = ready && !layers && (finding || form.State.Targets.Head.Exists(static room => room.Picture.Frame.IsSome));
-        string prompt = DarkroomWords.Write(LocalText.Culture, "Picture.Search");
-        View entry = new View.Flex(PhysicalAxis.Horizontal, [
-            search with {
-                Spoken = search.Spoken with { Shortcut = Find.Keys },
-                Value = search.Value with { Name = prompt, Domain = new Domain<string>.Text(new TextRules { Placeholder = prompt }) },
-                BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content),
-            },
-            .. search.Value.Value.Map(_ => Form.Button(Row.Run<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Picture.Close"),
-                room => search.Value.Write(EditPhase.Cancel, "") >> DarkroomState.Write(room.Document, static view => view with { Preview = None })), form.State)).ToSeq(),
-        ]) {
-            Style = new(s_search),
-            Align = UnitPoint.Center,
+        bool finding = search.Value.Value.IsSome;
+        bool layers = look && !finding && form.State.Targets.Head.Exists(static room =>
+            !room.RenderingPreview && !room.Walking && room.Picture.Frame.IsSome && room.View.Held<PictureTool.Layers>().IsSome);
+        bool field = look && !layers && form.State.Targets.Head.Exists(room => !room.RenderingPreview && room.View.Naming.IsNone
+            && (finding || room.Picture.Frame.IsSome));
+        bool wide = size.Width >= 560f && size.Width > size.Height;
+        PhysicalAxis axis = wide ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical;
+        (PhysicalAxis Axis, float Height) layout = (axis, size.Height > 0f ? size.Height : session.Stage.Bounds.Height);
+        Seq<View> header = tabs.Map(static view => view with {
             BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new Metric.Controls(1f))),
-        };
-        Seq<View> header = tabs.Map(view => new View.Flex(PhysicalAxis.Vertical,
-            view with { BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new Metric.Controls(1f))) },
-            Rule(PhysicalAxis.Horizontal)) { Gap = Gap.Row }.Stretched(PhysicalAxis.Horizontal)).ToSeq();
-        Seq<View> controls = field ? header.Add(entry) : header;
-        View rail = new View.Fitted(
-            new View.Flex(PhysicalAxis.Horizontal, controls.Map(static view => view with {
-                BoxSizing = view.BoxSizing with { Width = Sizing.Fill with { Limits = new(new Metric.Controls(8f), None) } },
-            })) { Gap = Gap.Group, Align = UnitPoint.Leading }.Stretched(PhysicalAxis.Horizontal),
-            new View.Flex(PhysicalAxis.Vertical, controls) { Gap = Gap.Inner }.Stretched(PhysicalAxis.Horizontal)).Stretched(PhysicalAxis.Horizontal);
-        (PhysicalAxis Axis, float Height) layout = (axis, size.Height);
+        }).ToSeq();
+        View rail = new View.Flex(PhysicalAxis.Vertical, [
+            .. header,
+            .. header.IsEmpty ? [] : Seq(Rule(PhysicalAxis.Horizontal)),
+            .. field ? Seq(SearchEntry(culture, search, form.State)) : [],
+        ]) { Gap = Gap.Inner }.Stretched(PhysicalAxis.Horizontal);
         View body = form.State.Targets.Head.Map(room => page.Key switch {
             var key when key == Views => ViewRows.Body(room, layout, form),
             var key when key == Files => FileRows.Body(room, layout, form),
-            _ when !finding && !room.RenderingPreview && room.Picture.Frame.IsNone => EmptyPicture(room, form.State),
-            _ when !look => RenderPanel(room, form.State, form),
-            _ when finding || room.RenderingPreview => new View.Scroll(PhysicalAxis.Vertical, form).Grown(),
+            _ when room.RenderingPreview => RenderPanel(room, form.State, look ? form with {
+                Groups = [new Group<DarkroomState>(EffectRows.Rendering(room, culture))],
+                Filter = Search.Everything,
+                Results = None,
+            } : form),
+            _ when !look => RenderPanel(room, form.State, room.Picture.Frame.IsSome ? form : EmptyPicture(room, form.State, look: false)),
+            _ when finding && room.View.Naming.IsNone => new View.Scroll(PhysicalAxis.Vertical, form).Grown(),
+            _ when room.Picture.Frame.IsNone => RenderPanel(room, form.State, EmptyPicture(room, form.State, look: true)),
             _ when layers => new EffectRows.Exploded(room, form).Grown(),
             _ => EffectRows.Picture(room, form, axis),
         }).IfNone(static () => new View.Layers());
@@ -169,22 +167,53 @@ internal static class DarkroomInterface {
         }.Grown();
     }
 
-    private static View EmptyPicture(DarkroomState room, Snapshot<DarkroomState> state)
-        => RenderPanel(room, state, new View.Flex(PhysicalAxis.Vertical,
-            new View.Text(DarkroomWords.Write(state.Format.Culture, "Picture.Empty")) {
+    private static View SearchEntry(CultureInfo culture, TextField search, Snapshot<DarkroomState> state) {
+        string prompt = DarkroomWords.Write(culture, "Picture.Search");
+        return new View.Flex(PhysicalAxis.Horizontal, [
+            search with {
+                Spoken = search.Spoken with { Shortcut = Find.Keys },
+                Value = search.Value with { Name = prompt, Domain = new Domain<string>.Text(new TextRules { Placeholder = prompt }) },
+                BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content),
+            },
+            .. search.Value.Value.Map(_ => Form.Button(Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Picture.Close"),
+                room => search.Value.Write(EditPhase.Cancel, "") >> DarkroomState.Write(room.Document, static view => view with { Preview = None })), state)).ToSeq(),
+        ]) {
+            Style = new(s_search),
+            Align = UnitPoint.Center,
+            BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new Metric.Controls(1f))),
+        };
+    }
+
+    private static View EmptyPicture(DarkroomState room, Snapshot<DarkroomState> state, bool look) {
+        CultureInfo culture = state.Format.Culture;
+        return new View.Flex(PhysicalAxis.Vertical, [
+            new View.Text(look ? DarkroomWords.Write(culture, "Picture.Empty") : DarkroomPanes.CameraName(room)) {
                 Role = TypeRole.Title,
                 Spoken = Accessible.Derived with { Role = AccessRole.Heading },
             },
-            new View.Text(DarkroomWords.Write(state.Format.Culture, "Picture.EmptyHint")) { Style = new(StyleRole.Caption) }) { Gap = Gap.Inner });
+            new View.Text(DarkroomWords.Write(culture, look ? "Picture.EmptyHint" : "Picture.RenderHint")) { Role = TypeRole.Note },
+            .. look ? Seq(Form.Button(Find with { Name = DarkroomWords.Write(culture, "Picture.Browse"), Icon = DarkroomPanes.IconFor("Looks") }, state)) : [],
+        ]) { Gap = Gap.Inset };
+    }
 
     private static View RenderPanel(DarkroomState room, Snapshot<DarkroomState> state, View content) {
-        View action = Form.Button(EffectRows.RenderAction(room, state.Format.Culture), state);
+        CultureInfo culture = state.Format.Culture;
+        Option<Operation<DarkroomState>> next = (room.Run.Running || room.Run.Paused, room.CanRender) switch {
+            (true, _) => Some(Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Run.OpenQueue"), static held => ViewRows.Page(held, Views)) with {
+                Icon = DarkroomPanes.IconFor("Views"),
+            }),
+            (_, true) => Some(EffectRows.RenderAction(room, culture) with { Icon = DarkroomPanes.IconFor("Render") }),
+            _ => None,
+        };
         return new View.Flex(PhysicalAxis.Vertical, [
             new View.Scroll(PhysicalAxis.Vertical, content).Grown(),
-            .. room.CanRender ? Seq(action with {
-                Style = action.Style with { Role = s_render },
-                BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new Metric.Controls(1f))),
-            }) : [],
+            .. next.Map(operation => {
+                View action = Form.Button(operation, state);
+                return Seq(Rule(PhysicalAxis.Horizontal), action with {
+                    Style = action.Style with { Role = s_render },
+                    BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new Metric.Controls(1f))),
+                });
+            }).IfNone([]),
         ]) { Gap = Gap.Group }.Grown();
     }
 
@@ -232,7 +261,7 @@ internal static class DarkroomInterface {
                         (StyleRole.Tab, clear with {
                             Text = new ColorValue.Ink(Ink.Soft),
                             Lengths = [(StyleLength.Inset, Gap.Inset)],
-                            States = [(StyleState.Chosen, chosen), (StyleState.Hovered, focus)],
+                            States = [(StyleState.Hovered, focus), (StyleState.Chosen, chosen), (StyleState.Focused, renderEdge)],
                         }),
                         (StyleRole.ListRow, clear with { States = [(StyleState.Chosen, clear), (StyleState.Hovered, clear)] }),
                         (StyleRole.Button, clear with {

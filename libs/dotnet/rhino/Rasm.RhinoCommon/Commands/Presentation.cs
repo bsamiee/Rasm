@@ -66,7 +66,7 @@ public sealed record Condition<TSubject>(Func<TSubject, IO<bool>> Holds) {
             false => IO.pure(value: false),
         })) {
             Changed = subject => left.Changed(subject) + right.Changed(subject),
-            Menus = left.Menus || right.Menus,
+            Menus = left.Menus && right.Menus,
         };
 
     public static Condition<TSubject> operator |(Condition<TSubject> left, Condition<TSubject> right) => !(!left & !right);
@@ -81,13 +81,13 @@ public closed record CommandItem<TAction>(Presentation Presentation) where TActi
         => this switch {
             Run run => [run],
             Choice choice => choice.Members.Choose(Inherit),
-            Menu menu => (menu.Primary.ToSeq() + menu.Groups.Flatten().Bind(static item => item.Runs)).Choose(Inherit),
+            Menu menu => menu.Primary.Bind(Inherit).ToSeq() + menu.Groups.Flatten().Bind(static item => item.Runs).Choose(Inherit),
             Link link => link.Primary.Bind(Inherit).ToSeq(),
         };
 
-    private Option<Run> Inherit(Run run)
+    public Option<Run> Inherit(Run run)
         => run.Presentation.Platforms.Within(Presentation.Platforms)
-            .Map(platforms => run.Within(Enabled) with { Presentation = run.Presentation with { Platforms = platforms } });
+            .Map(platforms => run.Within(Enabled).Within(platforms));
 
     public sealed record Run(Presentation Presentation, TAction Action) : CommandItem<TAction>(Presentation) {
         public Option<Condition<Option<RhinoDoc>>> Marked { get; init; }
@@ -99,23 +99,36 @@ public closed record CommandItem<TAction>(Presentation Presentation) where TActi
                select (enabled, marked);
 
         public Run Within(Option<Condition<Option<RhinoDoc>>> outer)
-            => outer.Match(
-                Some: gate => this with {
-                    Enabled = Some(Enabled.Map(own => gate & own).IfNone(gate)),
-                    Alternate = Alternate.Map(press => press.Within(outer)),
-                },
-                None: () => this);
+            => outer.IsNone ? this : this with {
+                Enabled = Condition.Within(Enabled, outer),
+                Alternate = Alternate.Map(press => press.Within(outer)),
+            };
+
+        public Run Within(HostPlatforms platforms)
+            => this with {
+                Presentation = Presentation with { Platforms = platforms },
+                Alternate = Alternate.Bind(press => press.Presentation.Platforms.Within(platforms).Map(press.Within)),
+            };
+
+        public Run NamedAlternate(Run alternate)
+            => alternate.Presentation.Caption == Presentation.Caption
+                ? alternate with { Presentation = alternate.Presentation with { Caption = alternate.Presentation.Help.IfNone(alternate.Presentation.Caption) } }
+                : alternate;
     }
 
-    public sealed record Choice(Presentation Presentation, Seq<Run> Members) : CommandItem<TAction>(Presentation);
+    public sealed record Choice(Presentation Presentation, Seq<Run> Members) : CommandItem<TAction>(Presentation) {
+        public FlyoutStyle Flyout { get; init; } = FlyoutStyle.LastUsed;
+    }
 
     public sealed record Menu(Presentation Presentation, Seq<Seq<CommandItem<TAction>>> Groups) : CommandItem<TAction>(Presentation) {
         public Option<Run> Primary { get; init; }
+        public Option<Run> Alternate { get; init; }
         public FlyoutStyle Flyout { get; init; } = FlyoutStyle.Normal;
     }
 
     public sealed record Link(Presentation Presentation, Guid File, Guid Toolbar) : CommandItem<TAction>(Presentation) {
         public Option<Run> Primary { get; init; }
+        public Option<Run> Alternate { get; init; }
         public FlyoutStyle Flyout { get; init; } = FlyoutStyle.Normal;
     }
 }
@@ -127,4 +140,7 @@ public static class Condition {
         => new(subject => store(subject).Read.Map(holds)) { Changed = subject => HostEvent.Of(store(subject).State.Changed) };
 
     internal static IO<bool> Applies<TSubject>(Option<Condition<TSubject>> condition, TSubject subject) => condition.Map(held => held.Holds(subject)).IfNone(IO.pure(value: true));
+
+    internal static Option<Condition<TSubject>> Within<TSubject>(Option<Condition<TSubject>> inner, Option<Condition<TSubject>> outer)
+        => (from gate in outer from own in inner select gate & own) | outer | inner;
 }

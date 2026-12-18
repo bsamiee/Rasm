@@ -279,6 +279,8 @@ def framed(region: bpy.types.Region) -> Rect:
     view = region.view2d
     left, bottom = map(float, numpy.asarray(view.region_to_view(0.0, 0.0)))
     right, top = map(float, numpy.asarray(view.region_to_view(float(region.width), float(region.height))))
+    if not all(numpy.isfinite((left, bottom, right, top))) or right <= left or top <= bottom or region.width <= 0 or region.height <= 0:
+        return Rect(x=0.0, y=0.0, width=0.0, height=0.0)
     width, height = region.width / (right - left), region.height / (top - bottom)
     return Rect(x=-left * width, y=-bottom * height, width=width, height=height)
 

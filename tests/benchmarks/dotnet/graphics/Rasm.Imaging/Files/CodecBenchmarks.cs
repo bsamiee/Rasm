@@ -35,8 +35,8 @@ public abstract class CodecBenchmarks<TImage, TResult> : IDisposable where TImag
         _write = stream => image.Write(EncodedStreams.Metadata, stream);
         _stream = EncodedStreams.Streams.GetStream();
         try {
-            _folder = new TemporaryFolder();
-            _path = Path.Join(_folder.Root.FullName, nameof(ImageFile));
+            _folder = new TemporaryFolder(typeof(TImage).Name + "-");
+            _path = Path.Join(_folder.FullName, nameof(ImageFile));
             DigestValidator.Require(nameof(Write), Write() > 0L);
             using (FileStream file = File.Create(_path))
                 _stream.WriteTo(file);

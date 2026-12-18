@@ -10,7 +10,6 @@
 #include <optional>
 #include <ranges>
 #include <span>
-#include <vector>
 
 #include "rhino/interactive/gestures/solvers.hpp"
 #include "rhino/interactive/lists.h"
@@ -27,27 +26,24 @@ namespace {
 // --- [TICKS]
 
 auto visible_tick(const scene::Reader& owner, const rhino_ruler& ruler, double value) -> std::optional<double> {
-    const scene::Rows& rows = owner.rows();
-    const std::vector<double> ticks = scene::slice(rows.graduations, ruler.graduations)
-                                      | std::views::filter([](const rhino_graduation& graduation) { return graduation.marks.count == 0U; })
-                                      | std::views::transform(&rhino_graduation::step)
-                                      | std::ranges::to<std::vector>();
-    const auto& rail = rows.rails[ruler.rail];
-    const ON_Interval span{evaluate(owner, rail.from), evaluate(owner, rail.to)};
-    std::vector<double> values(ticks.size() + 1U, value);
-    std::ranges::transform(ticks, values.begin() + 1, [&](double tick) { return span.Includes(value + tick) ? value + tick : value - tick; });
-    std::vector<ON_3dPoint> points(values.size());
-    std::vector<ON_3dVector> tangents(values.size());
-    scene::sample(owner, ruler.rail, values, points, tangents);
-    const ON_Xform placed = owner.evaluation().screen * owner.placement().frame.sized;
-    const ON_2dPoint origin{placed * points.front()};
-    const double spacing = ruler.tick_spacing;
-    const auto entries = std::views::zip(ticks, points | std::views::drop(1));
-    const auto found = std::ranges::find_if(entries, [&](const auto& entry) {
-        const auto& [tick, point] = entry;
-        return points.front().IsValid() && point.IsValid() && origin.DistanceTo(ON_2dPoint{placed * point}) >= spacing;
+    return scene::track_of(owner, ruler.rail).and_then([&](const scene::Track& track) {
+        return scene::point_of(track, value).and_then([&](const ON_3dPoint& point) {
+            const ON_Xform placed = owner.evaluation().screen * owner.placement().frame.sized;
+            const ON_2dPoint origin{placed * point};
+            auto ticks = scene::slice(owner.rows().graduations, ruler.graduations)
+                         | std::views::filter([](const rhino_graduation& graduation) static { return graduation.marks.count == 0U; })
+                         | std::views::transform(&rhino_graduation::step);
+            const auto visible = [&](double tick) {
+                const ON_Interval& span = track.scale.range;
+                const auto adjacent = track.closed || span.Includes(value + tick) ? std::optional{value + tick} : span.Includes(value - tick) ? std::optional{value - tick} : std::nullopt;
+                return adjacent.and_then([&track](double at) { return scene::point_of(track, at); })
+                    .transform([&](const ON_3dPoint& next) { return origin.DistanceTo(ON_2dPoint{placed * next}) >= ruler.tick_spacing; })
+                    .value_or(false);
+            };
+            const auto found = std::ranges::find_if(ticks, visible);
+            return found == ticks.end() ? std::nullopt : std::optional{*found};
+        });
     });
-    return found == entries.end() ? std::nullopt : std::optional{std::get<0>(*found)};
 }
 
 auto logarithmic(const rhino_component& component) noexcept -> bool { return component.curve.kind == rhino_scale_curve_kind_logarithmic; }

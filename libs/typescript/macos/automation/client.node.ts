@@ -10,6 +10,7 @@ import { Instance } from '#/application/instance';
 import { Capture } from '#/capture';
 import { AutomationError } from '#/errors';
 import { Element } from '#/interface/element';
+import { InterfaceQuery } from '#/interface/query';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -44,6 +45,8 @@ const ApplicationRpcs = RpcGroup.make(
     Rpc.make('watch', { payload: { instance, mode: Instance.ObservationMode }, success: Instance.Watched, error: AutomationError.Thrown }),
     Rpc.make('release', { payload: { instance } }),
     Rpc.make('interface', { payload: { instance, scope: Element.ReadScope, known: Schema.optionalKey(Schema.Struct({ build: Schema.OptionFromOptionalKey(Schema.String), containers: Schema.Array(Element.Locator), labels: Schema.Array(Schema.String) })) }, success: Element.InterfaceTree, error: AutomationError.Thrown }),
+    Rpc.make('query', { payload: { instance, query: InterfaceQuery }, success: InterfaceQuery.Results, error: AutomationError.Thrown }),
+    Rpc.make('actions', { payload: { instance, ref: InterfaceQuery.Reference }, success: Schema.Array(InterfaceQuery.Action), error: AutomationError.Thrown }),
     Rpc.make('intern', { payload: { instance, locators: Schema.Array(Element.Locator) }, success: Schema.Array(Element.Ref), error: AutomationError.Thrown }),
     Rpc.make('installationsOpening', { payload: { document: Schema.URL }, success: Installation.Listing, error: AutomationError.Thrown }),
     Rpc.make('launch', {

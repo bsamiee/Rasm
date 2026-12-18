@@ -170,11 +170,12 @@ public static class PromptOptions {
 
     // --- [LOWERING]
 
-    public static PromptOptions<T> Of<TState, T>(Seq<Property<TState>> properties, TState state, Func<Commit<TState>, IO<T>> changed, Seq<Command<TState>> commands = default)
+    public static PromptOptions<T> Of<TState, T>(Seq<Property<TState>> properties, TState state, Func<Commit<TState>, IO<T>> changed,
+        Seq<Command<TState>> commands = default, Option<Func<IO<T>>> afterOperation = default)
         where TState : notnull
         => new() {
             Rows = (properties.Choose(property => property.Open(new Lowering<TState, T>(property, state, changed)))
-                + commands.Choose(command => command.Read(new Commanding<TState, T>(state, changed)))).Strict(),
+                + commands.Choose(command => command.Read(new Commanding<TState, T>(state, changed, afterOperation)))).Strict(),
         };
 
     internal static Seq<TValue> Offered<TValue>(Domain<TValue> domain) where TValue : notnull
@@ -339,14 +340,15 @@ public static class PromptOptions {
             => Property is Property<TState, TValue> { Write.IsSome: true } typed ? Lowered(typed, State, Changed) : None;
     }
 
-    private sealed record Commanding<TState, T>(TState State, Func<Commit<TState>, IO<T>> Changed)
+    private sealed record Commanding<TState, T>(TState State, Func<Commit<TState>, IO<T>> Changed, Option<Func<IO<T>>> AfterOperation)
         : CommandReader<TState, Option<Func<GetBaseClass, RhinoDoc, IO<PromptOption<T>>>>> where TState : notnull {
         public override Option<Func<GetBaseClass, RhinoDoc, IO<PromptOption<T>>>> Read(Update<TState> change)
             => Some(Labeled(change, (getter, name) => Plain(getter, name, None, hidden: !change.Shown(State), () => Changed(new Commit<TState>(name.English, change.Apply)))));
 
         public override Option<Func<GetBaseClass, RhinoDoc, IO<PromptOption<T>>>> Read(Operation<TState> effect)
             => Some(Labeled(effect, (getter, name) => Plain(getter, name, None, hidden: !effect.Shown(State),
-                () => IO.lift(effect.Effect(State)).Bind(static run => run).Bind(_ => Changed(new Commit<TState>(name.English, static state => state))))));
+                () => IO.lift(effect.Effect(State)).Bind(static run => run).Bind(_ => AfterOperation.Match(
+                    Some: static resumed => resumed(), None: () => Changed(new Commit<TState>(name.English, static state => state)))))));
 
         public override Option<Func<GetBaseClass, RhinoDoc, IO<PromptOption<T>>>> Read<TItem>(Offer<TState, TItem> offer)
             => (offer.Shown(State), offer.Offered(State)) switch {

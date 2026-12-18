@@ -79,28 +79,29 @@ typedef struct Photoreceptor_parameters {
     metal_table_texture mean_color;
 } Photoreceptor_parameters;
 
-typedef struct Film_parameters {
-    float pre_exposure;
-    packed_float3 pre_filter;
-    packed_float3 scale;
-    packed_float3 rotation;
-    packed_float3 multiplier;
-    packed_float2 log_range;
+typedef struct Film_density_parameters {
+    float fog;
+    float log_floor;
+    float inverse_latitude;
     packed_float2 toe;
     packed_float2 shoulder;
-    float negative_exposure;
-    float negative_density;
+    float toe_power;
+    float shoulder_power;
+    float slope;
+    float density;
+} Film_density_parameters;
+
+typedef struct Film_parameters {
+    Film_density_parameters negative;
+    Film_density_parameters print;
     packed_float3 backlight;
-    float print_exposure;
-    float print_density;
-    uint32_t has_black_point;
-    float black_point;
-    packed_float3 post_filter;
+    packed_float3 print_scale;
     packed_float3 weights;
+    float black_point;
     float midtone_saturation;
     packed_float2 midtone_window;
-    metal_packed_float4x4 extension;
-    metal_packed_float4x4 back;
+    metal_packed_float4x4 exposure;
+    metal_packed_float4x4 returned;
 } Film_parameters;
 
 static_assert(sizeof(Tone_curve_parameters) == 4U && alignof(Tone_curve_parameters) == 4U);
@@ -111,19 +112,23 @@ static_assert(sizeof(Tone_curve_reinhard_extended_parameters) == 16U && alignof(
 static_assert(sizeof(Tone_curve_hable_parameters) == 40U && alignof(Tone_curve_hable_parameters) == 8U);
 static_assert(sizeof(Eetf_parameters) == 24U && alignof(Eetf_parameters) == 4U);
 static_assert(sizeof(Photoreceptor_parameters) == 64U && alignof(Photoreceptor_parameters) == 8U);
-static_assert(sizeof(Film_parameters) == 276U && alignof(Film_parameters) == 4U);
+static_assert(sizeof(Film_density_parameters) == 44U && alignof(Film_density_parameters) == 4U);
+static_assert(sizeof(Film_parameters) == 268U && alignof(Film_parameters) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
 inline auto preserve_hue(const float3 input, const float3 mapped, const float preserve) -> float3 {
     const uint3 order = channel_order(input).zyx;
-    const float3 sorted = float3(input[order.x], input[order.y], input[order.z]);
+    const float3 ordered = float3(input[order.x], input[order.y], input[order.z]);
+    const float scale = metal::max(metal::abs(ordered.x), metal::abs(ordered.z));
+    const float3 sorted = scale > 1.0F ? ordered / scale : ordered;
     const float3 ranked = float3(mapped[order.x], mapped[order.y], mapped[order.z]);
     const float chroma = sorted.z - sorted.x;
     const float midscale = chroma != 0.0F ? (sorted.y - sorted.x) / chroma : 0.0F;
     const float naive = (1.0F - preserve) * ranked.y + preserve * (ranked.x + (ranked.z - ranked.x) * midscale);
-    const float blend = sorted.x + sorted.y != 0.0F ? 2.0F * sorted.x / (sorted.x + sorted.y) : 0.0F;
+    const float ratio = ordered.x > 0.0F ? ordered.x / ordered.y : 0.0F;
+    const float blend = 2.0F * ratio / (1.0F + ratio);
     const float target = blend * (mapped.x + mapped.y + mapped.z) + (1.0F - blend) * (ranked.x + naive + ranked.z);
     const bool lowered = naive <= ranked.y;
     const float anchor = metal::select(ranked.x, ranked.z, lowered);
@@ -141,7 +146,7 @@ inline auto tone_curve_graded(const float3 input, const float3 mapped, const Ton
 
 inline auto white_level(const metal_table_texture statistic, const float value) -> float {
     const float white = metal::is_null_texture(statistic) ? value : statistic.read(uint2(0U)).x;
-    return white > 0.0F ? white : 1.0F;
+    return white > 0.0F && metal::isfinite(white) ? white : 1.0F;
 }
 
 inline auto segmented(const float2 toe, const float slope, const float shoulder, const float end, const float top, const float gamma) {
@@ -149,8 +154,8 @@ inline auto segmented(const float2 toe, const float slope, const float shoulder,
     const float ceiling = metal::fast::powr(top, gamma);
     const float bent = metal::fast::powr(knee, gamma);
     const float2 scale = float2(metal::fast::powr(toe.y, gamma), bent - ceiling);
-    const float2 reach = 1.0F / float2(toe.x, end - shoulder);
-    const float2 power = float2(gamma * slope * toe.x / toe.y, gamma * slope * metal::fast::powr(knee, gamma - 1.0F) * (end - shoulder) / (ceiling - bent));
+    const float2 reach = 1.0F / float2(toe.x > 0.0F ? toe.x : 1.0F, end - shoulder);
+    const float2 power = float2(toe.y > 0.0F ? gamma * slope * toe.x / toe.y : 1.0F, gamma * slope * metal::fast::powr(knee, gamma - 1.0F) * (end - shoulder) / (ceiling - bent));
     return [toe, scale, reach, power, slope, shoulder, end, ceiling, gamma](const float x) {
         const float4 segment = metal::select(metal::select(metal::select(float4(ceiling, 0.0F, 1.0F, 1.0F), float4(ceiling, scale.y, (end - x) * reach.y, power.y), bool4(x < end)),
                                                  float4(0.0F, 1.0F, toe.y + slope * (x - toe.x), gamma),
@@ -193,8 +198,18 @@ inline auto tone_curve_drago_applied(const float3 color, const Tone_curve_drago_
 inline auto tone_curve_reinhard_applied(const float3 color, const Tone_curve_parameters parameters) -> float3 { return tone_curve_graded(color, color / (1.0F + metal::abs(color)), parameters); }
 
 inline auto aces_fitted_applied(const float3 color) -> float3 {
-    const float3 light = 0.6F * metal::max(color, 0.0F);
-    return metal::saturate(light * (2.51F * light + 0.03F) / (light * (2.43F * light + 0.59F) + 0.14F));
+    constexpr float numerator_quadratic = 2.51F;
+    constexpr float numerator_linear = 0.03F;
+    constexpr float denominator_quadratic = 2.43F;
+    constexpr float denominator_linear = 0.59F;
+    constexpr float denominator_constant = 0.14F;
+    constexpr float quadratic = numerator_quadratic - denominator_quadratic;
+    constexpr float linear = denominator_linear - numerator_linear;
+    const float white = (linear + metal::sqrt(linear * linear + 4.0F * quadratic * denominator_constant)) / (2.0F * quadratic);
+    const float3 exposed = 0.6F * metal::max(color, 0.0F);
+    const float3 light = metal::min(exposed, white);
+    const float3 mapped = light * (numerator_quadratic * light + numerator_linear) / (light * (denominator_quadratic * light + denominator_linear) + denominator_constant);
+    return metal::select(mapped, float3(1.0F), exposed >= white);
 }
 
 inline auto tone_curve_reinhard_extended_applied(const float3 color, const Tone_curve_reinhard_extended_parameters parameters) -> float3 {
@@ -205,9 +220,14 @@ inline auto tone_curve_reinhard_extended_applied(const float3 color, const Tone_
 }
 
 inline auto tone_curve_hable_applied(const float3 color, const Tone_curve_hable_parameters parameters) -> float3 {
+    const float lift = parameters.e / parameters.f;
+    const float2 numerator(parameters.a * (1.0F - lift), parameters.b * (parameters.c - lift));
+    const float shoulder = parameters.d * parameters.f;
     const auto raw = [&](const auto x) {
-        return (x * (parameters.a * x + parameters.c * parameters.b) + parameters.d * parameters.e) / (x * (parameters.a * x + parameters.b) + parameters.d * parameters.f)
-               - parameters.e / parameters.f;
+        const auto reciprocal = 1.0F / metal::max(x, 1.0F);
+        const auto level = metal::min(x, 1.0F);
+        const auto denominator = level * (parameters.a * level + parameters.b * reciprocal) + shoulder * reciprocal * reciprocal;
+        return metal::select(level * (numerator.x * level + numerator.y * reciprocal) / denominator, decltype(level)(0.0F), denominator == 0.0F);
     };
     const float normalizer = raw(white_level(parameters.statistic, parameters.white));
     return tone_curve_graded(color, raw(metal::max(color, 0.0F)) * (1.0F / (normalizer != 0.0F ? normalizer : 1.0F)), parameters.tone_curve);
@@ -255,36 +275,33 @@ inline auto photoreceptor_applied(const float3 color, const Photoreceptor_parame
         return highest <= lowest ? 1.0F : 0.3F + 0.7F * metal::fast::powr(metal::saturate((highest - mean) / (highest - lowest)), 1.4F);
     };
     const float3 weights = float3(parameters.luminance);
-    const float3 mean = parameters.mean_color.read(uint2(0U)).rgb;
     const float power = parameters.has_contrast != 0U ? parameters.contrast : measured();
     const auto adapted = [&](const float3 light) { return metal::mix(float3(metal::dot(weights, light)), light, parameters.chromatic); };
-    const float3 total = color + metal::fast::powr(metal::fast::exp(-parameters.intensity) * metal::max(adapted(metal::mix(mean, color, parameters.light)), 0.0F), power);
+    const float3 adapted_light = parameters.light == 1.0F ? color : metal::mix(parameters.mean_color.read(uint2(0U)).rgb, color, parameters.light);
+    const float3 total = color + metal::fast::powr(metal::fast::exp(-parameters.intensity) * metal::max(adapted(adapted_light), 0.0F), power);
     return metal::select(color / total, float3(0.0F), total == 0.0F);
 }
 
+inline auto film_transmitted(const float3 light, const Film_density_parameters film) -> float3 {
+    const float3 exposure = metal::saturate((metal::log2(metal::max(light, 0.0F) + film.fog) - film.log_floor) * film.inverse_latitude);
+    const bool3 toe = exposure < film.toe.x;
+    const bool3 shoulder = exposure >= film.shoulder.x;
+    const float3 distance = metal::select((1.0F - exposure) / (1.0F - film.shoulder.x), exposure / (film.toe.x > 0.0F ? film.toe.x : 1.0F), toe);
+    const float3 power = metal::select(float3(film.shoulder_power), float3(film.toe_power), toe);
+    const float3 bent = metal::fast::powr(metal::select(float3(1.0F), distance, toe | shoulder), power);
+    const float3 linear = metal::fma(float3(film.slope), exposure - film.toe.x, float3(film.toe.y));
+    const float3 response = metal::select(metal::select(linear, 1.0F - (1.0F - film.shoulder.y) * bent, shoulder), film.toe.y * bent, toe);
+    return metal::fast::exp2(-film.density * response);
+}
+
 inline auto film_applied(const float3 color, const Film_parameters parameters) -> float3 {
-    constexpr float unlifted = 1e-4F;
-    const float2 range = float2(parameters.log_range);
-    const float2 toe = float2(parameters.toe);
-    const float2 shoulder = float2(parameters.shoulder);
-    const auto curve = segmented(toe, (shoulder.y - toe.y) / (shoulder.x - toe.x), shoulder.x, 1.0F, 1.0F, 1.0F);
-    const float lift = metal::exp2(range.x);
-    const float span = 1.0F / (range.y - range.x);
-    const float unit = 1.0F / curve(1.0F);
-    const auto transmitted = [&](const float3 stimulus, const float density) {
-        const float3 exposure = metal::clamp((metal::log2(metal::max(stimulus, 0.0F) + lift) - range.x) * span, 0.0F, 1.0F);
-        return metal::exp2(-density * (float3(curve(exposure.r), curve(exposure.g), curve(exposure.b)) * unit));
-    };
-    const metal::float4x4 extension = transform(parameters.extension);
-    const float3 weights = float3(parameters.weights) * (1.0F / (parameters.weights.x + parameters.weights.y + parameters.weights.z));
-    const float3 backlight = (extension * float4(float3(parameters.backlight), 1.0F)).xyz * metal::exp2(parameters.print_exposure);
-    const float3 cap = transmitted(backlight * metal::exp2(-parameters.negative_density), parameters.print_density);
-    const float black = metal::min(parameters.has_black_point != 0U ? parameters.black_point / 1000.0F : metal::dot(transmitted(backlight, parameters.print_density) / cap, weights), 0.999F);
-    const float3 negative = (extension * float4(color * float3(parameters.pre_filter) * metal::exp2(parameters.pre_exposure), 1.0F)).xyz * metal::exp2(parameters.negative_exposure);
-    const float3 printed = transmitted(backlight * transmitted(negative, parameters.negative_density), parameters.print_density) / cap;
+    const float3 weights = float3(parameters.weights);
+    const float3 exposure = (transform(parameters.exposure) * float4(metal::max(color, 0.0F), 1.0F)).xyz;
+    const float3 printed = film_transmitted(float3(parameters.backlight) * film_transmitted(exposure, parameters.negative), parameters.print) * float3(parameters.print_scale);
     const float mono = metal::dot(printed, weights);
-    const float3 offset = mono < unlifted ? printed : printed * (metal::saturate((mono - black) / (1.0F - black)) / mono);
-    const float3 clipped = metal::clamp((transform(parameters.back) * float4(offset, 1.0F)).xyz * float3(parameters.post_filter), 0.0F, 1.0F);
+    const float level = metal::saturate((mono - parameters.black_point) / (1.0F - parameters.black_point));
+    const float3 offset = level >= mono ? printed + (level - mono) : printed * (mono > 0.0F ? level / mono : 0.0F);
+    const float3 clipped = metal::saturate((transform(parameters.returned) * float4(offset, 1.0F)).xyz);
     const float most = metal::max3(clipped.r, clipped.g, clipped.b);
     const float least = metal::min3(clipped.r, clipped.g, clipped.b);
     const float midtone = parameters.midtone_window.y > 0.0F ? metal::max(1.0F - metal::abs(metal::dot(clipped, weights) - parameters.midtone_window.x) / parameters.midtone_window.y, 0.0F) : 0.0F;

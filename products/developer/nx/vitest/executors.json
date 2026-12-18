@@ -5,9 +5,9 @@
             "batchImplementation": "./dist/executors/run/executor#run",
             "schema": "./executors/run/schema.json",
             "preferBatch": true,
-            "description": "Runs Vitest over configured projects (batched for test targets, serial for browser and benchmark targets), an error no project owns failing each task"
+            "description": "Runs each Nx task in its own Vitest process with a shared worker budget across the batch"
         },
-        "browser": { "implementation": "./dist/executors/run/executor#run", "schema": "./executors/run/schema.json", "description": "Runs Vitest over configured projects (batched for test targets, serial for browser and benchmark targets), an error no project owns failing each task" },
-        "bench": { "implementation": "./dist/executors/bench/executor#bench", "schema": "./executors/bench/schema.json", "description": "Runs Vitest 5 benchmarks with raw sample retention, fresh-process round isolation, paired merge-base comparison, and @rasm/benchmark statistical gating" }
+        "browser": { "implementation": "./dist/executors/run/executor#run", "schema": "./executors/run/schema.json", "description": "Runs each Nx task in its own Vitest process with a shared worker budget across the batch" },
+        "bench": { "implementation": "./dist/executors/bench/executor#bench", "schema": "./executors/bench/schema.json", "description": "Runs Vitest 5 benchmarks in alternating merge-base and head rounds and compares the two sides with @rasm/benchmark statistics" }
     }
 }

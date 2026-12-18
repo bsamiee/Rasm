@@ -137,14 +137,15 @@ public closed record CommandInput {
         StateSource<TState> source, Seq<Command<TState>> commands = default) where TState : notnull {
         IO<StageStep<TState, Unit>> done = IO.pure<StageStep<TState, Unit>>(new StageStep<TState, Unit>.Done(unit));
         IO<TState> read = source.Read.Bind(static targets => IO.lift(Conversions.Required(targets.Head, subject: typeof(TState))));
+        IO<StageStep<TState, Unit>> resume = read.Map(static StageStep<TState, Unit> (next) => new StageStep<TState, Unit>.Next(next) { Undoable = false });
         return read.Bind(first => new Stages<TState, Unit>(first, _ =>
             Prompt.Of(prompt, new ValueRequest<Unit>(new Domain<Unit>.Any()), _ => done) with {
                 Accepts = new() { Nothing = new NothingEntry<StageStep<TState, Unit>>(None, done) },
             }) {
             PropertiesAt = Some(properties),
             Commands = commands,
-            Changed = (_, commit) => run.Commit(commit.Name, source.Write(commit)) >> CommandRun.Tell(commit.Name) >>
-                read.Map(static StageStep<TState, Unit> (next) => new StageStep<TState, Unit>.Next(next) { Undoable = false }),
+            Changed = (_, commit) => run.Commit(commit.Name, source.Write(commit)) >> CommandRun.Tell(commit.Name) >> resume,
+            Executed = _ => resume,
         }.Ask(run.Document));
     }
 

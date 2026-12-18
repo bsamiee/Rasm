@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Media;
 using Rasm.UI.Typography;
@@ -18,6 +19,7 @@ internal sealed record RoleStyle {
 
     private static readonly ColorValue s_inherited = new ColorValue.Current(Channel.Text);
     private static readonly Shape s_rounded = new Shape.Rounded();
+    private static readonly ConditionalWeakTable<RoleStyle, ConditionalWeakTable<ColorValue, StrongBox<Option<SKColorF>>>> s_inks = [];
 
     // --- [CONSTRUCTION]
 
@@ -38,7 +40,8 @@ internal sealed record RoleStyle {
             .Union(Motion == MotionLevel.Full ? HashSet<StyleState>() : HashSet(StyleState.LessMotion));
         ViewStyle row = Monoid.combine(role.Lineage.Rev().Choose(sheet.Styles.Find));
         bool under = enclosing.Exists(static held => held.Faded);
-        HashSet<StyleState> fading = toHashSet(Seq(StyleState.Disabled, StyleState.Muted).Filter(state => States.Contains(state) && (under || !row.States.ContainsKey(state))));
+        HashSet<StyleState> fading = toHashSet(Seq(StyleState.Disabled, StyleState.Muted).Filter(state => States.Contains(state)
+            && (state != StyleState.Muted || !States.Contains(StyleState.MoreContrast)) && (under || !row.States.ContainsKey(state))));
         bool dims = !under && !fading.IsEmpty;
         Faded = under || dims;
         Phase = Phase.Of(States);
@@ -61,8 +64,10 @@ internal sealed record RoleStyle {
         Type = ((type || Cascaded.Type).Map(theme.Typed) || enclosing.Map(static held => held.Type)).IfNone(() => theme.Typed(TypeRole.Body));
         Solid = Fills.Choose(Painted).Head;
         HalfStroke = Strokes.IsEmpty ? 0f : this[StyleLength.Stroke] / 2f;
-        Inputs = PaintInputs.Of((Fills.Map(static fill => fill.Inputs) + Filters.Map(static filter => filter.Inputs))
-            .Add(new(Strokes.Exists(static stroke => stroke.Timed), Pointing: false, [])));
+        FilterInputs = PaintInputs.Of(Filters.Map(static filter => filter.Inputs));
+        BackdropInputs = PaintInputs.Of(Backdrop.Map(static held => held.Effects).IfNone([]).Map(static filter => filter.Inputs));
+        Inputs = PaintInputs.Of(Fills.Map(static fill => fill.Inputs)
+            + [FilterInputs, BackdropInputs, new(Strokes.Exists(static stroke => stroke.Timed), Pointing: false, [])]);
         Overhang = float.Max(HalfStroke, Shadow.Outset(Shadows)) + Filter.Outset(Filters);
     }
 
@@ -75,7 +80,8 @@ internal sealed record RoleStyle {
     internal ViewStyle Cascaded { get; }
     internal SolvedType Type { get; }
     internal TextFace Face { get; }
-    internal Option<TimingCurve> Transition => Cascaded.Transition.Filter(_ => Motion != MotionLevel.None);
+    internal Option<TimingCurve> Transition => Cascaded.Transition.Filter(_ => Motion != MotionLevel.None)
+        .Map(curve => Motion == MotionLevel.Full || !curve.Animates ? curve : Solved.Timing.Fade);
     internal MotionLevel Motion { get; }
     internal float Opacity { get; }
     internal float Overhang { get; }
@@ -99,6 +105,8 @@ internal sealed record RoleStyle {
     internal Option<Backdrop> Backdrop => Cascaded.Backdrop;
     internal Option<ColorValue> Solid { get; }
     internal PaintInputs Inputs { get; }
+    internal PaintInputs FilterInputs { get; }
+    internal PaintInputs BackdropInputs { get; }
 
     // --- [LENGTHS]
 
@@ -120,7 +128,12 @@ internal sealed record RoleStyle {
 
     // --- [COLORS]
 
-    internal Option<SKColorF> Color(ColorValue value) => Color(value, []);
+    internal Option<SKColorF> Color(ColorValue value) {
+        ConditionalWeakTable<ColorValue, StrongBox<Option<SKColorF>>> inks = s_inks.GetValue(this, static _ => []);
+        return inks.TryGetValue(value, out StrongBox<Option<SKColorF>>? held)
+            ? held.Value
+            : inks.GetValue(value, ink => new StrongBox<Option<SKColorF>>(Color(ink, []))).Value;
+    }
 
     private Option<SKColorF> Color(ColorValue value, Seq<ColorValue> path)
         => path.Exists(held => ReferenceEquals(held, value)) ? None : ResolvedColor(value, value.Cons(path));

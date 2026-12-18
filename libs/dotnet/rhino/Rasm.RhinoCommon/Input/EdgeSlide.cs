@@ -30,7 +30,7 @@ public sealed record EdgeSlideRequest<TGeometry>(TGeometry Geometry, Seq<Compone
     public EdgeSlide Slide { get; init; } = new();
     public Option<double> MinimumEdgeLength { get; init; }
 
-    internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<(TGeometry Geometry, EdgeSlide Slide), IO<T>> answered)
+    public IO<T> Within<T>(RhinoDoc doc, Func<EdgeSlider<TGeometry>, IO<T>> useSlider)
         => (from slid in IO.lift(Geometry switch {
             Mesh or SubD => Fin.Succ(Geometry),
             var other => Fault.Of(RhinoReason.Mismatched, other.ObjectType),
@@ -38,20 +38,27 @@ public sealed record EdgeSlideRequest<TGeometry>(TGeometry Geometry, Seq<Compone
             from minimum in MinimumEdgeLength.Match(
                 Some: static length => IO.pure(length),
                 None: () => Tolerances.Read(doc, Space.Model).Map(static tolerances => tolerances.Absolute))
-            from slider in Scopes.Acquired(IO.lift(() => EdgeSlider.Of(slid, Components, minimum)))
-            from bounds in IO.lift(() => Conversions.Present(slid.GetBoundingBox(accurate: true)))
+            from slider in EdgeSlider<TGeometry>.Open(slid, Components, minimum)
+            from result in useSlider(slider)
+            select result).Bracket().OnMainThread;
+
+    internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<(TGeometry Geometry, EdgeSlide Slide), IO<T>> answered)
+        => Within(doc, slider =>
+            from bounds in IO.lift(() => Conversions.Present(Geometry.GetBoundingBox(accurate: true)))
             from answer in new Stages<EdgeSlide, T>(Slide, slide => Staged(asked.Bind(static value => Done(value)), slider, bounds, slide, answered)) {
                 Properties = Property.Derived<EdgeSlide>(),
             }.Ask(doc)
-            select answer).Bracket();
+            select answer);
 
     private Prompt<StageStep<EdgeSlide, T>> Staged<T>(
-        Asked<StageStep<EdgeSlide, T>> asked, EdgeSlider slider, Option<BoundingBox> bounds, EdgeSlide slide, Func<(TGeometry Geometry, EdgeSlide Slide), IO<T>> answered)
+        Asked<StageStep<EdgeSlide, T>> asked, EdgeSlider<TGeometry> slider, Option<BoundingBox> bounds, EdgeSlide slide, Func<(TGeometry Geometry, EdgeSlide Slide), IO<T>> answered)
         => Prompt.Of(asked.Text, new PointRequest {
             Guide = new Guide { Constraint = new GuideConstraint.OnGeometry(Geometry) { PicksOffGeometry = true }, DrawBounds = bounds },
             Preview = Some((PointMove move) => new Widget(new WidgetPart(new Primitive.Built((move.At, slide), _ =>
-                IO.lift(() => slider.Tracked<TGeometry>(slide, move.At)).Map(static tracked => Seq<GeometryBase>(tracked.Geometry)).OnMainThread)))),
-        }, pick => IO.lift(() => slider.Tracked<TGeometry>(slide, pick.Point)).Bind(answered).Bind(static value => Done(value))) with {
+                slider.Track(slide, move.At).Map(static tracked => tracked.Map<GeometryBase>(static sample => sample.Geometry).ToSeq()))))),
+        }, pick => slider.Track(slide, pick.Point)
+            .Bind(tracked => IO.lift(tracked.ToFin(Fault.Of(RhinoReason.Declined, pick.Point))))
+            .Bind(tracked => answered((tracked.Geometry, tracked.Slide))).Bind(static value => Done(value))) with {
             Options = asked.Options,
             Accepts = asked.Accepts with {
                 Nothing = asked.Accepts.Nothing
@@ -61,18 +68,23 @@ public sealed record EdgeSlideRequest<TGeometry>(TGeometry Geometry, Seq<Compone
             TransparentCommands = asked.TransparentCommands,
         };
 
-    private static IO<StageStep<EdgeSlide, T>> Applied<T>(EdgeSlider slider, EdgeSlide slide, Func<(TGeometry Geometry, EdgeSlide Slide), IO<T>> answered)
-        => IO.lift(() => slider.Slid<TGeometry>(slide)).Bind(geometry => answered((geometry, slide))).Bind(static value => Done(value));
+    private static IO<StageStep<EdgeSlide, T>> Applied<T>(EdgeSlider<TGeometry> slider, EdgeSlide slide, Func<(TGeometry Geometry, EdgeSlide Slide), IO<T>> answered)
+        => slider.Apply(slide).Bind(geometry => answered((geometry, slide))).Bind(static value => Done(value));
 
     private static IO<StageStep<EdgeSlide, T>> Done<T>(T value) => IO.pure<StageStep<EdgeSlide, T>>(new StageStep<EdgeSlide, T>.Done(value));
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed unsafe class EdgeSlider : SafeHandleZeroOrMinusOneIsInvalid {
-    private EdgeSlider(nint created) : base(ownsHandle: true) => SetHandle(created);
+public sealed unsafe class EdgeSlider<TGeometry> where TGeometry : GeometryBase {
+    private readonly Handle _handle;
 
-    public static Fin<EdgeSlider> Of(GeometryBase geometry, Seq<ComponentIndex> components, double minimumEdgeLength)
+    private EdgeSlider(Handle handle) => _handle = handle;
+
+    internal static IO<EdgeSlider<TGeometry>> Open(TGeometry geometry, Seq<ComponentIndex> components, double minimumEdgeLength)
+        => Scopes.Acquired(IO.lift(() => Created(geometry, components, minimumEdgeLength))).Map(static handle => new EdgeSlider<TGeometry>(handle));
+
+    private static Fin<Handle> Created(TGeometry geometry, Seq<ComponentIndex> components, double minimumEdgeLength)
         => from rows in Calls.Each(components, (component, at) => (component.ComponentIndexType, geometry) switch {
             (ComponentIndexType.MeshTopologyEdge, Mesh) or (ComponentIndexType.SubdEdge, SubD) => Fin.Succ((Edge: Some(component.Index), Vertex: Option<int>.None)),
             (ComponentIndexType.MeshTopologyVertex, Mesh) or (ComponentIndexType.SubdVertex, SubD) => (Edge: Option<int>.None, Vertex: Some(component.Index)),
@@ -83,22 +95,22 @@ internal sealed unsafe class EdgeSlider : SafeHandleZeroOrMinusOneIsInvalid {
            let edges = rows.Choose(static row => row.Edge).Distinct().ToArray()
            let vertices = rows.Choose(static row => row.Vertex).Distinct().ToArray()
            from created in Native.Value<nint>(geometry.ObjectType, made => Created(geometry, edges, vertices, minimumEdgeLength, made), geometry, edges, vertices)
-           select new EdgeSlider(created);
+           select new Handle(created);
 
-    public Fin<(TGeometry Geometry, EdgeSlide Slide)> Tracked<TGeometry>(EdgeSlide slide, Point3d point) where TGeometry : GeometryBase
-        => Native.Value<rhino_edge_slide_track>(point, track => Held(slider => HostNative.rhino_edge_slider_track((rhino_edge_slider*)slider, point, slide.Lowered, track)))
-            .Bind(track => Conversions.Cast<TGeometry>(Interop.CreateFromNativePointer((nint)track.geometry), point)
-                .Map(geometry => (Geometry: geometry, Slide: slide with { Amount = track.slide.amount })));
+    public IO<Option<(TGeometry Geometry, EdgeSlide Slide, Point3d Point)>> Track(EdgeSlide slide, Point3d point)
+        => IO.lift(() => Native.Value<rhino_edge_slide_track>(point, track => Held(slider => HostNative.rhino_edge_slider_track((rhino_edge_slider*)slider, point, slide.Lowered, track)))
+            .Found.Bind(found => found.Traverse(track => Conversions.Cast<TGeometry>(Interop.CreateFromNativePointer((nint)track.geometry), point)
+                .Map(geometry => (Geometry: geometry, Slide: slide with { Amount = track.slide.amount }, Point: track.point))).As())).OnMainThread;
 
-    public Fin<TGeometry> Slid<TGeometry>(EdgeSlide slide) where TGeometry : GeometryBase
-        => Native.Geometry<TGeometry>(slide, made => Held(slider => HostNative.rhino_edge_slider_apply((rhino_edge_slider*)slider, slide.Lowered, (void**)made)));
+    public IO<TGeometry> Apply(EdgeSlide slide)
+        => IO.lift(() => Native.Geometry<TGeometry>(slide, made => Held(slider => HostNative.rhino_edge_slider_apply((rhino_edge_slider*)slider, slide.Lowered, (void**)made)))).OnMainThread;
 
     private rhino_status Held(Func<nint, rhino_status> call) {
-        SafeHandleMarshaller<EdgeSlider>.ManagedToUnmanagedIn held = new();
+        SafeHandleMarshaller<Handle>.ManagedToUnmanagedIn held = new();
         try {
-            held.FromManaged(this);
+            held.FromManaged(_handle);
             return call(held.ToUnmanaged());
-        } catch (ObjectDisposedException) when (IsClosed) {
+        } catch (ObjectDisposedException) when (_handle.IsClosed) {
             return rhino_status.missing;
         } finally {
             held.Free();
@@ -112,8 +124,12 @@ internal sealed unsafe class EdgeSlider : SafeHandleZeroOrMinusOneIsInvalid {
         }
     }
 
-    protected override bool ReleaseHandle() {
-        HostNative.rhino_edge_slider_destroy((rhino_edge_slider*)handle);
-        return true;
+    private sealed class Handle : SafeHandleZeroOrMinusOneIsInvalid {
+        public Handle(nint address) : base(ownsHandle: true) => SetHandle(address);
+
+        protected override bool ReleaseHandle() {
+            HostNative.rhino_edge_slider_destroy((rhino_edge_slider*)handle);
+            return true;
+        }
     }
 }

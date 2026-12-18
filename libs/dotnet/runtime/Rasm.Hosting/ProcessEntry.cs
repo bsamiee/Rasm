@@ -22,6 +22,7 @@ public static partial class ProcessEntry {
     // --- [ENTRY]
 
     public static int Run(
+        TimeProvider time,
         Func<(IConfigurationRoot Settings, ILoggerFactory Loggers, ActivitySource Activities), IO<int>> program,
         Seq<string> instrumentation = default,
         Action<IOpenTelemetryBuilder>? configure = null) {
@@ -40,7 +41,7 @@ public static partial class ProcessEntry {
             });
             ILoggerFactory loggers = sdk.GetLoggerFactory();
             ILogger logger = loggers.CreateLogger(entry?.EntryPoint?.DeclaringType ?? typeof(ProcessEntry));
-            using Terminations terminations = new Terminations(logger, [sdk.LoggerProvider], [sdk.TracerProvider], [sdk.MeterProvider]).Started();
+            using Terminations terminations = new Terminations(logger, [sdk.LoggerProvider], [sdk.TracerProvider], [sdk.MeterProvider], time).Started();
             using Activity? active = activities.StartActivity($"{name}.{nameof(Run)}", ActivityKind.Internal, ProcessEnvironment.Extract(None));
             return IO.lift(() => program((settings, loggers, activities))).Flatten().RunSafe().IfFail(error => {
                 logger.Failed(error, name);
@@ -65,7 +66,8 @@ public static partial class ProcessEntry {
                     "System.Net.Http", "System.Net.NameResolution", "Microsoft.AspNetCore.Hosting", "Microsoft.AspNetCore.Server.Kestrel"))
                 .AddHostedService(static services => new Terminations(
                     services.GetRequiredService<ILogger<Terminations>>(),
-                    services.GetServices<LoggerProvider>(), services.GetServices<TracerProvider>(), services.GetServices<MeterProvider>()));
+                    services.GetServices<LoggerProvider>(), services.GetServices<TracerProvider>(), services.GetServices<MeterProvider>(),
+                    services.GetRequiredService<TimeProvider>()));
             return builder;
         }
     }
@@ -89,37 +91,64 @@ public static partial class ProcessEntry {
 
     // --- [TERMINATION]
 
-    private sealed class Terminations(ILogger logger, IEnumerable<LoggerProvider> logs, IEnumerable<TracerProvider> traces, IEnumerable<MeterProvider> metrics)
+    private sealed class Terminations(
+        ILogger logger, IEnumerable<LoggerProvider> logs, IEnumerable<TracerProvider> traces, IEnumerable<MeterProvider> metrics, TimeProvider time)
         : IHostedService, IDisposable {
+        private readonly Lock _gate = new();
+        private bool _subscribed;
+
         public Terminations Started() {
-            AppDomain.CurrentDomain.UnhandledException += Crashed;
-            TaskScheduler.UnobservedTaskException += Faulted;
+            lock (_gate) {
+                if (!_subscribed) {
+                    AppDomain.CurrentDomain.UnhandledException += Crashed;
+                    TaskScheduler.UnobservedTaskException += Faulted;
+                    _subscribed = true;
+                }
+            }
+
             return this;
         }
 
         public void Dispose() {
-            AppDomain.CurrentDomain.UnhandledException -= Crashed;
-            TaskScheduler.UnobservedTaskException -= Faulted;
-        }
-
-        Task IHostedService.StartAsync(CancellationToken cancellationToken) => Task.FromResult(Started());
-
-        Task IHostedService.StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-
-        private void Crashed(object sender, UnhandledExceptionEventArgs args) {
-            try {
-                Optional(args.ExceptionObject as Exception).Iter(exception => Unhandled(logger, exception));
-            } finally {
-                int timeout = (int)TimeSpan.FromSeconds(1).TotalMilliseconds;
-                Parallel.Invoke([
-                    .. logs.Select(provider => new Action(() => provider.ForceFlush(timeout))),
-                    .. traces.Select(provider => new Action(() => provider.ForceFlush(timeout))),
-                    .. metrics.Select(provider => new Action(() => provider.ForceFlush(timeout))),
-                ]);
+            lock (_gate) {
+                if (_subscribed) {
+                    AppDomain.CurrentDomain.UnhandledException -= Crashed;
+                    TaskScheduler.UnobservedTaskException -= Faulted;
+                    _subscribed = false;
+                }
             }
         }
 
-        private void Faulted(object? sender, UnobservedTaskExceptionEventArgs args) => Unobserved(logger, args.Exception);
+        Task IHostedService.StartAsync(CancellationToken cancellationToken) {
+            cancellationToken.ThrowIfCancellationRequested();
+            _ = Started();
+            return Task.CompletedTask;
+        }
+
+        Task IHostedService.StopAsync(CancellationToken cancellationToken) {
+            Dispose();
+            return Task.CompletedTask;
+        }
+
+        private void Crashed(object sender, UnhandledExceptionEventArgs args) {
+            _ = Try.lift(() => Optional(args.ExceptionObject as Exception).Iter(exception => Unhandled(logger, exception))).Run();
+            if (!args.IsTerminating)
+                return;
+
+            long started = time.GetTimestamp();
+            TimeSpan budget = TimeSpan.FromSeconds(1);
+            IEnumerable<Func<int, bool>> flushes = logs.Select(static provider => new Func<int, bool>(provider.ForceFlush))
+                .Concat(traces.Select(static provider => new Func<int, bool>(provider.ForceFlush)))
+                .Concat(metrics.Select(static provider => new Func<int, bool>(provider.ForceFlush)));
+            foreach (Func<int, bool> flush in flushes) {
+                TimeSpan remaining = budget - time.GetElapsedTime(started);
+                if (remaining <= TimeSpan.Zero)
+                    break;
+                _ = Try.lift(() => flush((int)Math.Ceiling(remaining.TotalMilliseconds))).Run();
+            }
+        }
+
+        private void Faulted(object? sender, UnobservedTaskExceptionEventArgs args) => ignore(Try.lift(() => Unobserved(logger, args.Exception)).Run());
     }
 
     // --- [RECORDS]

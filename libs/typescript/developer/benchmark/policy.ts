@@ -1,9 +1,8 @@
-import process from 'node:process';
 import padjust from '@stdlib/stats-padjust';
-import { Array, Effect, Match, Number, Record, Schema, Struct } from 'effect';
+import { Array, Effect, Match, Number, Record, Result, Schema, Struct } from 'effect';
 import { BenchmarkError } from '#/errors';
 import { Sample } from '#/sample';
-import type { Suite } from '#/suite';
+import { Suite } from '#/suite';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -25,6 +24,16 @@ const Thresholds = {
     allocToleranceBytes: { schema: NonNegative, description: 'Additional absolute tolerance for sampled byte counts' },
 };
 
+const Comparison = Schema.Struct({
+    ...Struct.Record(['benchmark', 'metric'] as const, Schema.String),
+    unit: Schema.UndefinedOr(Schema.String),
+    statistic: Schema.Literals(['median', 'p90']),
+    ...Struct.Record(['baselineMedian', 'candidateMedian', 'n', 'deltaRatio'] as const, Schema.Number),
+    ...Struct.Record(['lower', 'upper', 'pValue', 'qValue'] as const, Schema.UndefinedOr(Schema.Number)),
+    status: Schema.Literals(['regressed', 'improved', 'unchanged', 'insufficient']),
+    reason: Schema.UndefinedOr(Schema.Literals(['invalid-observations', 'insufficient-resolution', 'zero-tolerance', 'tail-regression', 'median-regression'])),
+});
+
 const statisticalCount = (series: Suite['benchmarks'][number]['metrics'][string]): boolean => series.sampling !== 'exact' && series.budget !== 'zero-tolerance';
 
 class Policy extends Schema.Class<Policy, { readonly brand: unique symbol }>('Policy')({
@@ -32,6 +41,7 @@ class Policy extends Schema.Class<Policy, { readonly brand: unique symbol }>('Po
     alpha: Thresholds.alpha.schema.pipe(Schema.withDecodingDefaultKey(Effect.succeed(DEFAULTS.alpha)), Schema.withConstructorDefault(Effect.succeed(DEFAULTS.alpha))),
     instructionMinDeltaRatio: Schema.optionalKey(Thresholds.instructionMinDeltaRatio.schema),
 }) {
+    static readonly Comparison = Comparison;
     static readonly defaults = DEFAULTS;
     static readonly thresholds = Thresholds;
     static readonly pairsFor = (metrics: number, alpha: number = DEFAULTS.alpha): number => (metrics > 0 ? Number.max(MIN_PAIRED_ROUNDS, Math.floor(Math.log2((2 * metrics) / alpha)) + 1) : 0);
@@ -39,7 +49,7 @@ class Policy extends Schema.Class<Policy, { readonly brand: unique symbol }>('Po
         const required = (rounds: number): number => (Sample.roundsFloor(rounds, rounds) < alpha / metrics ? rounds : required(rounds + 1));
         return metrics > 0 ? required(1) : 0;
     };
-    static readonly formatComparison = ({ benchmark, metric, statistic, baselineMedian, candidateMedian, unit, deltaRatio, pValue, qValue, status, reason }: ReturnType<Policy['evaluateSuite']>['comparisons'][number]): string =>
+    static readonly formatComparison = ({ benchmark, metric, statistic, baselineMedian, candidateMedian, unit, deltaRatio, pValue, qValue, status, reason }: typeof Comparison.Type): string =>
         `${benchmark} [${metric}, ${statistic}]: ${baselineMedian.toFixed(2)} -> ${candidateMedian.toFixed(2)}${unit === undefined ? '' : ` ${unit}`} (${(deltaRatio * 100).toFixed(2)}%)${pValue === undefined ? '' : `, p=${pValue.toExponential(2)}, q=${qValue?.toExponential(2)}`} [${reason === undefined ? status : `${status}:${reason}`}]`;
     static readonly adjustPValues = (pValues: readonly number[]): readonly number[] =>
         Array.match(pValues, {
@@ -50,31 +60,29 @@ class Policy extends Schema.Class<Policy, { readonly brand: unique symbol }>('Po
                     'bh',
                 ),
         });
-    static readonly recording = (subject: string) => {
-        const { NX_TASK_TARGET_PROJECT: project = subject, NX_TASK_TARGET_TARGET: target = 'bench', NX_TASK_TARGET_CONFIGURATION: configuration } = process.env;
-        return `nx run ${[project, target, ...Array.fromNullishOr(configuration)].join(':')} --updateBaseline`;
-    };
 
-    static readonly accept = (evaluation: ReturnType<Policy['evaluateSuite']>, subject: string, mode: 'stored' | 'paired') => {
+    static readonly accept = (evaluation: ReturnType<Policy['evaluateSuite']>, subject: string) => {
         const findings = [
-            ...evaluation.missing.map((d) => `missing baseline coverage: ${d}`),
+            ...evaluation.missing.map((d) => `dropped from the candidate: ${d}`),
             ...evaluation.incompatible,
             ...evaluation.insufficient.map(Policy.formatComparison),
             ...evaluation.regressed.map(Policy.formatComparison),
-            ...(mode === 'stored' ? evaluation.added.map((a) => `baseline lacks ${a}, recorded by \`${Policy.recording(subject)}\``) : []),
-            ...(mode === 'paired' && evaluation.comparisons.length === 0 ? ['no paired timing metrics in both builds'] : []),
+            ...(evaluation.comparisons.length === 0 ? ['no metric measured in both builds'] : []),
         ];
-        return Array.isReadonlyArrayNonEmpty(findings) ? Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: 'benchmark gate refused the run', findings }, subject)) : Effect.succeed(evaluation);
+        return Array.isReadonlyArrayNonEmpty(findings) ? Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: 'benchmark comparison refused the candidate', findings }, subject)) : Effect.succeed(evaluation);
     };
 
-    required(suite: Suite, mode: 'stored' | 'paired'): number {
-        const series = suite.forGate(mode).benchmarks.flatMap(({ metrics }) => Record.values(metrics));
-        return mode === 'stored'
-            ? Array.match(
-                  series.filter(statisticalCount).map(({ rounds }) => rounds?.length ?? 1),
-                  { onEmpty: () => 0, onNonEmpty: (held) => Math.ceil(Policy.roundsFor(held.length, this.alpha) / Array.min(held, Number.Order)) },
-              )
-            : Policy.pairsFor(Number.sumAll(series.map(({ samples }) => 1 + globalThis.Number(this.tailRatio > 0 && samples.length >= TAIL_SAMPLES))), this.alpha);
+    required(suite: Suite): number {
+        const [timing, counts] = Array.partition(
+            suite.comparable().benchmarks.flatMap(({ metrics }) => Record.toEntries(metrics)),
+            ([metric, series]) => (Suite.isTiming(metric, series) ? Result.succeed(series) : Result.fail(series)),
+        );
+        const pairs = Policy.pairsFor(Number.sumAll(timing.map(({ samples }) => 1 + globalThis.Number(this.tailRatio > 0 && samples.length >= TAIL_SAMPLES))), this.alpha);
+        const rounds = Array.match(
+            counts.filter(statisticalCount).map(({ rounds: held }) => held?.length ?? 1),
+            { onEmpty: () => 0, onNonEmpty: (held) => Math.ceil(Policy.roundsFor(held.length, this.alpha) / Array.min(held, Number.Order)) },
+        );
+        return Number.max(1, Number.max(pairs, rounds));
     }
 
     #timing(pair: ReturnType<Suite['align']>['paired'][number]) {
@@ -97,7 +105,7 @@ class Policy extends Schema.Class<Policy, { readonly brand: unique symbol }>('Po
             const baselineMedian = Sample.of(old).median;
             const candidateMedian = Sample.of(next).median;
             const deltaRatio = Math.expm1(shift);
-            return { statistic, baselineMedian, candidateMedian, n: values.length, deltaRatio, lower: Math.expm1(lower), upper: Math.expm1(upper), pValue, resolution, tolerance: Number.max(baselineMedian * ratio, pair.unit === 'ns' ? this.noiseFloorNs : 0), delta: baselineMedian * deltaRatio, invalid };
+            return { statistic, baselineMedian, candidateMedian, n: values.length, deltaRatio, lower: Math.expm1(lower), upper: Math.expm1(upper), pValue, resolution, tolerance: Number.max(baselineMedian * ratio, pair.unit === 'ns' ? this.noiseFloorNs : 0), delta: baselineMedian * deltaRatio, invalid, underpowered: values.length < MIN_PAIRED_ROUNDS };
         });
     }
 
@@ -130,21 +138,22 @@ class Policy extends Schema.Class<Policy, { readonly brand: unique symbol }>('Po
                 tolerance,
                 delta,
                 invalid: false,
+                underpowered: false,
             },
         ];
     }
 
-    evaluateSuite(baseline: Suite, candidate: Suite, mode: 'stored' | 'paired' = 'stored') {
-        const { missingBenchmarks, addedBenchmarks, missingMetrics, addedMetrics, incompatible, paired } = baseline.align(candidate, mode);
-        const measured = paired.flatMap((pair) => (mode === 'paired' ? this.#timing(pair) : this.#counts(pair)).map((reading) => ({ pair, reading })));
+    evaluateSuite(baseline: Suite, candidate: Suite) {
+        const { missingBenchmarks, addedBenchmarks, missingMetrics, addedMetrics, incompatible, paired } = baseline.align(candidate);
+        const measured = paired.flatMap((pair) => (Suite.isTiming(pair.metric, pair.baseline) ? this.#timing(pair) : this.#counts(pair)).map((reading) => ({ pair, reading })));
         const family = measured.flatMap(({ reading }) => Array.fromNullishOr(reading.pValue));
         const adjusted = Policy.adjustPValues(family);
-        const [, comparisons] = Array.mapAccum(measured, 0, (index, { pair: { benchmark, metric, baseline: series, unit }, reading: { invalid, resolution, tolerance, delta, ...reading } }) => {
+        const [, comparisons] = Array.mapAccum(measured, 0, (index, { pair: { benchmark, metric, baseline: series, unit }, reading: { invalid, underpowered, resolution, tolerance, delta, ...reading } }) => {
             const qValue = reading.pValue === undefined ? undefined : adjusted[index];
             const changed = (qValue === undefined || qValue < this.alpha) && Math.abs(delta) > tolerance;
             const outcome = Match.value({
                 invalid,
-                underpowered: (mode === 'paired' && reading.n < MIN_PAIRED_ROUNDS) || (reading.pValue !== undefined && resolution >= this.alpha / family.length),
+                underpowered: underpowered || (reading.pValue !== undefined && resolution >= this.alpha / family.length),
                 changed,
                 improved: delta * POLARITY_SIGN[series.polarity] <= 0,
                 budget: series.budget,
@@ -158,13 +167,13 @@ class Policy extends Schema.Class<Policy, { readonly brand: unique symbol }>('Po
                 Match.when({ statistic: 'p90' }, () => ({ status: 'regressed', reason: 'tail-regression' }) as const),
                 Match.orElse(() => ({ status: 'regressed', reason: 'median-regression' }) as const),
             );
-            return [index + globalThis.Number(reading.pValue !== undefined), { benchmark, metric, unit, ...reading, qValue, ...outcome } as const];
+            return [index + globalThis.Number(reading.pValue !== undefined), { benchmark, metric, unit, ...reading, qValue, ...outcome } satisfies typeof Comparison.Type];
         });
         const regressed = comparisons.filter(({ status }) => status === 'regressed');
         const insufficient = comparisons.filter(({ status }) => status === 'insufficient');
         const missing = [...missingBenchmarks, ...missingMetrics.map(({ benchmark, metric }) => `${benchmark} [${metric}]`)];
         const added = [...addedBenchmarks, ...addedMetrics.map(({ benchmark, metric }) => `${benchmark} [${metric}]`)];
-        return { comparisons, regressed, insufficient, missing, added, incompatible, passed: regressed.length === 0 && missing.length === 0 && insufficient.length === 0 && incompatible.length === 0 };
+        return { comparisons, regressed, insufficient, missing, added, incompatible, passed: regressed.length === 0 && missing.length === 0 && insufficient.length === 0 && incompatible.length === 0 && comparisons.length > 0 };
     }
 }
 

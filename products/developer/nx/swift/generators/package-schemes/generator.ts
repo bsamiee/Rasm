@@ -26,8 +26,8 @@ class PackageDump extends Schema.Opaque<PackageDump>()(
 const decodePackageDump = Schema.decodeEffect(Schema.fromJsonString(PackageDump));
 const decodeBuildableReferences = Schema.decodeUnknownOption(Schema.Array(Schema.Struct({ attributes: Schema.Struct({ BlueprintIdentifier: Schema.String, ReferencedContainer: ContainerPath }) })));
 const decodeTestPlanReference = Schema.decodeUnknownResult(Schema.Struct({ attributes: Schema.Struct({ reference: ContainerPath, default: Schema.optionalKey(Schema.String) }) }));
-const decodePlan = Schema.decodeEffect(Schema.Struct({ testTargets: Schema.Array(Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }));
-const decodeTestTarget = Schema.decodeUnknownOption(Schema.Struct({ target: Schema.Struct({ containerPath: ContainerPath, name: Schema.String }) }));
+const decodePlan = Schema.decodeEffect(Schema.Struct({ testTargets: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }));
+const decodeTestTarget = Schema.decodeUnknownOption(Schema.Struct({ target: Schema.Struct({ containerPath: ContainerPath, name: Schema.String }), selectedTags: Schema.optionalKey(Schema.Struct({ tags: Schema.Array(Schema.String) })) }));
 const decodeProject = Schema.decodeEffect(Schema.Struct({ packages: Schema.Array(Schema.Struct({ path: Schema.optionalKey(Schema.String) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }));
 const decodeFileRefs = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ attributes: Schema.Struct({ location: Schema.String }) })));
 
@@ -40,6 +40,8 @@ const decodeEvents = (text: string) => Stream.make(text).pipe(Stream.pipeThrough
 const line: Xml.Text = { _tag: 'Text', text: '\n' };
 
 const withBuildForFlags = (entry: Xml.Element, flags: Record.ReadonlyRecord<string, string>): Xml.Element => ({ ...entry, attributes: { ...entry.attributes, ...flags } });
+
+const planEntry = (name: string, container: string): Record.ReadonlyRecord<string, unknown> => ({ target: { containerPath: container, identifier: name, name } });
 
 const serializeEvents = (list: readonly Xml.Event[]) => Stream.fromIterable(list).pipe(Stream.pipeThroughChannel(Xml.encodeString()), Stream.mkString);
 
@@ -102,17 +104,32 @@ const sync = Effect.fnUntraced(function* <E>(tree: Tree, dumped: (folder: string
               const read = yield* Effect.forEach(located, ({ at }) => decodePlan(readJson<object>(tree, at)));
               const plans = Iterator.zip([located, read])
                   .map(([{ at, primary }, { testTargets }]) => {
-                      const owned = testTargets.map((entry) => ({ entry, tested: Option.getOrUndefined(decodeTestTarget(entry))?.target }));
-                      return { at, primary, rows: owned.map(({ entry, tested }) => ({ entry, id: tested && join(base, tested.containerPath[1], tested.name) })) };
+                      const owned = testTargets.map((entry) => ({ entry, tested: Option.getOrUndefined(decodeTestTarget(entry)) }));
+                      return { at, primary, rows: owned.map(({ entry, tested }) => ({ entry, id: tested && join(base, tested.target.containerPath[1], tested.target.name), selected: tested?.selectedTags?.tags ?? [] })) };
                   })
                   .toArray();
-              const claimed = new Set(plans.flatMap(({ primary, rows }) => (primary ? [] : rows.map(Struct.get('id')))));
+              const complementary = plans.flatMap(({ primary, rows }) => (primary ? [] : rows));
+              const claimed = new Set(complementary.filter(({ selected }) => selected.length === 0).map(Struct.get('id')));
+              const skipped = Record.map(
+                  Array.groupBy(
+                      complementary.flatMap(({ id, selected }) => (id === undefined || selected.length === 0 ? [] : [{ id, selected }])),
+                      Struct.get('id'),
+                  ),
+                  (rows) => Array.sort(Array.dedupe(rows.flatMap(Struct.get('selected'))), Order.String),
+              );
               const tests = declared.filter(({ type, id }) => type === 'test' && !claimed.has(id));
               const folders = new Set(packages.map(Struct.get('folder')));
               const updates = plans.filter(Struct.get('primary')).flatMap(({ at, rows }) => {
                   const stated = new Map(rows.map(({ id, entry }) => [id, entry]));
                   const foreign = rows.filter(({ id }) => id === undefined || !folders.has(dirname(id))).map(Struct.get('entry'));
-                  const next = [...tests.map(({ id, name, container }) => stated.get(id) ?? { target: { containerPath: container, identifier: name, name } }), ...foreign];
+                  const next = [
+                      ...tests.map(({ id, name, container }) => {
+                          const held = Record.remove(stated.get(id) ?? planEntry(name, container), 'skippedTags');
+                          const shaped = Option.match(Record.get(skipped, id), { onNone: () => held, onSome: (tags) => ({ ...held, skippedTags: { tags } }) });
+                          return Record.fromEntries(Array.sort(Record.toEntries(shaped), Order.mapInput(Order.String, ([key]: readonly [string, unknown]) => key)));
+                      }),
+                      ...foreign,
+                  ];
                   return Equal.equals(next, rows.map(Struct.get('entry'))) ? [] : [{ at, next }];
               });
               const open = events.at(start - 1);

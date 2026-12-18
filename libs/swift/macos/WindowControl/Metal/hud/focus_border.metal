@@ -180,7 +180,7 @@ static inline auto focus_border_glows(const float glow_radius) -> bool { return 
     const half3 stroke_rgb = metal::max(metal::mix(style.rgb, secondary, rail_mask) * hdr + dither_8bit_offset(in.pixel), half3(0.0H));
 
     const half base_alpha = overlay_effective_alpha(half(inst.primary_color.a), reduce_transparency);
-    const half4 stroke_premul = premultiply(half4(stroke_rgb, base_alpha), metal::saturate(stroke * style.a + rail_mask) * fade);
-    const half4 glow_premul = premultiply(half4(half3(inst.glow_color.rgb) * hdr, half(inst.glow_color.a)), glow * (1.0H - stroke) * style.a * fade);
-    return blend_normal_premul(glow_premul, stroke_premul);
+    const half4 stroke_premul = premultiply(half4(stroke_rgb, base_alpha), metal::saturate(stroke * style.a + rail_mask));
+    const half4 glow_premul = premultiply(half4(half3(inst.glow_color.rgb) * hdr, half(inst.glow_color.a)), glow * (1.0H - stroke) * style.a);
+    return fade * blend_normal_premul(glow_premul, stroke_premul);
 }

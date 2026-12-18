@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using System.Globalization;
 using Grasshopper2.Components;
 using Grasshopper2.Data;
 using Grasshopper2.Data.Meta;
@@ -5,12 +7,12 @@ using Grasshopper2.Parameters;
 using Grasshopper2.Types.Colour;
 using Grasshopper2.UI;
 using Grasshopper2.Doc;
-using Grasshopper2.Parsing;
 using Grasshopper2.Types.Assistant;
 using Grasshopper2.UI.Toolbar;
 using GrasshopperIO;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Objects;
+using Rasm.Grasshopper.Parameters;
 using Rasm.Grasshopper.Widgets;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -30,6 +32,7 @@ public abstract record Port {
     public required Access Access { get; init; }
     public required Requirement Requirement { get; init; }
     public required Wire Wire { get; init; }
+    public abstract Type ValueType { get; }
     public AccessVariability Variability { get; init; } = AccessVariability.None;
     public Placement Placement { get; init; } = new Placement.Wired();
     public Modifiers Modifiers { get; init; } = Modifiers.Empty;
@@ -39,8 +42,9 @@ public abstract record Port {
     public MetaData SoftMeta { get; init; } = MetaData.Empty;
     public Seq<Name> Formerly { get; init; }
 
-    internal Seq<(Type Owner, string Member)> Path { get; init; }
-    internal Seq<(Name Chooser, int Index)> Cases { get; init; }
+    internal Seq<Seq<(Type Owner, string Member)>> MemberPaths { get; init; }
+    internal Seq<Seq<(Name Chooser, int Index)>> Cases { get; init; }
+    internal bool CaseVisibility { get; init; }
     internal bool Shared { get; init; }
 
     internal Seq<Guid> Pins
@@ -50,7 +54,9 @@ public abstract record Port {
             Placement.Wired or Placement.Optional or Placement.Repeated or Placement.Viewport => Wire.Pins,
         };
 
-    internal abstract Option<object> Fallback { get; }
+    internal abstract bool HasDefault { get; }
+
+    internal abstract Port RepeatedItem(int index);
 
     internal Name Origin { get; init; } = Name.Empty;
 
@@ -59,17 +65,30 @@ public abstract record Port {
     internal abstract Option<BarItem> Row(IDocumentObject owner);
 
     internal bool Reaches(Type owner, Seq<string> chain)
-        => (Path.Count - chain.Count) is >= 0 and var start
-            && !chain.IsEmpty
-            && owner.IsAssignableFrom(Path[start].Owner)
-            && Path.Skip(start).Map(static step => step.Member).SequenceEqual(chain, StringComparer.Ordinal);
+        => !chain.IsEmpty && MemberPaths.Exists(path => path.Count - chain.Count is >= 0 and var start
+            && owner.IsAssignableFrom(path[start].Owner)
+            && path.Skip(start).Map(static step => step.Member).SequenceEqual(chain, StringComparer.Ordinal));
 }
 
 public sealed record Port<T> : Port where T : notnull {
     public Option<T> Default { get; init; }
+    public Option<Tree<T>> Initial { get; init; }
     public Seq<Rule<T>> Rules { get; init; }
+    public override Type ValueType => typeof(T);
 
-    internal override Option<object> Fallback => Default.Map(static value => (object)value);
+    internal override bool HasDefault => Default.IsSome;
+
+    internal override Port RepeatedItem(int index)
+        => this with {
+            Key = Key.WithIndex(index),
+            Code = string.Create(CultureInfo.InvariantCulture, $"{Code}{index + 1}"),
+            Access = Access.Item,
+            Requirement = HasDefault ? Requirement.MayBeMissing : Requirement,
+            Initial = Initial.Filter(tree => tree.AllTwigs.Any(twig => index < twig.LeafCount))
+                .Map(tree => Garden.TreeFromTwigs(tree.Paths, tree.AllTwigs.Select(twig => index < twig.LeafCount
+                    ? Garden.TwigFromList([twig.ItemAt(index)], [twig.MetaAt(index)], [twig.NullAt(index)])
+                    : Garden.TwigEmpty<T>()))),
+        };
 
     internal override Fin<object?> Read(Solving at)
         => (Placement switch {
@@ -80,28 +99,31 @@ public sealed record Port<T> : Port where T : notnull {
                 .ToFin(Fault.Of(RhinoReason.Missing, (Key, pin))).Map(static object? (value) => Garden.Pear(value)),
             Placement.Repeated => Repeated(at),
             Placement.Wired or Placement.Optional or Placement.Viewport => at.Located(this, Side.Input).Bind(index => Wire.Read(at, index, this)),
-        }).Map(value => Checked(at, value ?? Default.Map(static object (item) => Garden.Pear(item)).ValueUnsafe())).Bind(value => (Placement, value) switch {
+        }).Bind(value => Checked(at, value ?? Default.Map(static object (item) => Garden.Pear(item)).ValueUnsafe())).Bind(value => (Placement, value) switch {
             (Placement.Viewport, Pear<T> pear) => at.Widgets.Find(Key.ToString()).ToFin(Fault.Of(RhinoReason.Missing, Key))
                 .Bind(instances => Conversions.Cast<WidgetInstances<T>>(instances, Key))
-                .Bind(instances => instances.Read(at.Access, pear))
+                .Bind(instances => instances.Read(at, pear))
                 .Map(object? (held) => pear.WithItem(held)),
             (Placement.Wired or Placement.Optional or Placement.Panel or Placement.Pinned or Placement.Repeated or Placement.Viewport, _) => Fin.Succ(value),
         });
 
     private Fin<object?> Repeated(Solving at) {
-        Port<T> item = this with { Access = Access.Item };
         return at.Repeated(Key)
-            .Traverse(index => Wire.Read(at, index, item).Bind(held => Conversions.Cast<Pear<T>>(held, Key)))
+            .Traverse(index => Wire.Read(at, index, this, Access.Item).Bind(held => held switch {
+                Pear<T> pear => Fin.Succ<Pear<T>?>(pear),
+                null => Fin.Succ(Default.Map(static value => Garden.Pear(value)).ValueUnsafe()),
+                _ => Fault.Of(RhinoReason.Mismatched, (Key, index)),
+            }))
             .As().Map(static object? (pears) => Garden.TwigFromPears(pears));
     }
 
-    private object? Checked(Solving at, object? value) {
+    private Fin<object?> Checked(Solving at, object? value) {
         T Apply(T item) => Rules.Fold(item, (held, rule) => rule.Applied(at.Access, held, Nomen.Name));
-        return Rules.IsEmpty ? value : value switch {
-            Pear<T> pear => pear.WithItem(Apply(pear.Item)),
-            Twig<T> twig => Garden.TwigFromPears(twig.Pears.Select(pear => pear?.WithItem(Apply(pear.Item)))),
-            Tree<T> tree => tree.ConvertItems(Apply, token: at.Token),
-            _ => value,
+        return (Rules.IsEmpty, value) switch {
+            (false, Pear<T> pear) => Fin.Succ<object?>(pear.WithItem(Apply(pear.Item))),
+            (false, Twig<T> twig) => Fin.Succ<object?>(twig.Convert(Apply, at.Token)),
+            (false, Tree<T> tree) => tree.MapItems<T>(item => Apply(item), at.Token).Map(static object? (items) => items),
+            _ => Fin.Succ(value),
         };
     }
 
@@ -111,37 +133,62 @@ public sealed record Port<T> : Port where T : notnull {
             : None;
 
     private Option<BarItem> Faced(IDocumentObject owner, T current) {
-        Guid gesture = Guid.NewGuid();
-        void Write(T value) => ignore(Session.Run(ObjectValue.Written(owner, Key, value, ("Set", Nomen.Name), gesture)));
+        Fin<T> Read() => Session.Run(ObjectValue.Of(owner, Key, Default.IfNone(current), Nomen).Read);
+        Fin<T> Write(T value, Func<T, bool> matches) => from latest in Read()
+            from unchanged in Fault.Unless(matches(latest), RhinoReason.Declined, Key)
+            from checkedValue in Rules.FoldM(value, (held, rule) => rule.Entered(held, Key)).As()
+            from stored in EqualityComparer<T>.Default.Equals(latest, checkedValue)
+                ? Fin.Succ(unit)
+                : Session.Run(ObjectValue.Written(owner, Key, checkedValue, ("Set", Nomen.Name), Guid.NewGuid()))
+            select checkedValue;
+        T Changed(T value) => Write(value, static _ => true).IfFail(error => Session.Failed(error).Return(Read().IfFail(current)));
         return current switch {
-            bool state => Some<BarItem>(new RadioToggle(icon: null, Nomen, state, value => Write((T)(object)value))),
-            _ when Wire is Wire<T> { Presets.IsEmpty: false } typed => Some<BarItem>(Chosen(Write, current, typed.Presets)),
-            _ => Typed(Write, current),
+            bool state => Some<BarItem>(Toggled(value => (bool)(object)Changed((T)(object)value), state)),
+            _ when Wire is Wire<T> { Presets.IsEmpty: false } typed => Some<BarItem>(Chosen(Changed, current, typed.Presets)),
+            _ => Typed(Read, Write, current),
         };
     }
 
-    private DropDown<T> Chosen(Action<T> write, T current, Seq<Preset<T>> presets) {
-        DropDown<T> choice = new(Nomen, write);
+    private RadioToggle Toggled(Func<bool, bool> write, bool current) {
+        RadioToggle toggle = new(icon: null, Nomen, current);
+        toggle.StateChanged += (_, offered) => {
+            if (current == offered) return;
+            current = write(offered);
+            toggle.SetState(current);
+        };
+        return toggle;
+    }
+
+    private DropDown<T> Chosen(Func<T, T> write, T current, Seq<Preset<T>> presets) {
+        DropDown<T> choice = new(Nomen);
         presets.Iter(preset => choice.AddOption(preset.Value, new Nomen(Conversions.Present(preset.Info).IfNone(preset.Name), Nomen.Info)));
         choice.SetValue(current);
+        choice.ValueChanged += (_, offered) => ignore(choice.SetValue(write(offered)));
         return choice;
     }
 
-    private Option<BarItem> Typed(Action<T> write, T current) {
+    private Option<BarItem> Typed(Func<Fin<T>> read, Func<T, Func<T, bool>, Fin<T>> write, T current) {
         TypeAssistantServer.FindOrMake(out ITypeAssistant<T> editor);
         return Optional(editor).Filter(static assistant => assistant.ZupportsRoundTripping).Map(assistant => {
-            TextField field = new(icon: null, Nomen, assistant.Format(current));
-            Pear<T> prior = Garden.Pear(current);
-            field.TextChanged += (_, text) => {
-                Result<T> parsed = assistant.Parse(constructor: null, text, prior);
-                _ = parsed switch {
-                    { Success: true, Value: var value } => fun(() => {
-                        field.ClearSquiggle();
-                        write(value);
-                    })(),
-                    _ => fun(() => field.SetSquiggle(MessageLevel.Warning, Nomen.Name, parsed.Error))(),
-                };
-            };
+            TextField field = new(icon: null, Nomen.WithInfo(string.Join(Environment.NewLine, Nomen.Info, "Press Enter to apply.")), assistant.Format(current));
+            Fin<Pear<T>> Parse(string text) => ParameterValue.Parse(assistant, text, Garden.Pear(current));
+            Unit Report<TValue>(Fin<TValue> outcome, Action<TValue> accept) => outcome.Match(
+                Succ: value => fun(() => { field.ClearSquiggle(); accept(value); })(),
+                Fail: error => fun(() => field.SetSquiggle(MessageLevel.Warning, Nomen.Name, error.Message))());
+            void Display(T value) {
+                current = value;
+                field.SetText(assistant.Format(value));
+            }
+            field.TextChanged += (_, text) => ignore(Report(
+                from pear in Parse(text)
+                from accepted in Rules.FoldM(pear.Item, (held, rule) => rule.Entered(held, Key)).As()
+                select (Offered: pear.Item, Accepted: accepted), outcome => {
+                    if (!assistant.Same(outcome.Offered, outcome.Accepted))
+                        field.SetSquiggle(MessageLevel.Warning, Nomen.Name, $"Value will be set to {assistant.Format(outcome.Accepted)}.");
+                }));
+            field.EnterPressed = () => _ = Report(Parse(field.Text.Text)
+                .Bind(pear => write(pear.Item, latest => assistant.Same(current, latest))), Display);
+            field.EscapePressed = () => _ = Report(read(), Display);
             return (BarItem)field;
         });
     }
@@ -171,6 +218,14 @@ public closed record Rule<T> where T : notnull {
     public sealed record Rectify(Func<T, bool> Holds, Func<T, T> Repair, string Text, string Details = "") : Rule<T>;
 
     public sealed record Host(HostCheck<T> Check) : Rule<T>;
+
+    internal Fin<T> Entered(T value, Name key)
+        => this switch {
+            Verify rule when !rule.Holds(value) => Fault.Of(RhinoReason.Invalid, key, inner: Error.New(
+                rule.Details.Length == 0 ? rule.Text : string.Join(Environment.NewLine, rule.Text, rule.Details))),
+            Rectify rule when !rule.Holds(value) => rule.Repair(value),
+            Verify or Rectify or Host => value,
+        };
 
     internal T Applied(IDataAccess access, T value, string name) {
         T held = value;

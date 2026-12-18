@@ -30,16 +30,19 @@ extension ActionStep {
     ) throws(AutomationError) -> (number: CGWindowID, owner: pid_t, element: AXUIElement?, host: CGWindowID?, frame: CGRect)? {
         let point = CGPoint(x: sample.at.x, y: sample.at.y)
         let first = try hit(at: sample, in: AXUIElementCreateApplication(process))
-        let start = try first.map { first throws(AutomationError) in try first.actualProcess == process ? first : hit(at: sample, in: first.actualProcess.map(AXUIElementCreateApplication)) ?? first }
+        let start = try first.map { first throws(AutomationError) in
+            let receiver = first.actualProcess ?? first.process
+            return try receiver == process ? first : hit(at: sample, in: receiver.map(AXUIElementCreateApplication)) ?? first
+        }
         let under = try start.map { start throws(AutomationError) in try descend(from: start, at: sample, depth: policy.hostDepth, seen: [start]) }
         let drawing = under?.drawingWindow(using: windowRecords)
         let reported = under?.drawingWindowID
         let presenting = first?.drawingWindowID
         let named = numbers.isEmpty || !Set(numbers).isDisjoint(with: [drawing, reported, presenting].compactMap(\.self))
+        let reached = (named ? drawing : nil).flatMap { InstanceState.Window.described($0, in: connection) }.flatMap { row in row.onScreen && row.frame.contains(point) ? row : nil }
+        let owned = try reached.map { row throws(AutomationError) in try InstanceState.Window.servers(among: [row], for: process).contains(row.owner) } ?? false
         let shown =
-            (named ? drawing : nil).flatMap { drawing in InstanceState.Window.described(drawing, in: connection) }.flatMap { row in
-                row.onScreen && row.frame.contains(point) ? (number: row.number, owner: row.owner, element: under, host: presenting, frame: row.frame) : nil
-            }
+            (owned ? reached : nil).map { row in (number: row.number, owner: row.owner, element: under, host: presenting, frame: row.frame) }
             ?? InstanceState.Window.listed(in: connection, of: process, where: { row in row.onScreen && (numbers.isEmpty || numbers.contains(row.number)) && row.frame.contains(point) }).first.map {
                 row in (number: row.number, owner: process, element: row.number == drawing || row.number == reported ? under : nil, host: Optional(row.number), frame: row.frame)
             }
@@ -47,7 +50,10 @@ extension ActionStep {
         case let shown?: shown
         case nil:
             try InstanceState.Window.listed(in: connection) { bar in bar.statusBar && bar.owner != process && (numbers.isEmpty || numbers.contains(bar.number)) && bar.frame.contains(point) }.first
-                .flatMap { bar throws(AutomationError) in try hit(at: sample, in: AXUIElementCreateSystemWide())?.actualProcess == process ? (bar.number, bar.owner, nil, nil, bar.frame) : nil }
+                .flatMap { bar throws(AutomationError) in
+                    let element = try hit(at: sample, in: AXUIElementCreateSystemWide())
+                    return (element?.actualProcess ?? element?.process) == process ? (bar.number, bar.owner, nil, nil, bar.frame) : nil
+                }
         }
     }
 
@@ -86,16 +92,20 @@ extension ActionStep {
     ) async throws(AutomationError) -> (window: CGWindowID?, host: CGWindowID?, position: [Double], proof: StepOutcome.Proof?, scrolled: StepOutcome.Scrolled?)? {
         let process = session.instance.process.pid
         switch action {
-        case .input(.wheel(let distance, let unit), let path, .none, _, _, _, _, _):
+        case .input(.wheel(let distance, let unit), let path, .none, let hold, let modifiers, let schedule, let edges, let windows):
+            let atomic = unit == .pixel && (distance.x == 0 || distance.y == 0) && hold == .zero && modifiers.isEmpty && schedule.count == 1 && edges == Self.everyEdge
+            let scrolling = mode == .writing && !atomic ? .reading : mode
             let step: (window: CGWindowID?, host: CGWindowID?, position: [Double], proof: StepOutcome.Proof?, reporting: (area: AXElementHandle, frame: CGRect?)?) = try await session.perform(
                 on: path.first?.binding
             ) { aimed throws(AutomationError) -> (window: CGWindowID?, host: CGWindowID?, position: [Double], proof: StepOutcome.Proof?, reporting: (area: AXElementHandle, frame: CGRect?)?) in
-                let scrolling = unit == .line && mode == .writing ? .reading : mode
                 let reached = try path.first?[case: \.point].flatMap { sample throws(AutomationError) in
-                    try Self.window(holding: sample, of: process, among: [], windowRecords: windowRecords, connection: session.connection, policy: policy)
+                    try Self.window(holding: sample, of: process, among: windows, windowRecords: windowRecords, connection: session.connection, policy: policy)
                 }
                 let under = (reached?.owner == process ? nil : reached?.element) ?? aimed ?? reached?.element
                 let window = under?.drawingWindow(using: windowRecords)
+                guard windows.isEmpty || windows.contains(where: { number in number == reached?.number || number == reached?.host || number == window }) else {
+                    return (window: nil, host: nil, position: [], proof: nil, reporting: nil)
+                }
                 let asked = Self.bars.indices.filter { axis in distance[axis] != 0 }
                 let area = try under.flatMap { under throws(AutomationError) in
                     try Self.nearest(along: under.parentChain) { ancestor throws(AutomationError) in
@@ -133,11 +143,11 @@ extension ActionStep {
                         case (.reading, _), (.reporting, _), (.writing, nil): nil
                         }
                     let proof: StepOutcome.Proof? =
-                        switch (pending?.count, moved) {
-                        case (0, _): .scrollLimit
-                        case (_, 0): throw .init(.readBack(nil))
-                        case (_, _?): .value
-                        case (_, nil): nil
+                        switch (scrolling, pending?.count, moved) {
+                        case (.writing, 0, _): .scrollLimit
+                        case (.writing, _, 0): throw .init(.readBack(nil))
+                        case (.writing, _, _?): .value
+                        default: nil
                         }
                     let reporting: (area: AXElementHandle, frame: CGRect?)? =
                         switch (scrolling, proof) {
@@ -149,7 +159,8 @@ extension ActionStep {
                         ?? area.frame.flatMap { frame in
                             InstanceState.Window.listed(in: session.connection, of: process) { row in row.onScreen && row.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) }.first?.number
                         }
-                    return (window: window, host: host, position: scrollers.map(\.before), proof: proof, reporting: reporting)
+                    let position = modifiers.isEmpty && edges == Self.everyEdge ? scrollers.map(\.before) : []
+                    return (window: window, host: host, position: position, proof: proof, reporting: reporting)
                 } ?? (window: window, host: reached?.host, position: [], proof: nil, reporting: nil)
             }
             let scrolled: StepOutcome.Scrolled? =
@@ -163,7 +174,7 @@ extension ActionStep {
     }
 
     static func reach(
-        _ element: AXUIElement?, by contact: Input.Contact
+        _ element: AXUIElement?, by contact: Input.Contact, revealing: Bool
     ) throws(AutomationError) -> (sample: ActionStep.Sample, window: CGWindowID?, tried: [StepOutcome.Attempt], scrolled: StepOutcome.Scrolled?) {
         let element =
             switch element {
@@ -179,7 +190,7 @@ extension ActionStep {
             case .success: initial.values
             case let answer: throw element.failure(answer)
             }
-        let revealed = try initialValues.frame.flatMap { aimed throws(AutomationError) in
+        let revealed = try (revealing ? initialValues.frame : nil).flatMap { aimed throws(AutomationError) in
             try nearest(along: element.parentChain.dropFirst()) { ancestor throws(AutomationError) in
                 try geometry(of: ancestor).flatMap { shape in
                     shape.frame.flatMap { frame in shape.span.flatMap { span in frame.contains(CGPoint(x: aimed.midX, y: aimed.midY)) ? nil : (element: ancestor, frame: frame, span: span) } }
@@ -217,7 +228,8 @@ extension ActionStep {
         let surfaced: AXError? =
             switch currentFrame {
             case .some: nil
-            case nil: try element.offers(.scrollToVisibleAction) ? element.performAction(.scrollToVisibleAction) : nil
+            case nil where revealing: try element.offers(.scrollToVisibleAction) ? element.performAction(.scrollToVisibleAction) : nil
+            case nil: nil
             }
         let values: [NSAccessibility.Attribute: AttributeValue]
         switch (revealed, surfaced) {
@@ -236,7 +248,8 @@ extension ActionStep {
             }
         let alternate: AXError? =
             switch contact {
-            case .hover: try element.offers(.showAlternateUI) ? element.performAction(.showAlternateUI) : nil
+            case .hover where revealing: try element.offers(.showAlternateUI) ? element.performAction(.showAlternateUI) : nil
+            case .hover: nil
             case .button, .wheel, .key, .text, .modifiers: nil
             }
         let refused = [surfaced, alternate].compactMap { answer in answer.flatMap { answer in answer == .success ? nil : refusal(answer, element) } }

@@ -1,4 +1,8 @@
 {
+    "Value.Decrease": "Decrease {field}",
+    "Value.Increase": "Increase {field}",
+    "Value.Edit": "Edit {field}",
+    "Value.Component": "{field}, value {index}",
     "Back": "Back",
     "Next": "Next",
     "Done": "Done",

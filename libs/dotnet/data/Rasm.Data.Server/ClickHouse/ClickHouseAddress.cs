@@ -35,6 +35,8 @@ public closed record MergeEngine<T> where T : class {
 
     public sealed record Replacing(Option<ColumnRef<T>> Version = default, Option<ColumnRef<T>> IsDeleted = default) : MergeEngine<T>;
 
+    public sealed record Collapsing(ColumnRef<T> Sign, Option<ColumnRef<T>> Version = default) : MergeEngine<T>;
+
     internal Fin<string> Clause(Func<ColumnRef<T>, Fin<string>> quoted)
         => this switch {
             MergeTree => "MergeTree",
@@ -46,6 +48,10 @@ public closed record MergeEngine<T> where T : class {
                 .Traverse(quoted)
                 .As()
                 .Map(static names => $"ReplacingMergeTree({string.Join(", ", names)})"),
+            Collapsing { Sign: var sign, Version: var version } => (quoted(sign), version.Traverse(quoted).As())
+                .Apply(static (column, revision) => revision.Map(name => $"VersionedCollapsingMergeTree({column}, {name})")
+                    .IfNone(() => $"CollapsingMergeTree({column})"))
+                .As(),
         };
 }
 
@@ -68,7 +74,10 @@ public sealed record TableStorage<T>(MergeEngine<T> Engine, Seq<ColumnRef<T>> Or
             => Fault.Unless(codecs.Map(static pair => pair.Column).Distinct().Count == codecs.Count, DataReason.Invalid, (Row: typeof(T), Codecs))
                 .Map(_ => toHashMap(codecs));
 
-        return (Engine.Clause(Quoted), OrderBy.Traverse(Named).As(), PartitionBy.Traverse(Quoted).As(), Ttl.Traverse(Expiry).As(), Codecs.Traverse(Coded).As().Bind(Unique))
+        Fin<Seq<string>> Ordered(Seq<string> columns)
+            => Fault.Unless(columns.Distinct().Count == columns.Count, DataReason.Invalid, (Row: typeof(T), OrderBy)).Map(_ => columns);
+
+        return (Engine.Clause(Quoted), OrderBy.Traverse(Named).As().Bind(Ordered), PartitionBy.Traverse(Quoted).As(), Ttl.Traverse(Expiry).As(), Codecs.Traverse(Coded).As().Bind(Unique))
             .Apply((engine, sorted, partition, ttl, codecs) => {
                 string order = sorted.Map(ClickHouseTypes.Quoted) switch {
                     [] => "tuple()",
@@ -97,10 +106,16 @@ public sealed record ClickHouseAddress(string Connection, Option<StoreSchema> Sc
 
     public static Operation<Unit> Optimize<T>(OptimizeMode mode) where T : class => Operation.For<ClickHouseInterpreter, Unit>(Replay.Idempotent, (engine, scope) => engine.Optimize<T>(mode, scope));
 
+    public static Operation<TResult> Export<TResult>(string query, Func<Stream, CancellationToken, ValueTask<TResult>> consume, QueryOptions? options = null)
+        => Operation.For<ClickHouseInterpreter, TResult>(Replay.Once, (engine, scope) => engine.Export(query, consume, options, scope));
+
+    public static Operation<Unit> Import<T>(string format, IO<Stream> source, Seq<ColumnRef<T>> columns = default, QueryOptions? options = null) where T : class
+        => Operation.For<ClickHouseInterpreter, Unit>(Replay.Once, (engine, scope) => engine.Import(format, source, columns, options, scope));
+
     protected override IO<StoreInterpreter> Connect(IO<Instant> now)
         => from valid in IO.lift(Fault.Unless(KeyBatchSize > 0, DataReason.Invalid, (Address: typeof(ClickHouseAddress), KeyBatchSize)))
            let schema = Schema.IfNone(StoreSchema.Empty)
-           let mapping = new MappingSchema(schema.Mapping, ClickHouseTypes.Schema)
+           let mapping = ClickHouseSchema.Mapped(schema)
            from layouts in IO.lift(toSeq(Layouts.AsIterable())
                .Traverse(table => table.Value(mapping.GetEntityDescriptor(table.Key)).Map(layout => (table.Key, Value: layout)))
                .As())
@@ -113,13 +128,13 @@ public sealed record ClickHouseAddress(string Connection, Option<StoreSchema> Sc
            from access in IO.lift(() => new ClickHouseDataSource(reading))
                .Using(probe => IO.liftAsync(env => probe.GetClient().ExecuteScalarAsync("SELECT toUInt64(getSetting('readonly'))", cancellationToken: env.Token)))
                .Map(level => level switch {
-                   0UL => new ClickHouseClientSettings(settings) { CustomSettings = { ["mutations_sync"] = 2 } },
-                   2UL => settings,
-                   _ => reading,
+                   0UL => (Settings: new ClickHouseClientSettings(settings) { CustomSettings = { ["mutations_sync"] = 2 } }, Writable: true),
+                   2UL => (Settings: settings, Writable: false),
+                   _ => (Settings: reading, Writable: false),
                })
                .MapFail(static error => ClickHouseInterpreter.Faulted(typeof(ClickHouseAddress), error))
            select (StoreInterpreter)new ClickHouseInterpreter(
                now,
-               new ClickHouseDatabase(new ClickHouseDataSource(access), mapping, schema, toHashMap(layouts), KeyBatchSize),
+               new ClickHouseDatabase(new ClickHouseDataSource(access.Settings), mapping, schema, toHashMap(layouts), KeyBatchSize, access.Writable),
                None);
 }

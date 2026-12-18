@@ -210,16 +210,14 @@ auto values_case_of(std::uint32_t count, Program_kind kind, Deterministic_lcg& l
     const auto count = static_cast<std::uint32_t>(state.range(0));
     Deterministic_lcg lcg{interactive_seed ^ count};
     const Values_case scenario = values_case_of(count, kind, lcg);
-    with_list(state, scenario.fixture, [&](rhino_session& session, rhino_handle list, rhino::interactive::scene::List& held) {
+    with_list(state, scenario.fixture, [&](rhino_session& session, rhino_handle list, rhino::interactive::scene::List&) {
         const auto warmed = bounds_of(session, list);
         verify_oracle(state, warmed.IsValid(), "could not evaluate initial display-list bounds");
         const auto frame = [&](const std::vector<double>& values) {
             const bool changed = rhino_display_list_values_set(&session, list, 0U, values.data(), values.size(), {}) == rhino_status_done;
             return changed ? bounds_of(session, list) : ON_BoundingBox::EmptyBoundingBox;
         };
-        const auto refreshes = [&held] { return held.evaluations.empty() ? 0ULL : held.evaluations.front().refreshes; };
-        const Bounds_pair last =
-            measure_batch(state, 2, {Count{.name = "refreshes", .read = refreshes}}, [&] { return Bounds_pair{.updated = frame(scenario.targets), .restored = frame(scenario.fixture.values)}; });
+        const Bounds_pair last = measure_batch(state, 2, [&] { return Bounds_pair{.updated = frame(scenario.targets), .restored = frame(scenario.fixture.values)}; });
         const double tolerance = ON_SQRT_EPSILON * (std::fabs(scenario.expected_updated.max) + std::fabs(scenario.expected_restored.min) + 1.0);
         verify_oracle(state,
             last.updated.IsValid() && last.restored.IsValid() && std::fabs(last.updated.m_min.x - scenario.expected_updated.min) <= tolerance

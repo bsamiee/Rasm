@@ -9,6 +9,7 @@ using Rasm.UI.Editing;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Runtime;
+using Wacton.Unicolour;
 
 namespace Rasm.RhinoCommon.Settings;
 
@@ -31,11 +32,26 @@ public sealed partial class CommandPromptLocation {
 
 public sealed record InterfaceChoices(
     bool Dark, CommandPromptLocation Prompt, CommandPromptStyle Style, bool Autocomplete, bool Fuzzy,
-    [property: Range(16, 64)] int ToolbarIcons, [property: Range(16, 64)] int TabIcons, [property: Range(16, 64)] int PanelButtons);
+    [property: Range(Appearance.IconMinimum, Appearance.IconMaximum)] int ToolbarIcons,
+    [property: Range(Appearance.IconMinimum, Appearance.IconMaximum)] int TabIcons,
+    [property: Range(Appearance.IconMinimum, Appearance.PanelIconMaximum)] int PanelButtons,
+    [property: Range(Appearance.PaddingMinimum, Appearance.PaddingMaximum)] int ToolbarPadding);
+
+public sealed record ChromeOptions(
+    Option<bool> FileMenu, bool TitleBar, bool StatusBar, bool ViewportTitles, bool ObjectSnapBar, bool SelectionFilterBar, bool LayoutShadow);
+
+public sealed record CrosshairOptions(
+    bool Visible, bool ScreenAxes, bool CursorVisible, double Pixels, Unicolour Color);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Appearance {
+
+    internal const int IconMinimum = 16;
+    internal const int IconMaximum = 64;
+    internal const int PanelIconMaximum = 24;
+    internal const int PaddingMinimum = 1;
+    internal const int PaddingMaximum = 5;
 
     // --- [HOST_SETTINGS]
 
@@ -107,6 +123,46 @@ public static class Appearance {
                 false => AppearanceSettings.SetToLightMode(),
             }),
             Some(AppSettings.Changed));
+
+    // --- [CHROME]
+
+    public static Preference<ChromeOptions> Chrome { get; } = Preference.Of(
+        IO.lift(static () => new ChromeOptions(
+            OperatingSystem.IsWindows() ? Some(AppearanceSettings.MenuVisible) : None,
+            AppearanceSettings.ShowTitleBar, AppearanceSettings.ShowStatusBar, AppearanceSettings.ShowViewportTitles,
+            AppearanceSettings.ShowOsnapBar, AppearanceSettings.ShowSelectionFilterBar, AppearanceSettings.ShowLayoutDropShadow)).OnMainThread,
+        static options => (from valid in IO.lift(() => Fault.Unless(options.FileMenu.IsNone || OperatingSystem.IsWindows(), RhinoReason.Unsupported, nameof(ChromeOptions.FileMenu)))
+                           from changed in Preference.Swap(
+                               options.FileMenu.Traverse(shown => Change(static () => AppearanceSettings.MenuVisible, static value => AppearanceSettings.MenuVisible = value, shown))
+                                   .As().Map(static restore => restore.IfNone(unitIO)),
+                               Change(static () => AppearanceSettings.ShowTitleBar, static value => AppearanceSettings.ShowTitleBar = value, options.TitleBar),
+                               Change(static () => AppearanceSettings.ShowStatusBar, static value => AppearanceSettings.ShowStatusBar = value, options.StatusBar),
+                               Change(static () => AppearanceSettings.ShowViewportTitles, static value => AppearanceSettings.ShowViewportTitles = value, options.ViewportTitles),
+                               Change(static () => AppearanceSettings.ShowOsnapBar, static value => AppearanceSettings.ShowOsnapBar = value, options.ObjectSnapBar),
+                               Change(static () => AppearanceSettings.ShowSelectionFilterBar, static value => AppearanceSettings.ShowSelectionFilterBar = value, options.SelectionFilterBar),
+                               Change(static () => AppearanceSettings.ShowLayoutDropShadow, static value => AppearanceSettings.ShowLayoutDropShadow = value, options.LayoutShadow))
+                           select unit).OnMainThread,
+        Some(AppSettings.Changed.PerTurn().Signal()));
+
+    public static Preference<CrosshairOptions> Crosshair { get; } = Preference.Of(
+        IO.lift(static () => new CrosshairOptions(
+            AppearanceSettings.ShowCrosshairs, AppearanceSettings.CrosshairsAlignedToScreen, AppearanceSettings.ShowCursorWhenCrosshairsVisible,
+            AppearanceSettings.CrosshairScreenLength, RhinoTheme.ToUnicolour(AppearanceSettings.CrosshairColor))).OnMainThread,
+        static options => (from valid in IO.lift(() => Fault.Unless(double.IsFinite(options.Pixels) && options.Pixels >= 0, RhinoReason.OutOfRange, options.Pixels))
+                           from changed in Preference.Swap(
+                               Change(static () => AppearanceSettings.CrosshairsAlignedToScreen, static value => AppearanceSettings.CrosshairsAlignedToScreen = value, options.ScreenAxes),
+                               Change(static () => AppearanceSettings.ShowCursorWhenCrosshairsVisible, static value => AppearanceSettings.ShowCursorWhenCrosshairsVisible = value,
+                                   options.CursorVisible),
+                               Change(static () => AppearanceSettings.CrosshairScreenLength, static value => AppearanceSettings.CrosshairScreenLength = value, options.Pixels),
+                               Change(static () => AppearanceSettings.CrosshairColor, static value => AppearanceSettings.CrosshairColor = value, RhinoTheme.ToColor(options.Color)),
+                               Change(static () => AppearanceSettings.ShowCrosshairs, static value => AppearanceSettings.ShowCrosshairs = value, options.Visible))
+                           select unit).OnMainThread,
+        Some(AppSettings.Changed.PerTurn().Signal()));
+
+    private static IO<IO<Unit>> Change<T>(Func<T> read, Action<T> write, T value) where T : notnull
+        => IO.lift(read).Bind(prior => Preference.Same(prior, value) ? IO.pure(unitIO) : Preference.Exchange(
+            IO.lift(() => write(value)),
+            IO.lift(() => write(prior))));
 
     // --- [PROMPT]
 
@@ -237,29 +293,33 @@ public static class Appearance {
             static size => Calls.Scoped(() => Rhino.UI.Toolbar.BitmapSize = new System.Drawing.Size(size, size)).Bind(static _ => Calls.Scoped(static () => RefreshIcons(owner: null))),
             Some(SettingsNode.Application.Saved));
 
-    public static Preference<int> ButtonPadding { get; } = Button(GetButtonPadding, SetButtonPadding);
+    public static Preference<int> ButtonPadding { get; } = Button(GetButtonPadding, SetButtonPadding, PaddingMinimum, PaddingMaximum);
 
-    public static Preference<int> PanelButtonSize { get; } = Button(GetPanelButtonSize, SetPanelButtonSize);
+    public static Preference<int> PanelButtonSize { get; } = Button(GetPanelButtonSize, SetPanelButtonSize, IconMinimum, PanelIconMaximum);
 
     public static Preference<Option<int>> OSnapIconSize { get; } = Stored<int>(SettingsNode.Application);
 
     public static Preference<Option<int>> SelectionFilterIconSize { get; } = Stored<int>(SettingsNode.Application);
 
-    private static Preference<int> Button(Func<object, int> read, Action<object, int> write)
+    private static Preference<int> Button(Func<object, int> read, Action<object, int> write, int minimum, int maximum)
         => Preference.Of(
             Calls.Scoped(() => read(ToolbarButtons)),
-            size => Calls.Scoped(() => write(ToolbarButtons, size)),
+            size => IO.lift(() => Fault.Unless(size >= minimum && size <= maximum, RhinoReason.OutOfRange, size))
+                >> Calls.Scoped(() => write(ToolbarButtons, size)),
             Some(SettingsNode.Application.Saved));
 
     // --- [DENSITY]
 
     public static IO<IO<Unit>> IconSizes(int stripHeight, int glyph, int row)
-        => from valid in IO.lift(() => Fault.Unless(glyph > 0 && row >= glyph && int.IsEvenInteger(row - glyph), RhinoReason.OutOfRange, (row, glyph)))
+        => from valid in IO.lift(() => Fault.Unless(glyph is >= IconMinimum and <= IconMaximum && row >= glyph && int.IsEvenInteger(row - glyph),
+               RhinoReason.OutOfRange, (row, glyph)))
            from inset in Calls.Scoped(static () => ItemPadding(owner: null).Height)
            from sized in IO.lift(Fault.Unless(stripHeight > 2L * inset && inset >= 0, RhinoReason.OutOfRange, (stripHeight, inset)))
            let tab = stripHeight - 2 * inset
+           from fits in IO.lift(() => Fault.Unless(tab is >= IconMinimum and <= IconMaximum, RhinoReason.OutOfRange, tab))
            from restore in Preference.Swap(
-               ButtonPadding.Swap((row - glyph) / 2), ToolBarImageSize.Swap(glyph), TabIconSize.Swap(tab), PanelButtonSize.Swap(tab), OSnapIconSize.Swap(Some(tab)), SelectionFilterIconSize.Swap(Some(tab)))
+               ButtonPadding.Swap((row - glyph) / 2), ToolBarImageSize.Swap(glyph), TabIconSize.Swap(tab), PanelButtonSize.Swap(int.Min(tab, PanelIconMaximum)),
+               OSnapIconSize.Swap(Some(tab)), SelectionFilterIconSize.Swap(Some(tab)))
            select restore;
 
     public static IO<int> HistoryBand(RhinoDoc doc, Option<int> promptRow, int stack)
@@ -294,7 +354,8 @@ public static class Appearance {
         from toolbar in ToolBarImageSize.Read
         from tab in TabIconSize.Read
         from panel in PanelButtonSize.Read
-        select new InterfaceChoices(dark, prompt, known, autocomplete, fuzzy, toolbar, tab, panel),
+        from padding in ButtonPadding.Read
+        select new InterfaceChoices(dark, prompt, known, autocomplete, fuzzy, toolbar, tab, panel, padding),
         static choices => Preference.Swap(
             DarkMode.Swap(choices.Dark),
             PromptLocation.Swap(choices.Prompt),
@@ -303,6 +364,7 @@ public static class Appearance {
             FuzzyAutocomplete.Swap(choices.Fuzzy),
             ToolBarImageSize.Swap(choices.ToolbarIcons),
             TabIconSize.Swap(choices.TabIcons),
-            PanelButtonSize.Swap(choices.PanelButtons)).Map(unit),
+            PanelButtonSize.Swap(choices.PanelButtons),
+            ButtonPadding.Swap(choices.ToolbarPadding)).Map(unit),
         Some(AppSettings.Changed + SettingsNode.Application.Saved)).State;
 }

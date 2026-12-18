@@ -13,6 +13,9 @@ package import SwiftUI
         let syntax: SyntaxTheme
         let locale: Locale
         let layoutDirection: LayoutDirection
+        let dynamicTypeSize: DynamicTypeSize
+        let legibilityWeight: LegibilityWeight?
+        let controlSize: ControlSize
     }
 
     fileprivate var values: Values?
@@ -44,11 +47,16 @@ private struct WindowScopeCapture: ViewModifier {
     @Environment(\.syntaxTheme) private var syntax
     @Environment(\.locale) private var locale
     @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.legibilityWeight) private var legibilityWeight
+    @Environment(\.controlSize) private var controlSize
 
     let scope: WindowScope
 
     func body(content: Content) -> some View {
-        let values = WindowScope.Values(theme: theme, accent: accent, motion: motion, fieldChrome: fieldChrome, syntax: syntax, locale: locale, layoutDirection: layoutDirection)
+        let values = WindowScope.Values(
+            theme: theme, accent: accent, motion: motion, fieldChrome: fieldChrome, syntax: syntax, locale: locale, layoutDirection: layoutDirection, dynamicTypeSize: dynamicTypeSize,
+            legibilityWeight: legibilityWeight, controlSize: controlSize)
         return content.environment(scope).onChange(of: values, initial: true) { _, next in scope.values = next }
     }
 }
@@ -61,7 +69,9 @@ private struct InheritedWindowScope: ViewModifier {
         case let values?:
             content.environment(scope).environment(\.theme, values.theme).environment(\.themeAccent, values.accent).environment(\.requestedMotionPolicy, values.motion).environment(
                 \.fieldChrome, values.fieldChrome
-            ).environment(\.syntaxTheme, values.syntax).environment(\.locale, values.locale).environment(\.layoutDirection, values.layoutDirection).observingSystemColors()
+            ).environment(\.syntaxTheme, values.syntax).environment(\.locale, values.locale).environment(\.layoutDirection, values.layoutDirection).environment(
+                \.dynamicTypeSize, values.dynamicTypeSize
+            ).environment(\.legibilityWeight, values.legibilityWeight).environment(\.controlSize, values.controlSize).observingSystemColors()
         case nil: content
         }
     }

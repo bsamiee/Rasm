@@ -39,6 +39,7 @@ internal sealed record Tracking<TState> where TState : notnull {
 
     internal CursorShape Cursor { get; init; }
     internal Func<TState, Gesture, Option<TState>> Step { get; init; } = static (_, _) => None;
+    internal Option<Func<TState, TState, Gesture, Option<TState>>> Advance { get; init; }
     internal Func<TState, TState> Released { get; init; } = static state => state;
     internal Func<TState, Option<Vector2>> Detent { get; init; } = static _ => None;
     internal Func<TState, Option<Figure>> Preview { get; init; } = static _ => None;
@@ -60,7 +61,7 @@ internal sealed record Tracking<TState> where TState : notnull {
 
     // --- [STEPS]
 
-    internal Option<Reply> Began(Gesture first) => Step(Start, first).Map(state => Continued(state, first is Gesture.Press { Dragged.IsSome: true }));
+    internal Option<Reply> Began(Gesture first) => Evolved(first).Map(state => Continued(state, first is Gesture.Press { Dragged.IsSome: true }));
 
     internal Option<Reply> Stepped(Gesture gesture) => Stepped(start => Step(start, gesture));
 
@@ -76,8 +77,8 @@ internal sealed record Tracking<TState> where TState : notnull {
     }
 
     private Track Track
-        => new(gesture => Step(Start, gesture).Map(state => Continued(state, gesture is Gesture.Press { Dragged.IsSome: true })).IfNone(() => Continued(Last, Dragging)),
-            gesture => Ended(Released(Step(Start, gesture).IfNone(Last))),
+        => new(gesture => Evolved(gesture).Map(state => Continued(state, gesture is Gesture.Press { Dragged.IsSome: true })).IfNone(() => Continued(Last, Dragging)),
+            gesture => Ended(Released(Evolved(gesture).IfNone(Last))),
             () => Held.Filter(static held => held.Opened).Choose(held => held.Emit(EditPhase.Cancel, Start, Start))) {
             Cursor = Dragging && Cursor == CursorShape.Grab ? CursorShape.Grabbing : Cursor,
             Detent = Detent(Last),
@@ -88,4 +89,7 @@ internal sealed record Tracking<TState> where TState : notnull {
     private Seq<IO<Unit>> Ended(TState state)
         => Held.Choose(held => held.Emit(EditPhase.Commit, Start, state)
             || (held.Opened ? held.Emit(EditPhase.Cancel, Start, Start) : None));
+
+    private Option<TState> Evolved(Gesture gesture)
+        => Advance.Match(Some: move => move(Start, Last, gesture), None: () => Step(Start, gesture));
 }

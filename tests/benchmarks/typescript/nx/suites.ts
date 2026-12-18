@@ -11,7 +11,7 @@ import { Hyperfine } from '@rasm/benchmark/hyperfine';
 import type { Suite } from '@rasm/benchmark/suite';
 import { NxError } from '@rasm/nx/errors';
 import { run } from '@rasm/process/child/run';
-import { Array, Effect, FileSystem, Formatter, Function, Match, Number, Option, Order, Record, Schema, String, Struct } from 'effect';
+import { Array, Effect, FileSystem, Function, Match, Number, Option, Order, Record, Schema, String, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
 import { hashFile } from 'nx/src/native';
 import { serveRemoteCache } from '#/remote-cache';
@@ -19,7 +19,7 @@ import { openNxSession } from '#/session';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Context = Parameters<typeof openNxSession>[1] & { readonly paired: boolean; readonly nxJson: NxJsonConfiguration; readonly loadGraph: Effect.Effect<{ readonly graph: ProjectGraph; readonly files: ProjectFileMap }, NxError> };
+type Context = Parameters<typeof openNxSession>[1] & { readonly nxJson: NxJsonConfiguration; readonly loadGraph: Effect.Effect<{ readonly graph: ProjectGraph; readonly files: ProjectFileMap }, NxError> };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -127,43 +127,6 @@ const cloneWorkspace = Effect.fnUntraced(function* (workspace: string) {
     return destination;
 });
 
-const seedSyntheticWorkspace = Effect.fnUntraced(function* (workspace: string, count: number) {
-    const fs = yield* FileSystem.FileSystem;
-    const root = yield* fs.makeTempDirectoryScoped({ prefix: `nx-bench-scale-${count}-` });
-    const tier1 = Number.clamp(Math.floor(Math.sqrt(count)), { minimum: 1, maximum: 10 });
-    const names = Array.makeBy(count, (index) => `pkg-${`${index}`.padStart(4, '0')}`);
-    yield* fs.writeFileString(join(root, 'package.json'), Formatter.formatJson({ name: 'scale-bench', private: true, workspaces: ['libs/*'] }, { space: 2 }));
-    yield* fs.writeFileString(join(root, 'nx.json'), Formatter.formatJson({ neverConnectToCloud: true, useDaemonProcess: false, analytics: false, namedInputs: { default: ['{projectRoot}/**/*', '!{projectRoot}/**/*.md'], production: ['default'] } }, { space: 2 }));
-    yield* fs.writeFileString(join(root, 'tsconfig.base.json'), Formatter.formatJson({ compilerOptions: { target: 'esnext', module: 'esnext', moduleResolution: 'bundler', paths: Record.fromIterableWith(names, (name) => [`@scale/${name}`, [`libs/${name}/lib.ts`]]) } }, { space: 2 }));
-    yield* fs.symlink(join(workspace, 'node_modules'), join(root, 'node_modules'));
-    yield* Effect.forEach(
-        names,
-        Effect.fnUntraced(function* (name, index) {
-            const dir = join(root, 'libs', name);
-            const upstream = Match.value(index).pipe(
-                Match.when(0, () => undefined),
-                Match.when(
-                    (i) => i <= tier1,
-                    () => names[0],
-                ),
-                Match.orElse((i) => names[1 + ((i - tier1 - 1) % tier1)]),
-            );
-            yield* fs.makeDirectory(dir, { recursive: true });
-            yield* fs.writeFileString(join(dir, 'package.json'), Formatter.formatJson({ name: `@scale/${name}`, private: true, type: 'module', ...(upstream !== undefined && { dependencies: { [`@scale/${upstream}`]: 'workspace:*' } }) }, { space: 2 }));
-            yield* fs.writeFileString(
-                join(dir, 'project.json'),
-                Formatter.formatJson(
-                    { name, projectType: 'library', sourceRoot: `libs/${name}`, targets: { build: { executor: 'nx:noop', cache: true, dependsOn: ['^build'], inputs: ['production', '^production'] }, check: { executor: 'nx:noop', cache: true, dependsOn: ['^build'], inputs: ['default', '^production'] } } },
-                    { space: 2 },
-                ),
-            );
-            yield* fs.writeFileString(join(dir, 'lib.ts'), upstream === undefined ? `export const value = ${index};\n` : `import { value as parent } from '@scale/${upstream}';\nexport const value = parent + ${index};\n`);
-        }),
-        { concurrency: 32, discard: true },
-    );
-    return { root, names };
-});
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const suites = {
@@ -224,13 +187,7 @@ const suites = {
                         Match.orElse(() => Effect.fail(NxError.of({ _tag: 'Mismatch', field: 'edited affected tasks', expected: `tasks of ${project}`, actual: `${taskCount} tasks without them` }, name))),
                     );
                     yield* fs.writeFileString(target, original);
-                    return {
-                        ...measured.benchmark,
-                        metrics: {
-                            ...measured.benchmark.metrics,
-                            ...(ext === 'md' ? { unintended_tasks: { samples: [taskCount] as const, unit: 'count', sampling: 'exact' as const, budget: 'zero-tolerance' as const } } : { affected_tasks: { samples: [taskCount] as const, unit: 'count', sampling: 'exact' as const, budget: 'ceiling' as const } }),
-                        },
-                    };
+                    return measured.benchmark;
                 }),
             );
         }).pipe(Effect.scoped);
@@ -275,7 +232,7 @@ const suites = {
             const mdCount = Record.size(mdPlan.tasks.tasks);
             yield* mdCount === 0 ? Effect.void : Effect.fail(NxError.of({ _tag: 'Mismatch', field: 'markdown affected tasks', expected: '0 tasks', actual: `${mdCount} tasks` }, 'affected:files:md'));
             const md = yield* session.measure({ name: 'affected:files:md', args: ['show', 'projects', '--affected', `--files=${readme.file}`, '--json'], runs: 5 });
-            return [cold.benchmark, warm.benchmark, { ...md.benchmark, metrics: { ...md.benchmark.metrics, unintended_tasks: { samples: [mdCount] as const, unit: 'count', sampling: 'exact' as const, budget: 'zero-tolerance' as const } } }];
+            return [cold.benchmark, warm.benchmark, md.benchmark];
         }).pipe(Effect.scoped);
         const daemon = yield* Effect.gen(function* () {
             const session = yield* openNxSession('true', { ...context, workspace: clone });
@@ -291,7 +248,7 @@ const suites = {
         yield* session.run(SHOW);
         const cold = yield* session.measure({ name: 'sync:cold', args: ['sync:check'], runs: 3, variables: { NX_CACHE_PROJECT_GRAPH: 'false' } });
         const warm = yield* session.measure({ name: 'sync:warm', args: ['sync:check'], runs: 5 });
-        return [cold.benchmark, warm.benchmark].map((entry) => ({ ...entry, metrics: { ...entry.metrics, out_of_sync: { samples: [0] as const, unit: 'count', sampling: 'exact' as const, budget: 'zero-tolerance' as const } } }));
+        return [cold.benchmark, warm.benchmark];
     }, Effect.scoped),
 
     conformance: Effect.fnUntraced(function* (context: Context) {
@@ -319,7 +276,7 @@ const suites = {
                     const results = yield* Effect.all(Array.makeBy(context.mode === 'smoke' ? 1 : 5, () => evaluate));
                     return {
                         name: `conformance:${rule.ruleModule.name}`,
-                        metrics: { wall_ns: { samples: Array.map(results, ({ runnerData }) => runnerData.executionTimeMs * 1e6), unit: 'ns', budget: 'latency' as const }, violations: { samples: Array.map(results, ({ details }) => details.violations.length), unit: 'count', budget: 'zero-tolerance' as const } },
+                        metrics: { wall_ns: { samples: Array.map(results, ({ runnerData }) => runnerData.executionTimeMs * 1e6), unit: 'ns', budget: 'latency' as const } },
                     };
                 }),
             )),
@@ -394,29 +351,10 @@ const suites = {
                 const { benchmark, reports } = yield* session.measure({ name, args: [...args, '--skip-nx-cache', '--exclude-task-dependencies'], runs: 5, profileTasks: true });
                 const batches = reports.filter(({ role }) => role === 'main').map(({ entries }) => entries.filter((entry) => entry.name === 'TaskOrchestrator-run-batch').length);
                 return yield* Array.isReadonlyArrayNonEmpty(batches) && !batches.includes(0)
-                    ? Effect.succeed({ ...benchmark, metrics: { ...benchmark.metrics, batches: { samples: batches, unit: 'count', budget: 'ceiling' as const }, projects: { samples: [projects.length] as const, unit: 'count', sampling: 'exact' as const, polarity: 'higher' as const, budget: 'ceiling' as const } } })
+                    ? Effect.succeed(benchmark)
                     : Effect.fail(NxError.of({ _tag: 'Missing', expected: `batch of ${projects.length} ${target} tasks` }, name));
             }),
         );
-    }, Effect.scoped),
-
-    scale: Effect.fnUntraced(function* (context: Context) {
-        const sizes = context.mode === 'smoke' ? ([20, 80] as const) : ([50, 200, 500] as const);
-        return yield* Effect.forEach(
-            sizes,
-            Effect.fnUntraced(function* (count) {
-                const { root, names } = yield* seedSyntheticWorkspace(context.workspace, count);
-                const expected = new Set(names);
-                const session = yield* openNxSession('false', { ...context, workspace: root });
-                const graphResult = yield* session.measure({ name: `scale:graph:${count}`, args: SHOW, runs: 5, variables: { NX_CACHE_PROJECT_GRAPH: 'false' } }).pipe(Effect.tap(verifyProjects(expected)));
-                const affectedResult = yield* session.measure({ name: `scale:affected:${count}`, args: ['show', 'projects', '--affected', `--files=libs/${names[0]}/lib.ts`, '--json'], runs: 5 }).pipe(Effect.tap(verifyProjects(expected)));
-                const projectCount = { project_count: { samples: [count] as const, unit: 'count', sampling: 'exact' as const, budget: 'ceiling' as const } };
-                return [
-                    { ...graphResult.benchmark, metrics: { ...graphResult.benchmark.metrics, ...projectCount } },
-                    { ...affectedResult.benchmark, metrics: { ...affectedResult.benchmark.metrics, ...projectCount } },
-                ];
-            }, Effect.scoped),
-        ).pipe(Effect.map(Array.flatten));
     }, Effect.scoped),
 
     hk: Effect.fnUntraced(function* (context: Context) {
@@ -450,8 +388,6 @@ const suites = {
                         name,
                         metrics: {
                             ...Record.fromEntries(processed.flatMap(({ metrics }) => Record.toEntries(metrics))),
-                            step_count: { samples: [ran.length] as const, unit: 'count', sampling: 'exact' as const, budget: 'ceiling' as const },
-                            diagnostics: { samples: [diagnosticCount] as const, unit: 'count', sampling: 'exact' as const, budget: 'zero-tolerance' as const },
                             ...Record.fromIterableWith(ran, ({ name: step, duration_ms }) => [`step_${step}_ns`, { samples: [duration_ms * 1e6] as const, unit: 'ns', budget: 'latency' as const }]),
                         },
                         ...(failures.length > 0 && { error: failures.join('; ') }),

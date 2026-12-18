@@ -35,29 +35,34 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     private readonly RhinoDoc _document;
     private readonly IO<(Widget Widget, WidgetState<TState> State)> _defined;
     private readonly Guid _group = Guid.NewGuid();
-    private readonly Atom<(Widget Widget, Func<ThemeKey, Fin<Unicolour>> Palette, ScalarScope Scope)> _current;
+    private readonly Atom<(Widget Widget, WidgetPresence Presence, Func<ThemeKey, Fin<Unicolour>> Palette)> _current;
     private readonly Atom<Option<WidgetPart>> _hovered = Atom(Option<WidgetPart>.None);
     private readonly Atom<Option<WidgetPart>> _pressed = Atom(Option<WidgetPart>.None);
-    private readonly Atom<Seq<UserInterfaceObjectBase>> _objects = Atom(Seq<UserInterfaceObjectBase>());
     private readonly Atom<Seq<(GripUserInterfaceObject Grip, WidgetPart Part)>> _grips = Atom(Seq<(GripUserInterfaceObject Grip, WidgetPart Part)>());
     private readonly Atom<HashMap<DisplayImage, Lazy<Option<DisplayBitmap>>>> _bitmaps = Atom(HashMap<DisplayImage, Lazy<Option<DisplayBitmap>>>());
 
     private OverlayHost(WidgetSource<TState>.State source, RhinoDoc document,
-        IO<(Widget Widget, WidgetState<TState> State)> defined, Widget first, Func<ThemeKey, Fin<Unicolour>> palette)
-        => (_source, _document, _defined, _current) = (source, document, defined, Atom((first, palette, Resting())));
+        IO<(Widget Widget, WidgetState<TState> State)> defined, Widget first, WidgetPresence presence, Func<ThemeKey, Fin<Unicolour>> palette) {
+        (_source, _document, _defined, _current) = (source, document, defined, Atom((first, presence, palette)));
+        Scope = ScalarScope.Resting(InState, KeyModifiers.None, 1d);
+    }
 
     private Widget Shown => _current.Value.Widget;
 
+    private WidgetPresence Presence => _current.Value.Presence;
+
+    private WidgetStyleSheet Styles => WidgetStyleSheet.Base.Combine(Shown.StyleSheet).Combine(Presence.StyleSheet);
+
+    private double Scale => double.Max(Presence.Scale, 0.25d);
+
     private QuantityFormat Format => RhinoQuantities.Of(_document, coordinates: true);
 
-    private ScalarScope Scope => _current.Value.Scope;
+    private ScalarScope Scope { get; }
 
-    private ScalarScope Resting()
-        => ScalarScope.Resting((part, state) => (state == WidgetStyleState.Hover && Matches(_hovered.Value, part))
-                || (state == WidgetStyleState.Pressed && Matches(_pressed.Value, part))
-                || (state == WidgetStyleState.Disabled && !(part.Enabled && part.Group.ForAll(static group => group.Enabled))),
-            KeyModifiers.None,
-            1d);
+    private bool InState(WidgetPart part, WidgetStyleState state)
+        => (state == WidgetStyleState.Hover && Matches(_hovered.Value, part))
+            || (state == WidgetStyleState.Pressed && Matches(_pressed.Value, part))
+            || (state == WidgetStyleState.Disabled && !(Presence.Enabled && part.Enabled && part.Group.ForAll(static group => group.Enabled)));
 
     private static bool Matches(Option<WidgetPart> held, WidgetPart part) {
         WidgetPart group = part.Group.IfNone(part);
@@ -70,43 +75,58 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     internal static IO<(ShownWidget Shown, IO<Unit> Refreshed)> Open(WidgetSource<TState>.State source,
         RhinoDoc document, IO<(Widget Widget, WidgetState<TState> State)> defined, WidgetNeeds needs)
         => from first in defined
+           from presence in source.Presence
            from palette in Paletted
-           let host = new OverlayHost<TState>(source, document, defined, first.Widget, palette)
+           let host = new OverlayHost<TState>(source, document, defined, first.Widget, presence, palette)
            from removed in Scopes.Released(host.Removed.Bind(_ => host.Disposed))
+           from pointed in host.Pointed
            from added in host.Added
            from drawn in source.Host is WidgetHost.Drawn
                ? unitIO
-               : new ViewConduit(new ConduitChannel.Drawn(FrameStage.Overlay, args =>
-                   ignore(host.Shows(args.Viewport) ? host.Paint(args.Display) : unit))).Enable(new Redraw.Overlays())
+               : new ViewConduit(
+                   new ConduitChannel.Drawn(FrameStage.Overlay, args => host.Draw(args, complete: false)),
+                   new ConduitChannel.Drawn(FrameStage.Foreground, args => host.Draw(args, complete: true))).Enable(new Redraw.Overlays())
            select (new ShownWidget(IO.lift(() => host.Bounds), needs) {
                Targets = IO.lift(() => host.Shown.Targets(host.Scope)),
                Painted = pipeline => IO.lift(() => host.Paint(pipeline)),
-               Pressed = (doc, viewport, at) => host.Hit(viewport, at).Match(Some: part => host.Run(doc, part), None: static () => unitIO),
+               Pressed = (doc, viewport, at) => host.Hit(viewport, new Point2d(at.X, at.Y), viewport.ParentView?.DisplayPipeline.DpiScale ?? 1d)
+                   .Match(Some: part => host.Run(doc, part), None: static () => unitIO),
            }, host.Refreshed);
 
     private static IO<Func<ThemeKey, Fin<Unicolour>>> Paletted
         => RhinoTheme.HostPalette.Map(static palette => (Func<ThemeKey, Fin<Unicolour>>)(key => palette.Find(key).ToFin(Fault.Of(RhinoReason.Missing, key))));
 
+    private bool Global => _source.Host is WidgetHost.Overlay { Document.IsNone: true };
+
+    private IO<Unit> Registered(UserInterfaceObjectBase item, Guid group)
+        => Calls.Accepted(() => Global ? item.RegisterForAllDocuments() : _document.ViewUserInterface.Add(item, group));
+
+    private Unit Unregistered(Guid group, Seq<UserInterfaceObjectBase> items)
+        => Global ? items.Iter(static item => item.Unregister()) : ignore(_document.ViewUserInterface.RemoveByGroupId(group));
+
+    private IO<Unit> Pointed
+        => _source.Host is WidgetHost.Drawn ? unitIO
+            : IO.lift(Guid.NewGuid).Bind(group => Scopes.Acquired(
+                IO.lift(() => new PartControl(this) {
+                    BoundToActiveView = _source.Host is WidgetHost.Overlay { View: ViewScope.Active },
+                    DisplayOrder = 1,
+                }).Bind(control => Registered(control, group).Map(_ => control)),
+                control => IO.lift(() => Unregistered(group, Seq<UserInterfaceObjectBase>(control))).OnMainThread)).Map(unit).OnMainThread;
+
     private IO<Unit> Added
-        => _source.Host is WidgetHost.Drawn
+        => _source.Host is WidgetHost.Drawn || Presence is not { Visible: true, Enabled: true }
             ? unitIO
             : (from grips in IO.lift(() => Shown.Parts.Filter(part => part.Viewport.IsNone && Live(part))
                    .Choose(part => Gripped(part).Map(grip => (Grip: grip, Part: part))).Strict())
-               let objects = Seq<UserInterfaceObjectBase>(new PartControl(this) {
-                   BoundToActiveView = _source.Host is WidgetHost.Overlay { View: ViewScope.Active },
-                   DisplayOrder = 1,
-               }) + grips.Map(static row => (UserInterfaceObjectBase)row.Grip)
                from gripped in _grips.SwapIO(_ => grips)
-               from held in _objects.SwapIO(_ => objects)
-               from registered in objects.Traverse(item => Calls.Accepted(() => _source.Host is WidgetHost.Overlay { Document.IsNone: true }
-                   ? item.RegisterForAllDocuments()
-                   : _document.ViewUserInterface.Add(item, _group))).As()
+               from registered in Calls.Each(grips.Map(row => Registered(row.Grip, _group)))
                select unit).OnMainThread;
 
     private IO<Unit> Removed
-        => IO.lift(() => _source.Host is WidgetHost.Overlay { Document.IsNone: true }
-            ? _objects.Value.Iter(static item => item.Unregister())
-            : ignore(_document.ViewUserInterface.RemoveByGroupId(_group))).OnMainThread;
+        => (from grips in IO.lift(() => _grips.Value)
+            from cleared in _grips.SwapIO(static _ => [])
+            from removed in IO.lift(() => Unregistered(_group, grips.Map(static row => (UserInterfaceObjectBase)row.Grip)))
+            select removed).OnMainThread;
 
     private IO<Unit> Disposed
         => IO.lift(() => toSeq(_bitmaps.Swap(static _ => []).Values).Filter(static held => held.IsValueCreated)
@@ -114,13 +134,16 @@ internal sealed class OverlayHost<TState> where TState : notnull {
 
     internal IO<Unit> Refreshed
         => (from held in _defined
+            from presence in _source.Presence
             from palette in Paletted
-            let next = (held.Widget, palette, Resting())
-            from installed in _current.SwapIO(_ => next)
+            let wasInteractive = Presence is { Visible: true, Enabled: true }
+            from installed in _current.SwapIO(_ => (held.Widget, presence, palette))
+            from blurred in when(!presence.Visible || !presence.Enabled, IO.lift(() => Hovered(None))).As()
             from placed in _source.Host is WidgetHost.Drawn
                 ? unitIO
-                : (_pressed.Value.IsSome ? IO.lift(() => _grips.Value.Iter(row => row.Grip.GripLocation = row.Part.Anchor(Scope)))
-                    : Removed.Bind(_ => Added)) >> IO.lift(_document.Views.Redraw)
+                : (presence is { Visible: true, Enabled: true } && _pressed.Value.IsSome
+                    ? IO.lift(() => _grips.Value.Iter(row => row.Grip.GripLocation = row.Part.Anchor(Scope)))
+                    : (wasInteractive ? Removed : unitIO) >> Added) >> IO.lift(_document.Views.Redraw)
             select unit).OnMainThread;
 
     // --- [GRIPS]
@@ -157,25 +180,101 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         return grip;
     }
 
-    private IO<Unit> Moved(WidgetPart part, Point3d to, EditPhase phase) => _source.Together(part.Moved(Scope, to, phase));
+    private IO<Unit> Moved(WidgetPart part, Point3d to, EditPhase phase)
+        => when(Live(part), phase == EditPhase.Commit
+            ? _source.Together(part.Moved(Scope, to, phase)).Ensuring(_pressed.SwapIO(static _ => None).Map(unit))
+            : _pressed.SwapIO(_ => Some(part)).Bind(_ => _source.Together(part.Moved(Scope, to, phase)))).As();
 
     // --- [INPUT]
 
-    private bool Live(WidgetPart part) => part.Input is not PartInput.Passive && part.Enabled && part.Shown.ForAll(shown => shown.Value(Scope) > 0d);
+    private bool Live(WidgetPart part)
+        => Presence is { Visible: true, Enabled: true } && part.Input is not PartInput.Passive
+            && part.Enabled && part.Group.ForAll(static group => group.Enabled) && part.Shown.ForAll(shown => shown.Value(Scope) > 0d);
 
-    private Option<WidgetPart> Hit(RhinoViewport viewport, System.Drawing.Point at)
-        => toSeq(Shown.Parts.Filter(part => part.Viewport.ForAll(viewport.Id.Equals) && Live(part))
-                .Map(part => (Part: part, Distance: viewport.WorldToClient(part.Anchor(Scope)).DistanceTo(new Point2d(at.X, at.Y))))
-                .Filter(static row => row.Distance <= ModelAidSettings.MousePickboxRadius)
-                .OrderBy(static row => row.Distance))
-            .Head
-            .Map(static row => row.Part);
+    private sealed record PickedPart(WidgetPart Part, double Distance, double Depth, Option<Point3d> Surface = default);
 
-    private IO<Unit> Run(RhinoDoc doc, WidgetPart part)
+    private Option<PickedPart> Hit(RhinoViewport viewport, Point2d at, double dpi)
+        => !Shows(viewport) || Presence is not { Visible: true, Enabled: true } ? None
+            : toSeq(Shown.Parts.Filter(part => part.Viewport.ForAll(viewport.Id.Equals) && Live(part))
+                .Choose(part => Pick(part, viewport, at, dpi))
+                .OrderBy(static row => row.Surface.IsSome)
+                .ThenByDescending(static row => row.Part.Rank.IfNone(0))
+                .ThenBy(static row => row.Distance)
+                .ThenBy(static row => row.Depth))
+                .Head;
+
+    private Option<PickedPart> Pick(WidgetPart part, RhinoViewport viewport, Point2d pointer, double dpi)
+        => Placed(part, Scope, viewport, dpi).ToOption().Bind(placed => {
+            WidgetStyle style = Styles[part.Role, part.Series].Combine(part.Style);
+            ScalarScope scope = Scope with { Proximity = at => viewport.WorldToClient(at.Anchor(Scope)).DistanceTo(pointer) / dpi };
+            Point2d Client(Point3d point) => viewport.WorldToClient(placed * point);
+            Point3d anchor = Anchor(part, scope, placed);
+            double Distance(Point2d first, Point2d last) {
+                Vector2d segment = last - first;
+                double length = segment.SquareLength;
+                return length > 0d
+                    ? pointer.DistanceTo(first + segment * double.Clamp(Vector2d.Multiply(pointer - first, segment) / length, 0d, 1d))
+                    : pointer.DistanceTo(first);
+            }
+
+            double Along(Primitive.Path path) {
+                Seq<Point2d> points = Closed(path.Through.Map(point => point.Value(scope)), path.Closed).Map(Client).Strict();
+                return points.Zip(points.Tail, Distance).Fold(double.PositiveInfinity, double.Min);
+            }
+
+            Option<Point3d> Intersected(Plane plane) {
+                Line ray = viewport.ClientToWorld(pointer);
+                return Rhino.Geometry.Intersect.Intersection.LinePlane(ray, plane, out double t) && t is >= 0d and <= 1d
+                    ? Some(ray.PointAt(t)) : None;
+            }
+
+            Option<Point3d> Interior(Primitive.Path path) {
+                Seq<Point3d> corners = Closed(path.Through.Map(point => placed * point.Value(scope)), path.Closed).Strict();
+                Seq<Point2d> points = corners.Map(viewport.WorldToClient).Strict();
+                int crossings = points.Zip(points.Tail, (a, b) => (a.Y > pointer.Y) != (b.Y > pointer.Y)
+                    && pointer.X < a.X + (b.X - a.X) * (pointer.Y - a.Y) / (b.Y - a.Y)).Count(static crossed => crossed);
+                return crossings % 2 == 1 && Plane.FitPlaneToPoints(corners, out Plane plane) == PlaneFitResult.Success
+                    ? Intersected(plane) : None;
+            }
+
+            double Around(Primitive.Sector sector) {
+                Arc arc = sector.Swept(scope);
+                Plane plane = arc.Plane;
+                return arc.IsValid && plane.Transform(placed) && placed.TryGetInverse(out Transform local)
+                    ? Intersected(plane).Map(hit => pointer.DistanceTo(Client(arc.ClosestPoint(local * hit)))).IfNone(double.PositiveInfinity)
+                    : double.PositiveInfinity;
+            }
+
+            bool clear = Colored(style.Fill, scope).Exists(static fill => fill.A == 0)
+                && Colored(style.Stroke, scope).Exists(static stroke => stroke.A == 0);
+            Option<Point3d> surface = clear && part.Primitives is [Primitive.Path { Degree: 1, Closed: true, Fill.IsNone: true } outline]
+                ? Interior(outline) : None;
+            double Gap(Primitive primitive) => primitive switch {
+                Primitive.Path { Degree: 1 } path when path.Through.Count > 1 => Along(path),
+                Primitive.Geometry { Value: Rhino.Geometry.Point point } => pointer.DistanceTo(Client(point.Location)),
+                Primitive.Grip grip => pointer.DistanceTo(Client(grip.At.Value(scope))),
+                Primitive.Sector sector => Around(sector),
+                _ => double.PositiveInfinity,
+            };
+            double distance = part.Primitives.Fold(part.Primitives.Exists(static primitive => primitive is Primitive.Sector)
+                ? double.PositiveInfinity : viewport.WorldToClient(anchor).DistanceTo(pointer),
+                (nearest, primitive) => double.Min(nearest, Gap(primitive)));
+            double radius = style.PickboxRadius.Map(radius => radius * Scale).IfNone(ModelAidSettings.MousePickboxRadius) * dpi;
+            return Conversions.Present((surface.IsSome || distance <= radius) && Revealed(part, style, scope),
+                new PickedPart(part, distance, (anchor - viewport.CameraLocation) * viewport.CameraDirection, surface));
+        });
+
+    private Unit Hovered(Option<WidgetPart> part) {
+        _hovered.Swap(_ => part);
+        Option<Key> key = part.Bind(static held => held.HoverKey);
+        return key == _source.ObservedHover.Value ? unit : ignore(_source.ObservedHover.Swap(_ => key));
+    }
+
+    private IO<Unit> Run(RhinoDoc doc, WidgetPart part, Option<Point3d> surface)
         => (from pressed in _pressed.SwapIO(_ => Some(part))
             let prompt = (part.Tooltip | part.Input.Held.Map(static bound => bound.Name)).IfNone(typeof(TState).Name)
             from ran in part.Input switch {
-                PartInput.Press { Run: var edit } => edit.Ran([], part.Anchor(Scope)),
+                PartInput.Press { Run: var edit } => edit.Ran([], surface.IfNone(() => part.Anchor(Scope))),
                 PartInput.Choose { Of: var bound, Value: var value } => IO.lift(BoundComponents.For(bound)
                     .Bind(codec => codec.Written(bound, [value], EditPhase.Commit))).Bind(static write => write),
                 PartInput.Hold => part.Held(doc, Scope, PickMoment.Release, _source.Together, _source.Theme.Value)
@@ -196,19 +295,49 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     // --- [DRAWING]
 
     private BoundingBox Bounds
-        => Shown.Parts.Fold(BoundingBox.Empty, (box, part) => BoundingBox.Union(box, part.Placed(Scope)
-            .Map(moved => new BoundingBox(part.Primitives.Bind(primitive => primitive.Positions(Scope)).Map(place => moved * place))).IfFail(BoundingBox.Empty)));
+        => !Presence.Visible ? BoundingBox.Empty : Shown.Parts.Filter(part => part.Shown.ForAll(shown => shown.Value(Scope) > 0d))
+            .Fold(BoundingBox.Empty, (box, part) => BoundingBox.Union(box, part.Placed(Scope).Map(moved =>
+                part.Frame is PartFrame.Model
+                    ? new BoundingBox(part.Primitives.Bind(primitive => primitive.Positions(Scope)).Map(place => moved * place))
+                    : new BoundingBox(moved * Point3d.Origin, moved * Point3d.Origin)).IfFail(BoundingBox.Empty)));
+
+    private Fin<Transform> Placed(WidgetPart part, ScalarScope scope, RhinoViewport viewport, double dpi)
+        => part.Placed(scope).Bind(model => {
+            Point3d origin = model * Point3d.Origin;
+            return part.Frame switch {
+                PartFrame.Model => model,
+                PartFrame.Sized or PartFrame.Facing when (!viewport.IsPerspectiveProjection || (origin - viewport.CameraLocation) * viewport.CameraDirection > 0d)
+                    && viewport.GetWorldToScreenScale(origin, out double pixels) && pixels > 0d
+                    => (part.Frame is PartFrame.Facing ? Transform.PlaneToPlane(Plane.WorldXY, new Plane(origin, viewport.CameraX, viewport.CameraY)) : model)
+                        * Transform.Scale(Point3d.Origin, Scale * dpi / pixels),
+                PartFrame.Sized or PartFrame.Facing => Fault.Of(RhinoReason.Unavailable, viewport.Id),
+            };
+        });
+
+    private static Point3d Anchor(WidgetPart part, ScalarScope scope, Transform placed)
+        => placed * part.Primitives.Filter(static primitive => primitive is not Primitive.Geometry)
+            .Bind(primitive => primitive.Positions(scope)).Head.IfNone(Point3d.Origin);
 
     private bool Shows(RhinoViewport viewport)
         => Optional(viewport.ParentView).Exists(view => _source.Host is WidgetHost.Overlay overlay
             ? overlay.Document.ForAll(held => view.Document?.RuntimeSerialNumber == held.RuntimeSerialNumber)
                 && overlay.Viewports.ForAll(shows => shows(view))
-                && (overlay.View is not ViewScope.Active || view.Document?.Views.ActiveView?.ActiveViewportID == viewport.Id)
+                && (overlay.View switch {
+                    ViewScope.Every => true,
+                    ViewScope.Active or ViewScope.One { Target: ViewportTarget.Active } => view.Document?.Views.ActiveView?.ActiveViewportID == viewport.Id,
+                    ViewScope.One { Target: ViewportTarget.Id { ViewportId: var id } } => id == viewport.Id,
+                    ViewScope.One { Target: ViewportTarget.Serial { ViewSerial: var serial } } => serial == view.RuntimeSerialNumber && viewport.Id == view.MainViewport.Id,
+                    ViewScope.One { Target: ViewportTarget.Named { Name: var name } } =>
+                        viewport.Id == view.MainViewport.Id && string.Equals(viewport.Name, name, StringComparison.OrdinalIgnoreCase),
+                })
             : view.Document?.RuntimeSerialNumber == _document.RuntimeSerialNumber);
 
+    private void Draw(DrawEventArgs args, bool complete)
+        => ignore(FrameStage.Completes(args.Display) == complete && Shows(args.Viewport) ? Paint(args.Display) : unit);
+
     private Unit Paint(DisplayPipeline pipeline)
-        => FrameStage.Completes(pipeline) && !Shown.Output ? unit
-            : Painted(pipeline, WidgetStyleSheet.Base.Combine(Shown.StyleSheet), Scope with {
+        => !Presence.Visible || FrameStage.Completes(pipeline) && !Shown.Output ? unit
+            : Painted(pipeline, Styles, Scope with {
                 PointSize = pipeline.DisplayPipelineAttributes.PointRadius,
                 Viewport = at => new Point2d((float)at.X * pipeline.Viewport.Size.Width / pipeline.DpiScale, (float)at.Y * pipeline.Viewport.Size.Height / pipeline.DpiScale),
                 Projected = (part, axis) => Origin(part).Map(place => pipeline.Viewport.WorldToClient(place)[axis] / pipeline.DpiScale).IfFail(double.NaN),
@@ -223,7 +352,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             });
 
     private double Distance(DisplayPipeline pipeline, WidgetPart part, Point3d at)
-        => (from moved in part.Placed(Scope).ToOption()
+        => (from moved in Placed(part, Scope, pipeline.Viewport, pipeline.DpiScale).ToOption()
             from pointer in _source.Pointer.Value.Filter(point => point.Viewport == pipeline.Viewport.Id)
             select pipeline.Viewport.WorldToClient(moved * at).DistanceTo(pointer.Client) / pipeline.DpiScale).IfNone(double.MaxValue);
 
@@ -240,10 +369,10 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     private Unit Painted(DisplayPipeline pipeline, WidgetStyleSheet sheet, ScalarScope scope)
         => Shown.Parts.Filter(part => part.Viewport.ForAll(pipeline.Viewport.Id.Equals)).Map(part => (Part: part, Style: sheet[part.Role, part.Series].Combine(part.Style)))
             .Filter(row => row.Part.Shown.ForAll(shown => shown.Value(scope) > 0d) && Revealed(row.Part, row.Style, scope))
-            .Iter(row => row.Part.Placed(scope).Iter(moved => {
+            .Iter(row => Placed(row.Part, scope, pipeline.Viewport, pipeline.DpiScale).Iter(moved => {
                 WidgetStyle style = Stated(row.Part, row.Style, scope);
                 Color stroke = Colored(style.Stroke, scope).IfNone(Color.Black);
-                int width = (int)double.Max(1d, style.Width.Map(held => held.Value(scope)).IfNone(1d) * style.WidthFactor.IfNone(1d) * pipeline.DpiScale);
+                int width = (int)double.Max(1d, style.Width.Map(held => held.Value(scope)).IfNone(1d) * style.WidthFactor.IfNone(1d) * pipeline.DpiScale * Scale);
                 row.Part.Primitives.Iter(primitive => Drawn(pipeline, moved, primitive, style, stroke, width, scope));
             }));
 
@@ -323,9 +452,13 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             Colored(style.Fill, scope).IfNone(Color.Transparent)))();
     }
 
-    private static Unit Dotted(DisplayPipeline pipeline, Point3d at, WidgetStyle style, Color stroke, ScalarScope scope)
-        => fun(() => pipeline.DrawPoint(at, style.Point.IfNone(PointStyle.RoundControlPoint),
-            (float)style.Extent.Map(held => held.Value(scope)).IfNone(3d), stroke))();
+    private Unit Dotted(DisplayPipeline pipeline, Point3d at, WidgetStyle style, Color stroke, ScalarScope scope)
+        => fun(() => pipeline.DrawPoint(at, style.Point.IfNone(PointStyle.RoundControlPoint), stroke,
+            Colored(style.Fill, scope).IfNone(Color.Transparent),
+            (float)style.Extent.Map(held => held.Value(scope)).IfNone(3d),
+            (float)style.Width.Map(held => held.Value(scope)).IfNone(1d),
+            (float)style.Inner.Map(held => held.Value(scope)).IfNone(0d),
+            style.PointRotation.IfNone(0f), diameterIsInPixels: true, autoScaleForDpi: true))();
 
     private Unit Pinned(DisplayPipeline pipeline, Point3d at, Primitive.Grip grip, WidgetStyle style, Color stroke, ScalarScope scope)
         => fun(() => pipeline.DrawPoint(
@@ -336,7 +469,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             grip.Radius.Map(static radius => 2f * radius).IfNone((float)style.Extent.Map(held => held.Value(scope)).IfNone(3d)),
             grip.Stroke.IfNone(1f),
             0f,
-            (float)grip.Rotation,
+            grip.Rotation == 0d ? style.PointRotation.IfNone(0f) : (float)grip.Rotation,
             diameterIsInPixels: true,
             autoScaleForDpi: true))()
             .Return(grip.Direction.Map(mark => fun(() => pipeline.DrawArrow(new Line(at, mark.Along * mark.Length.IfNone(1f)), stroke))()).IfNone(unit))
@@ -499,25 +632,59 @@ internal sealed class OverlayHost<TState> where TState : notnull {
 
     private sealed class PartControl(OverlayHost<TState> host)
         : UserInterfaceControl(System.Drawing.Point.Empty, new Size((int)Eto.Forms.Screen.DisplayBounds.Width, (int)Eto.Forms.Screen.DisplayBounds.Height)) {
-        protected override bool IsMouseOver(MouseState mouse)
-            => host.Shown.Parts.Filter(part => part.Viewport.ForAll(id => mouse.View?.ActiveViewportID == id) && host.Live(part))
-                .Find(part => mouse.IsMouseOver(part.Anchor(host.Scope)))
-                .Map(part => ignore(host._hovered.Swap(_ => Some(part))).Return(ignore(host._source.Hovered.Swap(_ => part.HoverKey))).Return(anything: true))
-                .IfNone(noneValue: false);
+        private Option<(Guid Viewport, WidgetPart Part)> _armed;
+        private Option<(Guid Viewport, WidgetPart Part)> _submitted;
 
-        protected override void OnMouseEnter(MouseState mouse) => Tooltip = Conversions.Unset(host._hovered.Value.Bind(static part => part.Tooltip | part.Input.Held.Bind(static bound => bound.Text)));
+        private Option<(Guid Viewport, WidgetPart Part, Option<Point3d> Surface)> Target(MouseState mouse)
+            => from viewport in Optional(mouse.View?.ActiveViewport)
+               let at = mouse.DeviceLocation
+               from pick in host.Hit(viewport, new Point2d(at.X, at.Y), mouse.DpiScale)
+               select (viewport.Id, pick.Part, pick.Surface);
 
-        protected override void OnMouseLeave(MouseState mouse) {
-            host._hovered.Swap(static _ => None);
-            host._source.Hovered.Swap(static _ => None);
+        protected override bool IsMouseOver(MouseState mouse) {
+            Option<WidgetPart> target = Target(mouse).Map(static hit => hit.Part);
+            Tooltip = Conversions.Unset(target.Bind(static part => part.Tooltip | part.Input.Held.Bind(static bound => bound.Text)));
+            return host.Hovered(target).Return(target.IsSome);
         }
 
-        protected override void OnMouseDown(MouseState mouse) => RunCommand(mouse);
+        protected override void OnMouseLeave(MouseState mouse) {
+            _armed = None;
+            ignore(host.Hovered(None));
+        }
 
-        protected override Result OnRunCommand(RhinoDoc doc, RunMode mode, MouseState mouse)
-            => host._hovered.Value.Match(
-                Some: part => Session.Run(host.Run(doc, part)).Match(Succ: static _ => Result.Success, Fail: static _ => Result.Failure),
+        protected override void OnMouseDown(MouseState mouse) {
+            _armed = None;
+            if (mouse.Button is MouseButton.Left) {
+                Target(mouse).Iter(hit => {
+                    if (hit.Part.Input is PartInput.Press or PartInput.Choose) {
+                        _armed = Some((hit.Viewport, hit.Part));
+                    } else {
+                        Submit(mouse, (hit.Viewport, hit.Part));
+                    }
+                });
+            }
+        }
+
+        protected override void OnMouseUp(MouseState mouse) {
+            Option<(Guid Viewport, WidgetPart Part)> down = _armed;
+            _armed = None;
+            down.Filter(ticket => Target(mouse).Exists(hit => hit.Viewport == ticket.Viewport && ticket.Part.SharesTarget(hit.Part)))
+                .Iter(ticket => Submit(mouse, ticket));
+        }
+
+        private Unit Submit(MouseState mouse, (Guid Viewport, WidgetPart Part) ticket) {
+            _submitted = Some(ticket);
+            RunCommand(mouse);
+            return unit;
+        }
+
+        protected override Result OnRunCommand(RhinoDoc doc, RunMode mode, MouseState mouse) {
+            Option<(Guid Viewport, WidgetPart Part)> submitted = _submitted;
+            _submitted = None;
+            return submitted.Bind(ticket => Target(mouse).Filter(hit => hit.Viewport == ticket.Viewport && ticket.Part.SharesTarget(hit.Part))).Match(
+                Some: hit => Session.Run(host.Run(doc, hit.Part, hit.Surface)).Match(Succ: static _ => Result.Success, Fail: static _ => Result.Failure),
                 None: static () => Result.Nothing);
+        }
     }
 
     private sealed class AxisGrip(OverlayHost<TState> host, WidgetPart part, Vector3d axis) : DirectionGripUserInterfaceObject(part.Anchor(host.Scope), axis) {

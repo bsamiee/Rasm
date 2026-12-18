@@ -38,7 +38,7 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
         bool mixed = state.Targets.Tail.Exists(target => Read(target) != value);
         return new(Key, Name, mixed ? None : value, edit => {
             Edit<TState> lifted = edit.In(Read, (target, next) => Written(target, next, state.Targets, edit.Phase));
-            return state.Edited(this, edit.Phase == EditPhase.Preview
+            return state.Edited(this, edit.Phase == EditPhase.Preview || edit.Phase == EditPhase.Begin
                 ? lifted with {
                     Border = Some(edit.In(Read, (target, next) => {
                         Domain<T> domain = Domain(target);
@@ -50,6 +50,7 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
             Help = Help,
             Settable = Write.IsSome && !state.Locked.Exists(Key.Within),
             Mixed = mixed,
+            Reference = mixed ? value : None,
             Refused = state.Refused.Find(Key),
             Format = state.Format,
             Domain = first.Map(Domain).IfNone(() => new Domain<T>.Any()),
@@ -67,7 +68,7 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
 
     private Fin<TState> Written(TState target, T value, Seq<TState> targets, EditPhase phase) {
         Domain<T> domain = Domain(target);
-        return phase != EditPhase.Preview && targets.Count > 1 && domain is Domain<T>.Measured
+        return phase != EditPhase.Preview && phase != EditPhase.Begin && targets.Count > 1 && domain is Domain<T>.Measured
             && domain.Nearest(value) is { Refusal.IsSome: true } stop && targets.Exists(other => Domain(other).Admitted(value).IsSucc)
             ? Applied(target, domain, stop.At)
             : Applied(target, domain, value);
@@ -151,6 +152,7 @@ public abstract record Bound(Key Key, string Name) {
 public sealed record Bound<T>(Key Key, string Name, Option<T> Value, Func<Edit<T>, IO<Unit>> Edited) : Bound(Key, Name) where T : notnull {
     public Domain<T> Domain { get; init; } = new Domain<T>.Any();
     public Option<T> Default { get; init; }
+    internal Option<T> Reference { get; init; }
 
     public override bool Changed => Default.Exists(rest => Some(rest) != Value);
 
@@ -172,6 +174,7 @@ public sealed record Bound<T>(Key Key, string Name, Option<T> Value, Func<Edit<T
             DisplayFormat = DisplayFormat,
             CoordinateScale = CoordinateScale,
             Default = Default.Bind(read),
+            Reference = Reference.Bind(read),
         };
 
     public Bound<T> Above(Bound<T> low) => Scaled(scale => low.Value.Bind(Domain<T>.Number).Map(end => scale.Above(end)).IfNone(scale));

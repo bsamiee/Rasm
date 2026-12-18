@@ -169,21 +169,23 @@ public sealed partial class ArcChain {
 
     public Seq<double> Stations => toSeq(Reached).Tail.Map(reached => reached / Length);
 
+    public Seq<double> ParametersAt(Complex point)
+        => toSeq(Arcs.Map(static (arc, index) => (Arc: arc, Index: index)).Bind(row => ReachedAt(row.Arc, row.Index, point)).Distinct());
+
     public Seq<double> Crossings(Complex through, Complex direction) {
         bool closed = IsClosed;
         return Arcs.Map(static (arc, index) => (Arc: arc, Index: index)).Bind(row =>
             row.Arc.Circle.Crossings(through, direction, Tolerance)
-                .Choose(at => row.Arc.Parameter(at, Tolerance))
-                .Bind(first => {
-                    double reach = double.Abs(row.Arc.Sweep);
-                    return toSeq(Enumerable.InfiniteSequence(0, 1)
-                        .Select(turn => first + turn * double.Tau / reach)
-                        .TakeWhile(t => t <= 1d)
-                        .Select(t => double.Lerp(Reached[row.Index], Reached[row.Index + 1], t) / Length));
-                }))
+                .Bind(at => ReachedAt(row.Arc, row.Index, at)))
             .Map(t => t is 1d && closed ? 0d : t)
             .Distinct().Strict();
     }
+
+    private Seq<double> ReachedAt(CircularArc arc, int index, Complex point)
+        => arc.Parameter(point, Tolerance).ToSeq().Bind(first => toSeq(Enumerable.InfiniteSequence(0, 1)
+            .Select(turn => first + turn * double.Tau / double.Abs(arc.Sweep))
+            .TakeWhile(t => t <= 1d)
+            .Select(t => double.Lerp(Reached[index], Reached[index + 1], t) / Length)));
 
     [IgnoreMember]
     private double[] Reached => field ??= [.. Arcs.Scan(0d, static (sum, arc) => sum + arc.Length)];

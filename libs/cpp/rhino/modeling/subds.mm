@@ -231,29 +231,45 @@ auto perform_edit(ON_SubD& subd, const rhino_subd_edit& edit, std::span<const ON
         });
 }
 
-auto edit_topology(ON_SubD& subd, const rhino_subd_edit& request, std::span<const rhino_subd_component> rows) -> std::expected<std::vector<rhino_component_index>, values::Rhino_error> {
+auto edit_topology(ON_SubD& subd, const rhino_subd_edit& request, std::span<const rhino_subd_component> rows, bool report) -> std::expected<std::vector<rhino_component_index>, values::Rhino_error> {
     return values::traverse(rows, [&](rhino_subd_component row) { return component_of(subd, row); }).and_then([&](const std::vector<ON_SubDComponentPtr>& selected) {
         const auto count = [&] { return std::size_t{subd.VertexCount()} + subd.EdgeCount() + subd.FaceCount(); };
         const auto visit = [&](std::invocable<ON_SubDComponentPtr> auto step) {
             ON_SubDComponentIterator cursor{subd};
+            cursor.FirstComponent();
             std::ranges::for_each(std::views::indices(count()), [&](auto) { std::invoke(step, ++cursor); });
         };
-        ankerl::unordered_dense::map<std::uint64_t, bool> before;
-        before.reserve(count());
-        visit([&](ON_SubDComponentPtr component) { before.emplace(std::bit_cast<std::uint64_t>(component.ComponentIndex()), component.Mark()); });
-        const auto restore_mark = [&](ON_SubDComponentPtr component) -> std::optional<rhino_component_index> {
-            const auto id = component.ComponentIndex();
-            const auto existing = before.find(std::bit_cast<std::uint64_t>(id));
-            const bool known = existing != before.end();
-            component.SetMark(known && existing->second);
-            return known ? std::nullopt : std::optional{std::bit_cast<rhino_component_index>(id)};
+        const auto marked = [&] {
+            ON_SimpleArray<ON_SubDComponentPtr> components;
+            subd.GetMarkedComponents(true, 0, true, true, true, components);
+            return components | std::views::transform(&ON_SubDComponentPtr::ComponentIndex) | std::ranges::to<std::vector>();
+        }();
+        const auto before = [&] {
+            ankerl::unordered_dense::set<std::uint64_t> ids;
+            ids.reserve(count());
+            visit([&](ON_SubDComponentPtr component) { ids.emplace(std::bit_cast<std::uint64_t>(component.ComponentIndex())); });
+            return ids;
         };
-        auto restore = boost::scope::make_scope_exit([&] noexcept { values::contain([&] { visit(restore_mark); }); });
+        const auto existing = report ? before() : ankerl::unordered_dense::set<std::uint64_t>{};
+        const auto restore = boost::scope::make_scope_exit([&] noexcept {
+            values::contain([&] {
+                subd.ClearComponentMarks();
+                std::ranges::for_each(marked | std::views::transform([&](const ON_COMPONENT_INDEX& id) {
+                    return subd.ComponentPtrFromComponentIndex(id);
+                }) | std::views::filter([](ON_SubDComponentPtr component) static { return component.IsNotNull(); }),
+                    [](ON_SubDComponentPtr component) static { component.SetMark(true); });
+            });
+        });
         return perform_edit(subd, request, selected).transform([&] {
-            std::vector<rhino_component_index> added;
-            visit([&](ON_SubDComponentPtr component) { added.append_range(restore_mark(component)); });
-            restore.set_active(false);
-            return added;
+            const auto added = [&] {
+                std::vector<rhino_component_index> components;
+                visit([&](ON_SubDComponentPtr component) {
+                    const auto id = component.ComponentIndex();
+                    components.append_range(!existing.contains(std::bit_cast<std::uint64_t>(id)) ? std::optional{std::bit_cast<rhino_component_index>(id)} : std::nullopt);
+                });
+                return components;
+            };
+            return report ? added() : std::vector<rhino_component_index>{};
         });
     });
 }
@@ -340,15 +356,14 @@ auto patches_of(const ON_SubD& subd, ON_SubD::NurbsSurfaceType kind, ON_SimpleAr
 
 extern "C" rhino_status rhino_subd_edit_apply(void* staged, const rhino_subd_edit* edit, rhino_rows added) noexcept {
     return values::boundary(
-        [](ON_Object& lent, const rhino_subd_edit& request, const rhino_rows& receiver) static {
-            return values::build_from([&](ON_SubD& subd, std::span<const rhino_subd_component> rows) { return edit_topology(subd, request, rows); },
+        [receiver = values::receiver_of(added)](ON_Object& lent, const rhino_subd_edit& request) {
+            return values::build_from([&](ON_SubD& subd, std::span<const rhino_subd_component> rows) { return edit_topology(subd, request, rows, receiver.has_value()); },
                 values::present(ON_SubD::Cast(&lent), values::Rhino_error::mismatched),
                 values::elements_of(request.components, request.count))
-                .transform([&receiver](const std::vector<rhino_component_index>& made) { values::deliver(receiver, made); });
+                .transform([&receiver](const std::vector<rhino_component_index>& made) { std::ranges::for_each(receiver, [&](const rhino_rows& held) { values::deliver(held, made); }); });
         },
         values::borrowed(static_cast<ON_Object*>(staged)),
-        values::borrowed(edit),
-        values::receiver_of(added));
+        values::borrowed(edit));
 }
 
 extern "C" rhino_status rhino_subd_preview_set(rhino_object object, const void* _Nullable staged) noexcept {

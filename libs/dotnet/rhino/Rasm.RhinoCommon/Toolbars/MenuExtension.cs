@@ -1,5 +1,6 @@
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
+using Rhino;
 using Rhino.UI;
 
 namespace Rasm.RhinoCommon.Toolbars;
@@ -50,22 +51,51 @@ public closed record MenuEntry<TAction>(Guid Id) where TAction : notnull {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class MenuEntry {
-    public static Seq<MenuEntry<Macro>> Of(Guid file, MenuExtension extension) => Walked(RuiFile.ExtensionsId(file), extension.Groups, static run => run, extension.Text);
+    public static Seq<MenuEntry<Macro>> Of(Guid file, MenuExtension extension)
+        => Walked(RuiFile.ExtensionsId(file), extension.Groups, None, extension.Text);
 
-    public static Seq<MenuEntry<Macro>> Of(Guid file, CommandItem<Macro>.Menu menu) => Walked(RuiFile.MenuId(file, menu), menu.Groups, run => run.Within(menu.Enabled), "menu_item");
+    public static Seq<MenuEntry<Macro>> Of(Guid file, CommandItem<Macro>.Menu menu)
+        => Walked(RuiFile.MenuId(file, menu), Groups(menu), menu.Enabled, "menu_item");
+
+    internal static Seq<Seq<CommandItem<TAction>>> Groups<TAction>(CommandItem<TAction>.Menu menu) where TAction : notnull {
+        Seq<CommandItem<TAction>> leading = Leading(menu.Primary, menu.Alternate);
+        return leading.IsEmpty ? menu.Groups : leading.Cons(menu.Groups);
+    }
+
+    internal static Seq<CommandItem<TAction>> Leading<TAction>(
+        Option<CommandItem<TAction>.Run> primary, Option<CommandItem<TAction>.Run> alternate) where TAction : notnull
+        => alternate.Match(
+            Some: press => primary.Map<CommandItem<TAction>>(run => run with { Alternate = None }).ToSeq()
+                .Add(primary.Map(run => run.NamedAlternate(press)).IfNone(press)),
+            None: () => primary.Map<CommandItem<TAction>>(static run => run).ToSeq());
 
     internal static Seq<MenuEntry<TAction>> Walked<TAction>(
-        Guid menu, Seq<Seq<CommandItem<TAction>>> groups, Func<CommandItem<TAction>.Run, CommandItem<TAction>.Run> within, string scope) where TAction : notnull
+        Guid menu, Seq<Seq<CommandItem<TAction>>> groups, Option<Condition<Option<RhinoDoc>>> enabled, string scope) where TAction : notnull
         => groups
             .Map(group => group.Bind(item => item switch {
-                CommandItem<TAction>.Run run => Seq<Func<Guid, MenuEntry<TAction>>>(id => new MenuEntry<TAction>.Item(menu, id, within(run), MenuMark.Check)),
-                CommandItem<TAction>.Choice choice => choice.Runs.Map<Func<Guid, MenuEntry<TAction>>>(member =>
-                    id => new MenuEntry<TAction>.Item(menu, id, within(member), MenuMark.Radio)),
-                CommandItem<TAction>.Menu sub => Seq<Func<Guid, MenuEntry<TAction>>>(id =>
-                    new MenuEntry<TAction>.Submenu(id, sub, Walked(id, sub.Groups, run => within(run.Within(sub.Enabled)), "menu_item"))),
-                CommandItem<TAction>.Link => Seq<Func<Guid, MenuEntry<TAction>>>(),
+                CommandItem<TAction>.Run run => Seq<Func<Guid, Seq<MenuEntry<TAction>>>>(id => Presses(menu, id, run.Within(enabled), MenuMark.Check)),
+                CommandItem<TAction>.Choice choice => choice.Runs.Map<Func<Guid, Seq<MenuEntry<TAction>>>>(member =>
+                    id => Presses(menu, id, member.Within(enabled), MenuMark.Radio)),
+                CommandItem<TAction>.Menu sub => Seq<Func<Guid, Seq<MenuEntry<TAction>>>>(id =>
+                    Submenu(id, sub, enabled)),
+                CommandItem<TAction>.Link => Seq<Func<Guid, Seq<MenuEntry<TAction>>>>(),
             }))
-            .Intersperse(Seq<Func<Guid, MenuEntry<TAction>>>(static id => new MenuEntry<TAction>.Separator(id)))
+            .Filter(static group => !group.IsEmpty)
+            .Intersperse(Seq<Func<Guid, Seq<MenuEntry<TAction>>>>(static id => [new MenuEntry<TAction>.Separator(id)]))
             .Flatten()
-            .Map((entry, index) => entry(RuiFile.ItemId(menu, scope, index)));
+            .Map((entry, index) => entry(RuiFile.ItemId(menu, scope, index)))
+            .Flatten();
+
+    private static Seq<MenuEntry<TAction>> Submenu<TAction>(Guid id, CommandItem<TAction>.Menu menu, Option<Condition<Option<RhinoDoc>>> enabled) where TAction : notnull {
+        var gate = Condition.Within(menu.Enabled, enabled);
+        return [new MenuEntry<TAction>.Submenu(id, menu with { Enabled = gate }, Walked(id, Groups(menu), gate, "menu_item"))];
+    }
+
+    private static Seq<MenuEntry<TAction>> Presses<TAction>(Guid menu, Guid id, CommandItem<TAction>.Run run, MenuMark mark) where TAction : notnull
+        => [
+            new MenuEntry<TAction>.Item(menu, id, run, mark),
+            .. run.Alternate.Bind(press => press.Presentation.Platforms.Within(run.Presentation.Platforms)
+                .Map(platform => new MenuEntry<TAction>.Item(menu, RuiFile.ItemId(id, "alternate", 0), run.NamedAlternate(press.Within(platform)), MenuMark.Check)))
+                .ToSeq(),
+        ];
 }

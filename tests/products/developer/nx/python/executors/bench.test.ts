@@ -3,7 +3,6 @@ import { join, posix } from 'node:path';
 import { Suite } from '@rasm/benchmark/suite';
 import python from '@rasm/nx-python';
 import { bench } from '@rasm/nx-python/executors/bench/executor';
-import { matchError } from '@rasm/testing-nx/match-error';
 import { Record, Schema } from 'effect';
 import { expect } from 'vitest';
 import { test } from '#/uv-workspace';
@@ -21,7 +20,7 @@ const GROUPS = { test: ['pytest>=9', 'pytest-timeout'], bench: [{ 'include-group
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-test.for(['.', 'nested'])('measures the benchmarks of a member with the pytest plugins its bench group installs, under a uv root at %s', { timeout: 120_000 }, async (folder, { workspace, lock, root, member }) => {
+test.for(['.', 'nested'])('reports one smoke round of the benchmarks of a member with the pytest plugins its bench group installs, under a uv root at %s', { timeout: 120_000 }, async (folder, { workspace, lock, root, member }) => {
     lock(
         {
             ...Record.mapKeys(root(GROUPS, { sources: ['bench-support'], uv: { workspace: { members: [posix.join(posix.relative(folder, '.'), 'proj/*')] } } }), (file) => posix.join(folder, file)),
@@ -32,11 +31,11 @@ test.for(['.', 'nested'])('measures the benchmarks of a member with the pytest p
         folder,
     );
     const graph = await workspace.graph(python, OPTIONS);
-    const task = { graph, project: 'library', target: 'bench' };
 
-    await expect(workspace.execute(bench, { ...task, configuration: 'smoke' })).resolves.toMatchObject({ success: true });
-    await expect(workspace.execute(bench, task)).resolves.toMatchObject({ success: true });
-    expect(Schema.decodeSync(Suite.Json)(readFileSync(join(workspace.root, '.artifacts/pytest-benchmark/library/library.suite.json'), 'utf-8'))).toHaveProperty('suite', 'library');
+    await expect(workspace.execute(bench, { graph, project: 'library', target: 'bench', configuration: 'smoke' })).resolves.toMatchObject({ success: true });
+    const report = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ head: Suite, base: Schema.optionalKey(Suite) })))(readFileSync(join(workspace.root, '.artifacts/pytest-benchmark/library/library.suite.json'), 'utf-8'));
+    expect(report.head).toMatchObject({ ecosystem: 'python', suite: 'library' });
+    expect(report).not.toHaveProperty('base');
 });
 
 test.for([
@@ -44,17 +43,10 @@ test.for([
     { environment: 'target overrides', overrides: { env: { OMP_NUM_THREADS: '4', CUSTOM: 'custom' } }, received: '1|4|1|0|custom' },
 ])('runs pytest on one thread with a fixed hash seed under $environment', async ({ overrides, received }, { workspace, lock, root, member }) => {
     lock({ ...root(GROUPS, { sources: ['bench-support'] }), ...member('proj/library', {}, ONE), ...member('proj/bench-support'), ...BENCHED });
-    workspace.commands({ uv: `printf '%s|%s|%s|%s|%s' "$VECLIB_MAXIMUM_THREADS" "$OMP_NUM_THREADS" "$OPENBLAS_NUM_THREADS" "$PYTHONHASHSEED" "$CUSTOM" > environment.txt` });
+    workspace.commands({ uv: `printf '%s|%s|%s|%s|%s' "$VECLIB_MAXIMUM_THREADS" "$OMP_NUM_THREADS" "$OPENBLAS_NUM_THREADS" "$PYTHONHASHSEED" "$CUSTOM" > environment.txt\nPATH="\${PATH#*:}" exec uv "$@"` });
     const graph = await workspace.graph(python, OPTIONS);
 
-    await workspace.execute(bench, { graph, project: 'library', target: 'bench', configuration: 'smoke' }, overrides);
+    await expect(workspace.execute(bench, { graph, project: 'library', target: 'bench', configuration: 'smoke' }, overrides)).resolves.toMatchObject({ success: true });
 
     expect(readFileSync(join(workspace.root, 'environment.txt'), 'utf-8')).toBe(received);
-});
-
-test('refuses a paired run given forwarded pytest arguments, which would compare part of the suite', async ({ workspace, lock, root, member }) => {
-    lock({ ...root(GROUPS, { sources: ['bench-support'] }), ...member('proj/library', {}, ONE), ...member('proj/bench-support'), ...BENCHED });
-    const graph = await workspace.graph(python, OPTIONS);
-
-    await expect(workspace.execute(bench, { graph, project: 'library', target: 'bench', configuration: 'paired' }, { baseRef: 'HEAD', __unparsed__: ['-k', 'kernel'] })).rejects.toSatisfy(matchError(/paired timing requires complete benchmark coverage/v));
 });

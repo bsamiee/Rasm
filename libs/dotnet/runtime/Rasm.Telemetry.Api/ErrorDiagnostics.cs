@@ -38,20 +38,32 @@ public static partial class ErrorDiagnostics {
             ActivityContext parent = default,
             IEnumerable<KeyValuePair<string, object?>>? tags = null,
             IEnumerable<ActivityLink>? links = null,
-            DateTimeOffset startTime = default)
-            => IO.lift(source.HasListeners).Bind(listened => listened
-                ? IO.liftVAsync(async environment => {
-                    using Activity? activity = source.StartActivity(operation, kind, parent, tags, links, startTime);
-                    return await effect.Catch(error => IO.lift(() => activity.Failed(error)) >> IO.fail<T>(error)).RunAsync(environment).ConfigureAwait(false);
-                })
-                : effect);
+            DateTimeOffset startTime = default) {
+            return IO.liftVAsync(environment => source.HasListeners() ? ObservedAsync(environment) : effect.RunAsync(environment));
+
+            async ValueTask<T> ObservedAsync(EnvIO environment) {
+                using Activity? activity = source.StartActivity(operation, kind, parent, tags, links, startTime);
+                return await (activity is { IsAllDataRequested: true }
+                    ? effect.Catch(error => IO.lift(() => activity.Failed(error)) >> IO.fail<T>(error))
+                    : effect).RunAsync(environment).ConfigureAwait(false);
+            }
+        }
     }
 
     // --- [RECORDS]
 
     extension(ILogger logger) {
-        public Unit Failed(Error error, [CallerMemberName] string member = "") => error.IsCancellation ? fun(() => Canceled(logger, member))() : Report(error, Activity.Current, logger, member);
+        public Unit Failed(Error error, [CallerMemberName] string member = "", bool annotateActivity = true)
+            => error.IsCancellation ? fun(() => Canceled(logger, member))()
+                : LogFailure(logger, error, member, annotateActivity ? Activity.Current : null);
     }
+
+    private static Unit LogFailure(ILogger logger, Error error, string member, Activity? activity)
+        => (logger.IsEnabled(LogLevel.Error), activity) switch {
+            (true, _) => Report(error, activity, logger, member),
+            (false, { IsAllDataRequested: true }) => Report(error, activity),
+            _ => unit,
+        };
 
     private static Unit Report(Error error, Activity? activity, ILogger? logger = null, string member = "") {
         Seq<(string Message, Option<Exception> Thrown)> causes = Causes(error).Strict();

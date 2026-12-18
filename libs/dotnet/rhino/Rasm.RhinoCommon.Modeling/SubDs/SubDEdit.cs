@@ -150,7 +150,7 @@ public closed record SubDEdit : GeometryEdit<SubD> {
                 from changed in Staged(conditions, staged)
                 select Every(changed.Value).Filter(component => !before.Contains(component)).Strict()),
             not (Offset or Subdivide or MergeCoplanar or Dissolve or Bridge) => EditStage.Geometry<SubD>().Apply(subject, staged =>
-                Staged(conditions, staged).Map(static changed => changed.Added)),
+                Staged(conditions, staged, report: true).Map(static changed => changed.Added)),
         };
 
     private static Seq<ComponentIndex> Every(SubD subd)
@@ -158,12 +158,12 @@ public closed record SubDEdit : GeometryEdit<SubD> {
             + toSeq(subd.Edges).Map(static edge => edge.ComponentIndex())
             + toSeq(subd.Faces).Map(static face => face.ComponentIndex())).Strict();
 
-    private IO<(SubD Value, Seq<ComponentIndex> Added)> Staged(Conditions conditions, SubD staged) {
+    private IO<(SubD Value, Seq<ComponentIndex> Added)> Staged(Conditions conditions, SubD staged, bool report = false) {
         IO<(SubD Value, Seq<ComponentIndex> Added)> Changed<T>(IO<T> edit) => edit.Map(_ => (staged, Seq<ComponentIndex>()));
 
         IO<(SubD Value, Seq<ComponentIndex> Added)> Applied(rhino_subd_edit_kind kind, rhino_subd_edit_parameters parameters,
             Seq<(ComponentIndex Component, bool Reversed)> rows = default)
-            => IO.lift(() => staged.Within(rows.Map(static row => row.Component)).Bind(_ => Natively(staged, kind, parameters, rows)))
+            => IO.lift(() => staged.Within(rows.Map(static row => row.Component)).Bind(_ => Natively(staged, kind, parameters, rows, report)))
                 .Map(added => (staged, added));
 
         IO<Seq<int>> Held(ComponentIndexType kind, Seq<uint> ids) => IO.lift(() => staged.Within(kind, ids.Map(static id => unchecked((int)id))));
@@ -201,7 +201,7 @@ public closed record SubDEdit : GeometryEdit<SubD> {
                     .Bind(_ => Fault.Unless(weld.Location is >= 0d and <= 1d, RhinoReason.OutOfRange, weld.Location))
                     .Bind(_ => Natively(staged, rhino_subd_edit_kind.weld, new() {
                         join = new() { first_count = (nuint)weld.Kept.Edges.Count, weld_location = weld.Location, edge_tag = (byte)weld.EdgeTag },
-                    }, Directed(weld.Kept.Edges + weld.Dropped.Edges))))
+                    }, Directed(weld.Kept.Edges + weld.Dropped.Edges), report)))
                 .Map(added => (staged, added)),
             Extrude extrude => Applied(rhino_subd_edit_kind.extrude, new() {
                 extrusion = new() { transform = extrude.By, boundary_edges = extrude.BoundaryEdges, permit_non_manifold = extrude.PermitNonManifold },
@@ -308,16 +308,19 @@ public closed record SubDEdit : GeometryEdit<SubD> {
         => edges.Map(static row => (new ComponentIndex(ComponentIndexType.SubdEdge, unchecked((int)row.Edge)), row.Reversed));
 
     private unsafe Fin<Seq<ComponentIndex>> Natively(SubD staged, rhino_subd_edit_kind kind, rhino_subd_edit_parameters parameters,
-        Seq<(ComponentIndex Component, bool Reversed)> components) {
+        Seq<(ComponentIndex Component, bool Reversed)> components, bool report) {
         rhino_subd_component[] rows = [.. components.Map(static row => new rhino_subd_component {
             type = (int)row.Component.ComponentIndexType, id = row.Component.Index, reversed = row.Reversed,
         })];
-        return Native.Rows<ComponentIndex, ComponentIndex>(this, static row => row, added => {
+        rhino_status Apply(rhino_rows added) {
             fixed (rhino_subd_component* first = rows) {
                 rhino_subd_edit edit = new() { kind = kind, parameters = parameters, components = first, count = (nuint)rows.Length };
-                return ModelingNative.rhino_subd_edit_apply((void*)Interop.NativeGeometryNonConstPointer(staged), &edit, *added);
+                return ModelingNative.rhino_subd_edit_apply((void*)Interop.NativeGeometryNonConstPointer(staged), &edit, added);
             }
-        }, staged);
+        }
+
+        return report ? Native.Rows<ComponentIndex, ComponentIndex>(this, static row => row, added => Apply(*added), staged)
+            : Native.Value<byte>(this, _ => Apply(default), staged).Map(static _ => Seq<ComponentIndex>());
     }
 }
 

@@ -11,6 +11,7 @@ using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.States;
+using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Effects;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Sessions;
@@ -37,26 +38,31 @@ internal sealed record Clay([property: Range(0f, 1f)] float Albedo = 0.8f, [prop
 }
 
 internal sealed record Series(AnimationSequence Sequence, [property: Range(1d, 240d)] double Rate = 24d) {
-    public int Count
-        => Sequence.Kind switch {
-            AnimationKind.Sun { Window.Frames.Count: var count } => count,
-            AnimationKind.Turntable or AnimationKind.CameraAndTarget or AnimationKind.Flythrough => Sequence.Frames,
-        };
+    internal Duration Duration => NodaTime.Duration.FromSeconds(Count / Rate);
 
-    public Option<SunWindow> Sun
-        => Sequence.Kind switch {
-            AnimationKind.Sun { Window: var window } => Some(window),
-            AnimationKind.Turntable or AnimationKind.CameraAndTarget or AnimationKind.Flythrough => None,
-        };
+    internal bool Moves => Sequence.Kind is not AnimationKind.Sun;
+
+    public int Count => Sequence.Kind is AnimationKind.Sun sun ? sun.Window.Frames.Count : Sequence.Frames;
+
+    public Option<SunWindow> Sun => Sequence.Kind is AnimationKind.Sun sun ? Some(sun.Window) : None;
 
     public Series Sunned(SunWindow window)
-        => this with {
-            Sequence = Sequence with {
-                Kind = Sequence.Kind switch {
-                    AnimationKind.Sun sun => sun with { Window = window },
-                    AnimationKind.Turntable or AnimationKind.CameraAndTarget or AnimationKind.Flythrough => Sequence.Kind,
-                },
-            },
+        => Sequence.Kind is AnimationKind.Sun sun
+            ? this with { Sequence = Sequence with { Kind = sun with { Window = window } } }
+            : this;
+}
+
+internal closed record CameraFraming {
+    internal sealed record FieldOfView(double Radians) : CameraFraming;
+
+    internal sealed record Width(double Extent, LengthUnit Unit) : CameraFraming;
+
+    internal bool Fits(CameraView camera) => (this is Width) == (camera.Pose.Lens is CameraLens.Parallel);
+
+    internal Fin<CameraView> Apply(CameraView camera)
+        => this switch {
+            FieldOfView field => camera.WithHorizontalFieldOfView(field.Radians),
+            Width width => camera.WithHorizontalWidth(width.Extent * LengthUnit.Scale(width.Unit, camera.Unit)),
         };
 }
 
@@ -67,12 +73,71 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) : 
     public Option<Guid> Look { get; init; }
     public bool Active { get; init; } = true;
     public RenderSize Size { get; init; } = new RenderSize.Viewport();
+    [JsonIgnore]
+    public Option<double> PrintDensity => Size is RenderSize.Fixed fixedSize
+        ? fixedSize.Print.Map(static print => print.Density).Filter(static density => density is > 0d and < double.PositiveInfinity) : None;
     public RenderRegion Region { get; init; } = new RenderRegion.Full();
     public double Overscan { get; init; }
     public Option<Clay> Clay { get; init; }
     public Option<Series> Series { get; init; }
+    public Option<CameraFraming> Framing { get; init; }
+    public Option<Guid> SourceId { get; init; }
 
     public int Frames => Series.Map(static series => series.Count).IfNone(1);
+
+    internal IO<CameraView> Camera(RhinoDoc doc)
+        => from camera in (View switch {
+               RenderView.Named named => (CameraSource)new CameraSource.Named(named.View) { Identity = SourceId },
+               RenderView.Specific => SourceId.Map<CameraSource>(id => new CameraSource.Port(new ViewportTarget.Id(id)))
+                   .IfNone(() => new CameraSource.Rendered(Some(View))),
+               RenderView.Active or RenderView.Snapshot => new CameraSource.Rendered(Some(View)),
+           }).Read(doc)
+           from framed in IO.lift(Framing.Filter(framing => framing.Fits(camera)).Fold(Fin.Succ(camera), (_, framing) => framing.Apply(camera)))
+           select framed;
+
+    internal IO<CameraView> Camera(RhinoDoc doc, int moment)
+        => from opening in Camera(doc)
+           from camera in Series.Filter(static series => series.Moves).Map(series =>
+               Track(doc, series, opening).Bind(track => IO.lift(track.Frame(moment)))).IfNone(() => IO.pure(opening))
+           from sized in IO.lift(OutputCamera(camera))
+           select sized;
+
+    internal Fin<CameraView> OutputCamera(CameraView camera)
+        => Size is RenderSize.Fixed fixedSize ? camera.Sized(fixedSize.Pixels) : camera;
+
+    internal IO<CameraTrack> Track(RhinoDoc doc, Series series, CameraView opening)
+        => series.Sequence.Resolve(doc, opening).Map(track => series.Sequence.Kind is AnimationKind.Keyframes && Framing.IsSome
+            ? track.Map(camera => Framing.Filter(framing => framing.Fits(camera))
+                .Map(framing => framing.Apply(camera)).IfNone(() => Fin.Succ(camera)))
+            : track);
+
+    internal IO<Seq<RenderMoment>> Moments(RhinoDoc doc, Option<CameraView> opening = default)
+        => Series.Match(
+            Some: series => series.Moves
+                ? opening.Match(Some: IO.pure, None: () => Camera(doc)).Bind(camera => Track(doc, series, camera))
+                    .Bind(track => IO.lift(RenderMoment.Of(track, series.Rate)))
+                : RenderMoment.Of(doc, series.Sequence, series.Rate),
+            None: static () => IO.pure(Seq<RenderMoment>()));
+
+    internal IO<RenderJob> JobFor(RhinoDoc doc)
+        => from source in Source(doc)
+           let resolved = this with { SourceId = None, View = source }
+           from camera in Framing.IsSome ? resolved.Camera(doc).Map(Some) : IO.pure(Option<CameraView>.None)
+           select resolved.Job with { Camera = camera };
+
+    internal IO<RenderView> Source(RhinoDoc doc)
+        => SourceId.Match(Some: id => View switch {
+            RenderView.Named named => NamedViews.Read(doc, id, named.View, static row => IO.pure<RenderView>(new RenderView.Named(row.Name))),
+            RenderView.Specific => Viewports.With(doc, new ViewportTarget.Id(id), static row => IO.pure<RenderView>(new RenderView.Specific(row.Viewport.Name))).OnMainThread,
+            RenderView.Active or RenderView.Snapshot => IO.pure(View),
+        }, None: () => IO.pure(View));
+
+    internal static IO<Option<Guid>> Identify(RhinoDoc doc, RenderView source)
+        => (source switch {
+            RenderView.Named named => NamedViews.Read(doc, named.View, static view => IO.pure(Conversions.Present(view.NamedViewId))),
+            RenderView.Specific => Viewports.With(doc, source.Target, static view => IO.pure(Conversions.Present(view.Viewport.Id))),
+            RenderView.Active or RenderView.Snapshot => IO.pure(Option<Guid>.None),
+        }).OnMainThread;
 
     public RenderJob Job
         => new() {
@@ -115,7 +180,8 @@ internal sealed record RenderQueue(Seq<QueuedRender> Entries, OutputCapture Outp
         (Snapshots.Table, static name => new RenderView.Snapshot(name)),
     ];
 
-    [JsonIgnore] public Seq<RenderView> Offered { get; init; }
+    [JsonIgnore] internal Seq<(Option<Guid> Id, RenderView View)> Sources { get; init; }
+    [JsonIgnore] public Seq<RenderView> Offered => Sources.Map(static source => source.View);
     [JsonIgnore] public Seq<RenderSize> Sizes { get; init; }
     [JsonIgnore] public RenderSize DocumentSize { get; init; } = new RenderSize.Viewport();
     public QueueTarget Target { get; init; } = new QueueTarget.Here();
@@ -124,7 +190,12 @@ internal sealed record RenderQueue(Seq<QueuedRender> Entries, OutputCapture Outp
 
     public static RenderQueue Empty { get; } = new([], OutputCapture.Default);
 
-    internal static HostEvent<uint> Marks { get; } = RenderingEvent.Events.Of<RenderingEvent>().Marks() + NamedStates.Catalog(s_named.Map(static row => row.Table)).Marks;
+    internal static HostEvent<uint> Marks { get; } = RenderingEvent.Events.Of<RenderingEvent>().Marks()
+        + NamedStates.Catalog(s_named.Map(static row => row.Table)).Marks
+        + (HostEvent.Of<ViewEventArgs>(static handler => RhinoView.Rename += handler, static handler => RhinoView.Rename -= handler)
+            + HostEvent.Of<ViewEventArgs>(static handler => RhinoView.Create += handler, static handler => RhinoView.Create -= handler)
+            + HostEvent.Of<ViewEventArgs>(static handler => RhinoView.Destroy += handler, static handler => RhinoView.Destroy -= handler))
+            .Choose(static args => Conversions.Serial(args.View.Document));
 
     public static StateSource<RenderQueue> Of(RhinoDoc doc)
         => new(
@@ -143,21 +214,38 @@ internal sealed record RenderQueue(Seq<QueuedRender> Entries, OutputCapture Outp
     public static IO<RenderQueue> Read(RhinoDoc doc)
         => from held in RenderSettingsSource.Dictionary(doc).Load(s_codec)
            from size in RenderSettingsSource.Read(doc, static settings => IO.lift(() => RenderSize.Of(settings))).OnMainThread
-           from named in s_named.MapM(row => NamedStates.Read(doc, [row.Table]).Map(entries => entries.Map(entry => row.View(entry.Name))))
-           from queue in IO.lift(() => held.IfNone(Empty) with {
-               Offered = [new RenderView.Active(), .. Conversions.Rows(doc.Views.GetViewList(ViewTypeFilter.Model))
-                   .Map(static RenderView (view) => new RenderView.Specific(view.ActiveViewport.Name)).Strict(), .. named.Flatten()],
-               Sizes = RenderSize.Offered(doc.CustomRenderSizes),
-               DocumentSize = size,
+           from named in s_named.MapM(row => NamedStates.Read(doc, [row.Table]).Map(entries => entries.Map(entry => (entry.Id, View: row.View(entry.Name)))))
+           from queue in IO.lift(() => {
+               RenderQueue stored = held.IfNone(Empty);
+               Seq<(Option<Guid> Id, RenderView View)> sources = Conversions.Rows(doc.Views.GetViewList(ViewTypeFilter.Model))
+                   .Map(static view => (Conversions.Present(view.ActiveViewport.Id), (RenderView)new RenderView.Specific(view.ActiveViewport.Name))).Strict() + named.Flatten();
+               return stored with {
+                   Entries = stored.Entries.Map(entry => sources.Find(source => entry.SourceId.Match(Some: id => source.Id == Some(id),
+                           None: () => source.View == entry.View))
+                       .Map(source => entry with { View = source.View, SourceId = source.Id }).IfNone(entry)).Strict(),
+                   Sources = [(None, new RenderView.Active()), .. sources],
+                   Sizes = RenderSize.Offered(doc.CustomRenderSizes),
+                   DocumentSize = size,
+               };
            }).OnMainThread
            select queue;
 
-    public static IO<Unit> AddedAnimation(RhinoDoc doc, AnimationProperties.CaptureTypes kind, QueuedRender draft)
+    public static IO<QueuedRender> AddedAnimation(RhinoDoc doc, AnimationProperties.CaptureTypes kind, QueuedRender draft)
         => from found in AnimationSequence.Read(doc, Some(kind))
            from sequence in IO.lift(() => found.ToFin(Fault.Of(DarkroomReason.NoAnimation, doc.Name))).OnMainThread
-           let entry = draft with { Id = Guid.CreateVersion7(), View = new RenderView.Specific(sequence.ViewportName), Series = Some(new Series(sequence)) }
-           from added in Of(doc).Write(new Commit<RenderQueue>(DarkroomWords.Write(LocalText.Culture, "Undo.View.Added", ("view", entry.Label)), queue => queue.Added(entry)))
-           select unit;
+           from added in AddedAnimation(doc, sequence, draft)
+           select added;
+
+    internal static IO<QueuedRender> AddedAnimation(RhinoDoc doc, AnimationSequence sequence, QueuedRender draft)
+        => from source in IO.pure(string.IsNullOrWhiteSpace(sequence.ViewportName) ? draft.View : new RenderView.Specific(sequence.ViewportName))
+           from id in QueuedRender.Identify(doc, source)
+           from added in Add(doc, draft with { View = source, SourceId = id, Series = Some(new Series(sequence)) })
+           select added;
+
+    internal static IO<QueuedRender> Add(RhinoDoc doc, QueuedRender entry)
+        => from added in Of(doc).Write(new Commit<RenderQueue>(DarkroomWords.Write(LocalText.Culture, "Undo.View.Added", ("view", entry.Label)), queue => queue.Added(entry)))
+           from current in Read(doc)
+           select current.Equivalent(entry).IfNone(entry);
 
     // --- [EDITS]
 

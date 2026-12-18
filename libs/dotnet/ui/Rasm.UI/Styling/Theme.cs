@@ -295,6 +295,12 @@ public sealed record TierStyle(Backdrop Backdrop, Gap Inset) {
 }
 
 public closed record Backdrop {
+    internal Seq<Filter> Effects => this switch {
+        Blur blur => blur.Filters,
+        Glass glass => glass.Filters,
+        Solid => [],
+    };
+
     public sealed record Solid : Backdrop;
 
     public sealed record Blur(Metric Radius) : Backdrop {

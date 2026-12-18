@@ -35,10 +35,11 @@ internal static class QueueChecks {
                .Map(take => take.SkippedAt.IsSome ? 0 : entry.Frames - take.Frames.Count).IfNone(entry.Frames)).Strict()
            let rows = (separated.Second + assets).Filter(finding => finding.Job.ForAll(index => remaining[index] > 0))
            let refused = toHashSet(rows.Filter(static finding => finding.Grade is CheckGrade.Refusal).Choose(static finding => finding.Job))
-           from required in target is QueueTarget.JobFile ? IO.pure(0L) : QueuePlan.RequiredKeptBytes(plan.Checked.Document, job, settings, refused)
-           from kept in target is QueueTarget.JobFile || required <= 0 ? IO.pure(Seq<RenderFinding>())
-               : KeptSpace(settings, required).Find(plan.Checked)
-           select (new RenderFindings(rows + kept), required);
+           from required in target is QueueTarget.JobFile ? IO.pure((Kept: 0L, Delivery: 0L))
+               : QueuePlan.RequiredStorage(plan.Checked.Document, job, settings, refused)
+           from kept in required.Kept > 0 ? KeptSpace(settings, required.Kept).Find(plan.Checked) : IO.pure(Seq<RenderFinding>())
+           from delivery in required.Delivery > 0 ? RenderCheck.Space(settings.DiskReserve, required.Delivery).Find(plan.Checked) : IO.pure(Seq<RenderFinding>())
+           select (new RenderFindings(rows + kept + delivery), long.CreateSaturating((Int128)required.Kept + required.Delivery));
 
     public static Seq<RenderCheck> Of(QueueJob job, QueueTarget target, QueueSettings settings, long requiredKeptBytes = 0L, params Seq<StandardCheck> without)
         => [
@@ -50,6 +51,7 @@ internal static class QueueChecks {
             new RenderCheck(plan => IO.lift(() => Conversions.Present(job.Entries.IsEmpty,
                 new RenderFinding(CheckGrade.Refusal, Fault.Of(DarkroomReason.NoActiveEntries, plan.Document.Name))).ToSeq()).OnMainThread),
             Viewed(job),
+            Motion(job),
             .. target switch {
                 QueueTarget.Here => Seq<RenderCheck>(),
                 QueueTarget.JobFile { Folder: var folder } => [Linked(folder), Roomy(folder)],
@@ -74,6 +76,26 @@ internal static class QueueChecks {
                     queue => queue.Replaced(entry with { Active = false }))))),
         })));
 
+    private static RenderCheck Motion(QueueJob job)
+        => new(plan => job.Entries.Map((entry, index) => (entry, index))
+            .Filter(static row => row.entry.Series.Exists(static series => series.Moves))
+            .MapM(row => (from opening in row.entry.Camera(plan.Document)
+                          from track in row.entry.Series.Traverse(series => row.entry.Track(plan.Document, series, opening)).As()
+                          from sampled in IO.lift(track.Traverse(static at => (at.Frame(0), at.Frame(at.Count - 1))
+                              .Apply(static (_, _) => unit).As()).As())
+                          select Option<RenderFinding>.None)
+                | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), error => IO.pure(Some(
+                    new RenderFinding(CheckGrade.Refusal, Error.New(DarkroomWords.Write("Camera.MotionProblem", ("view", row.entry.Label)), error)) {
+                        Job = Some(row.index),
+                        Remedy = Some(new Remedy(DarkroomWords.Write("Check.TurnOff"),
+                            RenderQueue.Of(plan.Document).Write(new Commit<RenderQueue>(
+                                DarkroomWords.Write("Undo.View.Off", ("view", row.entry.Label)),
+                                queue => queue.Entries.Find(entry => entry.Id == row.entry.Id)
+                                    .ToFin(Fault.Of(DarkroomReason.Missing, row.entry.Id))
+                                    .Map(entry => queue.Replaced(entry with { Active = false })))))),
+                    }))))
+            .Map(static results => results.Somes()));
+
     // --- [ASSETS]
 
     private static bool IsMissingAsset(RenderFinding finding)
@@ -85,7 +107,8 @@ internal static class QueueChecks {
     private static IO<Seq<RenderFinding>> Assets(QueuePlan plan, Seq<QueuedRender> entries, Seq<RenderFinding> findings)
         => findings.IsEmpty ? IO.pure(findings) :
             from objects in Bounds(plan.Checked.Document, findings.Bind(static finding => finding.Objects).Distinct())
-            from cameras in entries.Zip(plan.Batch.Takes).MapM(row => Cameras(plan.Checked.Document, row.First, row.Second.Moments))
+            from cameras in entries.Zip(plan.Batch.Takes).MapM(row =>
+                Cameras(plan.Checked.Document, row.First, row.Second.Job.Camera))
             let views = cameras.Map(static (views, index) => (Views: views, Index: index)).Strict()
             from name in IO.lift(() => plan.Checked.Document.Name).OnMainThread
             select findings.Map(finding => (Finding: finding, Bounds: finding.Objects.Choose(objects.Find).Strict()))
@@ -96,18 +119,19 @@ internal static class QueueChecks {
         => from bounds in Bounds(doc, objects)
            let boxes = toSeq(bounds.Values).Strict()
            from visible in entries.MapM(entry =>
-               from moments in entry.Series.Traverse(series => RenderMoment.Of(doc, series.Sequence, series.Rate)).As()
-               from cameras in Cameras(doc, entry, moments.ToSeq().Flatten())
+               from cameras in Cameras(doc, entry)
                select Conversions.Present(Visible(cameras, boxes), entry.Id))
            select visible.Somes();
 
-    private static IO<Seq<CameraView>> Cameras(RhinoDoc doc, QueuedRender entry, Seq<RenderMoment> moments)
-        => (moments.IsEmpty || moments.Exists(static moment => moment.Camera.IsNone)
-                ? new CameraSource.Rendered(Some(entry.View)).Read(doc).Map(static camera => Seq(camera))
-                : IO.pure(Seq<CameraView>()))
-            .Bind(cameras => IO.lift((cameras + moments.Choose(static moment => moment.Camera)).Distinct()
+    private static IO<Seq<CameraView>> Cameras(RhinoDoc doc, QueuedRender entry, Option<CameraView> opening = default)
+        => (from moments in entry.Moments(doc, opening)
+            from cameras in moments.IsEmpty || moments.Exists(static moment => moment.Camera.IsNone)
+                ? opening.Match(Some: IO.pure, None: () => entry.Camera(doc)).Map(static camera => Seq(camera))
+                : IO.pure(Seq<CameraView>())
+            from sized in IO.lift((cameras + moments.Choose(static moment => moment.Camera)).Distinct()
                 .Traverse(camera => (entry.Size is RenderSize.Fixed fixedSize ? camera.Sized(fixedSize.Pixels) : camera)
-                    .Bind(sized => entry.Overscan > 0d ? sized.Overscanned(entry.Overscan).Map(static frame => frame.Padded) : sized)).As()))
+                    .Bind(sized => entry.Overscan > 0d ? sized.Overscanned(entry.Overscan).Map(static frame => frame.Padded) : sized)).As())
+            select sized)
             | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), static _ => IO.pure(Seq<CameraView>()));
 
     private static IO<HashMap<Guid, BoundingBox>> Bounds(RhinoDoc doc, Seq<Guid> objects)

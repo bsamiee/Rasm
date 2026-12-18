@@ -1,10 +1,10 @@
-using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using AppKit;
 using CoreFoundation;
 using Foundation;
+using Microsoft.VisualBasic.FileIO;
 using Rhino;
 using Rhino.Runtime.InProcess;
 using RhinoInside;
@@ -20,69 +20,55 @@ public static partial class RhinoProcess {
 
     // --- [PROFILE]
 
-    private const string Scratch = "RHINO_TEST_SCRATCH";
+    private static string? s_alertLog;
 
-    private static string Home => Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+    private static partial DirectoryInfo? CreateProfile() => Directory.CreateTempSubdirectory();
 
-    private static string Alerts => Path.Combine(Home, "alerts.log");
+    private static partial void Prepare(string application) => Resolver.Initialize(application);
 
-    private static partial DirectoryInfo? CreateProfile()
-        => Environment.GetEnvironmentVariable(Scratch) is null ? Directory.CreateTempSubdirectory("rhino-test-") : null;
-
-    private static partial void Prepare(string application, DirectoryInfo? profile) {
-        if (profile is not null)
-            Seed(profile);
-        Environment.CurrentDirectory = Home;
-        Install(Path.Combine(Home, "Library", "Preferences", AppDomain.CurrentDomain.FriendlyName), Alerts);
-        Resolver.Initialize(application);
-    }
-
-    private static void Seed(DirectoryInfo profile) {
-        string owner = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-        string release = Path.Combine(owner, "McNeel", "Rhinoceros", $"{SdkBuild.Major}.0");
-        string support = profile.CreateSubdirectory(Path.Combine("Library", "Application Support")).FullName;
-        profile.CreateSubdirectory(Path.Combine("Library", "Preferences"));
-        string[] seeds = [
-            .. new[] { Path.Combine(owner, "McNeel", "RegInfo.json") }.Where(File.Exists),
-            .. new[] { Path.Combine(release, "License Manager"), Path.Combine(release, "keypairs") }
-                .Where(Directory.Exists)
-                .SelectMany(static folder => Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories)),
-        ];
-        Array.ForEach(seeds, file => {
-            string target = Path.Combine(support, Path.GetRelativePath(owner, file));
-            Directory.CreateDirectory(Path.Join(target, ".."));
-            File.Copy(file, target);
+    static partial void Seed(DirectoryInfo profile) {
+        string owner = Environment.GetEnvironmentVariable("HOST_APPLICATION_SUPPORT")
+            ?? Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, Environment.SpecialFolderOption.DoNotVerify);
+        string vendor = Path.Combine(owner, "McNeel");
+        string release = Path.Combine(vendor, "Rhinoceros", new Version(SdkBuild.Major, 0).ToString());
+        DirectoryInfo library = profile.CreateSubdirectory("Library");
+        string support = library.CreateSubdirectory("Application Support").FullName;
+        string destination = Path.Combine(support, Path.GetRelativePath(owner, release));
+        string registration = Path.Combine(vendor, "RegInfo.json");
+        if (File.Exists(registration))
+            FileSystem.CopyFile(registration, Path.Combine(support, Path.GetRelativePath(owner, registration)));
+        Array.ForEach(["License Manager", "keypairs"], name => {
+            string source = Path.Combine(release, name);
+            if (Directory.Exists(source))
+                FileSystem.CopyDirectory(source, Path.Combine(destination, name));
         });
-        Array.ForEach([Scratch, "HOME", "CFFIXED_USER_HOME"], name => {
+        Array.ForEach(["HOME", "CFFIXED_USER_HOME"], name => {
             Assert.Equal(0, SetNative(name, profile.FullName, overwrite: 1));
             Environment.SetEnvironmentVariable(name, profile.FullName);
         });
+        Environment.CurrentDirectory = profile.FullName;
+        string alerts = Path.Combine(profile.FullName, "alerts.log");
+        Install(Path.Combine(library.CreateSubdirectory("Preferences").FullName, AppDomain.CurrentDomain.FriendlyName), alerts);
+        Volatile.Write(ref s_alertLog, alerts);
     }
 
     internal static partial string[] TakeRefusals() {
-        string taken = Path.ChangeExtension(Alerts, "taken");
-        if (!File.Exists(Alerts))
+        if (Volatile.Read(ref s_alertLog) is not { } alerts || !File.Exists(alerts))
             return [];
-        File.Move(Alerts, taken, overwrite: true);
+        string taken = Path.ChangeExtension(alerts, "taken");
+        File.Move(alerts, taken, overwrite: true);
         return File.ReadAllLines(taken);
     }
 
     // --- [LICENSE]
 
-    static partial void Reserve() {
-        FileStream lease = new(Path.Combine(Path.GetTempPath(), "rhino-test-host.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-        GCHandle.Alloc(lease);
-        string executable = Directory.EnumerateFiles(Path.Combine(Option("RhinoApplication"), "Contents", "MacOS")).Single();
-        Assert.False(
-            Process.GetProcessesByName(Path.GetFileName(executable)).Any(process => process.MainModule?.FileName == executable),
-            $"Interactive {executable} is running and holds the Cloud Zoo lease this host needs.");
-    }
-
     static partial void RequestWindowedLicense() {
         SetLicenseProgress(1);
-        bool refreshed = RhinoApp.RefreshRhinoLicense();
-        SetLicenseProgress(0);
-        Assert.True(refreshed, $"The embedded Rhino host could not refresh its {RhinoApp.NodeType} license.");
+        try {
+            Assert.True(RhinoApp.RefreshRhinoLicense(), $"The embedded Rhino host could not refresh its {RhinoApp.NodeType} license.");
+        } finally {
+            SetLicenseProgress(0);
+        }
     }
 
     // --- [RUN_LOOP]

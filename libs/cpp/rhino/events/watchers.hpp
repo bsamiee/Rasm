@@ -36,7 +36,7 @@ constexpr auto bit_for(rhino_event_kind kind) noexcept -> std::uint64_t { return
 
 constexpr auto bits_between(rhino_event_kind first, rhino_event_kind last) noexcept -> std::uint64_t { return bit_for(last) | (bit_for(last) - bit_for(first)); }
 
-inline constexpr auto application_kinds = bits_between(rhino_event_kind_update_object_mesh, rhino_event_kind_object_replaced);
+inline constexpr auto application_kinds = bits_between(rhino_event_kind_update_object_mesh, rhino_event_kind_object_replaced) | bit_for(rhino_event_kind_clear_object_selection);
 inline constexpr auto notification_kinds = bits_between(rhino_event_kind_change_object_select_state, rhino_event_kind_ui_file_macro_modified);
 inline constexpr auto rendering_kinds = bits_between(rhino_event_kind_lazy_timer, rhino_event_kind_texture_mapping_table_changed) | bit_for(rhino_event_kind_render_window_cloned);
 inline constexpr auto render_window_kinds = bits_between(rhino_event_kind_render_window_channel, rhino_event_kind_render_window_post_effect_on_off);
@@ -146,6 +146,8 @@ private:
 
     virtual auto attach() -> std::expected<void, values::Rhino_error> = 0;
 
+    auto ensure_attached() -> std::expected<void, values::Rhino_error>;
+
     virtual auto enable(bool) -> void {}
 
     auto receiving(rhino_event_kind kind) const -> std::shared_ptr<const Listeners>;
@@ -162,6 +164,7 @@ private:
 
     const ON_UUID subject_;
     std::uint64_t covers_;
+    bool attached_{};
     std::atomic<std::uint64_t> wanted_{0U};
     std::shared_ptr<const Listeners> listeners_{};
     values::Unfair_lock gate_;

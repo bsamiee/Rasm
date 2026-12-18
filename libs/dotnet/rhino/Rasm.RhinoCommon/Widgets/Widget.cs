@@ -70,7 +70,8 @@ public sealed record Widget(params Seq<WidgetPart> Parts) : Monoid<Widget> {
         }
     }
 
-    internal Seq<CameraPicture> Pictures => Parts.Bind(static part => part.Primitives).Choose(static primitive => Optional(primitive as CameraPicture));
+    internal Seq<CameraPicture> Pictures => Parts.Bind(static part => part.Primitives.Choose(static primitive => Optional(primitive as CameraPicture))
+        .Map(picture => picture.In(part.Viewport)));
 
     internal HashMap<Key, Point3d> Targets(ScalarScope scope) => toHashMap(Parts.Choose(part => part.Keyed.Map(key => (key, part.Anchor(scope)))));
 }
@@ -84,6 +85,8 @@ public sealed record ViewportPlot(PartFrame Frame, params Seq<PlotPoint> Points)
     } = 40d;
 
     public Func<Scalar, Scalar> Emphasis { get; init; } = static distance => 1d - 0.5d * distance;
+    public bool TrackTargets { get; init; } = true;
+    public Option<WidgetStyle> Trace { get; init; }
     public Option<Func<WidgetPart, Scalar, WidgetPart>> Marker { get; init; }
     public Option<(Readout Idle, Func<Readout, WidgetPart> Draw)> Caption { get; init; }
 
@@ -94,14 +97,14 @@ public sealed record ViewportPlot(PartFrame Frame, params Seq<PlotPoint> Points)
             Scalar distance = new Scalar.Proximity(origin) { At = point.At };
             return point.Links.Map(link => (link.Target.Identity, Distance: distance));
         }).ToLookup(static row => row.Identity, static row => row.Distance);
-        Seq<Scalar> distances = links.Map(link => sites[link.Target.Identity].Aggregate((Scalar)new Scalar.Proximity(link.Target),
+        Seq<Scalar> distances = links.Map(link => sites[link.Target.Identity].Aggregate(TrackTargets ? new Scalar.Proximity(link.Target) : (Scalar)HoverRadius,
             static (nearest, distance) => nearest.Min(distance))).Strict();
         Seq<Scalar> nearer = distances.Scan((Scalar)HoverRadius, static (best, distance) => best.Min(distance)).Strict();
         Scalar nearest = nearer[^1];
         Seq<Scalar> focus = links.Map(static link => link.Target.In(WidgetStyleState.Focused)).Strict();
         Seq<Scalar> focused = focus.Scan((Scalar)0d, static (any, at) => any.Max(at)).Strict();
         Seq<(Scalar Active, Scalar Strength)> states = distances.Map((distance, index) => {
-            Scalar pointer = distance.Is(nearest) * (distance < nearer[index]);
+            Scalar pointer = (distance < nearer[index]) * (1d - (nearest < distance));
             Scalar keyboard = (nearest >= HoverRadius) * focus[index] * (1d - focused[index]);
             return (pointer + keyboard, pointer * Emphasis((distance / HoverRadius).Min(1d)) + keyboard * Emphasis(0d));
         }).Strict();
@@ -116,7 +119,10 @@ public sealed record ViewportPlot(PartFrame Frame, params Seq<PlotPoint> Points)
                 .Fold(caption.Idle.Shown(idle), static (line, context) => line + context);
             return caption.Draw(text) with { Frame = Frame };
         }).ToSeq();
-        return new Widget(Seq(origin) + drawing + markers + captions);
+        Seq<WidgetPart> trace = Trace.Filter(_ => Points.Count > 1).Map(style => new WidgetPart(new Primitive.Path(Points.Map(static point => point.At))) {
+            Frame = Frame, Role = WidgetRole.Trace, Style = style,
+        }).ToSeq();
+        return new Widget(Seq(origin) + trace + drawing + markers + captions);
     }
 }
 
@@ -129,12 +135,16 @@ public sealed record WidgetPresence(bool Visible, bool Enabled, double Scale, Wi
 public closed record WidgetSource<TState> where TState : notnull {
     public sealed record State(StateSource<TState> Source, WidgetHost Host) : WidgetSource<TState> {
         public IO<WidgetPresence> Presence { get; init; } = IO.pure(WidgetPresence.Shown);
+        public IO<Option<NodaTime.Duration>> Playback { get; init; } = IO.pure(Option<NodaTime.Duration>.None);
+        public Func<Widget, Widget> Project { get; init; } = static widget => widget;
         public ObjectResponses<TState> Responses { get; init; } = new();
         public bool Follows { get; init; }
         public Option<Eto.Forms.Keys> InspectionKey { get; init; }
         internal Atom<bool> Inspecting { get; } = Atom(value: false);
         internal Atom<Option<(Guid Viewport, Point2d Client)>> Pointer { get; } = Atom(Option<(Guid, Point2d)>.None);
         public Atom<Option<Key>> Hovered { get; init; } = Atom(Option<Key>.None);
+        internal Atom<Option<Key>>? SceneHover { get; init; }
+        internal Atom<Option<Key>> ObservedHover => SceneHover ?? Hovered;
         public Atom<Option<SessionView>> Session { get; init; } = Atom(Option<SessionView>.None);
         public Atom<HashMap<(Key Pane, Key Control), SkiaSharp.SKRect>> Controls { get; init; } = Atom(HashMap<(Key Pane, Key Control), SkiaSharp.SKRect>());
         internal Option<Key> Held { get; init; }
@@ -156,9 +166,14 @@ public sealed record ShownWidget(IO<BoundingBox> Bounds, WidgetNeeds Unserved) {
     internal Func<RhinoDoc, RhinoViewport, System.Drawing.Point, IO<Unit>> Pressed { get; init; } = static (_, _, _) => unitIO;
     internal IO<Widget> Defined { get; init; } = IO.pure(Widget.Empty);
     internal IO<Unit> Refreshed { get; init; } = unitIO;
+    internal Func<bool> IsAdopting { get; init; } = static () => false;
     internal Func<IO<Unit>, IO<Unit>> Together { get; init; } = static edits => edits;
 
     // --- [DRAWING]
+
+    public bool IsPresented => !IsAdopting();
+
+    public IO<Unit> Refresh() => Refreshed;
 
     public unsafe IO<Unit> Draw(DisplayPipeline pipeline)
         => Native.Available && Handle.pool is not 0u
@@ -196,6 +211,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
     public WidgetNeeds Requirements { get; init; }
     public Option<(TimingCurve Leave, Func<TState, TState, Widget> Draw)> Echo { get; init; }
     public Option<Func<WidgetState<TState>, Transform, RhinoViewport, Widget>> Transforming { get; init; }
+    public TimeProvider Clock { get; init; } = TimeProvider.System;
 
     public WidgetDefinition(Seq<Handle<TState>> handles) : this(state => Monoid.combine(handles.Map(handle => handle.In(state)))) { }
 
@@ -215,7 +231,8 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
            select shown;
 
     internal IO<ShownWidget> Shown(WidgetSource<TState>.State stated, RhinoDoc document, Store<TState> store)
-        => from made in atomIO(HashMap<object, (Seq<GeometryBase> Shapes, Widget Preview)>())
+        => from started in IO.lift(Clock.GetTimestamp)
+           from made in atomIO(HashMap<object, (Seq<GeometryBase> Shapes, Widget Preview)>())
            let source = stated with { Together = store.Together }
            from running in atomIO(HashMap<object, ForkIO<Unit>>())
            from retired in atomIO(Seq<GeometryBase>())
@@ -223,6 +240,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
            from refresh in atomIO(unitIO)
            from pointing in atomIO(PointerObservation.None)
            from pictures in atomIO(Seq<CameraPicture>())
+           from readiness in atomIO(HashMap<CameraPicture.FrameKey, bool>())
            from menus in atomIO(Widget.Empty.Menus)
            from history in IO.lift(static () => new WidgetHistory())
            from channels in atomIO(HashMap<Key, object>())
@@ -242,7 +260,9 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
            from moving in (source.Host is WidgetHost.Overlay overlay && Transforming.IsSome ? overlay.Owner : None)
                .Map(owner => Following(document, owner, motion)).IfNone(unitIO)
            let defined = from prior in channels.ValueIO
-                         from held in Defined(source, document, store, history, shaping, hosting, new WidgetMotion(prior), (made, running, retired), refreshed)
+                         from playback in source.Playback
+                         let now = playback.IfNone(() => NodaTime.Duration.FromTimeSpan(Clock.GetElapsedTime(started)))
+                         from held in Defined(source, document, store, history, shaping, hosting, new WidgetMotion(playback.IsSome ? default : prior, now, playback.IsSome), (made, running, retired), refreshed)
                          from animated in channels.SwapIO(_ => held.State.Transitions.Channels)
                          from opened in menus.SwapIO(_ => held.Widget.Menus)
                          let displayed = from frame in motion.Value
@@ -251,19 +271,19 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                                          select draw(held.State, frame.Motion, frame.View)
                          from followed in pointing.SwapIO(_ => held.State.PointerObserved)
                          from advanced in when(held.State.Transitions.Moving, tick(unit, unit)).As()
-                         select (Widget: displayed.IfNone(() => held.Widget + transient.Value), held.State)
+                         select (Widget: source.Project(displayed.IfNone(() => held.Widget + transient.Value)), held.State)
            let managed = defined.Bind(held => pictures.SwapIO(_ => held.Widget.Pictures).Map(_ => held))
            from first in defined
            let needs = Requirements | source.Host.Needs(first.Widget, source.Responses.GripsDeleted.IsSome)
            from hosted in Native.Available && (needs is not WidgetNeeds.None || source.Host is WidgetHost.Drawn)
-               ? DisplayList.Open(source, document, defined, pictures)
+               ? DisplayList.Open(source, document, defined, pictures, readiness)
                : source.Host switch {
                    WidgetHost.DocumentObject or WidgetHost.Unselectable => IO.fail<(ShownWidget Shown, IO<Unit> Refreshed)>(Fault.Of(RhinoReason.Unavailable, needs)),
                    WidgetHost.Grips => GripHost<TState>.Open(source, document, managed, needs),
                    WidgetHost.Overlay or WidgetHost.Drawn => OverlayHost<TState>.Open(source, document, managed, needs),
                }
            from wired in refresh.SwapIO(_ => hosted.Refreshed)
-           from sampled in CameraPicture.Shown(pictures, document)
+           from sampled in CameraPicture.Shown(pictures, readiness, document)
            from watched in (HostEvent.Of(store.Changed).Signal()
                    + HostEvent.Of(transient).Signal()
                    + HostEvent.Of(motion).Signal()
@@ -280,6 +300,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                    }).Distinct(static _ => unit, static at => at).Signal()
                    + HostEvent.Of(source.Inspecting).Signal()
                    + HostEvent.Of(source.Theme).Signal()
+                   + HostEvent.Of(readiness).Signal()
                    + HostEvent.Of(hosting).Signal()
                    + HostEvent.Of(source.Controls).Signal()
                    + HostEvent.Of(source.Session).Signal())
@@ -288,12 +309,15 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
            from drafted in source.Drafted.Traverse(draft => Drafts(draft, store)).As()
            from pointed in TracksViewport || source.Host is WidgetHost.Overlay or WidgetHost.Drawn || source.InspectionKey.IsSome
                ? Pointer.Events.In(document).Within(mouse => Observed(source, mouse) >> (source.Host is WidgetHost.Overlay && mouse.Kind is MouseEventKind.Down
-                   ? menus.Value.Filter(menu => mouse.Args.View?.ActiveViewportID != menu.View || !menu.Bounds.Contains(mouse.Args.ViewportPoint))
+                   ? menus.Value.Filter(menu => mouse.Sample.ForAll(at => at.Viewport != menu.View || !menu.Bounds.Contains(at.Client)))
                        .Traverse(static menu => MainLoop.Post(menu.Close.Ran([], Point3d.Unset))).As().Map(unit)
                    : unitIO))
                : unitIO
            from pressed in Answered(document, source.Source, store)
-           select hosted.Shown with { Pictures = sampled, Defined = defined.Map(static held => held.Widget), Refreshed = hosted.Refreshed, Together = store.Together };
+           select hosted.Shown with { Pictures = sampled, Defined = defined.Map(static held => held.Widget),
+               Refreshed = store.Refresh() >> hosted.Refreshed,
+               IsAdopting = () => hosted.Shown.IsAdopting() || running.Value.Keys.Any(identity => !made.Value.ContainsKey(identity)),
+               Together = store.Together };
 
     private IO<(Widget Widget, WidgetState<TState> State)> Defined(
         WidgetSource<TState>.State source,
@@ -305,7 +329,12 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
         WidgetMotion transitions,
         (Atom<HashMap<object, (Seq<GeometryBase> Shapes, Widget Preview)>> Made, Atom<HashMap<object, ForkIO<Unit>>> Running, Atom<Seq<GeometryBase>> Retired) builds,
         IO<Unit> refreshed)
-        => from snapshot in store.Now
+        => from current in store.Now
+           from snapshot in transitions.Keyframed
+               ? from targets in source.Source.Read
+                 from locked in source.Source.Locked
+                 select current with { Targets = targets, Locked = locked, Held = None, Refused = default }
+               : IO.pure(current)
            from units in DocumentUnits.Read(document)
            from interfaced in source.Theme.ValueIO
            from hosted in hosting.ValueIO
@@ -322,12 +351,13 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
            select (drawn with { Parts = drawn.Parts.Strict() }, state);
 
     private static IO<Unit> Observed(WidgetSource<TState>.State source, MouseEvent mouse) {
-        Option<Guid> viewport = Optional(mouse.Args.View).Map(static view => view.ActiveViewportID);
         return mouse.Kind switch {
-            MouseEventKind.Leave => source.Pointer.SwapIO(last => last.Filter(point => Some(point.Viewport) != viewport)).Map(unit),
+            MouseEventKind.Leave => source.Pointer.SwapIO(last => last.Filter(point => mouse.Sample.Exists(at => point.Viewport != at.Viewport))).Map(unit),
             MouseEventKind.Move or MouseEventKind.Down or MouseEventKind.Up or MouseEventKind.DoubleClick or MouseEventKind.Enter or MouseEventKind.Hover =>
-                viewport.Map(view => (view, new Point2d(mouse.Args.ViewportPoint.X, mouse.Args.ViewportPoint.Y)))
-                    .Match(at => source.Pointer.SwapIO(_ => Some(at)).Map(unit), static () => unitIO),
+                source.Pointer.SwapMaybeIO(last => {
+                    Option<(Guid Viewport, Point2d Client)> current = mouse.Sample.Map(static at => (at.Viewport, new Point2d(at.Client.X, at.Client.Y)));
+                    return Conversions.Present(last != current, current);
+                }).Map(unit),
             MouseEventKind.EndMove or MouseEventKind.EndDown or MouseEventKind.EndUp => unitIO,
         };
     }

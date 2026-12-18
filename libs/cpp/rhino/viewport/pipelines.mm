@@ -390,7 +390,8 @@ auto mode_rows(const DisplayAttrsMgrListDesc& description, const rhino_rows& rec
     });
 }
 
-auto write_mode_rows(DisplayAttrsMgrListDesc& live, rhino_uuid mode, const rhino_mode_row* _Nullable rows, std::size_t count, bool detached)
+auto write_mode_rows(DisplayAttrsMgrListDesc& live, rhino_uuid mode, const rhino_mode_row* _Nullable rows, std::size_t count, bool detached,
+    const DisplayAttrsMgrListDesc* defaults = nullptr)
     -> std::expected<void, values::Rhino_error> {
     DisplayAttrsMgrListDesc held{live};
     return values::present(held.m_pAttrs, values::Rhino_error::missing).and_then([&](const CDisplayPipelineAttributes& attrs) {
@@ -400,7 +401,7 @@ auto write_mode_rows(DisplayAttrsMgrListDesc& live, rhino_uuid mode, const rhino
             .and_then([&] { return values::elements_of(rows, count); })
             .and_then([&profile](std::span<const rhino_mode_row> taken) { return profile.write(taken); })
             .and_then([&] {
-                held.LoadProfile(section, profile, live);
+                held.LoadProfile(section, profile, defaults == nullptr ? live : *defaults);
                 held.m_bProfilePersistent = live.m_bProfilePersistent;
                 return values::require(held.m_pAttrs != nullptr && ON_UuidCompare(held.m_pAttrs->Id(), std::bit_cast<ON_UUID>(mode)) == 0, values::Rhino_error::mismatched).and_then([&] {
                     if (detached) {
@@ -560,12 +561,73 @@ extern "C" rhino_status rhino_display_mode_rows_write(rhino_uuid mode, const rhi
     });
 }
 
+extern "C" rhino_status rhino_display_mode_rows_rebase(rhino_uuid mode, rhino_uuid basis, bool factory, const rhino_mode_row* _Nullable rows, size_t count) noexcept {
+    return values::boundary([=] {
+        return mode_of(mode).and_then([&](DisplayAttrsMgrListDesc& live) {
+            return mode_of(basis).and_then([&](const DisplayAttrsMgrListDesc& source) {
+                DisplayAttrsMgrListDesc defaults{source};
+                const auto* fallback = factory && defaults.GetBuiltInDefaults(defaults) ? &defaults : &source;
+                return write_mode_rows(live, mode, rows, count, false, fallback);
+            });
+        });
+    });
+}
+
 extern "C" rhino_status rhino_display_mode_draft_rows_read(const void* draft, rhino_rows rows) noexcept {
     return values::boundary(
         [](const DisplayAttrsMgrListDesc& held, const rhino_rows& receiver) {
             return values::require_main_thread().and_then([&] { return mode_rows(held, receiver); });
         },
         values::borrowed(static_cast<const DisplayAttrsMgrListDesc*>(draft)), values::receiver_of(rows));
+}
+
+extern "C" rhino_status rhino_display_mode_draft_defaults(void* draft) noexcept {
+    return values::boundary(
+        [](DisplayAttrsMgrListDesc& description) static {
+            return values::require_main_thread().and_then([&] {
+                DisplayAttrsMgrListDesc defaults{description};
+                return values::require(defaults.GetBuiltInDefaults(defaults), values::Rhino_error::missing)
+                    .and_then([&] { return values::present(defaults.m_pAttrs, values::Rhino_error::missing); })
+                    .and_then([&](CDisplayPipelineAttributes& attributes) {
+                        return values::present(description.m_pAttrs, values::Rhino_error::missing).transform([&](const CDisplayPipelineAttributes& prior) {
+                            attributes.SetUuid(prior.Id());
+                            defaults.m_bProfilePersistent = description.m_bProfilePersistent;
+                            description = defaults;
+                        });
+                    });
+            });
+        },
+        values::borrowed(static_cast<DisplayAttrsMgrListDesc*>(draft)));
+}
+
+extern "C" rhino_status rhino_display_mode_draft_lights(void* draft, const rhino_mode_light* lights, size_t count) noexcept {
+    return values::boundary(
+        [=](DisplayAttrsMgrListDesc& description) {
+            return values::require_main_thread()
+                .and_then([=] { return values::require(count >= 1U && count <= 8U, values::Rhino_error::out_of_range); })
+                .and_then([=] { return values::elements_of(lights, count); })
+                .and_then([](std::span<const rhino_mode_light> entries) static {
+                    return values::traverse(entries, [](const rhino_mode_light& entry) static {
+                        ON_3dVector direction = std::bit_cast<ON_3dVector>(entry.direction);
+                        return values::require(direction.IsValid() && direction.Unitize(), values::Rhino_error::invalid).transform([&] {
+                            ON_Light light;
+                            light.SetStyle(ON::camera_directional_light);
+                            light.SetDirection(direction);
+                            light.SetDiffuse(values::color_of(entry.color));
+                            return light;
+                        });
+                    });
+                })
+                .and_then([&](const auto& custom) {
+                    return values::present(description.m_pAttrs, values::Rhino_error::missing).transform([&](CDisplayPipelineAttributes& attributes) {
+                        attributes.m_Lights.Empty();
+                        std::ranges::for_each(custom, [&](const ON_Light& light) { attributes.m_Lights.Append(light); });
+                        attributes.m_bUseLightColor = true;
+                        attributes.m_eLightingScheme = LS_CUSTOM_LIGHTING;
+                    });
+                });
+        },
+        values::borrowed(static_cast<DisplayAttrsMgrListDesc*>(draft)));
 }
 
 extern "C" rhino_status rhino_display_mode_draft_rows_write(void* draft, rhino_uuid mode, const rhino_mode_row* _Nullable rows, size_t count) noexcept {
@@ -605,6 +667,32 @@ extern "C" rhino_status rhino_display_mode_pipeline_read(rhino_uuid mode, rhino_
             return values::present(found.m_pAttrs, values::Rhino_error::missing).transform([](const CDisplayPipelineAttributes& attributes) static {
                 return std::bit_cast<rhino_uuid>(attributes.PipelineId());
             });
+        });
+    });
+}
+
+extern "C" rhino_status rhino_display_mode_pipelines_read(rhino_rows rows) noexcept {
+    return values::boundary(
+        [](const rhino_rows& receiver) static {
+            return values::require_main_thread().transform([&] {
+                DisplayAttrsMgrList modes;
+                CRhinoDisplayAttrsMgr::GetDisplayAttrsList(modes);
+                const auto pipelines = std::views::iota(0, modes.Count()) |
+                                       std::views::transform([&modes](int index) -> const DisplayAttrsMgrListDesc& { return modes[index]; }) |
+                                       std::views::filter([](const DisplayAttrsMgrListDesc& mode) static { return mode.m_pAttrs != nullptr; }) |
+                                       std::views::transform([](const DisplayAttrsMgrListDesc& mode) static { return std::bit_cast<rhino_uuid>(mode.m_pAttrs->PipelineId()); }) |
+                                       std::ranges::to<std::vector>();
+                values::deliver(receiver, pipelines);
+            });
+        },
+        values::receiver_of(rows));
+}
+
+extern "C" rhino_status rhino_display_pipeline_require(rhino_uuid pipeline) noexcept {
+    return values::boundary([pipeline] {
+        return values::require_main_thread().and_then([pipeline] {
+            RegisteredPipeline found{};
+            return values::require(FindRegisteredPipeline(std::bit_cast<ON_UUID>(pipeline), found), values::Rhino_error::missing);
         });
     });
 }

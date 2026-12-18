@@ -103,7 +103,6 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Refused::unless(tally == expected, "lines split at each newline, carriage returns stripped, each cut at the limit").map(|()| digest([tally.lines, tally.bytes].map(usize::to_le_bytes)))
         },
     )
-    .map(Case::concurrent)
     .chain(Case::awaited(
         || Builder::new_current_thread().enable_all().build(),
         iproduct!([1, 8], [4 << 10, 1 << 20]),

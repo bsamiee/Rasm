@@ -4,7 +4,7 @@ use std::io;
 use itertools::Itertools as _;
 use nonempty_collections::NEVec;
 
-use crate::{Allocation, Id, Refused, Tally};
+use crate::{Id, Refused};
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -36,8 +36,6 @@ pub(crate) enum Fault {
     Cases { refusals: NEVec<BenchError> },
     #[error("{id} digest {actual:016x} differs from its first call's {expected:016x}")]
     Digest { id: Id, expected: u64, actual: u64 },
-    #[error("{id} breaks its {allocation} rule with {} blocks, {} bytes, {} reallocations, and {} retained bytes", tally.alloc_count, tally.alloc_bytes, tally.realloc_count, tally.live_bytes)]
-    Allocation { id: Id, allocation: Allocation, tally: Box<Tally> },
     #[cfg(target_os = "linux")]
     #[error("{id} counters ran {running_ns} of {enabled_ns} enabled nanoseconds, so the kernel multiplexed them")]
     Multiplexed { id: Id, running_ns: u128, enabled_ns: u128 },

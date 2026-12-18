@@ -45,13 +45,20 @@ internal static class ArchGuides {
 
     private static Scale Rises(ArchState state) {
         Scale rises = state.Reach.Map(reach => reach.Rescaled(state.Span))
-            .IfNone(() => Scale.Length.Above(Limit.Of(Narrowest * state.Metre * double.Abs(state.Arch.Shape.Rise), ArchReason.SpanFollows)) with { Signed = true });
+            .IfNone(() => state.Arch.Row.Rail.IsSome ? OnCurve(double.Abs(state.Rise)) with { Signed = true }
+                : Scale.Length.Above(Limit.Of(Narrowest * state.Metre * double.Abs(state.Arch.Shape.Rise), ArchReason.SpanFollows)) with { Signed = true });
+        double factor = CrownRay(state.Arch).Factor;
         return rises with {
             High = double.IsPositiveInfinity(rises.High) && state.Arch.Shape.Profile.Foiled ? s_maximumDistance : rises.High,
             Landmarks = rises.Landmarks + (state.Arch.Plumb && state.Type.Focus.IsNone
-                ? Shared(state, "crown", other => other.Plumb ? (other.Top - state.Arch.Facing.Origin) * state.Arch.Up / CrownRay(state.Arch).Factor : 0d)
+                ? Shared(state, "crown", other => other.Plumb ? (other.Top - state.Arch.Facing.Origin) * state.Arch.Up / factor : 0d)
                 : []),
         };
+    }
+
+    private static Scale OnCurve(double length) {
+        Limit span = Limit.Of(length, ArchReason.CurveSetsSpan);
+        return Scale.Length.Within(span, span);
     }
 
     public static Property<ArchState, double> Rise { get; } = Length(
@@ -102,7 +109,8 @@ internal static class ArchGuides {
             Domain = static state => new Domain<ArchCrown>.Offered(state.Type.Crowns),
         };
 
-    public static Domain<int>.Measured LobeCount { get; } = new(Scale.Count.Above(Limit.Of(2d, ArchReason.LobesFew)));
+    public static Domain<int>.Measured LobeCount { get; } = new(Scale.Count.Within(
+        Limit.Of(2d, ArchReason.LobesFew), Limit.Of(ArchShape.MaximumLobes, ArchReason.LobesMany)));
 
     public static Property<ArchState, int> Lobes { get; } =
         Property.Of(static (ArchState state) => state.Lobes, static (state, lobes) => state.Shaped(state.Arch.Shape.Lobed(lobes))) with {
@@ -114,7 +122,8 @@ internal static class ArchGuides {
     private static Property<ArchState, double> Spanned(double still)
         => Beside(Own(Length(
             Property.Of(static (ArchState state) => state.Span, (state, span) => state.Spanned(still, (held, foot) => held.Reaching(span, foot))),
-            state => Scale.Length.Within(Limit.Of(Narrowest * state.Metre, ArchReason.SpanClosed), still is 0.5 ? s_maximumDistance : double.PositiveInfinity) with {
+            state => state.Arch.Row.Rail.IsSome ? OnCurve(state.Span)
+                : Scale.Length.Within(Limit.Of(Narrowest * state.Metre, ArchReason.SpanClosed), still is 0.5 ? s_maximumDistance : double.PositiveInfinity) with {
                 Landmarks = Shared(state, "span", static other => other.Length),
             })), still);
 
@@ -223,7 +232,12 @@ internal static class ArchGuides {
     };
 
     public static Property<ArchState, double> KeyProjection { get; } = Length(
-        Stone(static ring => ring.KeyProjection),
+        Stone(static ring => ring.KeyProjection) with {
+            Write = Some<Func<ArchState, double, Fin<ArchState>>>(static (state, height) =>
+                (state.Stone.Keystone ? state : Keystone.Written(state, true)).Map(keyed => keyed.With(keyed.Arch with {
+                    Ring = keyed.Arch.Ring.Map(ring => ring with { KeyProjection = height }),
+                }))),
+        },
         static state => {
             double limit = state.Arch.Section.Map(section => double.Max(0d, section.KeystoneLimit * state.Span - state.Ring)).IfNone(double.PositiveInfinity);
             Seq<Landmark> places = Seq(
@@ -325,23 +339,41 @@ internal static class ArchGuides {
     }
 
     public static Seq<(int Index, Rail Rail, Line Bed)> JointGuides(Arch arch, RingSection section, Scale scale) {
-        using NurbsCurve? centerline = NurbsCurve.Create(periodic: false, 1, section.Sections.Map(bed => arch.At(bed.Middle)));
+        using NurbsCurve? centerline = BeddingRail(arch, section);
         double adjustment = section.Ring.BeddingAdjustment;
         double from = scale.High.At;
-        return Optional(centerline).Filter(static curve => curve.Knots.CreateUniformKnots(1d)).Map(path => section.Beds.Map(static (along, joint) => (Along: along, Joint: joint))
+        return Optional(centerline).Map(path => section.Beds.Map(static (along, joint) => (Along: along, Joint: joint))
             .Filter(row => row.Joint > 0 && row.Joint < section.Ring.Count
                 && !(section.Ring.Keystone && section.Middle.Exists(stone => row.Joint == stone || row.Joint == stone + 1)))
             .Choose(row => {
                 int stones = int.Min(row.Joint, section.Ring.Count - row.Joint);
-                bool left = row.Along <= 1d;
                 double to = double.Max(scale.Low.At, stones - adjustment);
-                (double near, double far) = (stones / (from + adjustment), stones / (to + adjustment));
-                Interval reach = left ? new(near, far) : new(1d - far, 1d - near);
-                return Optional(path.Trim(path.Domain.ParameterAt(reach.T0), path.Domain.ParameterAt(reach.T1)))
-                    .Filter(rail => rail is NurbsCurve segment && (left || segment.Reverse()) && segment.Reparameterize((from + adjustment) / (to + adjustment)))
-                    .Map(rail => (row.Joint, new Rail(rail, from, to) { ByLength = false }, new Line(arch.At(section.Inner(row.Along)), arch.At(section.Outer(row.Along)))));
+                return BedRail(path, row.Along <= 1d, 2d * stones, adjustment, from, to)
+                    .Map(rail => (row.Joint, rail, BedLine(arch, section, row.Along)));
             }).Strict()).IfNone([]);
     }
+
+    private static NurbsCurve? BeddingRail(Arch arch, RingSection section) {
+        NurbsCurve? rail = NurbsCurve.Create(periodic: false, 1, section.Sections.Map(bed => arch.At(bed.Middle)));
+        Optional(rail).Iter(curve => {
+            var knots = curve.Knots;
+            section.Stations.ToIterable().Iter((station, index) => knots[index] = station);
+        });
+        return rail;
+    }
+
+    private static Option<Rail> BedRail(NurbsCurve path, bool left, double count, double adjustment, double from, double to) {
+        double Station(double value) => left ? count / (value + adjustment) : 2d - count / (value + adjustment);
+        (double start, double end) = (Station(from), Station(to));
+        Curve? trimmed = start != end ? path.Trim(double.Min(start, end), double.Max(start, end)) : null;
+        if (trimmed is NurbsCurve segment && (start < end || segment.Reverse()) && segment.Reparameterize((from + adjustment) / (to + adjustment)))
+            return Some(new Rail(segment, from, to) { ByLength = false });
+        trimmed?.Dispose();
+        return None;
+    }
+
+    private static Line BedLine(Arch arch, RingSection section, double station)
+        => new(arch.At(section.Inner(station)), arch.At(section.Outer(station)));
 
     public static (Plane Plane, double Scale) StoneGuide(Arch arch, RingSection section, int stone) {
         (double from, double to) = section.Stones[stone];
@@ -354,16 +386,12 @@ internal static class ArchGuides {
         return (new Plane((inside + outside) / 2d, radial, along), inside.DistanceTo(outside) / (section.Ring.Crown * arch.Length));
     }
 
-    public static Seq<(Point3d Start, double StartWeight, Point3d End, double EndWeight, double Low, double High, Line Bed)> KeySideGuides(
-        Arch arch, RingSection section, int middle) {
+    public static Seq<(int Index, Rail Rail, Line Bed)> KeySideGuides(Arch arch, RingSection section, int middle) {
+        using NurbsCurve? centerline = BeddingRail(arch, section);
         (double low, double high) = (s_keyWidths.Low.At, s_keyWidths.High.At);
-        (double ordinary, double half) = (section.Ring.Count - 1d, section.Length * arch.Length / 2d);
-        return Seq((Along: section.Beds[middle], Side: -1d), (Along: section.Beds[middle + 1], Side: 1d)).Map(joint => {
-            Line bed = new(arch.At(section.Inner(joint.Along)), arch.At(section.Outer(joint.Along)));
-            Point3d level = arch.Facing.PointAt(0d, (bed.PointAt(0.5d) - arch.Facing.Origin) * arch.Up);
-            Vector3d away = joint.Side * arch.Span.Frame.XAxis;
-            return (level + away * (half * low / (ordinary + low)), ordinary + low, level + away * (half * high / (ordinary + high)), ordinary + high, low, high, bed);
-        }).Strict();
+        double ordinary = 2d * middle;
+        return Optional(centerline).Map(path => Seq(middle, middle + 1).Choose(index => BedRail(path, index == middle, ordinary, ordinary, low, high)
+            .Map(rail => (index, rail, BedLine(arch, section, section.Beds[index])))).Strict()).IfNone([]);
     }
 
     public static (Ray3d Ray, double Pitch) RowGuide(Arch arch, ArchRing stone) {

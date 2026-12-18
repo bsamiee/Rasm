@@ -31,7 +31,7 @@ const plugin = Plugin({
     technology: 'playwright',
     options: Schema.Struct({ outputPath: Schema.optionalKey(Schema.NonEmptyString) }),
     nodes: (_missed, context) => {
-        const { options, workspaceRoot, exec, execWords, targetName, isProject, relativize, readJson, resolveOutput, unregistered, platformInput } = context;
+        const { options, workspaceRoot, exec, execWords, nxExecutor, targetName, isProject, relativize, readJson, resolveOutput, unregistered, platformInput } = context;
         return (file: string) => {
             const home = posix.dirname(file);
             return isProject(home)
@@ -100,10 +100,11 @@ const plugin = Plugin({
                           .toArray();
                       const targets = rows.map(({ verb, tool, chosen, flags, variables, inputs, outputs, description, files }) => ({
                           verb,
+                          channels: [],
                           ...(tool !== undefined && { tool }),
                           target: {
-                              executor: 'nx:run-commands',
-                              options: { command: [...execWords(), 'playwright', 'test', '--forbid-only', ...(packed.length > 0 ? chosen.map(({ name }) => `--project=${name}`) : []), ...flags], cwd: home, ...(variables !== undefined && { env: variables }) },
+                              executor: nxExecutor('run'),
+                              options: { commands: [[...execWords(), 'playwright', 'test', '--forbid-only', ...(packed.length > 0 ? chosen.map(({ name }) => `--project=${name}`) : []), ...flags]], cwd: home, ...(variables !== undefined && { env: variables }) },
                               dependsOn,
                               cache: true,
                               ...(tasks.length === 0 && { parallelism: false }),

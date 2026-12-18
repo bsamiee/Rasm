@@ -9,26 +9,6 @@
   "defaultOptions": {
     "environmentVariableEntries": [
       {
-        "key": "MTL_DEBUG_LAYER",
-        "value": "1"
-      },
-      {
-        "key": "MTL_SHADER_VALIDATION",
-        "value": "1"
-      },
-      {
-        "key": "MTL_SHADER_VALIDATION_DEFAULT_STATE",
-        "value": "none"
-      },
-      {
-        "key": "MTL_SHADER_VALIDATION_REPORT_TO_STDERR",
-        "value": "1"
-      },
-      {
-        "key": "MTL_SHADER_VALIDATION_ABORT_ON_FAULT",
-        "value": "1"
-      },
-      {
         "key": "SWIFT_BACKTRACE",
         "value": "enable=yes"
       }
@@ -77,6 +57,11 @@
       }
     },
     {
+      "skippedTags": {
+        "tags": [
+          "metal"
+        ]
+      },
       "target": {
         "containerPath": "container:../..",
         "identifier": "RenderingTests",
@@ -147,6 +132,11 @@
       }
     },
     {
+      "skippedTags": {
+        "tags": [
+          "metal"
+        ]
+      },
       "target": {
         "containerPath": "container:../..",
         "identifier": "WindowServerTests",
@@ -161,6 +151,11 @@
       }
     },
     {
+      "skippedTags": {
+        "tags": [
+          "metal"
+        ]
+      },
       "target": {
         "containerPath": "container:../..",
         "identifier": "WindowControlTests",
@@ -175,6 +170,11 @@
       }
     },
     {
+      "skippedTags": {
+        "tags": [
+          "metal"
+        ]
+      },
       "target": {
         "containerPath": "container:../..",
         "identifier": "EffectsTests",
@@ -183,6 +183,11 @@
     },
     {
       "parallelizable": true,
+      "skippedTags": {
+        "tags": [
+          "metal"
+        ]
+      },
       "target": {
         "containerPath": "container:../..",
         "identifier": "CanvasTests",

@@ -64,7 +64,7 @@ public sealed class ClfTests {
             1f, -0.5f, 0.25f, 1f));
         CancellationToken cancellation = TestContext.Current.CancellationToken;
         await using MemoryStream stream = new();
-        await LutFormat.Clf.Encode(transform, nameof(AffineExportWritesRowMajorCoefficientsWithOffsetsInTheFourthColumn), MetadataSamples.Studio)
+        await LutFormat.Clf.Encode(transform, nameof(AffineExportWritesRowMajorCoefficientsWithOffsetsInTheFourthColumn), FileMetadata.Empty)
             .ThrowIfFail()(stream).RunAsync(cancellation);
 
         stream.Position = 0;
@@ -111,6 +111,6 @@ public sealed class ClfTests {
             new ColorTransform.PbrNeutral(),
         ]);
 
-        _ = Expect.FailedReason(LutFormat.Clf.Encode(transform, nameof(ExportRefusesAChainThatWouldLoseOneOfItsTransforms), MetadataSamples.Studio), ImagingReason.Unsupported);
+        _ = Expect.FailedReason(LutFormat.Clf.Encode(transform, nameof(ExportRefusesAChainThatWouldLoseOneOfItsTransforms), FileMetadata.Empty), ImagingReason.Unsupported);
     }
 }

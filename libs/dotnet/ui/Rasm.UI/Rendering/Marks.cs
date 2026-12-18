@@ -89,7 +89,7 @@ internal static class Marks {
         float weight = key.Figure.Weight(key.Frame, key.Pen);
         uint ordinal = layout.View.Style.Series.Map(static held => held.Ordinal).IfNone(0u);
         return layout.Style.Strokes.Choose(stroke => context.Color(stroke.Color, layout)
-            .Map(color => pass.Cache.Stroke(stroke, color.WithAlpha(color.Alpha * weight), key.Pen.Stroke, ordinal, pass.Clock, layout.Style.Cascaded.Blend))).Strict();
+            .Map(color => pass.Cache.Stroke(stroke, color.WithAlpha(color.Alpha * weight), key.Pen.Stroke, ordinal, (float)pass.Time(layout).TotalSeconds, layout.Style.Cascaded.Blend))).Strict();
     }
 
     // --- [SPRITES]
@@ -137,7 +137,7 @@ internal static class Marks {
     private static Unit Stamp(SKCanvas canvas, PaintPass pass, LayoutNode layout, Icon icon, SKRect box)
         => icon switch {
             Icon.Art art => pass.Cache.Art(layout, art)
-                .Iter(media => media.Draw(canvas, media.Fitted(box), pass.Cache.Tint(art, static () => Some((SKColorF)SKColors.White)))),
+                .Iter(media => media.Draw(canvas, media.Fitted(box), pass.Time(layout), pass.Cache.Tint(art, static () => Some((SKColorF)SKColors.White)))),
             Icon.Outlined { Shape: var shape } => Outline.Keyed(pass.Cache.Outlines, OutlineKey.Glyph(shape, layout, box))
                 .Iter(outline => outline.Draw(canvas, pass.Cache.Solid(SKColors.White, None))),
         };
@@ -156,7 +156,7 @@ internal static class Marks {
     // --- [FIELDS]
 
     private static Option<SKPicture> Gridded(SKShader ramp, Figure.Field field, PlotFrame frame, Outline.Traced interior) {
-        float[] fractions = field.Values.Reach.Fractions(field.Values.Values.Span);
+        float[] fractions = field.Fractions();
         Half[] cells = new Half[fractions.Length];
         TensorPrimitives.ConvertToHalf(fractions, cells);
         using SKShader colors = ramp;
@@ -194,7 +194,7 @@ internal static class Marks {
     private static Func<Fraction, Option<SKColorF>> Resolved(LayoutNode layout, ColorRamp scale) => fraction => scale.At(fraction).Bind(stop => layout.Style.Color(stop));
 
     private static Seq<(int Step, Outline.Traced Cells)> Levels(Figure.Field field, PlotFrame frame) {
-        float[] fractions = field.Values.Reach.Fractions(field.Values.Values.Span);
+        float[] fractions = field.Fractions();
         Vector2 grid = new(field.Columns, field.Rows);
         return toSeq(from cell in Enumerable.Range(0, fractions.Length)
                      where float.IsFinite(fractions[cell])

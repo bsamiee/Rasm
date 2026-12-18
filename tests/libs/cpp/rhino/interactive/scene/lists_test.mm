@@ -18,9 +18,11 @@
 
 #include "catch2/string_makers.hpp"
 #include "rhino/interactive/lists.h"
+#include "rhino/interactive/scene/model.hpp"
 #include "rhino/library_session.hpp"
 #include "rhino/session/display.h"
 #include "rhino/session/library.h"
+#include "rhino/session/session.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/geometry.h"
 #include "rhino/values/identities.h"
@@ -635,4 +637,33 @@ TEST_CASE_METHOD(Display, "A failed edit leaves the last complete coordinate cha
     REQUIRE(rhino_display_list_bounds_read(ownership.get(), handle, &bounds) == rhino_status_done);
     CHECK(std::array{bounds.min.x, bounds.min.y, bounds.min.z} == expected);
     CHECK(std::array{bounds.max.x, bounds.max.y, bounds.max.z} == expected);
+}
+
+TEST_CASE_METHOD(Display, "A bounds read resolves a list once after each value edit and reuses that resolve while nothing changes", "[rhino][lists]") {
+    const Scene scene{};
+    auto spec = scene.list();
+    const std::array operations{rhino_operation{.constant = 0.0, .ordinate = 0.0, .component = 0U, .axis = 0U, .kind = rhino_operation_kind_component, .second = 0U}};
+    const std::array points{rhino_primitive{.data = {.point = {}}, .hatch_pitch = 0.0, .hatch_angle = 0.0, .fill = {}, .kind = rhino_primitive_kind_point, .reserved = 0U}};
+    std::array parts{part_at(0U, {.first = 0U, .count = 1U})};
+    parts.front().primitives.count = 1U;
+    populate(spec, rhino_display_pool_operations, operations);
+    populate(spec, rhino_display_pool_primitives, points);
+    populate(spec, rhino_display_pool_parts, parts);
+    REQUIRE(rhino_display_list_add(ownership.get(), &spec, callbacks, &handle) == rhino_status_done);
+    const auto refreshes = [this] {
+        const auto* const held = ownership->interactive->scene->lists.find(handle);
+        REQUIRE(held != nullptr);
+        REQUIRE_FALSE(held->evaluations.empty());
+        return held->evaluations.front().refreshes;
+    };
+    rhino_bounding_box bounds{};
+    REQUIRE(rhino_display_list_bounds_read(ownership.get(), handle, &bounds) == rhino_status_done);
+    const auto first = refreshes();
+    REQUIRE(rhino_display_list_bounds_read(ownership.get(), handle, &bounds) == rhino_status_done);
+    CHECK(refreshes() == first);
+    const auto moved = -scene.values.front();
+    REQUIRE(rhino_display_list_values_set(ownership.get(), handle, 0U, &moved, 1U, {}) == rhino_status_done);
+    REQUIRE(rhino_display_list_bounds_read(ownership.get(), handle, &bounds) == rhino_status_done);
+    CHECK(refreshes() == first + 1U);
+    CHECK_THAT(bounds.min.x, Catch::Matchers::WithinAbs(moved, 0.0));
 }

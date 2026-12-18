@@ -31,7 +31,8 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
 
     public Option<Factor> Aspect
         => this switch {
-            Cartesian or Track => None,
+            Cartesian { FrameAspect: var aspect } => aspect,
+            Track => None,
             Polar => Some(Factor.Unit),
             Mapped { World: var world } => Factor.Validated(world.Width / world.Height).ToOption(),
         };
@@ -146,9 +147,9 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
 
     internal Option<PlotPlane> Over(Func<PhysicalAxis, Axis, Option<Axis>> map)
         => this switch {
-            Cartesian { X: var x, Y: var y } => from across in map(PhysicalAxis.Horizontal, x)
-                                                from up in map(PhysicalAxis.Vertical, y)
-                                                select (PlotPlane)new Cartesian(across, up),
+            Cartesian cartesian => from across in map(PhysicalAxis.Horizontal, cartesian.X)
+                                   from up in map(PhysicalAxis.Vertical, cartesian.Y)
+                                   select (PlotPlane)(cartesian with { X = across, Y = up }),
             Track track => map(track.Along, track.Axis).Map(axis => (PlotPlane)(track with { Axis = axis })),
             Polar { Angle: var angle, Radius: var radius } => from turned in map(PhysicalAxis.Horizontal, angle)
                                                               from reached in radius.Traverse(held => map(PhysicalAxis.Vertical, held)).As()
@@ -186,6 +187,8 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
 
     public sealed record Cartesian(Axis X, Axis Y) : PlotPlane {
         public static Cartesian Unit { get; } = new(new Axis.Linear(AxisRange.Unit), new Axis.Linear(AxisRange.Unit));
+
+        public Option<Factor> FrameAspect { get; init; }
     }
 
     public sealed record Track(PhysicalAxis Along, Axis Axis) : PlotPlane {

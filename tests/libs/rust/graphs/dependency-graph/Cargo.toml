@@ -10,6 +10,10 @@ edition.workspace = true
 name = "dependency-graph"
 path = "main.rs"
 
+[[test]]
+name = "allocation"
+path = "allocation.rs"
+
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
@@ -20,6 +24,7 @@ petgraph               = { workspace = true }
 proptest               = { workspace = true }
 proptest-state-machine = { workspace = true }
 rasm-dependency-graph  = { workspace = true }
+rasm-testing           = { workspace = true }
 rstest                 = { workspace = true }
 thiserror              = { workspace = true }
 

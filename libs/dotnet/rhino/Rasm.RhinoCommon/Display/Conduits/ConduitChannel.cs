@@ -189,16 +189,17 @@ file sealed class PixelsConduit(ConduitChannel.Pixels channel) : DisplayConduit 
     protected override void PostProcessFrameBuffer(PostProcessFrameBufferEventArgs e) {
         Size size = e.FrameBufferSize;
         _ = PixelExtent.Validated(size.Width, size.Height)
-            .Bind(extent => Copy(e, size, extent.Width * DisplayPixelFormat.Bgra8.Layout.GetBytesPerPixel()))
+            .Bind(extent => Copy(e, extent))
             .IfFail(static error => Session.Failed(error, nameof(PostProcessFrameBuffer)));
     }
 
-    private Fin<Unit> Copy(PostProcessFrameBufferEventArgs e, Size size, int stride) {
-        int length = stride * size.Height;
+    private Fin<Unit> Copy(PostProcessFrameBufferEventArgs e, PixelExtent extent) {
+        int stride = extent.Width * DisplayPixelFormat.Bgra8.Layout.GetBytesPerPixel();
+        int length = stride * extent.Height;
         _frame = length > _frame.Length ? GC.AllocateUninitializedArray<byte>(length) : _frame;
-        return Fault.Unless(e.TryCopyFrameBuffer(_frame, channel.BottomUp ? -stride : stride, channel.Alpha), RhinoReason.Declined, size)
+        return Fault.Unless(e.TryCopyFrameBuffer(_frame, channel.BottomUp ? -stride : stride, channel.Alpha), RhinoReason.Declined, extent)
             .Map(_ => {
-                channel.Read(e.Viewport, new PixelView(size, stride, DisplayPixelFormat.Bgra8, _frame.AsSpan(0, length), channel.BottomUp));
+                channel.Read(e.Viewport, new PixelView(extent, stride, DisplayPixelFormat.Bgra8, _frame.AsSpan(0, length), channel.BottomUp));
                 return unit;
             });
     }

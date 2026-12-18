@@ -1,19 +1,17 @@
-#![feature(current_thread_id, default_field_values, integer_casts, lazy_cell_into_inner, thread_id_value)]
+#![feature(default_field_values, integer_casts, lazy_cell_into_inner)]
 #![cfg_attr(target_os = "linux", feature(array_try_map))]
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-mod alloc;
-mod allocation;
 mod case;
 mod counters;
 mod decode;
 mod digest;
 mod error;
 mod instructions;
-mod paired;
 mod qos;
 mod report;
+mod smoke;
 mod timing;
 
 #[cfg(target_os = "linux")]
@@ -23,17 +21,14 @@ mod rusage;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-pub use alloc::alloc;
-
-pub use allocation::{CountingAlloc, Reallocation, Tally};
-pub use case::{Allocation, Case, Held, Id, Label, Pairing, Refuse, Refused, Size, Threads};
+pub use case::{Case, Held, Id, Label, Refuse, Refused, Size, Threads};
 pub use counters::counters;
 pub use decode::decoded;
 pub use digest::digest;
 pub use error::{BenchError, must};
-pub use paired::paired;
 #[cfg(target_os = "linux")]
 use perf::Counters;
 #[cfg(target_os = "macos")]
 use rusage::Counters;
+pub use smoke::smoke;
 pub use timing::timing;

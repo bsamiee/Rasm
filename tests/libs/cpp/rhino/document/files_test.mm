@@ -10,6 +10,21 @@
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
+TEST_CASE_METHOD(test::Headless_document, "Closing a headless document retires only its runtime serial", "[rhino][document]") {
+    REQUIRE(ready());
+    const auto retired = [&] {
+        const test::Headless_document another;
+        REQUIRE(another.ready());
+        CHECK(another.document != document);
+        CHECK(another.ownership.get() != ownership.get());
+        REQUIRE(another.document->AddPointObject(ON_3dPoint::Origin) != nullptr);
+        return another.ownership.get();
+    }();
+    CHECK(CRhinoDoc::FromRuntimeSerialNumber(retired) == nullptr);
+    CHECK(CRhinoDoc::FromRuntimeSerialNumber(ownership.get()) == document);
+    REQUIRE(document->AddPointObject(ON_3dPoint{1.0, 0.0, 0.0}) != nullptr);
+}
+
 TEST_CASE_METHOD(test::Headless_document, "The save in progress is read only on Rhino's main thread", "[rhino][document]") {
     REQUIRE(ready());
     unsigned deliveries{};

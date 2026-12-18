@@ -15,27 +15,27 @@ internal sealed record EffectPlate(View Caption, View Picture, Factor Aspect, bo
     private static readonly StyleRole s_edge = new();
 
     public override View Drawn(Context context) {
-        float pitch = context.Theme.Control;
-        float compact = float.Min(context.Width, 4f * pitch);
-        float preferred = float.Clamp(context.Width * 0.55f, compact, 7f * pitch);
-        return new View.Fitted(
-            Beside(preferred),
-            Beside(compact),
-            new View.Flex(PhysicalAxis.Vertical, Caption.Stretched(PhysicalAxis.Horizontal),
-                new View.Flex(PhysicalAxis.Horizontal, Sized(compact)) { Align = UnitPoint.BottomTrailing }) { Gap = Gap.Inner })
+        float caption = context.Theme.Points(new Metric.Controls(3f));
+        float minimum = context.Theme.Points(new Metric.Controls(3.25f));
+        float maximum = context.Theme.Points(new Metric.Controls(7f));
+        float gap = context.Theme.Points(Gap.Inset);
+        float available = context.Width - gap - caption;
+        float beside = float.Clamp(context.Width * 0.60f, minimum, maximum);
+        return (available >= minimum
+            ?
+            new View.Flex(PhysicalAxis.Horizontal, Caption with {
+                BoxSizing = new BoxSizing(Sizing.Fill with { Limits = new(new Metric.Points(caption), None) }, Sizing.Content),
+            }, Sized(float.Min(available, beside))) { Gap = Gap.Inset, Align = UnitPoint.Center }
+            : new View.Flex(PhysicalAxis.Vertical, Caption.Stretched(PhysicalAxis.Horizontal),
+                new View.Flex(PhysicalAxis.Horizontal, Sized(float.Min(context.Width, maximum))) { Align = UnitPoint.Trailing }) { Gap = Gap.Inner })
             .Stretched(PhysicalAxis.Horizontal);
-
-        View Beside(float width)
-            => new View.Flex(PhysicalAxis.Horizontal,
-                Caption with { BoxSizing = new BoxSizing(Sizing.Fill with { Limits = new(new Metric.Controls(3f), None) }, Sizing.Content) },
-                Sized(width)) { Gap = Gap.Inner, Align = UnitPoint.Center }.Stretched(PhysicalAxis.Horizontal);
     }
 
     private View.Layers Sized(float width) {
         ColorValue edge = Near && Enabled ? new ColorValue.Hue(PaletteHue.Mark)
             : DarkroomInterface.Inked(Fraction.Create(Enabled ? 0.23f : 0.10f));
         View card = new View.Layers(Picture.Grown() with {
-            Style = Picture.Style with { Opacity = Enabled ? Fraction.MaxValue : Fraction.Create(0.1f) },
+            Style = Picture.Style with { Opacity = Enabled ? Fraction.MaxValue : Fraction.Create(0.42f) },
         }) {
             Style = new(s_edge) {
                 Rules = new([
@@ -43,23 +43,20 @@ internal sealed record EffectPlate(View Caption, View Picture, Factor Aspect, bo
                     Strokes = Seq(new Stroke(edge)),
                     Lengths = [(StyleLength.Stroke, new Metric.Points(Near ? 1.5f : 1f)), (StyleLength.Radius, new Metric.Points(0f))],
                 }),
-                (StyleRole.Well, ViewStyle.Unpainted with {
-                    Fills = Seq<Material>(new Material.Solid(DarkroomInterface.Inked(Fraction.Create(0.14f)))),
-                }),
             ])
             },
         };
-        return ProjectedCard.Fit(Aspect, s_tilt, new SKSize(width, width))
+        return ProjectedCard.Fit(Aspect, s_tilt, new SKSize(float.Max(0f, width - 2f), width))
             .Map(sheet => sheet.Drawn(card, lift: Near ? 4f : 0f, inset: new SKSize(1f, 5f)))
             .IfNone(static () => new View.Layers());
     }
 }
 
-internal sealed record Film(DarkroomState Room, Effect Effect, bool Amplified) : View.Component {
-    public override View Drawn(Context context) {
-        bool light = !context.Theme.Dark;
-        return new LivePicture(new ItemPicture.Live((Room.Picture.SourceId, Room.Picture.Revision, Room.Stack, Effect.Id, Amplified, light),
-            extent => RenderPicture.Film(PictureCache.Of(Room.Document), Room, Effect with { On = true }, DarkroomWords.FilmGain(Amplified), light, extent)
-                .Map(static produced => produced.Image))).Grown();
-    }
+internal sealed record Film(DarkroomState Room, Effect Effect, bool Emphasized) : View.Component {
+    public override View Drawn(Context context) => new LivePicture(Pictured(Room, Effect, Emphasized, light: !context.Theme.Dark)).Grown();
+
+    internal static ItemPicture.Live Pictured(DarkroomState room, Effect effect, bool emphasized, bool light)
+        => new((room.Picture.SourceId, room.Picture.Revision, room.Stack, effect.Id, emphasized, light),
+            extent => RenderPicture.Film(PictureCache.Of(room.Document), room, effect with { On = true }, DarkroomWords.FilmGain(emphasized), light, extent)
+                .Map(static produced => produced.Image));
 }

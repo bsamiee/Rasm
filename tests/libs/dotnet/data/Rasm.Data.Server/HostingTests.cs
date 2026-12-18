@@ -34,20 +34,21 @@ public sealed class HostingTests(PostgresCluster cluster) {
     }
 
     [Fact]
-    public async Task HybridEvictionInvalidatesOnlyTheStoreRegisteredUnderTheSameName() {
+    public async Task HybridEvictionInvalidatesOnlyTheStoreRegisteredWithIt() {
         CancellationToken token = TestContext.Current.CancellationToken;
         HostApplicationBuilder builder = Host.CreateEmptyApplicationBuilder(settings: null);
         builder.Services.AddOpenTelemetry().WithTracing();
         TieredCacheAddress local = new("local");
         TieredCacheAddress neighbor = new("neighbor");
+        string sharedKey = Guid.NewGuid().ToString("N");
         string independentKey = Guid.NewGuid().ToString("N");
-        builder.Services.AddSingleton(TimeProvider.System).AddTieredCache(local).AddTieredCache(neighbor).AddStore(local, independentKey);
+        builder.Services.AddSingleton(TimeProvider.System).AddTieredCache(local, key: sharedKey).AddTieredCache(neighbor).AddStore(local, independentKey);
         using IHost host = builder.Build();
         await host.StartAsync(token);
-        Store first = host.Services.GetRequiredKeyedService<Store>(local.Name);
+        Store first = host.Services.GetRequiredKeyedService<Store>(sharedKey);
         Store second = host.Services.GetRequiredKeyedService<Store>(neighbor.Name);
         Store independent = host.Services.GetRequiredKeyedService<Store>(independentKey);
-        HybridCache hybrid = host.Services.GetRequiredKeyedService<HybridCache>(local.Name);
+        HybridCache hybrid = host.Services.GetRequiredKeyedService<HybridCache>(sharedKey);
         Atom<int> fills = Atom(0);
         Operation<int> read = Cache.GetOrAdd("parts", "cost", () => fills.SwapIO(static n => n + 1), new StoreCodec<int>.MsgPack());
         _ = await first.Run(read).RunAsync(token);

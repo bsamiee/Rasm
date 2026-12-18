@@ -223,17 +223,32 @@ internal static class ShellWriter {
 
             {{string.Join("\n\n", shells.Select(static shell => shell.Source).OfType<string>())}}
 
-            file sealed class Context(string path) : System.Runtime.Loader.AssemblyLoadContext(System.IO.Path.GetFileNameWithoutExtension(path)) {
-                private readonly System.Runtime.Loader.AssemblyDependencyResolver resolver = new(path);
-                private static readonly System.Reflection.Assembly body = new Context(typeof(Context).Assembly.Location)
-                    .LoadFromAssemblyPath(System.IO.Path.Join(System.IO.Path.GetDirectoryName(typeof(Context).Assembly.Location), {{SymbolDisplay.FormatLiteral(body, quote: true)}}));
+            file sealed class Context(string shell, string assembly) : System.Runtime.Loader.AssemblyLoadContext(System.IO.Path.GetFileNameWithoutExtension(shell)) {
+                private readonly System.Runtime.Loader.AssemblyDependencyResolver resolver = new(shell);
+                private static readonly System.Type definition = FindDefinition();
 
                 public static T Bind<T>(string entry) where T : System.Delegate =>
-                    (body.GetType(nameof({{ShellReader.Entry}}), throwOnError: true)!.GetMethod(entry)
+                    (definition.GetMethod(entry)
                         ?? throw new System.MissingMethodException(nameof({{ShellReader.Entry}}), entry)).CreateDelegate<T>();
 
+                private static System.Type FindDefinition() {
+                    string shell = typeof(Context).Assembly.Location;
+                    string assembly = System.IO.Path.Join(System.IO.Path.GetDirectoryName(shell), {{SymbolDisplay.FormatLiteral(body, quote: true)}});
+                    return new Context(shell, assembly).LoadFromAssemblyPath(assembly).GetType(nameof({{ShellReader.Entry}}), throwOnError: true)!;
+                }
+
                 protected override System.Reflection.Assembly? Load(System.Reflection.AssemblyName name) =>
-                    resolver.ResolveAssemblyToPath(name) is { } file ? LoadFromAssemblyPath(file) : GetLoadContext(typeof(Context).Assembly)?.LoadFromAssemblyName(name);
+                    (resolver.ResolveAssemblyToPath(name) ?? Packaged(name)) is { } file
+                        ? LoadFromAssemblyPath(file) : GetLoadContext(typeof(Context).Assembly)?.LoadFromAssemblyName(name);
+
+                private string? Packaged(System.Reflection.AssemblyName name) {
+                    string? directory = System.IO.Path.GetDirectoryName(assembly);
+                    string? library = name.Name;
+                    if (library is null || !string.Equals(System.IO.Path.GetFileName(library), library, System.StringComparison.Ordinal))
+                        return null;
+                    string file = System.IO.Path.Join(directory, name.CultureName, library + ".dll");
+                    return System.IO.File.Exists(file) ? file : null;
+                }
 
                 protected override nint LoadUnmanagedDll(string name) =>
                     resolver.ResolveUnmanagedDllToPath(name) is { } file ? LoadUnmanagedDllFromPath(file) : 0;

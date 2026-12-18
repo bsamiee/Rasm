@@ -152,7 +152,10 @@ extension ApplicationSession {
 
     var hasPromptingContainer: Bool { open.values.contains { container in container.prompting && !container.closed } }
 
-    func container(of control: Int?) -> Int? { control.flatMap { ref in handleStore.controls[ref]?.container ?? handleStore.optionOwners[ref]?.container } }
+    func container(of control: Int?) -> Int? {
+        let live = control.flatMap { ref in ref < 0 ? handleStore.target(in: ~ref, ownedBy: instance.process).flatMap { reference(of: $0.element) } : ref }
+        return live.flatMap { ref in handleStore.controls[ref]?.container ?? handleStore.optionOwners[ref]?.container }
+    }
 
     func modalWindow(for control: Int?) -> CGWindowID? {
         (container(of: control) ?? control.flatMap(holder)).flatMap { ref in
@@ -621,13 +624,18 @@ extension ApplicationSession {
         return try result.get()
     }
 
-    func perform<Value: Sendable>(on ref: Int?, _ body: @Sendable (AXUIElement?) throws(AutomationError) -> Value) async throws(AutomationError) -> Value {
+    func perform<Value: Sendable>(on ref: Int?, _ body: @escaping @Sendable (AXUIElement?) throws(AutomationError) -> Value) async throws(AutomationError) -> Value {
         let element: AXUIElement? =
             switch ref {
             case let ref?: try await resolve(ref)
             case nil: nil
             }
-        return try body(element)
+        let root = element ?? applicationElement
+        let worker = try worker(for: root)
+        let outcome = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) -> Result<Value, AutomationError> in
+            try await worker.access(root) { target in Result { () throws(AutomationError) in try body(ref == nil ? nil : target) } }
+        }
+        return try outcome.get()
     }
 
     func documents() -> [CGWindowID: URL] {

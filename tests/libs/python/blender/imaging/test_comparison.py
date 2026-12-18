@@ -1,6 +1,9 @@
 """Independent signal and perceptual controls for image comparison."""
 
+from collections.abc import Callable
+from contextvars import Context
 import copy
+from functools import partial
 import math
 
 from expression import NOTHING
@@ -13,6 +16,33 @@ from rasm.imaging.analysis.comparison import Comparison, Metric, Severity, Thres
 from rasm.imaging.color.processors import DisplayView
 from rasm.records import Reason
 from rasm.testing import refused, settled
+from rasm.testing.arrays import synthetic_hdr_grid
+from rasm.testing.bench import clear_type_lookup_cache, fixture_cache_filter, memory_footprint, memory_footprint_budget
+
+# --- [CONSTANTS] ------------------------------------------------------------------------
+
+_BUDGET_MIB = 64
+_BOUNDED = (
+    pytest.param(50, id="peak", marks=pytest.mark.limit_memory(f"{_BUDGET_MIB} MB")),
+    pytest.param(
+        50,
+        id="leaks",
+        marks=pytest.mark.limit_leaks(
+            "0 B",
+            filter_fn=fixture_cache_filter(
+                memory_footprint,
+                clear_type_lookup_cache,
+                native_caches=(
+                    ("PyArray_NewFromDescr_int", "get_view_from_index", "array_subscript", "crop", "structural_similarity"),
+                    ("_PyObject_GC_New", "PySlice_New", "slice_new", "type_call", "<genexpr>", "gen_iternext", "PySequence_Tuple", "crop"),
+                    ("PyArray_NewFromDescr_int", "PyArray_NewFromDescr", "PyUFunc_GenericFunctionInternal", "ufunc_generic_fastcall", "object_vacall", "PyObject_CallFunctionObjArgs", "array_subtract"),
+                    ("PyArray_NewFromDescr_int", "PyArray_Zeros_int", "array_zeros", "cfunction_vectorcall_FASTCALL_KEYWORDS", "_get_output"),
+                ),
+            ),
+        ),
+    ),
+    pytest.param(50, id="objects", marks=pytest.mark.limit_leaked_objects()),
+)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -100,3 +130,24 @@ def test_tiny_plane_omits_ssim_and_thresholds_grade_error_and_similarity_metrics
     assert ssim_bar.graded({}) is Severity.UNMEASURED
     assert compared.severity(()) is Severity.PASS
     assert compared.severity((ssim_bar, rms_bar)) is Severity.REFUSE
+
+
+# --- [MEMORY]
+
+
+@pytest.fixture
+def compare(ocio_config: PyOpenColorIO.Config) -> Callable[[], Comparison]:
+    """Builds a 640x360 plate pair whose right half loses a tenth of its red, and warms the footprint reader and the comparison outside the tracked body."""
+    memory_footprint()
+    reference = synthetic_hdr_grid(360, 640, channels=3, gain=1.0, seed=42)
+    edited = reference * numpy.where((numpy.arange(640) >= 320)[:, None] & (numpy.arange(3) == 0), numpy.float32(0.9), numpy.float32(1.0))
+    evaluated = partial(Comparison.of, reference, edited, ocio_config, "Display P3 - Display", data_range=1.0)
+    settled(evaluated())
+    return lambda: settled(evaluated())
+
+
+@pytest.mark.parametrize("repetitions", _BOUNDED)
+def test_comparisons_stay_inside_five_working_sets_and_keep_nothing(compare: Callable[[], Comparison], repetitions: int) -> None:
+    """Repeated isolated comparisons peak and settle inside five working sets and keep no allocation past each result but NumPy's bounded dimension and slice caches."""
+    with memory_footprint_budget(_BUDGET_MIB * 1024**2, settle=clear_type_lookup_cache):
+        assert all(0.0 < Context().run(compare).measures[Metric.FLIP] < 1.0 for _ in range(repetitions))

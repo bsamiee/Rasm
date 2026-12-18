@@ -19,6 +19,7 @@ public enum ObjectCommitKind {
 
 [BenchmarkCategory("Objects")]
 public class ObjectEditsBenchmarks {
+    private EnvIO? _scope;
     private RhinoDoc? _document;
     private int _layerA;
     private int _layerB;
@@ -40,16 +41,16 @@ public class ObjectEditsBenchmarks {
     public ObjectCommitKind Kind { get; init; }
 
     [GlobalSetup]
-    public void Prepare() {
-        RhinoDoc document = RhinoBenchHost.OpenHeadlessDocument();
-        _document = document;
-        try {
+    public void Prepare()
+        => _scope = RhinoBenchHost.OpenSession(RhinoBenchHost.HeadlessDocument, (document, cancellation) => {
+            _document = document;
             (_layerA, _layerB, _edited, _untouched) = RhinoBenchHost.OnMainThread(() => {
                 int first = document.Layers.Add("BatchA", Color.SteelBlue);
                 int second = document.Layers.Add("BatchB", Color.DarkOrange);
                 DigestValidator.Require(nameof(Commit), first >= 0 && second >= 0);
                 using ObjectAttributes attributes = new() { LayerIndex = first };
                 ImmutableArray<(Guid Id, Line Baseline)> placed = new DeterministicLcg(381u).Generate(Objects, (rng, index) => {
+                    cancellation.ThrowIfCancellationRequested();
                     (Point3d start, DeterministicLcg next) = rng.NextPoint(50d);
                     Line line = new(start, start + new Vector3d(2d + index % 5, 1d, 0d));
                     Guid id = document.Objects.AddLine(line, attributes);
@@ -86,11 +87,7 @@ public class ObjectEditsBenchmarks {
             Cleanup();
             _ = Commit();
             Cleanup();
-        } catch {
-            _ = Optional(Interlocked.Exchange(ref _document, value: null)).Map(RhinoBenchHost.CloseDocument);
-            throw;
-        }
-    }
+        }).Scope;
 
     [Benchmark]
     public Committed<Seq<Guid>> Commit() {
@@ -119,5 +116,5 @@ public class ObjectEditsBenchmarks {
     }
 
     [GlobalCleanup]
-    public void Close() => ignore(Optional(Interlocked.Exchange(ref _document, value: null)).Map(RhinoBenchHost.CloseDocument));
+    public void Close() => RhinoBenchHost.CloseSession(ref _scope);
 }

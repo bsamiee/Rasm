@@ -2,7 +2,6 @@ import { existsSync } from 'node:fs';
 import { isAbsolute, join, posix } from 'node:path';
 import { escapeGlob, normalizePath, readJsonFile } from '@nx/devkit';
 import { buildPackageJsonPatterns, findProjectForPath, type PackageJson } from '@nx/devkit/internal';
-import { BenchGate } from '@rasm/benchmark/gate';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Cause, Effect, HashMap, Option, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
@@ -17,9 +16,18 @@ const Reply = Schema.Struct({
     suite: Schema.OptionFromOptionalKey(
         Schema.Struct({
             attachmentsDir: Schema.String,
+            seedFlag: Schema.NonEmptyString,
             ...Struct.Record(['reports', 'triggers'], Schema.Array(Schema.String)),
             listed: Schema.Boolean,
-            projects: Schema.Array(Schema.Struct({ ...Struct.Record(['project', 'base'], Schema.String), ...Struct.Record(['loaded', 'setup', 'written', 'providers'], Schema.Array(Schema.String)), benchmark: Schema.Struct({ ...FilePatterns.fields, provider: Schema.optionalKey(Schema.String) }), test: FilePatterns })),
+            projects: Schema.Array(
+                Schema.Struct({
+                    ...Struct.Record(['project', 'base'], Schema.String),
+                    sequential: Schema.Boolean,
+                    ...Struct.Record(['loaded', 'setup', 'written', 'providers'], Schema.Array(Schema.String)),
+                    benchmark: Schema.Struct({ ...FilePatterns.fields, provider: Schema.optionalKey(Schema.String) }),
+                    test: FilePatterns,
+                }),
+            ),
         }),
     ),
 });
@@ -138,8 +146,10 @@ const plugin = Plugin({
                                                     verb: 'test',
                                                     ...(Plugin.hasConfig(join(workspaceRoot, root), 'playwright') && { tool: 'vitest' }),
                                                     technology: 'vitest',
+                                                    sampling: { flags: [suite.seedFlag] },
                                                     target: {
                                                         executor: executor(providers.length > 0 ? 'browser' : 'test'),
+                                                        ...(group.some(({ project, sequential }) => sequential && testProjects.includes(project)) && { parallelism: false }),
                                                         options: step(testProjects),
                                                         cache: true,
                                                         dependsOn: [...configInput.dependsOn, ...(builtProjects.length > 0 ? [{ projects: builtProjects, target: targetName('build') }] : [])],
@@ -165,7 +175,7 @@ const plugin = Plugin({
                                                     dependsOn: [...configInput.dependsOn, ...(providerCodegen.length > 0 ? [{ projects: providerCodegen, target: codegen }] : [])],
                                                     inputs: Array.dedupe(['default', ...sharedInputs, ...benchmarkProviders.map((at) => NxWorkspace.fileset(at)), ...benched.flatMap(Struct.get('positive')).map((at) => posix.join('{workspaceRoot}', at))]),
                                                     options: { ...step(Array.dedupe(benched.map(Struct.get('project')))), ...(output !== undefined && { outputDir: posix.join(output, 'bench') }), ...(host !== undefined && { ecosystem: host }) },
-                                                    configurations: { ...BenchGate.configurations, smoke: { smoke: true }, paired: { paired: true } },
+                                                    configurations: { smoke: { smoke: true } },
                                                 }),
                                             ]
                                           : []),

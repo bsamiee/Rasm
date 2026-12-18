@@ -61,7 +61,7 @@ internal sealed class Desktop : IDisposable {
     public static string FrameArtifacts => Configured(nameof(FrameArtifacts));
 
     private static async Task<string[]> InstallAsync(string home, string support, Version hostBuild, CancellationToken cancellation) {
-        RhinoLease.SeedProfile(Directory.CreateDirectory(support), s_sdkBuild.Major);
+        RhinoProfile.Seed(Directory.CreateDirectory(support), s_sdkBuild.Major);
         string yak = Path.Combine(s_application, "Contents", "Resources", "bin", "yak");
         string packages = Path.Combine(support, "McNeel", "Rhinoceros", "packages", s_hostFamily);
         return await s_plugIns.ToAsyncEnumerable().Select(async (name, token) => {
@@ -103,8 +103,11 @@ internal sealed class Desktop : IDisposable {
     // --- [RUNS]
 
     public async Task<string> RenderAsync(string mode, string? job, CancellationToken cancellation) {
-        ProcessStartInfo plist = StartInfo("/usr/bin/plutil", ["-extract", "CFBundleVersion", "raw", "-o", "-", Path.Combine(s_application, "Contents", "Info.plist")], Root);
-        Version hostBuild = Version.Parse((await CheckedAsync(plist, cancellation).ConfigureAwait(false)).Trim());
+        string contents = Path.Combine(s_application, "Contents");
+        ProcessStartInfo plist = StartInfo("/usr/bin/plutil", ["-convert", "json", "-o", "-", Path.Combine(contents, "Info.plist")], Root);
+        JsonElement bundle = JsonElement.Parse(await CheckedAsync(plist, cancellation).ConfigureAwait(false));
+        string Required(string key) => bundle.GetProperty(key).GetString() ?? throw new InvalidDataException($"Rhino's Info.plist lacks {key}.");
+        Version hostBuild = Version.Parse(Required("CFBundleVersion"));
         Assert.True(hostBuild.Major == s_sdkBuild.Major && hostBuild >= s_sdkBuild,
             string.Create(CultureInfo.InvariantCulture,
                 $"Rhino {hostBuild} at {s_application} is incompatible with RhinoCommon {s_sdkBuild}. Tests require Rhino {s_sdkBuild.Major} at or above {s_sdkBuild}."));
@@ -115,8 +118,7 @@ internal sealed class Desktop : IDisposable {
         string held = Path.Combine(home, "deferred");
         Directory.Move(Parent(second), held);
         string script = Path.Combine(Root, "RunScene.cs");
-        using RhinoLease lease = new(s_application);
-        ProcessStartInfo start = Isolated(lease.Executable, [
+        ProcessStartInfo start = Isolated(Path.Combine(contents, "MacOS", Required("CFBundleExecutable")), [
             "-batchmode", "-nosplash", "-runscript", $"_-ScriptEditor _Run \"{script}\"",
         ], home);
         start.Environment["RHINOCODE_BLOCK_INTERNET"] = bool.TrueString;
@@ -298,6 +300,10 @@ internal sealed class Desktop : IDisposable {
 
     private static ProcessStartInfo Isolated(string executable, string[] arguments, string home) {
         string scratch = Parent(home);
+        const string HostSupport = "HOST_APPLICATION_SUPPORT";
+        string owner = Environment.GetEnvironmentVariable(HostSupport) is { } support
+            ? Parent(Parent(support))
+            : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         ProcessStartInfo start = StartInfo("/usr/bin/sandbox-exec", [
             "-p", """
                 (version 1)
@@ -306,11 +312,11 @@ internal sealed class Desktop : IDisposable {
                 (allow file-write* (subpath (param "scratch")))
                 (deny mach-lookup (global-name "com.apple.cfprefsd.agent") (global-name "com.apple.cfprefsd.daemon"))
                 (deny process-exec (literal "/usr/bin/osascript"))
-                """, "-D", $"owner={Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)}", "-D", $"scratch={scratch}",
+                """, "-D", $"owner={owner}", "-D", $"scratch={scratch}",
             executable, .. arguments,
         ], home);
         toSeq(start.Environment.Keys.Where(static name => name switch {
-            "DARKROOM_RENDER_JOB" or "DARKROOM_RENDER_PARENT" or "DOTNET_CLI_HOME"
+            HostSupport or "DARKROOM_RENDER_JOB" or "DARKROOM_RENDER_PARENT" or "DOTNET_CLI_HOME"
                 or "NUGET_HTTP_CACHE_PATH" or "NUGET_PACKAGES" or "NUGET_PLUGINS_CACHE_PATH" or "NUGET_SCRATCH" => true,
             Scene.CyclesProfiling => !Scene.ProfileRequested,
             _ => name.StartsWith("XDG_", StringComparison.Ordinal) && name.EndsWith("_HOME", StringComparison.Ordinal),

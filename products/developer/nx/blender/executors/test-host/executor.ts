@@ -6,6 +6,7 @@ import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { Array, Config, Console, Effect, Exit, FileSystem, Option, Path, Predicate, Record, Schema, Stream, UndefinedOr } from 'effect';
 import { Toml, Xml } from 'effect/encoding';
+import { getBaseRef } from 'nx/src/utils/command-line-utils';
 import { decodeBlenderBenchmark } from '#/executors/test-host/decode';
 import { Manifest } from '#/manifest';
 import { Pyproject } from '#/pyproject';
@@ -14,7 +15,7 @@ import { Pyproject } from '#/pyproject';
 
 const MODES = { headless: 'test', ui: 'test', bench: 'bench', viewport: 'bench' } as const;
 const GPU_AUTO: Record.ReadonlyRecord<string, 'metal' | 'vulkan'> = { darwin: 'metal', linux: 'vulkan' };
-const TIMED = ['-m', 'not (limit_memory or limit_leaks or limit_leaked_objects)', '--benchmark-only', '--benchmark-warmup=on', '--benchmark-disable-gc', '--benchmark-precision=0.02', '--benchmark-confidence=0.99', '--benchmark-min-rounds=10', '--benchmark-max-time=30'] as const;
+const TIMED = ['--benchmark-only', '--benchmark-warmup=on', '--benchmark-disable-gc', '--benchmark-precision=0.02', '--benchmark-min-rounds=10', '--benchmark-max-time=30'] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -39,24 +40,25 @@ const testHost = executor(
         gpuBackend: Schema.optionalKey(Schema.Literals(['auto', 'metal', 'vulkan', 'opengl']).annotate({ description: 'Explicit GPU backend passed to Blender via --gpu-backend (auto resolves metal on macOS and vulkan on Linux)' })),
         timeout: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0)).annotate({ description: 'Session timeout in seconds passed to the script of the support package' })),
         debugCycles: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Pass --debug-cycles to Blender for Cycles timing and memory metrics' })),
-        smoke: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Disable benchmark sampling iterations (--benchmark-disable) for fast bit-rot verification' })),
+        smoke: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Runs every benchmark of the workspace once and reports it with no comparison' })),
+        base: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Ref whose merge base with HEAD a benchmark comparison measures as its base, defaulting to the nx.json base' })),
         ...BenchGate.options({ instructionMinDeltaRatio: 0.01, allocTolerance: 0.05 }),
-    }).annotate({ description: 'Runs native in-Blender pytest suites or benchmarks against the packed extension archive via the script of the support package and verifies session verdict, JUnit XML, and @rasm/benchmark gates' }),
-    function* ({ manifest, workspace, mode, testSupport, testDependencies, suitePackage, blenderBin, artifactsPath, gpuBackend, timeout, debugCycles, smoke, __unparsed__: words, ...gating }, { files, project, projectGraph, root, targetName = 'test-host' }) {
+    }).annotate({ description: 'Runs native in-Blender pytest suites against the packed extension archive via the script of the support package and verifies session verdict and JUnit XML, or measures benchmark sessions of the workspace and of its merge base in interleaved rounds' }),
+    function* ({ manifest, workspace, mode, testSupport, testDependencies, suitePackage, blenderBin, artifactsPath, gpuBackend, timeout, debugCycles, smoke, base, __unparsed__: words, ...thresholds }, context) {
+        const { files, project, projectGraph, root, targetName = 'test-host', nxJsonConfiguration } = context;
         const [fs, path, environment, workspaceArtifacts] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.option(Config.NonEmptyString('BLENDER_TEST_ARTIFACTS')), Config.NonEmptyString('ARTIFACTS_DIR').pipe(Config.withDefault('.artifacts'))]);
         const subject = `${project.name}:${targetName}`;
         const group = MODES[mode];
         const glob = `${group}_*.py`;
         const benchmark = group === 'bench';
         const resolvedGpu = yield* gpuBackend === 'auto' ? Effect.fromNullishOr(GPU_AUTO[platform]).pipe(Effect.mapError(NxError.from({ _tag: 'Refused', detail: `no automatic GPU backend for ${platform}` }, subject))) : Effect.succeed(gpuBackend);
-        const timed = benchmark && smoke !== true;
         const gpu = resolvedGpu ?? 'cpu';
         const suiteName = mode === 'viewport' ? `${project.name}-viewport` : project.name;
         const floors = resolvedGpu !== undefined || mode === 'viewport' ? { minDeltaRatio: 0.1, noiseFloorNs: 50_000, tailRatio: 0.2 } : { minDeltaRatio: 0.08, noiseFloorNs: 1_000_000, tailRatio: 0.15 };
-        const suiteDir = path.resolve(root, project.data.root);
+        const built = yield* files;
         const declared = yield* NxWorkspace.decodeFile(Manifest, manifest, { root, ...Manifest.decoding });
-        const archive = yield* declared.archive(root, yield* files, subject);
-        yield* fs.glob(glob, { root: suiteDir }).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: path.join(suiteDir, glob) }, subject)));
+        const archive = yield* declared.archive(root, built, subject);
+        yield* fs.glob(glob, { root: path.resolve(root, project.data.root) }).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: path.resolve(root, project.data.root, glob) }, subject)));
         const runner = yield* Array.findFirst(Record.values(projectGraph.nodes), ({ data }) => data.root === testSupport).pipe(Effect.fromOption, Effect.mapError(NxError.from({ _tag: 'Missing', expected: testSupport }, subject)));
         const support = path.join(runner.data.root, Pyproject.file);
         const [script] = yield* NxWorkspace.decodeFile(Pyproject, support, { root, parse: Toml.parse }).pipe(
@@ -64,17 +66,11 @@ const testHost = executor(
             Effect.filterOrFail(Predicate.isTupleOf(1), (scripts) => NxError.of(Array.isReadonlyArrayNonEmpty(scripts) ? { _tag: 'Ambiguous', candidates: scripts } : { _tag: 'Missing', expected: '[project.scripts]' }, support)),
         );
         const requestedArtifacts = artifactsPath ?? Option.getOrUndefined(environment);
-        const directory = path.resolve(root, requestedArtifacts ?? path.join(workspaceArtifacts, benchmark ? 'bench' : 'test', 'blender'), project.name, mode);
-        yield* fs.makeDirectory(directory, { recursive: true });
-        const gate = yield* BenchGate.open({ root, project: project.data.root, ecosystem: 'blender', suite: suiteName, gpu, diagnostic: !timed, words, artifact: path.join(directory, 'suite.json'), ...floors, ...gating });
-        const session = Effect.fnUntraced(function* () {
-            const artifacts = yield* Effect.acquireRelease(fs.makeTempDirectory({ directory, prefix: 'run-' }), (folder, exit) =>
-                Exit.isSuccess(exit) && (timed || requestedArtifacts === undefined) ? fs.remove(folder, { recursive: true, force: true }).pipe(Effect.orDie) : Console.log(`Blender test artifacts: ${folder}`),
-            );
+        const directory = path.resolve(root, requestedArtifacts ?? path.join(workspaceArtifacts, group, 'blender'), project.name, mode);
+        const read = (file: string) => fs.readFileString(file).pipe(Effect.catchReason('PlatformError', 'NotFound', (cause) => Effect.fail(NxError.of({ _tag: 'Missing', expected: file }, subject, cause))));
+        const session = Effect.fnUntraced(function* (tree: string, extension: string, artifacts: string) {
             const report = path.join(artifacts, 'pytest.xml');
             const verdict = path.join(artifacts, 'session-exit.json');
-            const benchmarkJson = path.join(artifacts, 'benchmark.json');
-            const benchmarkArgs = benchmark ? ['-o', `python_files=${glob}`, '--benchmark-json', benchmarkJson, ...(timed ? TIMED : ['--benchmark-disable'])] : [];
             yield* run(
                 [
                     'uv',
@@ -83,7 +79,7 @@ const testHost = executor(
                     '--no-active',
                     '--isolated',
                     '--project',
-                    path.resolve(root, workspace),
+                    path.resolve(tree, workspace),
                     '--package',
                     suitePackage ?? runner.name,
                     '--no-default-groups',
@@ -91,7 +87,7 @@ const testHost = executor(
                     group,
                     script,
                     '--archive',
-                    archive,
+                    extension,
                     ...(testDependencies === true ? ['--test-dependencies'] : []),
                     '--artifacts',
                     artifacts,
@@ -102,18 +98,17 @@ const testHost = executor(
                     ...flagged('--timeout', timeout),
                     ...(debugCycles === true ? ['--debug-cycles'] : []),
                     '--',
-                    suiteDir,
+                    path.resolve(tree, project.data.root),
                     '--junitxml',
                     report,
-                    ...benchmarkArgs,
+                    ...(benchmark ? ['-o', `python_files=${glob}`, ...(smoke === true ? ['--benchmark-disable'] : [...TIMED, '--benchmark-json', path.join(artifacts, 'benchmark.json')])] : []),
                     ...words,
                 ],
-                { cwd: root, stdout: 'inherit' },
+                { cwd: tree, stdout: 'inherit' },
             );
             yield* fs.access(verdict).pipe(Effect.catchReason('PlatformError', 'NotFound', (cause) => Effect.fail(NxError.of({ _tag: 'Missing', expected: verdict }, subject, cause))));
             const undecodable = NxError.from({ _tag: 'Undecodable', files: [report] }, report);
-            const [suite] = yield* fs.readFileString(report).pipe(
-                Effect.catchReason('PlatformError', 'NotFound', (cause) => Effect.fail(NxError.of({ _tag: 'Missing', expected: report }, subject, cause))),
+            const [suite] = yield* read(report).pipe(
                 Effect.flatMap((text) => Stream.make(text).pipe(Stream.pipeThroughChannel(Xml.decodeString()), Stream.pipeThroughChannel(Xml.elements(['*'])), Stream.runCollect, Effect.mapError(undecodable))),
                 Effect.map(Array.flatMap((top) => (top.name === 'testsuites' ? top.children : [top]).filter((node): node is Xml.Element => Predicate.isObject(node) && node.name === 'testsuite'))),
                 Effect.filterOrFail(Predicate.isTupleOf(1), () => undecodable()),
@@ -125,28 +120,39 @@ const testHost = executor(
                     ({ tests, skipped, failures, errors }) => NxError.of({ _tag: 'Refused', detail: `tests=${tests} skipped=${skipped} failures=${failures} errors=${errors}` }, report),
                 ),
             );
-            return { artifacts, benchmarkJson, verdict };
         });
-        yield* timed
-            ? gate
-                  .measure(() =>
-                      Effect.gen(function* () {
-                          const { artifacts, benchmarkJson, verdict } = yield* session();
-                          const texts = yield* Effect.all(
-                              Record.map({ benchmarkText: benchmarkJson, verdictText: verdict, metricsText: path.join(artifacts, 'metrics.json') }, (file) =>
-                                  fs.readFileString(file).pipe(Effect.catchReason('PlatformError', 'NotFound', (cause) => Effect.fail(NxError.of({ _tag: 'Missing', expected: file }, subject, cause)))),
-                              ),
-                          );
-                          return yield* decodeBlenderBenchmark({ ...texts, suiteName, subject: artifacts, gpu }).pipe(
-                              Effect.filterOrFail(
-                                  ({ host }) => host?.pCoreRatio === undefined || host.pCoreRatio >= 0.98,
-                                  ({ host }) => NxError.of({ _tag: 'Refused', detail: `P-core residency below 98%, observed ${host?.pCoreRatio}` }, subject),
-                              ),
-                          );
-                      }),
-                  )
-                  .pipe(Effect.scoped)
-            : session().pipe(Effect.scoped, Effect.asVoid);
+        const measured = (tree: string, extension: string) =>
+            Effect.gen(function* () {
+                const artifacts = yield* fs.makeTempDirectoryScoped({ prefix: 'blender-bench-' });
+                yield* session(tree, extension, artifacts);
+                const texts = yield* Effect.all(Record.map({ benchmarkText: 'benchmark.json', verdictText: 'session-exit.json', metricsText: 'metrics.json' }, (name) => read(path.join(artifacts, name))));
+                return yield* decodeBlenderBenchmark({ ...texts, suiteName, subject: artifacts, gpu }).pipe(
+                    Effect.filterOrFail(
+                        ({ host }) => host?.pCoreRatio === undefined || host.pCoreRatio >= 0.98,
+                        ({ host }) => NxError.of({ _tag: 'Refused', detail: `P-core residency below 98%, observed ${host?.pCoreRatio}` }, subject),
+                    ),
+                );
+            }).pipe(Effect.scoped);
+        const archived = (tree: string) =>
+            Effect.gen(function* () {
+                const prior = yield* NxWorkspace.decodeFile(Manifest, manifest, { root: tree, ...Manifest.decoding });
+                const listed = yield* Effect.forEach(Array.dedupe(built.map((file) => path.dirname(file))), (folder) => Effect.map(NxWorkspace.list(path.join(tree, folder)), Array.map((name) => path.join(folder, name))));
+                return yield* prior.archive(tree, listed.flat(), subject);
+            });
+        const compared = Effect.fnUntraced(function* () {
+            const gate = yield* BenchGate.open({ ecosystem: 'blender', suite: suiteName, gpu, artifact: path.join(directory, 'suite.json'), ...floors, ...thresholds });
+            const { sha, tree } = yield* BenchGate.base({ root, ref: base ?? getBaseRef(nxJsonConfiguration), prepare: NxWorkspace.restore(context) });
+            const prior = yield* archived(tree);
+            return yield* gate.paired({ base: () => measured(tree, prior), head: () => measured(root, archive), baseCommit: sha });
+        });
+        const tested = Effect.fnUntraced(function* () {
+            yield* fs.makeDirectory(directory, { recursive: true });
+            const artifacts = yield* Effect.acquireRelease(fs.makeTempDirectory({ directory, prefix: 'run-' }), (folder, exit) =>
+                Exit.isSuccess(exit) && requestedArtifacts === undefined ? fs.remove(folder, { recursive: true, force: true }).pipe(Effect.orDie) : Console.log(`Blender test artifacts: ${folder}`),
+            );
+            yield* session(root, archive, artifacts);
+        });
+        yield* benchmark ? (smoke === true ? Effect.flatMap(fs.makeTempDirectoryScoped({ prefix: 'blender-bench-' }), (artifacts) => session(root, archive, artifacts)).pipe(Effect.scoped) : compared()) : tested().pipe(Effect.scoped);
     },
 );
 

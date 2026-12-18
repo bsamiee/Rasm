@@ -1,4 +1,5 @@
 internal import CustomDump
+internal import Foundation
 internal import Testing
 
 @testable internal import Color
@@ -6,6 +7,37 @@ internal import Testing
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 struct ContrastSolverTests {
+    @Test func narrowContrastIntervalRequiresBothBackdropsAndTheClosestPassingShade() throws {
+        let ink = PerceptualColor(gamut: .sRGB, linear: SIMD3(repeating: 0.26))
+        let minimum = 4.5
+        let requirement = ContrastRequirement(wcag21: minimum)
+        let solution = ink.withContrast(against: [.black, .white], requirement: requirement)
+        guard case .solved(let shade) = solution else {
+            Issue.record("Expected a shade that passes on both backdrops: \(solution)")
+            return
+        }
+
+        let onBlack = try #require(shade.contrast(against: .black))
+        let onWhite = try #require(shade.contrast(against: .white))
+        #expect(onBlack >= minimum)
+        #expect(onWhite >= minimum)
+        #expect(abs(onWhite - minimum) < 1e-5)
+    }
+
+    @Test func impossibleContrastTargetReportsTheBestMarginAcrossBothBackdrops() {
+        let ink = PerceptualColor(gamut: .sRGB, linear: SIMD3(repeating: 0.26))
+        let minimum = 4.6
+        let solution = ink.withContrast(against: [.black, .white], requirement: ContrastRequirement(wcag21: minimum))
+        guard case .closest(let shade, let margin) = solution else {
+            Issue.record("Expected a best-effort shade: \(solution)")
+            return
+        }
+
+        let balancedRatio = sqrt(21.0)
+        #expect(abs(shade.luminance - (balancedRatio - 1) * 0.05) < 1e-5)
+        #expect(abs(margin - balancedRatio / minimum) < 1e-5)
+    }
+
     @Test func defaultSolvedSchemePassesAllVerificationChecks() throws {
         let scheme = try SolvedColorScheme.derive()
         let findings = scheme.verify()

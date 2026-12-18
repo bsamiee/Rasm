@@ -86,7 +86,7 @@ public:
 
     auto enter(CRhinoDoc& document, Direction direction, scene::Clock::time_point now) -> bool;
 
-    auto redefined(Overlay& overlay, rhino_handle list, scene::Clock::time_point now) -> void;
+    auto redefined(Overlay& overlay, scene::Clock::time_point now) -> void;
 
     auto take_keyboard_focus(CRhinoDoc& document, CRhinoUserInterfaceObject::FocusReason reason) -> void { SetKeyboardFocus(&document, reason); }
 
@@ -106,12 +106,12 @@ private:
 
     struct Mouse_hit {
         Mouse_key key;
-        std::optional<Part> part;
+        std::optional<Pointer_hit> hit;
     };
 
     auto draw(CRhinoDisplayPipeline& pipeline, scene::Clock::time_point now) -> void;
 
-    auto hit(const Overlay& owner, const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now) -> std::optional<Part>;
+    auto hit(const Overlay& owner, const CRhinoViewport& viewport, const Pointer_position& pointer, scene::Clock::time_point now) -> std::optional<Pointer_hit>;
 
     auto step(const CRhinoMouseEventArgs& mouse, const Scroll& scroll, scene::Clock::time_point now) -> void;
 

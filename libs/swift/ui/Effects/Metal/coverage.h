@@ -120,17 +120,24 @@ struct Scatter_reader {
     shader_scatter placement;
     Coverage_place frame;
     Color color;
+    float2 center;
+    float short_side;
 
     [[gnu::always_inline]] auto at(const shader_coverage coverage, const metal_varying_parameters number, const float2 site) const -> float {
-        const float2 position = swiftui_rect_center(frame.bounds) + site * metal::min(frame.bounds.z, frame.bounds.w);
+        const float2 position = center + site * short_side;
         const Coverage_place place{frame.bounds, position, frame.pixel, frame.encoding, frame.image};
         return number.least == 1.0F ? number.value : varied(number.value, number.least, covered(coverage, place, [sample = color, position] { return sample(position); }));
     }
 };
 
 template <typename Color>
+static inline auto scatter_reader(const shader_scatter placement, const Coverage_place frame, const Color color, const float2 center, const float short_side) -> Scatter_reader<Color> {
+    return {placement, frame, color, center, short_side};
+}
+
+template <typename Color>
 static inline auto scatter_reader(const shader_scatter placement, const Coverage_place frame, const Color color) -> Scatter_reader<Color> {
-    return {placement, frame, color};
+    return scatter_reader(placement, frame, color, swiftui_rect_center(frame.bounds), metal::min(frame.bounds.z, frame.bounds.w));
 }
 
 struct Sampled_scatter_reader {

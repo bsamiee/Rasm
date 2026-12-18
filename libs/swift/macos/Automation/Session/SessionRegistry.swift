@@ -154,14 +154,14 @@ public actor SessionRegistry {
                     uniqueKeys: instances,
                     values: instances.map { instance -> InstanceState in
                         switch Result(catching: { () throws(AutomationError) in
-                            try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try ProcessSerial.of(instance.process.pid)?.pendingEventAge() }.map {
-                                _ throws(AutomationError) in try AutomationError.catching(as: AutomationError.Reason.system) { () throws(Errno) in try MainThread(of: instance.process).state }
+                            try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try ProcessSerial.of(instance.process.pid)?.pendingEventAge() }.map { _ in
+                                Result { () throws(Errno) in try MainThread(of: instance.process).state }
                             }
                         }) {
                         case .success(let thread):
                             .running(
                                 InstanceState.Activity(
-                                    status: thread.map { .unresponsive(thread: $0, source: .windowServer) } ?? .init(ready: instance.isFinishedLaunching),
+                                    status: thread.map { .init(stall: .windowServer, thread: $0) } ?? .init(ready: instance.isFinishedLaunching),
                                     active: instance.isActive, windows: owned[instance.process.pid] ?? [], usage: nil, statusItems: counts.map { counts in counts[instance.process.pid, default: 0] }))
                         case .failure(let failure): .failed(failure: failure)
                         }

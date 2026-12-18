@@ -54,12 +54,14 @@ enum ShaderPluginError: Error, CustomStringConvertible {
                     try directory.regularFiles(recursive: headerRoots.contains(directory.filePath) || !headerDirectories.contains { $0.pathComponents.starts(with: directory.pathComponents) })
                 }.flatMap(\.self)
 
-                let output = context.pluginWorkDirectoryURL.appending(component: "default.metallib")
                 let directory = context.package.directoryURL
-                let configuration = [directory.appending(path: ".config/metal.cfg")].filter(\.exists)
+                let output = context.pluginWorkDirectoryURL.appending(component: "default.metallib")
+                let metalConfiguration = [directory.appending(path: ".config/metal.cfg")].filter(\.exists)
+                let buildConfiguration = [directory.appending(path: ".config/xcode/xcode.xcconfig")] + modules.filter(\.isNative).map(\.cmakeManifest)
+                let configuration = (metalConfiguration + buildConfiguration.filter(\.exists)).uniqued(on: \.filePath)
                 let includeOptions = includes.map { "-I\($0.filePath)" }
-                let packageOptions = modules.compactMap { $0 as? SystemLibraryTarget }.flatMap(\.compilerFlags).filter { $0.count > 2 && ($0.hasPrefix("-I") || $0.hasPrefix("-F")) }
-                let options = configuration.flatMap { ["--config", $0.filePath] } + (includeOptions + packageOptions).uniqued(on: \.self)
+                let packageOptions = modules.compactMap { $0 as? SystemLibraryTarget }.flatMap(\.metalSearchOptions)
+                let options = metalConfiguration.flatMap { ["--config", $0.filePath] } + (includeOptions + packageOptions).uniqued(on: \.self)
                 let sources = kernels.sorted { lhs, rhs in lhs.filePath < rhs.filePath }
                 let headers = Set(local + included + declaredHeaders + generatedHeaders).subtracting(kernels).subtracting(configuration).sorted { lhs, rhs in lhs.filePath < rhs.filePath }
                 let partitions = [configuration, sources, headers].flatMap { ["--"] + $0.map(\.filePath) }
@@ -77,6 +79,7 @@ enum ShaderPluginError: Error, CustomStringConvertible {
 // --- [PROPERTIES] ----------------------------------------------------------------------
 
 extension Target {
+    fileprivate var cmakeManifest: URL { directoryURL.appending(component: "CMakeLists.txt") }
     fileprivate var metalDirectory: URL { directoryURL.appending(component: "Metal", directoryHint: .isDirectory) }
     fileprivate var isNative: Bool { self is ClangSourceModuleTarget || self is SystemLibraryTarget }
 
@@ -99,7 +102,7 @@ extension Target {
     }
 
     fileprivate func cmakeBaseDirectories() throws(ShaderPluginError) -> [URL] {
-        let manifest = directoryURL.appending(component: "CMakeLists.txt")
+        let manifest = cmakeManifest
         return switch manifest.exists {
         case false: []
         case true:
@@ -115,10 +118,24 @@ extension Target {
     }
 }
 
+extension SystemLibraryTarget {
+    fileprivate var metalSearchOptions: [String] {
+        let flags = compilerFlags
+        return flags.enumerated().compactMap { index, flag in
+            switch flag {
+            case "-I", "-F": index + 1 < flags.count ? flag + flags[index + 1] : nil
+            case let joined where joined.hasPrefix("-I") || joined.hasPrefix("-F"): joined
+            default: nil
+            }
+        }
+    }
+}
+
 extension Array {
     fileprivate func uniqued<Key: Hashable>(on key: (Element) -> Key) -> [Element] {
         let keys = map(key)
-        return zip(keys.indices, self).filter { index, _ in keys.firstIndex(of: keys[index]) == index }.map(\.1)
+        let firstIndices = Dictionary(zip(keys, keys.indices), uniquingKeysWith: Swift.min)
+        return zip(keys.indices, self).compactMap { index, value in firstIndices[keys[index]] == index ? value : nil }
     }
 }
 

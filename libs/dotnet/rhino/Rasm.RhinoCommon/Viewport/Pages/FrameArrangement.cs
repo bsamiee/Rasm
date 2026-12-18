@@ -30,7 +30,9 @@ public sealed partial class PaperAxis {
 }
 
 public closed record FrameArrangement {
-    public sealed record Grid(Seq<Seq<Guid>> Rows, FrameAlignment Across, FrameAlignment Down) : FrameArrangement;
+    public sealed record Grid(Seq<Seq<Guid>> Rows, FrameAlignment Across, FrameAlignment Down) : FrameArrangement {
+        public Vector2d Gutter { get; init; }
+    }
 
     public sealed record Align(Seq<Guid> Ids, PaperAxis Axis, FrameAlignment Alignment) : FrameArrangement;
 
@@ -49,7 +51,7 @@ public closed record FrameArrangement {
 
     public Seq<(Guid Id, Vector3d Offset)> Offsets(BoundingBox region, HashMap<Guid, BoundingBox> frames)
         => this switch {
-            Grid { Rows: var rows, Across: var across, Down: var down } => Cells(region, rows)
+            Grid { Rows: var rows, Across: var across, Down: var down, Gutter: var gutter } => Cells(region, rows, gutter)
                 .Choose(cell => frames.Find(cell.Item).Map(frame => (Id: cell.Item, Offset: across.Shift(frame, cell.Cell, down)))),
             Align { Ids: var ids, Axis: var axis, Alignment: var alignment } =>
                 ids.Choose(id => frames.Find(id).Map(frame => (Id: id, Offset: axis.Along(alignment.Shift(frame, region))))),
@@ -70,9 +72,27 @@ public closed record FrameArrangement {
             _ => field,
         };
 
-    public static Seq<(TItem Item, BoundingBox Cell)> Cells<TItem>(BoundingBox region, Seq<Seq<TItem>> rows)
-        => rows.Map((row, r) => row.Map((item, c) => (Item: item, Cell: new BoundingBox(
-            region.PointAt((double)c / row.Count, 1d - (r + 1d) / rows.Count, 0d), region.PointAt((c + 1d) / row.Count, 1d - (double)r / rows.Count, 1d))))).Flatten();
+    public static Seq<(TItem Item, BoundingBox Cell)> Cells<TItem>(BoundingBox region, Seq<Seq<TItem>> rows, Vector2d gutter = default) {
+        double height = (region.Diagonal.Y - gutter.Y * (rows.Count - 1d)) / rows.Count;
+        return rows.Map((row, r) => {
+            double width = (region.Diagonal.X - gutter.X * (row.Count - 1d)) / row.Count;
+            double top = region.Max.Y - r * (height + gutter.Y);
+            return row.Map((item, c) => {
+                double left = region.Min.X + c * (width + gutter.X);
+                return (Item: item, Cell: new BoundingBox(left, top - height, region.Min.Z, left + width, top, region.Max.Z));
+            });
+        }).Flatten();
+    }
+
+    internal Fin<Unit> Validate(BoundingBox region)
+        => Fault.Unless(region.IsValid && region.Diagonal is { X: > 0d, Y: > 0d }, RhinoReason.OutOfRange, region)
+            .Bind(_ => this switch {
+                Grid { Rows: var rows, Gutter: var gutter } => Fault.Unless(
+                    gutter.IsValid && gutter.X >= 0d && gutter.Y >= 0d
+                    && (rows.Count - 1d) * gutter.Y < region.Diagonal.Y
+                    && rows.ForAll(row => (row.Count - 1d) * gutter.X < region.Diagonal.X), RhinoReason.OutOfRange, gutter),
+                Align or Distribute => unit,
+            });
 
     private static Seq<(Guid Id, Vector3d Offset)> Spaced(Vector3d extent, Seq<(Guid Id, Vector3d Origin, Vector3d Width)> rows) {
         Vector3d gap = rows.Fold(extent, static (free, row) => free - row.Width) / (rows.Count + 1d);

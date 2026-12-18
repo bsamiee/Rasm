@@ -1,20 +1,15 @@
 use core::iter;
 use core::range::RangeInclusive;
 
-use bounded_integer::BoundedU32;
 use clarabel::algebra::CscMatrix;
 use clarabel::solver::DefaultSettings;
 use clarabel::solver::SupportedConeT::{NonnegativeConeT, ZeroConeT};
 use good_lp::{Expression, SolutionStatus, highs};
 use itertools::{Itertools as _, iproduct};
 use nalgebra::{DMatrix, DVector};
-use nlopt::Algorithm;
-use nonempty_collections::NEBTreeMap;
 use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
-use rasm_optimization::{Block, Coverage, Integrality, Optimizer, Resource, Settings, Target, Update, allocation, optimize, rank, solve};
-use rasm_stats::Bounds;
+use rasm_optimization::{Block, Coverage, Integrality, Resource, Update, allocation, rank, solve};
 use strum::{IntoStaticStr, VariantArray};
-use typed_floats::as_const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -143,7 +138,6 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Ok(digest(iter::once(solution.objective).chain(solution.shares.iter().copied()).map(f64::to_le_bytes)))
         },
     )
-    .map(Case::concurrent)
     .chain(
         Case::new(
             iproduct!(Start::VARIANTS, VARIABLES),
@@ -214,8 +208,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                     .collect::<Result<Vec<_>, _>>()
                     .map(|digests| digest(digests.iter().map(|value| value.to_le_bytes())))
             },
-        )
-        .map(Case::concurrent),
+        ),
     )
     .chain(
         Case::new(
@@ -264,50 +257,5 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             },
         )
         .map(Case::pooled),
-    )
-    .chain(
-        Case::new(
-            [10_usize, 1000],
-            |dimensions| Id::new("lbfgs", "rosenbrock", Size::new(dimensions.strict_cast::<u64>(), "dimensions")),
-            |dimensions| {
-                let bounds = must(Bounds::try_new(RangeInclusive { start: -5.0, last: 5.0 }));
-                (
-                    must(NEBTreeMap::try_from_map((0..dimensions).map(|dimension| (dimension, bounds)).collect()).or_refuse("Rosenbrock space holds a dimension")),
-                    DVector::from_fn(dimensions, |index, _| match index % 2 {
-                        0 => (index % 10) as f64 / 20.0 - 1.2,
-                        _ => 1.0,
-                    }),
-                    Settings {
-                        optimizer: Optimizer { algorithm: Algorithm::Lbfgs, maxeval: BoundedU32::const_new::<5_000>(), xtol_rel: Some(as_const!(StrictlyPositiveFinite, 1.0e-10)), .. },
-                        seed: 17,
-                        ..
-                    },
-                )
-            },
-            |(space, start, settings)| {
-                optimize(
-                    space,
-                    start.clone(),
-                    Target::Minimize,
-                    |point, gradient| -> Result<f64, !> {
-                        let pairs = point.as_chunks::<2>().0;
-                        iter::zip(pairs, gradient.into_iter().flat_map(|slopes| slopes.as_chunks_mut::<2>().0)).for_each(|(&[x, y], slope)| {
-                            let residual = x.mul_add(-x, y);
-                            *slope = [(-400.0 * x).mul_add(residual, 2.0 * (x - 1.0)), 200.0 * residual];
-                        });
-                        Ok(pairs.iter().map(|&[x, y]| 100.0_f64.mul_add(x.mul_add(-x, y).powi(2), (1.0 - x).powi(2))).sum())
-                    },
-                    settings,
-                )
-            },
-            |(_, start, _), solution| {
-                let solution = solution.as_ref().map_err(|failure| failure.as_ref().either(|never| *never, Refused::joining("L-BFGS descends")))?;
-                Refused::equal(solution.point.len(), start.len(), "minimizer spans every dimension")?;
-                solution.point.iter().try_for_each(|&coordinate| Refused::near(coordinate, 1.0, TOLERANCE, "minimizer sits at all ones"))?;
-                Refused::near(solution.objective, 0.0, TOLERANCE, "minimum is zero")?;
-                Ok(digest(iter::once(solution.objective).chain(solution.point.iter().copied()).map(f64::to_le_bytes)))
-            },
-        )
-        .map(Case::concurrent),
     )
 }

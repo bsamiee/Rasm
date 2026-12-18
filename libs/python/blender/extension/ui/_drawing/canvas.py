@@ -1,5 +1,6 @@
 """GPU drawing in editor regions and offscreen buffers."""
 
+from bisect import bisect_right
 from collections.abc import Callable, Generator
 from contextlib import AbstractContextManager, contextmanager, ExitStack
 from enum import Enum
@@ -7,10 +8,11 @@ from functools import cache, partial, reduce
 import math
 from types import MappingProxyType
 from typing import Final, Literal, Self
+from unicodedata import combining
 
 import blf
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
+from expression import Error, NOTHING, Ok, Option, Some
 from expression.collections import seq
 from expression.extra.result import catch
 import gpu
@@ -21,13 +23,14 @@ import numpy
 from numpy.typing import NDArray
 from typing_extensions import TypeForm
 
-from rasm.records import Fault, Outcome, Reason
+from rasm.records import Fault, Outcome, Reason, typed
 
 from ...data._lifecycle.registration import Resource
 from ...data._lifecycle.reports import Refusal
 from ...data._rna.descriptors import Descriptor
 from .._resources.theme import Checker, CLEAR, Color, display_color, Metrics, overlaps, Theme
 from .._screens.areas import Located, region_in
+from .._screens.projection import CameraProjection
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -72,6 +75,36 @@ class Rect(msgspec.Struct, frozen=True, kw_only=True):
     y: float
     width: float
     height: float
+
+    @property
+    def right(self) -> float:
+        """Exclusive horizontal edge."""
+        return self.x + self.width
+
+    @property
+    def top(self) -> float:
+        """Exclusive vertical edge."""
+        return self.y + self.height
+
+    @property
+    def center(self) -> tuple[float, float]:
+        """Center in the rectangle's coordinate space."""
+        return self.x + self.width / 2.0, self.y + self.height / 2.0
+
+    def contains(self, x: float, y: float, /) -> bool:
+        """Tests membership with shared edges owned by the region above or to the right."""
+        return self.x <= x < self.right and self.y <= y < self.top
+
+    def intersection(self, other: Self, /) -> Self:
+        """Returns common coverage, with zero extent along a disjoint axis."""
+        x, y = max(self.x, other.x), max(self.y, other.y)
+        return type(self)(x=x, y=y, width=max(0.0, min(self.right, other.right) - x), height=max(0.0, min(self.top, other.top) - y))
+
+    @property
+    def pixels(self) -> tuple[int, int, int, int]:
+        """Device pixel origin and extent from rounded shared edges."""
+        x, y = round(self.x), round(self.y)
+        return x, y, round(self.right) - x, round(self.top) - y
 
 
 class Shadow(msgspec.Struct, frozen=True, kw_only=True):
@@ -198,19 +231,22 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True):
     @staticmethod
     def clipped(rect: Rect, draw: Callable[[], None], /, *, view: Option[bpy.types.View2D] = NOTHING) -> None:
         """Draws inside the intersection of a pixel or View2D rectangle with the active scissor."""
-        corners = ((rect.x, rect.y), (rect.x + rect.width, rect.y + rect.height))
-        match view:
-            case Some(held):
-                (left, bottom), (right, top) = (map(int, numpy.asarray(held.view_to_region(*corner, clip=False))) for corner in corners)
-            case _:
-                (left, bottom), (right, top) = ((round(x), round(y)) for x, y in corners)
-        held_x, held_y, held_width, held_height = found = gpu.state.scissor_get()
+
+        def projected(held: bpy.types.View2D) -> tuple[int, int, int, int]:
+            left, bottom = map(int, held.view_to_region(rect.x, rect.y, clip=False))
+            right, top = map(int, held.view_to_region(rect.right, rect.top, clip=False))
+            return min(left, right), min(bottom, top), abs(right - left), abs(top - bottom)
+
+        left, bottom, width, height = view.map(projected).default_with(lambda: rect.pixels)
+        origin_x, origin_y, _, _ = gpu.state.viewport_get()
+        left, bottom = left + origin_x, bottom + origin_y
+        held_x, held_y, held_width, held_height = prior = gpu.state.scissor_get()
         x, y = max(held_x, left), max(held_y, bottom)
-        right, top = min(held_x + held_width, right), min(held_y + held_height, top)
+        right, top = min(held_x + held_width, left + width), min(held_y + held_height, bottom + height)
         match right > x and top > y:
             case True:
                 with ExitStack() as stack:
-                    stack.callback(gpu.state.scissor_set, *found)
+                    stack.callback(gpu.state.scissor_set, *prior)
                     gpu.state.scissor_set(x, y, right - x, top - y)
                     draw()
             case False:
@@ -255,6 +291,13 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True):
 
         return shader, setup
 
+    @staticmethod
+    def read(rect: Rect) -> Outcome[NDArray[numpy.float32]]:
+        """Reads top-first RGBA from a region-local rectangle in the active framebuffer viewport."""
+        x, y, width, height = gpu.state.viewport_get()
+        visible = rect.intersection(Rect(x=0.0, y=0.0, width=float(width), height=float(height)))
+        return captured(msgspec.structs.replace(visible, x=visible.x + x, y=visible.y + y))
+
     # --- [TEXT]
 
     def measured(self, text: str, style: FontStyle) -> tuple[float, float]:
@@ -272,6 +315,27 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True):
             blf.position(font, x - reach * math.cos(style.rotation), y - reach * math.sin(style.rotation), 0.0)
             UNCLIPPED()
             blf.draw(font, text)
+
+    def elided(self, text: str, style: FontStyle, width: float) -> str:
+        """Fits a caption on one line at the current interface scale."""
+        measure = partial(blf.dimensions, style.font)
+        with _typeset(self.metrics, style):
+            match measure(text)[0] <= width, measure("…")[0] <= width:
+                case True, _:
+                    return text
+                case _, False:
+                    return ""
+                case _:
+                    ends = (0, *(index for index in range(1, len(text)) if combining(text[index]) == 0))
+                    index = bisect_right(ends, width, key=lambda end: measure(f"{text[:end]}…")[0]) - 1
+                    return f"{text[: ends[max(0, index)]]}…"
+
+    @staticmethod
+    def gradient(rect: Rect, bottom: Color, top: Color) -> None:
+        """Draws a vertical fade between display colors over the active projection."""
+        shader, quad = _gradient()
+        with Canvas.mapped(rect), Canvas.blended("ALPHA_PREMULT"):
+            draw_batch(quad, configured((shader, UNCLIPPED), partial(shader.uniform_float, "bottomColor", bottom), partial(shader.uniform_float, "topColor", top)))
 
     # --- [PRIMITIVES]
 
@@ -296,26 +360,22 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True):
         with Canvas.mapped(rect), Canvas.blended(blend):
             draw_batch(_textured(), configured((shader, UNCLIPPED), partial(shader.uniform_sampler, "image", texture), partial(shader.uniform_float, "color", color)))
 
-    def checkered(self, rect: Rect, checker: Checker) -> None:
-        """Draws the transparency checker as indexed cell quads, clipping edge cells to the rectangle, an empty rectangle holding no cell to draw."""
-        size = float(checker.cell)
-        left, bottom = numpy.meshgrid(rect.x + numpy.arange(math.ceil(rect.width / size)) * size, rect.y + numpy.arange(math.ceil(rect.height / size)) * size)
-        match left.size:
-            case 0:
-                return
-            case _:
-                pass
-        right, top = numpy.minimum(left + size, rect.x + rect.width), numpy.minimum(bottom + size, rect.y + rect.height)
-        corners = numpy.stack((left, bottom, right, bottom, right, top, left, top), axis=-1).reshape(-1, 2).astype(numpy.float32)
-        rows, columns = numpy.indices(left.shape, sparse=True)
-        odd = ((rows + columns) % 2).reshape(-1, 1).astype(bool)
-        tints = numpy.repeat(numpy.where(odd, numpy.asarray(checker.primary, numpy.float32), numpy.asarray(checker.secondary, numpy.float32)), 4, axis=0)
-        indices = (numpy.arange(left.size, dtype=numpy.uint32)[:, None, None] * 4 + numpy.array(((0, 1, 2), (0, 2, 3)), numpy.uint32)).reshape(-1, 3)
-        program = self.shader("FLAT_COLOR")
-        batch = batch_for_shader(
-            program[0], "TRIS", {"pos": gpu.types.Buffer("FLOAT", corners.shape, memoryview(corners)), "color": gpu.types.Buffer("FLOAT", tints.shape, memoryview(tints))}, indices=memoryview(indices)
-        )
-        draw_batch(batch, program)
+    @staticmethod
+    def checkered(rect: Rect, checker: Checker) -> None:
+        """Draws the transparency checker in one rectangle at the theme's device-pixel cell size."""
+        if rect.width <= 0.0 or rect.height <= 0.0 or checker.cell <= 0:
+            return
+        shader, quad = _checker()
+        with Canvas.mapped(rect):
+            draw_batch(
+                quad,
+                configured(
+                    (shader, UNCLIPPED),
+                    partial(shader.uniform_float, "gridSize", (rect.width / checker.cell, rect.height / checker.cell)),
+                    partial(shader.uniform_float, "primary", checker.primary),
+                    partial(shader.uniform_float, "secondary", checker.secondary),
+                ),
+            )
 
 
 # --- [OFFSCREENS]
@@ -446,47 +506,68 @@ def viewed(
     Returns:
         Top-first RGBA at the native resource's dimensions, or editor, transform and drawing faults.
     """
-    space = option.of_optional(try_downcast(bpy.types.SpaceView3D, located.area.spaces.active))
+    render = scene.render
 
-    def painted(editor: bpy.types.SpaceView3D, region: bpy.types.Region, view: Matrix) -> Outcome[NDArray[numpy.float32]]:
-        overlay = editor.overlay
+    def read(_: gpu.types.GPUTexture) -> Outcome[NDArray[numpy.float32]]:
         with ExitStack() as stack:
-            stack.callback(setattr, overlay, "show_overlays", overlay.show_overlays)
             stack.callback(gpu.state.viewport_set, *gpu.state.viewport_get())
             stack.callback(gpu.state.scissor_set, *gpu.state.scissor_get())
             buffer.bind()
             stack.callback(buffer.unbind)
-            overlay.show_overlays = False
+            return captured(Rect(x=0.0, y=0.0, width=float(buffer.width), height=float(buffer.height)))
+
+    with located.override:
+        graph = typed(bpy.types.Depsgraph, view_layer, view_layer.depsgraph)
+    return (
+        graph
+        .bind(lambda depsgraph: CameraProjection.of(camera, depsgraph, size=(buffer.width, buffer.height), pixel_aspect=(render.pixel_aspect_x, render.pixel_aspect_y)))
+        .bind(lambda projection: viewport_texture(buffer, located, scene, view_layer, projection, do_color_management=do_color_management, draw_background=draw_background))
+        .bind(read)
+    )
+
+
+def viewport_texture(
+    buffer: gpu.types.GPUOffScreen,
+    located: Located,
+    scene: bpy.types.Scene,
+    view_layer: bpy.types.ViewLayer,
+    projection: CameraProjection,
+    *,
+    do_color_management: bool = True,
+    draw_background: bool = True,
+    draw_overlays: bool = False,
+) -> Outcome[gpu.types.GPUTexture]:
+    """Draws an evaluated capture into a reusable native offscreen without reading pixels back to the CPU.
+
+    Call under the 3D View window's graphics context outside its draw callbacks.
+
+    Returns:
+        Texture owned by the offscreen, or the host refusal.
+    """
+
+    def painted(editor: bpy.types.SpaceView3D, region: bpy.types.Region, view: Matrix) -> Outcome[gpu.types.GPUTexture]:
+        overlay = editor.overlay
+        with msgspec.structs.replace(located, region=Some(region)).override, ExitStack() as stack:
+            stack.callback(gpu.state.viewport_set, *gpu.state.viewport_get())
+            stack.callback(gpu.state.scissor_set, *gpu.state.scissor_get())
+            if overlay.show_overlays != draw_overlays:
+                stack.callback(setattr, overlay, "show_overlays", overlay.show_overlays)
+                overlay.show_overlays = draw_overlays
             return (
-                catch(buffer.draw_view3d, exception=RuntimeError)(
-                    scene,
-                    view_layer,
-                    editor,
-                    region,
-                    view,
-                    camera.calc_matrix_camera(view_layer.depsgraph, x=buffer.width, y=buffer.height),
-                    do_color_management=do_color_management,
-                    draw_background=draw_background,
-                )
+                catch(buffer.draw_view3d, exception=RuntimeError)(scene, view_layer, editor, region, view, projection.matrix, do_color_management=do_color_management, draw_background=draw_background)
                 .map_error(partial(Fault.of, Refusal.REFUSED, "gpu.types.GPUOffScreen.draw_view3d"))
-                .bind(lambda _: captured(Rect(x=0.0, y=0.0, width=float(buffer.width), height=float(buffer.height))))
+                .map(lambda _: buffer.texture_color)
             )
 
-    def framed(editor: bpy.types.SpaceView3D) -> Outcome[NDArray[numpy.float32]]:
-        return (
+    return typed(bpy.types.SpaceView3D, located.area, located.area.spaces.active).bind(
+        lambda editor: (
             located.region
+            .filter(lambda region: region.type == "WINDOW")
             .map(Ok)
             .default_with(lambda: region_in(located.area))
-            .bind(
-                lambda region: (
-                    catch(camera.matrix_world.normalized().inverted, exception=ValueError)()
-                    .map_error(partial(Fault.of, Refusal.REFUSED, "mathutils.Matrix.inverted"))
-                    .bind(partial(painted, editor, region))
-                )
-            )
+            .bind(lambda region: projection.view.bind(partial(painted, editor, region)))
         )
-
-    return space.to_result_with(partial(Fault.of, Reason.ABSENT, located.area, member=bpy.types.SpaceView3D)).bind(framed)
+    )
 
 
 def captured(rect: Rect) -> Outcome[NDArray[numpy.float32]]:
@@ -498,8 +579,11 @@ def captured(rect: Rect) -> Outcome[NDArray[numpy.float32]]:
     Returns:
         Top-first float32 RGBA plane, refusal fault for a rectangle the framebuffer cannot read.
     """
+    x, y, width, height = rect.pixels
+    if width <= 0 or height <= 0:
+        return Error(Fault.of(Reason.OUTSIDE, "Framebuffer capture", rect, member="non-empty pixel rectangle"))
     return (
-        catch(gpu.state.active_framebuffer_get().read_color, exception=ValueError)(round(rect.x), round(rect.y), round(rect.width), round(rect.height), 4, 0, "FLOAT")
+        catch(gpu.state.active_framebuffer_get().read_color, exception=ValueError)(x, y, width, height, 4, 0, "FLOAT")
         .map(lambda read: numpy.ascontiguousarray(numpy.asarray(read, numpy.float32)[::-1]))
         .map_error(partial(Fault.of, Refusal.REFUSED, "gpu.types.GPUFrameBuffer.read_color"))
     )
@@ -549,6 +633,47 @@ def _textured() -> gpu.types.GPUBatch:
     return batch_for_shader(gpu.shader.from_builtin("IMAGE_COLOR"), "TRI_STRIP", {"pos": QUAD, "texCoord": QUAD})
 
 
+@cache
+def _gradient() -> tuple[gpu.types.GPUShader, gpu.types.GPUBatch]:
+    """Builds the unit rectangle for a color fade with associated output."""
+    interface = gpu.types.GPUStageInterfaceInfo("vertical_fade")
+    interface.smooth("FLOAT", "heightFraction")
+    info = gpu.types.GPUShaderCreateInfo()
+    info.vertex_in(0, "VEC2", "pos")
+    info.vertex_out(interface)
+    info.push_constant("MAT4", "ModelViewProjectionMatrix")
+    info.push_constant("BOOL", "srgbTarget")
+    info.push_constant("VEC4", "bottomColor")
+    info.push_constant("VEC4", "topColor")
+    info.fragment_out(0, "VEC4", "fragColor")
+    info.vertex_source("void main() { heightFraction = pos.y; gl_Position = ModelViewProjectionMatrix * vec4(pos, 0.0, 1.0); }")
+    info.fragment_source(
+        DECODED + "void main() { fragColor = mix(vec4(targeted(bottomColor.rgb) * bottomColor.a, bottomColor.a), vec4(targeted(topColor.rgb) * topColor.a, topColor.a), heightFraction); }"
+    )
+    shader = gpu.shader.create_from_info(info)
+    return shader, batch_for_shader(shader, "TRI_STRIP", {"pos": QUAD})
+
+
+@cache
+def _checker() -> tuple[gpu.types.GPUShader, gpu.types.GPUBatch]:
+    """Builds a checker shader whose cell size is independent of geometry density."""
+    interface = gpu.types.GPUStageInterfaceInfo("transparency_checker")
+    interface.smooth("VEC2", "grid")
+    info = gpu.types.GPUShaderCreateInfo()
+    info.vertex_in(0, "VEC2", "pos")
+    info.vertex_out(interface)
+    info.push_constant("MAT4", "ModelViewProjectionMatrix")
+    info.push_constant("BOOL", "srgbTarget")
+    info.push_constant("VEC2", "gridSize")
+    info.push_constant("VEC4", "primary")
+    info.push_constant("VEC4", "secondary")
+    info.fragment_out(0, "VEC4", "fragColor")
+    info.vertex_source("void main() { grid = pos * gridSize; gl_Position = ModelViewProjectionMatrix * vec4(pos, 0.0, 1.0); }")
+    info.fragment_source(DECODED + "void main() { vec4 ink = mix(secondary, primary, mod(floor(grid.x) + floor(grid.y), 2.0)); fragColor = vec4(targeted(ink.rgb), ink.a); }")
+    shader = gpu.shader.create_from_info(info)
+    return shader, batch_for_shader(shader, "TRI_STRIP", {"pos": QUAD})
+
+
 def programs(*clears: Callable[[], None]) -> Resource[None]:
     """Holds memoized GPU programs while an extension's registration stands.
 
@@ -575,7 +700,7 @@ def programs(*clears: Callable[[], None]) -> Resource[None]:
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-PROGRAMS: Final = programs(_rounded.cache_clear, _textured.cache_clear)
+PROGRAMS: Final = programs(_rounded.cache_clear, _textured.cache_clear, _gradient.cache_clear, _checker.cache_clear)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
@@ -598,4 +723,5 @@ __all__ = [
     "draw_batch",
     "programs",
     "viewed",
+    "viewport_texture",
 ]

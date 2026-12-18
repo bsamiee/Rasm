@@ -1,5 +1,6 @@
 using System.Globalization;
 using NodaTime.Text;
+using Rasm.UI.Typography;
 using UnitsNet;
 using UnitsNet.Units;
 
@@ -78,6 +79,9 @@ public sealed record QuantityFormat(CultureInfo Culture) {
         return unit.Fold(figure, static (text, held) => string.Join(' ', text, held));
     }
 
+    internal string Write(Notation notation, Seq<double> values)
+        => Culture.TextInfo.Listed(values.Map(value => Write(notation, value)));
+
     public (string Figure, Option<string> Unit) Parts(Notation notation, double value) {
         double amount = value / notation.Raised(SpatialFactor);
         return Written(notation, amount).IfNone(() => notation switch {
@@ -93,23 +97,27 @@ public sealed record QuantityFormat(CultureInfo Culture) {
         string held = text.Trim();
         string percent = Culture.NumberFormat.PercentSymbol;
         double factor = notation.Raised(SpatialFactor);
-        Option<Fin<double>> hosted = Parsed(notation, text);
+        string expression = notation is Notation.Number { Suffix.Length: > 0, Suffix: var suffix } && held.EndsWith(suffix, StringComparison.Ordinal)
+            ? held[..^suffix.Length].TrimEnd() : held;
         Option<UnitInfo> unit = notation.UnitInfo;
-        Option<double> decoded = hosted.Bind(static parsed => parsed.ToOption())
-            || unit.Bind(info => Quantity.TryParse(Culture, info.QuantityInfo.QuantityType, held, out IQuantity? parsed)
-                ? Some(UnitConverter.Default.ConvertValue(parsed.Value, parsed.UnitKey, info.QuantityInfo.BaseUnitInfo.UnitKey).ToDouble()) : None)
-            || (notation is Notation.Time && s_time(Culture).Parse(held).TryGetValue(NodaTime.Duration.Zero, out NodaTime.Duration span)
-                ? Some(span.TotalSeconds) : None)
-            || (held.EndsWith(percent, StringComparison.Ordinal) ? Evaluated(held[..^percent.Length]).Map(value => whole / factor * value / 100d) : None);
-        return (decoded.Map(Fin.Succ) || hosted).IfNone(() =>
-            Evaluated(notation is Notation.Number { Suffix: var suffix } && held.EndsWith(suffix, StringComparison.Ordinal) ? held[..^suffix.Length] : held)
-                .Map(number => unit.Map(info => UnitConverter.Default.ConvertValue(number,
-                    info.UnitKey, info.QuantityInfo.BaseUnitInfo.UnitKey).ToDouble()).IfNone(number))
-                .ToFin(Fault.Of(UIReason.Unreadable, text))).Map(value => value * factor);
+        Option<double> measured = unit.Bind(info => Quantity.TryParse(Culture, info.QuantityInfo.QuantityType, held, out IQuantity? parsed)
+            ? Some(UnitConverter.Default.ConvertValue(parsed.Value, parsed.UnitKey, info.QuantityInfo.BaseUnitInfo.UnitKey).ToDouble()) : None);
+        Option<double> relative = percent.Length > 0 && held.EndsWith(percent, StringComparison.Ordinal)
+            ? measured || Evaluated(held[..^percent.Length]).Map(value => whole / factor * value * Scale.Percent.Step) : None;
+        Option<double> elapsed = notation is Notation.Time && s_time(Culture).Parse(held).TryGetValue(NodaTime.Duration.Zero, out NodaTime.Duration span)
+            ? Some(span.TotalSeconds) : None;
+        return (relative || elapsed).Map(Fin.Succ).IfNone(() => {
+            Option<Fin<double>> hosted = Parsed(notation, expression);
+            return hosted.Match(
+                Some: result => notation is Notation.Number ? result.BindFail(_ => Evaluated(expression).ToFin(Fault.Of(UIReason.Unreadable, text))) : result,
+                None: () => (measured || Evaluated(expression).Map(number => unit.Map(info => UnitConverter.Default.ConvertValue(number,
+                    info.UnitKey, info.QuantityInfo.BaseUnitInfo.UnitKey).ToDouble()).IfNone(number))).ToFin(Fault.Of(UIReason.Unreadable, text)));
+        }).Map(value => value * factor)
+            .Bind<double>(value => double.IsFinite(value) ? value : Fault.Of(UIReason.Range, text));
     }
 
     internal Fin<Seq<double>> Read(Scale scale, Seq<double> current, string text) {
-        Seq<string> parts = toSeq(text.Split(Culture.TextInfo.ListSeparator, StringSplitOptions.TrimEntries));
+        Seq<string> parts = current.Count is 1 ? [text.Trim()] : toSeq(text.Split(Culture.TextInfo.ListSeparator, StringSplitOptions.TrimEntries));
         if (parts.Count != current.Count) return Fault.Of(UIReason.Unreadable, text);
 
         Option<double> whole = scale.Whole;
@@ -117,7 +125,7 @@ public sealed record QuantityFormat(CultureInfo Culture) {
         Notation notation = scale.Notation;
         string percent = Culture.NumberFormat.PercentSymbol;
         return parts.Zip(current).Traverse(part => spans && part.First.EndsWith(percent, StringComparison.Ordinal)
-            ? Read(Scale.Free.Notation, 1d, part.First).Map(share => scale.Moved(scale.Ends.Low, share, Gear.Normal))
+            ? Read(Scale.Free.Notation, 1d, part.First).Map(scale.AtShare)
             : Read(notation, whole.IfNone(part.Second), part.First)).As();
     }
 

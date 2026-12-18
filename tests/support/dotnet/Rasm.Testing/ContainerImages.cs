@@ -1,26 +1,42 @@
+using System.Collections.Frozen;
+using System.Security.Cryptography;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 
 namespace Rasm.Testing;
 
-public sealed record ContainerImages(
-    [property: JsonPropertyName("clickhouse")] string ClickHouse,
-    [property: JsonPropertyName("rustfs")] string RustFs,
-    string PgBouncer,
-    string Valkey,
-    string PostgresTextSearch) {
-    public static ContainerImages Pinned { get; } = ReadManifest();
+public static class ContainerImages {
+    private const string ManifestName = "package.json";
+    private const string ImagePath = "nx.metadata.docker.images";
+    private static readonly Lazy<FrozenDictionary<string, string>> s_images = new(() => {
+        using Stream stream = typeof(ContainerImages).Assembly.GetManifestResourceStream(ManifestName)
+            ?? throw new InvalidOperationException($"Missing embedded {ManifestName} for container image pins.");
+        return ReadManifest(stream);
+    });
 
-    private static ContainerImages ReadManifest() {
-        using Stream manifest = typeof(ContainerImages).Assembly.GetManifestResourceStream(typeof(ContainerImages), "package.json")
-            ?? throw new InvalidOperationException("Missing embedded package.json for container image pins.");
-        using JsonDocument document = JsonDocument.Parse(manifest);
-        return document.RootElement.GetProperty("nx").GetProperty("metadata").GetProperty("docker").GetProperty("images")
-            .Deserialize(ImageManifestJson.Default.ContainerImages)
-            ?? throw new JsonException("nx.metadata.docker.images must contain image pins.");
+    public static string Pinned(string name) => s_images.Value.TryGetValue(name, out string? reference)
+        ? reference
+        : throw new KeyNotFoundException($"{ManifestName} {ImagePath} has no image named '{name}'.");
+
+    internal static FrozenDictionary<string, string> ReadManifest(Stream manifest) {
+        using JsonDocument document = JsonDocument.Parse(manifest, new JsonDocumentOptions { AllowDuplicateProperties = false });
+        JsonElement images = ImagePath.Split('.').Aggregate(document.RootElement, static (element, property) =>
+            element.ValueKind == JsonValueKind.Object && element.TryGetProperty(property, out JsonElement child) && child.ValueKind == JsonValueKind.Object
+                ? child
+                : throw new InvalidDataException($"{ManifestName} must define the {ImagePath} object."));
+        return images.EnumerateObject().ToFrozenDictionary(
+            static image => image.Name,
+            static image => image.Value.ValueKind == JsonValueKind.String && image.Value.GetString() is { } reference && HasDigest(reference)
+                ? reference
+                : throw new InvalidDataException($"{ManifestName} {ImagePath}.{image.Name} must specify an image with a SHA-256 digest."),
+            StringComparer.Ordinal);
+
+        static bool HasDigest(string reference) {
+            const string algorithm = "@sha256:";
+            int separator = reference.IndexOf('@');
+            ReadOnlySpan<char> suffix = separator > 0 ? reference.AsSpan(separator) : [];
+            return suffix.Length == algorithm.Length + SHA256.HashSizeInBytes * 2 &&
+                suffix.StartsWith(algorithm, StringComparison.Ordinal) &&
+                suffix[algorithm.Length..].IndexOfAnyExcept("0123456789abcdef") < 0;
+        }
     }
 }
-
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.KebabCaseLower, RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true)]
-[JsonSerializable(typeof(ContainerImages))]
-internal sealed partial class ImageManifestJson : JsonSerializerContext;

@@ -1,7 +1,6 @@
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
-using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Intersections;
 
 namespace Rasm.RhinoCommon.Modeling.Planar;
@@ -13,41 +12,51 @@ public sealed record RailOutlines(Seq<Line> Cuts) : IOperation<(Curve Inner, Cur
 
     public IO<Shapes<Curve>> Run(Conditions conditions, (Curve Inner, Curve Outer) subject)
         => Calls.OnGeometry([subject.Inner, subject.Outer],
-            from cuts in Calls.Each(Cuts.Map((line, index) =>
+            Calls.Each(Cuts.Map((line, index) =>
                 from inner in Crossing(conditions, subject.Inner, line, line.From, index)
                 from outer in Crossing(conditions, subject.Outer, line, line.To, index)
-                select (Inner: inner, Outer: outer, Index: index)))
-            from spans in IO.lift(Spans.Match(
-                Some: spans => Calls.Each(spans, (span, index) =>
-                    Fault.Unless(span.From >= 0 && span.From < cuts.Count && span.To >= 0 && span.To < cuts.Count, RhinoReason.OutOfRange, span, index).Map(_ => span)),
+                select (Inner: inner.Parameter, Outer: outer.Parameter)))
+                .Bind(stations => Outlines(conditions, subject, stations, Spans)));
+
+    public static IO<Shapes<Curve>> AtParameters(Conditions conditions, (Curve Inner, Curve Outer) rails,
+        Seq<(double Inner, double Outer)> stations, Option<Seq<(int From, int To)>> spans = default)
+        => Calls.OnGeometry([rails.Inner, rails.Outer], Outlines(conditions, rails, stations, spans));
+
+    private static IO<Shapes<Curve>> Outlines(Conditions conditions, (Curve Inner, Curve Outer) rails,
+        Seq<(double Inner, double Outer)> stations, Option<Seq<(int From, int To)>> spans)
+        => from cuts in IO.lift(() => Calls.Each(stations, (at, index) =>
+                from within in Fault.Unless(Rhino.RhinoMath.IsValidDouble(at.Inner) && rails.Inner.Domain.IncludesParameter(at.Inner)
+                    && Rhino.RhinoMath.IsValidDouble(at.Outer) && rails.Outer.Domain.IncludesParameter(at.Outer), RhinoReason.OutOfRange, at, index)
+                let cut = new Line(rails.Inner.PointAt(at.Inner), rails.Outer.PointAt(at.Outer))
+                from valid in Fault.Unless(cut.IsValid, RhinoReason.Invalid, cut, index)
+                select (At: at, Cut: cut)))
+           from selected in IO.lift(spans.Match(
+                Some: chosen => Calls.Each(chosen, (span, index) =>
+                    Fault.Unless(span.From != span.To && span.From >= 0 && span.From < cuts.Count && span.To >= 0 && span.To < cuts.Count,
+                        RhinoReason.OutOfRange, span, index).Map(_ => span)),
                 None: () => {
-                    Seq<int> ordered = toSeq(cuts.OrderBy(static cut => cut.Inner.Parameter)).Map(static cut => cut.Index).Strict();
+                    Seq<int> ordered = toSeq(stations.Index().OrderBy(static cut => cut.Item.Inner).Select(static cut => cut.Index)).Strict();
                     return ordered.Zip(ordered.Tail, static (first, second) => (From: first, To: second));
                 }))
-            let aligned = Curve.DoDirectionsMatch(subject.Inner, subject.Outer)
-            from outlines in Scopes.Transfer(spans.Map((span, index) => (First: cuts[span.From], Last: cuts[span.To], Span: span, Index: index))
-                .Map(row => (from inner in Between(subject.Inner, row.First.Inner.Parameter, row.Last.Inner.Parameter, backward: false)
-                             from outer in Between(subject.Outer, row.Last.Outer.Parameter, row.First.Outer.Parameter, backward: aligned)
-                             from end in Scopes.Acquired(Calls.Of<Curve>(() => new LineCurve(row.Last.Inner.Point, row.Last.Outer.Point)))
-                             from start in Scopes.Acquired(Calls.Of<Curve>(() => new LineCurve(row.First.Outer.Point, row.First.Inner.Point)))
-                             from joined in new CurveCombination.Joined { PreserveDirection = true }.Run(conditions, [inner, end, outer, start])
-                             from closed in Scopes.Transfer(joined.Only, curve => IO.lift(Fault.Unless(curve.IsClosed, RhinoReason.Declined, row.Span, row.Index).Map(_ => curve)))
+           from aligned in IO.lift(() => rails.Outer.IsClosed && Curve.DoDirectionsMatch(rails.Inner, rails.Outer))
+           from outlines in Scopes.Transfer(selected.Map((span, index) => (First: cuts[span.From], Last: cuts[span.To], Span: span, Index: index))
+                .Map(row => (from inner in Scopes.Acquired(Between(rails.Inner, row.First.At.Inner, row.Last.At.Inner, backward: false))
+                             from outer in Scopes.Acquired(Between(rails.Outer, row.Last.At.Outer, row.First.At.Outer, backward: aligned))
+                             from end in Scopes.Acquired(Calls.Of<Curve>(() => new LineCurve(row.Last.Cut)))
+                             from start in Scopes.Acquired(Calls.Of<Curve>(() => new LineCurve(row.First.Cut.To, row.First.Cut.From)))
+                             from joined in Calls.Many(() => Curve.JoinCurves([inner, end, outer, start],
+                                 conditions.Tolerances.Absolute, preserveDirection: true), minimum: 0)
+                             from closed in Scopes.Transfer(new Shapes<Curve>(joined).Only,
+                                 curve => IO.lift(Fault.Unless(curve.IsClosed, RhinoReason.Declined, row.Span, row.Index).Map(_ => curve)))
                              select closed).Bracket()))
-            select new Shapes<Curve>(outlines) { Sources = spans.Map(static span => Seq(span.From, span.To)).Strict() });
+           select new Shapes<Curve>(outlines) { Sources = selected.Map(static span => Seq(span.From, span.To)).Strict() };
 
-    private static IO<Curve> Between(Curve rail, double start, double end, bool backward) {
-        bool reverse = rail.IsClosed ? backward : start > end;
-        return from piece in Scopes.Acquired(Calls.Of(() => reverse ? rail.Trim(end, start) : rail.Trim(start, end)))
-               from oriented in when(reverse, Calls.Accepted(piece.Reverse)).As()
-               select piece;
-    }
+    private static IO<Curve> Between(Curve rail, double start, double end, bool backward)
+        => IO.lift(() => rail.IsClosed ? backward : start > end)
+            .Bind(reverse => Scopes.Transfer(Calls.Of(() => reverse ? rail.Trim(end, start) : rail.Trim(start, end)), piece =>
+                when(reverse, Calls.Accepted(piece.Reverse)).As().Map(_ => piece)));
 
     internal static IO<(double Parameter, Point3d Point)> Crossing(Conditions conditions, Curve rail, Line cut, Point3d end, int index)
         => new CurveCrossing.WithLine(cut).Run(conditions, rail)
-            .Bind(crossed => IO.lift(crossed.Nearest(end).MapFail(missing => Fault.Of(RhinoReason.Missing, cut, index, missing))))
-            .Map(nearest => nearest switch {
-                CurveEvent.Touch touch => (touch.Parameter, touch.OnCurve),
-                CurveEvent.Overlap overlap when end.DistanceTo(overlap.OnCurve.End) < end.DistanceTo(overlap.OnCurve.Start) => (overlap.Domain.T1, overlap.OnCurve.End),
-                CurveEvent.Overlap overlap => (overlap.Domain.T0, overlap.OnCurve.Start),
-            });
+            .Bind(crossed => IO.lift(() => crossed.Nearest(rail, end).MapFail(missing => Fault.Of(RhinoReason.Missing, cut, index, missing))));
 }

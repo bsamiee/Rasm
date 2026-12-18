@@ -19,45 +19,44 @@ target_link_libraries(rasm-test-catch2 INTERFACE Catch2::Catch2 magic_enum::magi
 # --- [DISCOVERY] ------------------------------------------------------------------------
 
 function(catch2_suite target)
-    cmake_parse_arguments(PARSE_ARGV 1 test "GPU" "TIMEOUT" "")
-    if(test_UNPARSED_ARGUMENTS OR test_KEYWORDS_MISSING_VALUES)
+    cmake_parse_arguments(PARSE_ARGN test "GPU" "TIMEOUT" "")
+    if(test_UNPARSED_ARGUMENTS OR test_KEYWORDS_MISSING_VALUES OR (DEFINED test_TIMEOUT AND test_TIMEOUT STREQUAL ""))
         message(FATAL_ERROR "Use catch2_suite(target [GPU] [TIMEOUT seconds])")
     endif()
     set(properties "")
     if(DEFINED test_TIMEOUT)
         list(APPEND properties TIMEOUT "${test_TIMEOUT}")
     endif()
-    target_link_libraries(${target} PRIVATE rasm-test-catch2 Catch2::Catch2WithMain)
-    catch_discover_tests(${target} DISCOVERY_MODE PRE_TEST TEST_PREFIX "${target}::" EXTRA_ARGS --warn=NoAssertions ADD_TAGS_AS_LABELS SKIP_IS_FAILURE PROPERTIES ${properties})
+    set(environment BAZEL_TEST=1)
     if(test_GPU)
-        set(validation "${CMAKE_CURRENT_BINARY_DIR}/${target}-metal-validation.cmake")
-        file(
-            CONFIGURE
-            OUTPUT "${validation}"
-            CONTENT
-                [[
-if(@target@_TESTS)
-    set_tests_properties(
-        ${@target@_TESTS}
-        PROPERTIES
-            RESOURCE_LOCK gpu
-            ENVIRONMENT "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1;MTL_SHADER_VALIDATION_ABORT_ON_FAULT=1"
-    )
-endif()
-]]
-            @ONLY
-        )
-        set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${validation}")
+        list(APPEND properties RESOURCE_LOCK gpu)
+        list(APPEND environment MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1 MTL_SHADER_VALIDATION_ABORT_ON_FAULT=1)
     endif()
+    string(JOIN [=[\\\\$<SEMICOLON>]=] environment ${environment})
+    target_link_libraries(${target} PRIVATE rasm-test-catch2 Catch2::Catch2WithMain)
+    catch_discover_tests(
+        ${target}
+        DISCOVERY_MODE PRE_TEST
+        TEST_PREFIX "${target}::"
+        EXTRA_ARGS --warn=NoAssertions
+        ADD_TAGS_AS_LABELS
+        SKIP_IS_FAILURE
+        PROPERTIES ENVIRONMENT "${environment}" ${properties}
+    )
 endfunction()
 
 function(fuzz_suite target)
-    cmake_parse_arguments(PARSE_ARGV 1 fuzz "" "SEEDS" "LIBRARIES;OPTIONS")
+    cmake_parse_arguments(PARSE_ARGN fuzz "" "SEEDS" "LIBRARIES;OPTIONS")
     if(fuzz_UNPARSED_ARGUMENTS OR fuzz_KEYWORDS_MISSING_VALUES OR NOT fuzz_SEEDS OR NOT fuzz_LIBRARIES)
         message(FATAL_ERROR "Use fuzz_suite(target SEEDS directory LIBRARIES targets... [OPTIONS flags...])")
     endif()
     if(NOT "fuzzer-no-link" IN_LIST TOOLCHAIN_SANITIZERS)
         return()
+    endif()
+    cmake_path(ABSOLUTE_PATH fuzz_SEEDS NORMALIZE OUTPUT_VARIABLE corpus)
+    file(GLOB seeds CONFIGURE_DEPENDS LIST_DIRECTORIES false "${corpus}/*")
+    if(NOT seeds)
+        message(FATAL_ERROR "${target} has no seed files in '${corpus}'")
     endif()
     add_executable(${target})
     target_link_libraries(${target} PRIVATE ${fuzz_LIBRARIES})
@@ -65,10 +64,17 @@ function(fuzz_suite target)
     if(CMAKE_OBJCXX_COMPILER_LOADED)
         set_target_properties(${target} PROPERTIES LINKER_LANGUAGE OBJCXX)
     endif()
+    foreach(seed IN LISTS seeds)
+        cmake_path(GET seed FILENAME input)
+        set(case "${target}::${input}")
+        add_test(NAME "${case}" COMMAND ${target} ${fuzz_OPTIONS} -runs=1 -max_len=0 "${seed}")
+        set_tests_properties("${case}" PROPERTIES FIXTURES_SETUP "${target}::seeds" REQUIRED_FILES "${seed}")
+    endforeach()
     add_test(
-        NAME ${target}
+        NAME "${target}"
         COMMAND
-            ${target} -runs=100000 -seed=1 ${fuzz_OPTIONS} -create_missing_dirs=1 "-artifact_prefix=${CMAKE_SOURCE_DIR}/.artifacts/crashes/${target}-" "${CMAKE_CURRENT_BINARY_DIR}/${target}_corpus"
-            "${fuzz_SEEDS}"
+            ${target} -runs=100000 -seed=1 ${fuzz_OPTIONS} -create_missing_dirs=1 "-artifact_prefix=${CMAKE_SOURCE_DIR}/.artifacts/crashes/${target}-"
+            "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/${target}_corpus" "${corpus}"
     )
+    set_tests_properties("${target}" PROPERTIES FIXTURES_REQUIRED "${target}::seeds")
 endfunction()

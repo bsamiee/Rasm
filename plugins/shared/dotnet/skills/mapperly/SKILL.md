@@ -170,10 +170,10 @@ Mapping form decides who owns the target while its members are written:
 - Types with invariants that depend on assignments after construction take a hand-written factory
 - Object factories are pure and synchronous, take at most one parameter, and the first matching signature wins
 - Mapperly's `[ObjectFactory]` creates a target, and Thinktecture's `[ObjectFactory<T>]` converts a value object
-- Direct assignment shares the source reference, valid where the whole reachable graph is immutable
+- Use direct assignment when the target shares the source's ownership contract. Copy nested mutable values when either side can edit them
 
 `UseReferenceHandling = true` maps graphs with cycles or shared identity through one `IReferenceHandler` per call, and needs the package's runtime assets:
-- Constructor and `init` members run before registration and close no cycle
+- Constructor and `init` members run before registration. A cycle through one needs a separately constructed graph or an identity projection
 - Parameters marked `[ReferenceHandler]` pass a handler into the mapping and its user mappings
 
 ## [06]-[PROJECTIONS]
@@ -186,8 +186,9 @@ Query projections are expression trees a provider translates, declared in the da
 - Property-null options stay outside projections, and the read model matches storage nullability
 - Object factories, dictionaries, deep cloning, and reference handling stay in memory (`RMG029`)
 - Enum strategies a provider cannot translate report `RMG032` and emit a value cast
-- Unmatched derived projections return `default(TTarget)`
-- Validation, LanguageExt composition, and effects run after `ToListAsync`
+- Filter to supported source cases before a derived projection. An unmatched case yields `default(TTarget)`
+- Keep filters, sorting, paging, and projection in the provider query. Refine values and compose effects on the materialized rows
+- Keep paging order stable with a unique tie-breaker and derive the cursor from the same projected ordering fields
 
 ## [07]-[CONVERSIONS]
 

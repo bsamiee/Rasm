@@ -1,32 +1,59 @@
 using Eto.Drawing;
 using Grasshopper2.Doc;
 using Grasshopper2.Eto.Drawing;
+using Grasshopper2.UI.Canvas;
 using Grasshopper2.UI.Icon;
 using Grasshopper2.UI.InputPanel;
 using Grasshopper2.UI.Skinning;
 using Grasshopper2.Undo;
 using GrasshopperIO;
+using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Objects;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.UI.Editing;
+using Rasm.UI.Interfaces;
 
 namespace Rasm.Grasshopper.Canvases;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record CanvasObjectDefinition<TState>(Guid Id, TState Initial, Func<CanvasObjectScope<TState>, Body> Content) : ObjectDefinition(Id) where TState : notnull {
+    public CanvasObjectDefinition(Guid id, TState initial, Interface<TState> controls, TimeProvider clock)
+        : this(id, initial, scope => InterfaceBody.Of(clock, controls, _ => FinSucc(scope.Source))) { }
+
     internal override (int Inputs, int Outputs) Sides => (0, 0);
 
     internal override Fin<Type> Host<TMarker>() => typeof(CanvasObjectHost<TMarker, TState>);
 }
 
-public sealed record CanvasObjectScope<TState>(IDocumentObject Owner, Preference<TState> State) where TState : notnull {
-    public IO<Unit> Update(VerbNoun name, Func<TState, TState> change, Guid gesture)
-        => from prior in State.Read
-           let next = change(prior)
-           from stored in unless(Conversions.Same(prior, next), ObjectValue.Written(Owner, new Name(nameof(IStateHost.State)), next, name, gesture)).As()
-           select unit;
+public sealed class CanvasObjectScope<TState> where TState : notnull {
+    private static readonly Name s_key = new(nameof(IStateHost.State));
+
+    internal CanvasObjectScope(IDocumentObject owner, TState initial) {
+        Owner = owner;
+        State = ObjectValue.Of(owner, s_key, initial, owner.Nomen);
+        Source = State.State with { Write = commit => Updated((commit.Name, Owner.Nomen.Name), commit.Change, None) };
+    }
+
+    public IDocumentObject Owner { get; }
+    public Preference<TState> State { get; }
+    public StateSource<TState> Source { get; }
+
+    public IO<Unit> Update(VerbNoun name, Func<TState, TState> change, Option<Guid> gesture = default)
+        => Updated(name, prior => FinSucc(change(prior)), gesture);
+
+    public IO<Unit> Edit(Canvas canvas, RectangleF frame)
+        => (from current in State.Read
+            from edited in CanvasView.Edit(canvas, frame, Owner, current, next =>
+                Seq<DocumentEdit>(new DocumentEdit.Change(new ObjectQuery.Ids(Owner.InstanceId), ObjectValue.Storing(s_key, next, Guid.NewGuid()))))
+            select unit).OnMainThread;
+
+    private IO<Unit> Updated(VerbNoun name, Func<TState, Fin<TState>> change, Option<Guid> gesture)
+        => (from prior in State.Read
+            from next in IO.lift(() => change(prior))
+            from stored in unless(Conversions.Same(prior, next), ObjectValue.Written(Owner, s_key, next, name, gesture.IfNone(Guid.NewGuid))).As()
+            select unit).OnMainThread;
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -38,6 +65,7 @@ public sealed class CanvasObjectHost<TMarker, TState> : DocumentObject, ICustomI
 
     private static readonly CanvasObjectDefinition<TState> s_definition =
         Conversions.Cast<CanvasObjectDefinition<TState>>(TMarker.Definition, typeof(TMarker)).ThrowIfFail();
+    private ObjectConnectivity? _connectivity;
 
     public CanvasObjectHost() : base(s_definition.Named(typeof(TMarker))) => s_definition.Attach(this);
 
@@ -45,9 +73,9 @@ public sealed class CanvasObjectHost<TMarker, TState> : DocumentObject, ICustomI
 
     public Guid CustomIoId => s_definition.Id;
 
-    Fin<StateSource<T>> IStateHost.State<T>() => Conversions.Cast<StateSource<T>>(Scope.State.State, typeof(T));
+    Fin<StateSource<T>> IStateHost.State<T>() => Conversions.Cast<StateSource<T>>(Scope.Source, typeof(T));
 
-    private CanvasObjectScope<TState> Scope => field ??= new(this, ObjectValue.Of(this, new Name(nameof(IStateHost.State)), s_definition.Initial, Nomen));
+    private CanvasObjectScope<TState> Scope => field ??= new(this, s_definition.Initial);
 
     // --- [HOST]
 
@@ -57,7 +85,8 @@ public sealed class CanvasObjectHost<TMarker, TState> : DocumentObject, ICustomI
 
     public override ObjectSolutionState State => ObjectSolutionState.Irrelevant;
 
-    public override IObjectConnectivity Connectivity => new ObjectConnectivity(InstanceId);
+    public override IObjectConnectivity Connectivity => _connectivity is { Owner: var id } connected && id == InstanceId
+        ? connected : _connectivity = new ObjectConnectivity(InstanceId);
 
     public override void Expire() { }
 
@@ -71,8 +100,7 @@ public sealed class CanvasObjectHost<TMarker, TState> : DocumentObject, ICustomI
 
     protected override IAttributes CreateAttributes() {
         Body content = s_definition.Content(Scope);
-        return new BodyAttributes(new Anchor(this), s_definition.Body.Fold(content,
-            static (body, extra) => body with { Parts = body.Parts + extra.Parts, Resizable = body.Resizable && extra.Resizable }));
+        return new BodyAttributes(new Anchor(this), s_definition.Body.Fold(content, static (body, extra) => body.Then(extra)));
     }
 
     // --- [ATTRIBUTES]

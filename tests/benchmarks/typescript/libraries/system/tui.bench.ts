@@ -1,7 +1,7 @@
 import { Workload } from '@rasm/bench/workload';
 import { TuiHarness } from '@rasm/tui/harness';
 import { List } from '@rasm/tui/widgets/list';
-import { Array, Effect, identity } from 'effect';
+import { Array, Effect } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
 import { Locator } from 'effect/ui/testing';
 import { assert, describe, it } from 'vitest';
@@ -43,8 +43,8 @@ describe('@rasm/tui', () => {
             );
             yield* Effect.promise(() =>
                 Workload.measure(bench, inputs, (workload) => [
-                    workload('list.Queried+cleared items', { work: ({ search }) => run(search), verify: (model) => assert.deepStrictEqual([model?.query, model?.cursor, model?.viewport.offset], [QUERY, 0, 0]), cost: identity }),
-                    workload('list.Last+First items', { work: ({ travel }) => run(travel), verify: (model, { count }) => assert.deepStrictEqual([model?.cursor, model?.viewport.offset], [count - 1, count - ROWS]), cost: identity }),
+                    workload('list.Queried+cleared items', { work: ({ search }) => run(search), verify: (model) => assert.deepStrictEqual([model?.query, model?.cursor, model?.viewport.offset], [QUERY, 0, 0]) }),
+                    workload('list.Last+First items', { work: ({ travel }) => run(travel), verify: (model, { count }) => assert.deepStrictEqual([model?.cursor, model?.viewport.offset], [count - 1, count - ROWS]) }),
                 ]),
             );
         }).pipe(Effect.scoped, Effect.runPromise));

@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <bit>
 #include <cstdint>
 #include <memory>
 #include <utility>
@@ -64,7 +65,18 @@ public:
     }
 
     auto OnObjectReplaced(unsigned int rhino_doc_serial_number, unsigned int deleted_object_sn, unsigned int added_object_sn) -> void override {
-        deliver(rhino_event_kind_object_replaced, [&] { return events::Event{.document = rhino_doc_serial_number, .serial = added_object_sn, .previous = deleted_object_sn}; });
+        deliver(rhino_event_kind_object_replaced, [&] {
+            const auto identity = [rhino_doc_serial_number](unsigned int serial) {
+                return values::borrowed(CRhinoObject::FromRuntimeSerialNumber(rhino_doc_serial_number, serial))
+                    .transform([](const CRhinoObject& object) static { return std::bit_cast<rhino_uuid>(object.ModelObjectId()); })
+                    .value_or(rhino_uuid{});
+            };
+            return events::Event{.ids = {identity(deleted_object_sn)}, .id = identity(added_object_sn), .document = rhino_doc_serial_number, .serial = added_object_sn, .previous = deleted_object_sn};
+        });
+    }
+
+    auto OnDeselectAllObjects(CRhinoDoc& doc, int count) -> void override {
+        deliver(rhino_event_kind_clear_object_selection, [&] { return events::Event{.document = doc.RuntimeSerialNumber(), .index = count}; });
     }
 };
 
@@ -77,12 +89,8 @@ auto Watchers::application() -> std::shared_ptr<Sdk_watcher<CRhinoEventWatcher>>
     auto held = current.lock();
     const auto install = [] {
         auto watcher = std::make_shared<Application_watcher>();
-        return watcher->attach()
-            .transform([&] {
-                current = watcher;
-                return std::move(watcher);
-            })
-            .value_or(nullptr);
+        current = watcher;
+        return watcher;
     };
     return held ? std::move(held) : install();
 }

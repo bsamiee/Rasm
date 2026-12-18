@@ -6,7 +6,7 @@ import type { BatchExecutorTaskResult } from '@nx/devkit/internal';
 import { executor } from '@rasm/nx/executor';
 import { Reach } from '@rasm/nx/reach';
 import { Array, Cause, Clock, Console, Effect, Equal, Match, Number, Option, Order, Record, Result, Schema, Stream, String, Struct } from 'effect';
-import { ChildProcess, CommandLine } from 'effect/process';
+import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -55,21 +55,21 @@ const runCargo = executor.batch(
             Effect.cached,
             Effect.map((rustFiles) =>
                 Stream.paginate(
-                    tasks.map(({ id, project, options }) => ({ ...options, id, project: project.name, at: resolve(root, project.data.root), rejected: false, said: Array.empty<string>(), startTime: globalThis.Number.POSITIVE_INFINITY })),
+                    tasks.map(({ id, project, options, launch }) => ({ ...options, id, launch, project: project.name, at: resolve(root, project.data.root), rejected: false, said: Array.empty<string>(), startTime: globalThis.Number.POSITIVE_INFINITY })),
                     Effect.fnUntraced(function* (planned) {
                         const clock = yield* Clock.Clock;
                         const first = planned.reduce(Order.max(Order.mapInput(Order.Number, (task) => task.commands.length)), yield* Effect.fromOption(Array.head(planned)));
-                        const { cwd, batchGroup, moduleFilesEnvPrefixes, commands, __unparsed__ } = first;
+                        const { cwd, batchGroup, moduleFilesEnvPrefixes, commands, __unparsed__, launch } = first;
                         const command = Array.headNonEmpty(commands);
                         const [group, others] = Array.partition(planned, (task) =>
-                            (command.args[0] === 'test' ? task === first : Equal.equals([task.cwd, task.batchGroup, task.moduleFilesEnvPrefixes, task.commands[0], task.__unparsed__], [cwd, batchGroup, moduleFilesEnvPrefixes, command, __unparsed__])) ? Result.succeed(task) : Result.fail(task),
+                            (command.args[0] === 'test' ? task === first : Equal.equals([task.cwd, task.batchGroup, task.moduleFilesEnvPrefixes, task.commands[0], task.__unparsed__, task.launch.channels, task.launch.seed], [cwd, batchGroup, moduleFilesEnvPrefixes, command, __unparsed__, launch.channels, launch.seed])) ? Result.succeed(task) : Result.fail(task),
                         );
                         const folders = Record.map(Record.fromEntries(group.flatMap(({ packages }) => Record.toEntries(packages))), (folder) => resolve(root, folder));
                         const startTime = clock.currentTimeMillisUnsafe();
                         const moduleEnv = command.args[0] === 'dylint' && moduleFilesEnvPrefixes !== undefined ? Record.fromEntries(Array.cartesianWith(moduleFilesEnvPrefixes, Record.toEntries(yield* rustFiles), (prefix, [project, files]) => [`${prefix}${project}`, hash('sha256', files.join('\n'))] as const)) : {};
                         const pkgArgs = Record.collect(folders, (name, folder) => `--package=${command.args[0] === 'insta' ? name : `${pathToFileURL(folder).href}#${name}`}`);
                         const passArgs = Array.match(command.passthroughArgs ?? [], { onEmpty: Array.empty<string>, onNonEmpty: Array.prepend('--') });
-                        const handle = yield* ChildProcess.make('cargo', [...command.args, ...pkgArgs, ...passArgs, ...__unparsed__], { cwd: resolve(root, cwd), env: { ...moduleEnv, ...command.env }, extendEnv: true, detached: false, stdin: 'inherit', stderr: 'inherit' });
+                        const handle = yield* ChildProcess.make('cargo', [...command.args, ...pkgArgs, ...passArgs, ...__unparsed__], { cwd: resolve(root, cwd), env: { ...moduleEnv, ...command.env }, extendEnv: true, detached: false, stdin: 'inherit', stderr: 'inherit' }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, launch.spawner));
                         const [lines, code] = yield* handle.stdout.pipe(
                             Stream.decodeText,
                             Stream.splitLines,
@@ -94,7 +94,7 @@ const runCargo = executor.batch(
                             return { ...task, failed, passed, said, startTime: Number.min(task.startTime, startTime), endTime: own.at(-1)?.at ?? ended };
                         });
                         const attributed = results.some(Struct.get('failed'));
-                        const keepGoing = !command.args.includes('--fix') && (command.passthroughArgs ?? command.args).includes('--keep-going');
+                        const keepGoing = launch.channels !== undefined || command.expectTestSuites === true || command.args[0] === 'test' || (!command.args.includes('--fix') && (command.passthroughArgs ?? command.args).includes('--keep-going'));
                         const [left, settled] = Array.partition(results, ({ failed, passed, endTime, ...task }) => {
                             const rejected = task.rejected || failed;
                             const success = passed && !rejected;

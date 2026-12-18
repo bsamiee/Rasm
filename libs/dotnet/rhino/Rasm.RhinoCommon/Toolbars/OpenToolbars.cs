@@ -196,7 +196,7 @@ public static class OpenToolbars {
             None: () => FilePath.From(Path.ChangeExtension(PlugIn.PathFromId(id), ".rui"))
                 .Bind(static path => Conversions.Required(RhinoApp.ToolbarFiles.Open(path.To()), subject: path)));
 
-    public static IO<Unit> PopUp(RhinoDoc doc, PopUpTarget target, Option<System.Drawing.Point> at = default)
+    public static IO<Unit> RequestPopUp(RhinoDoc doc, PopUpTarget target, Option<System.Drawing.Point> at = default)
         => s_popUp.Call(
             args => {
                 args.Set("toolBarName", target switch {

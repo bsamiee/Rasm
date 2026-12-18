@@ -53,9 +53,11 @@ constexpr constant uint tone_max_slices = 128U;
             const float above = weight * metal::fract(placed.z);
             const float below = weight - above;
             const float level = placed.x;
-            each(0U, uint(weight > 0.0F), 1U, [&](const uint) {
+            each(0U, uint(below > 0.0F), 1U, [&](const uint) {
                 static_cast<void>(metal::atomic_fetch_add_explicit(&sums[2U * low], level * below, metal::memory_order_relaxed));
                 static_cast<void>(metal::atomic_fetch_add_explicit(&sums[2U * low + 1U], below, metal::memory_order_relaxed));
+            });
+            each(0U, uint(above > 0.0F), 1U, [&](const uint) {
                 static_cast<void>(metal::atomic_fetch_add_explicit(&sums[2U * (low + 1U)], level * above, metal::memory_order_relaxed));
                 static_cast<void>(metal::atomic_fetch_add_explicit(&sums[2U * (low + 1U) + 1U], above, metal::memory_order_relaxed));
             });
@@ -116,11 +118,20 @@ constexpr constant uint tone_max_slices = 128U;
         const uint slice = uint(placed.z);
         const float2 at = (float2(position) + 0.5F) * parameters.scale;
         const float4 slab = slabs.sample(linear_clamp, at, slice >> 1U);
-        const float4 pair = (slice & 1U) != 0U ? float4(slab.zw, slabs.sample(linear_clamp, at, (slice >> 1U) + 1U).xy) : slab;
-        const float2 graded = metal::mix(pair.xy, pair.zw, metal::fract(placed.z));
-        const float2 smooth = cells.sample(linear_clamp, at).xy;
-        const float broad = smooth.y > 0.0F ? smooth.x / smooth.y : placed.x;
-        const float base = graded.y > 0.0F ? metal::mix(graded.x / graded.y, broad, parameters.base_mix) : broad;
+        const float share = metal::fract(placed.z);
+        const bool odd = (slice & 1U) != 0U;
+        const float2 low = odd ? slab.zw : slab.xy;
+        const auto above = [&] { return odd ? slabs.sample(linear_clamp, at, (slice >> 1U) + 1U).xy : slab.zw; };
+        const float2 graded = share > 0.0F ? metal::mix(low, above(), share) : low;
+        const auto broad = [&] {
+            const float2 smooth = cells.sample(linear_clamp, at).xy;
+            return smooth.y > 0.0F ? smooth.x / smooth.y : placed.x;
+        };
+        const auto adapted = [&] {
+            const float local_mean = graded.x / graded.y;
+            return parameters.base_mix == 0.0F ? local_mean : metal::mix(local_mean, broad(), parameters.base_mix);
+        };
+        const float base = graded.y > 0.0F ? adapted() : broad();
         const float level = base - parameters.pivot;
         return metal::fast::exp2(level * ((level > 0.0F ? parameters.highlights : parameters.shadows) - 1.0F) + (placed.x - base) * (parameters.detail - 1.0F));
     };

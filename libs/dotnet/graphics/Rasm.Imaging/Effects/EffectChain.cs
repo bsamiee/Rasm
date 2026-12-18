@@ -48,6 +48,12 @@ public sealed record EffectChain {
 
     public EffectChain Through(EffectStage stage) => new(Effects.TakeWhile(effect => effect.Kind.Stage <= stage).Strict(), Unread);
 
+    public Fin<EffectChain> Through(Guid effect)
+        => Effects.Map((entry, index) => (entry.Id, Count: index + 1)).Find(entry => entry.Id == effect)
+            .ToFin(Fault.Of(ImagingReason.Missing, effect)).Map(end => new EffectChain(Effects.Take(end.Count).Strict(),
+                Unread.Map((entry, index) => (Entry: entry, Before: entry.At - index))
+                    .TakeWhile(held => held.Before < end.Count).Map(static held => held.Entry).Strict()));
+
     public Fin<EffectChain> Applied(params Seq<EffectEdit> edits)
         => edits.FoldM((Effects: Effects.ToImmutableList(), Unread), Apply).As().Map(static stack => new EffectChain(toSeq(stack.Effects), stack.Unread));
 
@@ -75,14 +81,19 @@ public sealed record EffectChain {
                 let rest = effects.RemoveAt(position)
                 from inside in Fault.Unless(to >= 0 && to <= rest.Count, ImagingReason.Range, to)
                 from stage in Fault.Unless((to is 0 || rest[to - 1].Kind.Stage <= moving.Kind.Stage) && (to == rest.Count || rest[to].Kind.Stage >= moving.Kind.Stage),
-                    ImagingReason.StageBorder, to)
+                    ImagingReason.StageBorder, moving.Kind.Stage)
                 select (rest.Insert(to, moving), Shifted(unread, position, to)),
             EffectEdit.Replace { Effect: var effect } =>
                 from position in Position(effects, effect.Id)
                 from supported in effect.Supported
-                let replaced = effects.SetItem(position, supported).OrderBy(static held => held.Kind.Stage).ToImmutableList()
-                select (replaced, Shifted(unread, position, replaced.FindIndex(held => held.Id == effect.Id))),
+                let replaced = effects.SetItem(position, supported)
+                select effects[position].Kind.Stage == supported.Kind.Stage ? (replaced, unread) : Replaced(replaced, unread, position, effect.Id),
         };
+    }
+
+    private static (ImmutableList<Effect>, Seq<StoredEffect>) Replaced(ImmutableList<Effect> effects, Seq<StoredEffect> unread, int before, Guid effect) {
+        ImmutableList<Effect> ordered = [.. effects.OrderBy(static held => held.Kind.Stage)];
+        return (ordered, Shifted(unread, before, ordered.FindIndex(held => held.Id == effect)));
     }
 
     private static Fin<int> Position(ImmutableList<Effect> effects, Guid id)
@@ -105,7 +116,7 @@ public sealed record EffectChain {
             let locations = toHashMap(paths)
             from images in EffectFiles.Read(files.Images, Needs.Images, locations)
             from luts in EffectFiles.Read(files.Luts, Needs.Luts, locations)
-            select context with { Images = images, Luts = luts })
+            select context with { Images = images, Luts = luts, SourceColor = Some(context.SourceColor.IfNone((input, context.Encoding))) })
             .Bind(start => IO.lift(EffectGraph.Stepped(new EffectGraph(start, [], input, start) { Chain = Effects }, Effects)));
 }
 
@@ -176,8 +187,7 @@ public sealed record EffectLut(int Size = 33, [property: Range(-24f, 16f)] float
         (from shaper in LutFormat.Curve(new float[6], LutFormat.s_unitDomain)
          from lattice in LutFormat.Lattice(2, new float[24], LutFormat.s_unitDomain)
          let baked = ColorTransform.Of([shaper, lattice])
-         let described = new FileMetadata(None, None, None, Map<string, string>())
-         select toSeq(LutFormat.Items).Filter(format => format.Encode(baked, nameof(EffectLut), described).IsSucc).Strict())
+         select toSeq(LutFormat.Items).Filter(format => format.Encode(baked, nameof(EffectLut), FileMetadata.Empty).IsSucc).Strict())
         .ThrowIfFail();
 
     public static Seq<DomainRule<EffectLut>> Domains { get; } = [

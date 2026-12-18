@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
-import { runCommandsExecutor } from '@nx/devkit/internal';
+import { runCommands } from '@rasm/nx/executors/run/executor';
 import plugin from '@rasm/nx-playwright';
 import { clean } from '@rasm/nx/executors/clean/executor';
 import type { Workspace } from '@rasm/testing-nx/workspace';
@@ -24,7 +24,7 @@ const suites = (outputDir: string, reporter = "[['list']]") => ({
     'apps/e2e/store.media.js': drawing('tile'),
     'apps/e2e/playwright.config.js': `module.exports = { reporter: ${reporter}, projects: [{ name: 'suite' }, { name: 'media', testMatch: '**/*.media.js', outputDir: '${outputDir}' }] };\n`,
 });
-const run = (workspace: Workspace, task: Parameters<Workspace['context']>[0]) => workspace.execute(runCommandsExecutor, task);
+const run = (workspace: Workspace, task: Parameters<Workspace['context']>[0]) => workspace.execute(runCommands, task);
 const servers = (rows: Record.ReadonlyRecord<string, string>) => Record.fromEntries(Record.collect(rows, (name, server) => [[`apps/${name}/project.json`, Formatter.formatJson({ name })] as const, [`apps/${name}/playwright.config.js`, `module.exports = { webServer: ${server} };\n`] as const]).flat());
 const waits = ({ nodes }: ProjectGraph) =>
     Record.map(
@@ -60,7 +60,8 @@ test.for([
 ])('$outcome where the config states forbidOnly false', async ({ declared, success }, { workspace }) => {
     const graph = await workspace.write({ 'apps/e2e/package.json': '{ "name": "e2e" }', 'apps/e2e/playwright.config.js': "module.exports = { forbidOnly: false, reporter: [['list']] };\n", 'apps/e2e/focused.spec.js': `const { test } = require('@playwright/test');\n\n${declared}('passes', () => {});\n` }).graph(plugin);
 
-    await expect(run(workspace, { graph, project: 'e2e', target: 'test' })).resolves.toMatchObject({ success });
+    const result = run(workspace, { graph, project: 'e2e', target: 'test' });
+    await (success ? expect(result).resolves.toMatchObject({ success }) : expect(result).rejects.toMatchObject({ errors: [{ reason: { _tag: 'Exited', code: 1 } }] }));
 });
 
 test.for([
@@ -280,10 +281,10 @@ test.for([
 test('tests a project inheriting the config outputDir test routes its results to, and never packs it', async ({ workspace }) => {
     const files = suites(MEDIA);
     const graph = await workspace.write({ ...files, 'apps/e2e/playwright.config.js': files['apps/e2e/playwright.config.js'].replace('module.exports = {', "module.exports = { outputDir: '../../.artifacts/playwright/e2e/test-results',") }).graph(plugin, OUTPUT);
-    const tested: unknown = expect.stringContaining('--project=suite');
-    const packed: unknown = expect.not.stringContaining('--project=suite');
+    const tested: unknown = expect.arrayContaining(['--project=suite']);
+    const packed: unknown = expect.not.arrayContaining(['--project=suite']);
 
-    expect(graph.nodes['e2e']?.data.targets).toMatchObject({ test: { options: { command: tested } }, pack: { options: { command: packed } } });
+    expect(graph.nodes['e2e']?.data.targets).toMatchObject({ test: { options: { commands: [tested] } }, pack: { options: { commands: [packed] } } });
 });
 
 test.for([

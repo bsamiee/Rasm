@@ -16,10 +16,8 @@ use crate::{BenchError, Case, Held, Threads};
 
 #[derive(Debug, Parser)]
 struct Options {
-    #[arg(long, env = "RASM_BENCH_OUTPUT")]
+    #[arg(long)]
     output: PathBuf,
-    #[arg(long, env = "RASM_BENCH_SAMPLES", default_value_t = 10, value_parser = clap::value_parser!(u16).range(1..))]
-    samples: u16,
     filter: Option<String>,
     #[arg(long = "bench", hide = true)]
     _bench: bool,
@@ -36,7 +34,7 @@ struct Row {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-pub(crate) fn sampled<S>(mut measure: impl FnMut(&Case, &mut Held) -> Result<S, BenchError>, cases: impl IntoIterator<Item = Case>) -> Result<(), BenchError>
+pub(crate) fn sampled<S>(samples: usize, mut measure: impl FnMut(&Case, &mut Held) -> Result<S, BenchError>, cases: impl IntoIterator<Item = Case>) -> Result<(), BenchError>
 where S: Serialize {
     let options = Options::parse();
     let selected =
@@ -49,7 +47,7 @@ where S: Serialize {
         .into_iter()
         .map(|(name, case)| -> Result<Row, BenchError> {
             let mut held = case.prepared()?;
-            let samples = iter::repeat_n((), usize::from(options.samples))
+            let samples = iter::repeat_n((), samples)
                 .map(|()| {
                     held.workload.stage();
                     measure(&case, &mut held)

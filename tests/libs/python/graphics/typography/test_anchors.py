@@ -1,22 +1,32 @@
 """Mark anchors and dot alternates of the `Anchors` rebuild: a hamza moved off its neighbour, a kasra dropped under a tail, below marks under the baseline, and dot groups kept near their seat."""
 
+from collections.abc import Callable
 import functools
 
 from fontTools.otlLib.builder import LOOKUP_FLAG_IGNORE_MARKS
 import msgspec
+import pytest
 
 from rasm.testing import settled
-from rasm.testing.fonts import draw_ttf
+from rasm.testing.bench import fixture_cache_filter
+from rasm.testing.fonts import draw_ttf, probe_font
 from rasm.typography.faces.declaration import Face, TextNaskh
 from rasm.typography.faces.glyphs import Component, Joining, Source
 from rasm.typography.faces.layout import Contextual, Lifts, Single
+from rasm.typography.faces.importing import imported
 from rasm.typography.rules.anchors import Anchors
+from rasm.typography.rules.plans import planned
 from rasm.typography.shaping.corpus import Corpus
 from rasm.typography.shaping.runs import Binary
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 NASKH = Face(family="Probe", style="Regular", genre=TextNaskh())
+_BOUNDED = (
+    pytest.param(10, id="peak", marks=pytest.mark.limit_memory("32 MB")),
+    pytest.param(10, id="leaks", marks=pytest.mark.limit_leaks("0 B", filter_fn=fixture_cache_filter())),
+    pytest.param(10, id="objects", marks=pytest.mark.limit_leaked_objects()),
+)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -101,3 +111,29 @@ def test_anchors_separate_wide_marks_place_ligature_arms_and_propagate_component
     _, mark_part = anchored.named["uni0622"].components
     assert (mark_part.transform[4], mark_part.transform[5]) == (150.0, 700.0)
     assert anchored.named["uni0622"].anchor("top").is_some()
+
+
+# --- [MEMORY]
+
+
+@pytest.fixture(scope="module")
+def anchoring(corpus: Corpus) -> Callable[[], Source]:
+    """Returns the plan's anchor rule applied to a fresh copy of an imported probe of the script's required letters, run once so every cache is warm before memray traces."""
+    script = NASKH.genre.script
+    data, rows, _ = probe_font(22, with_features=True, required=(script.stem, script.head, script.teeth, script.dotted))
+    joinings = frozendict({code: (Joining(kind), group) for code, (kind, group) in rows.items()})
+    source = settled(imported(data, NASKH, joinings))
+    rule = next(step for step in planned(NASKH) if isinstance(step, Anchors))
+
+    def applied() -> Source:
+        return settled(rule.applied(msgspec.structs.replace(source), original=Binary(data=data), corpus=corpus, joinings=joinings))
+
+    applied()
+    return applied
+
+
+@pytest.mark.parametrize("repeats", _BOUNDED)
+def test_anchors_applied_again_stay_bounded_and_keep_nothing(anchoring: Callable[[], Source], repeats: int) -> None:
+    """Repeated anchor passes over the same source peak under 32 MB, each equal to the first, and keep no native or Python allocation and no object past each result."""
+    expected = anchoring()
+    assert all(anchoring() == expected for _ in range(repeats))

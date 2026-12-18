@@ -1,7 +1,6 @@
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 using Rasm.UI.Benchmarks.Mounting;
-using Rasm.UI.Input;
 using Rasm.UI.Mounting;
 using Rasm.UI.Rendering;
 using SkiaSharp;
@@ -13,7 +12,6 @@ namespace Rasm.UI.Benchmarks.Rendering;
 public enum PaintRegime {
     FullPane = 0,
     OneRow = 1,
-    LiveRow = 2,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -42,17 +40,9 @@ public class PainterBenchmarks : IDisposable {
             SKSize size = MountedPanel.Viewport;
             MountedPanel panel = MountedPanel.Open(TextScript.MixedBidi, size);
             _panel = panel;
-            Mount opened = panel.Mount.Show(MountedPanel.Queue(MountedPanel.RenderQueue(Rows, TextScript.MixedBidi)), NodaTime.Duration.Zero).ThrowIfFail().Next;
-            _row = MountedPanel.Row(opened, TargetRow).Frame;
-            Mount mount = Regime switch {
-                PaintRegime.FullPane or PaintRegime.OneRow => opened,
-                PaintRegime.LiveRow => opened
-                    .Receive(MountedPanel.Pane, new InputEvent.Hover(Some(new SKPoint(_row.MidX, _row.MidY))), NodaTime.Duration.FromSeconds(5)).Next
-                    .Advance(NodaTime.Duration.FromMilliseconds(5_070)).Next,
-            };
+            Mount mount = panel.Mount.Show(MountedPanel.Queue(MountedPanel.RenderQueue(Rows, TextScript.MixedBidi)), NodaTime.Duration.Zero).ThrowIfFail().Next;
+            _row = MountedPanel.Row(mount, TargetRow).Frame;
             Painting painting = mount.Panes.Head.Map(static pane => pane.Painting).IfNone(static () => throw new InvalidDataException("The queue pane was not mounted."));
-            DigestValidator.Require(nameof(Draw), Regime is not PaintRegime.LiveRow
-                || painting.Tones.Values.Any(static tones => tones.Values.Any(static weight => weight is > 0f and < 1f)));
             SKSurfaceProperties properties = new(SKPixelGeometry.Unknown);
             _properties = properties;
             SKImageInfo format = MountedPanel.RasterFormat.WithSize(Composition.Pixels(size, 1f));
@@ -65,7 +55,7 @@ public class PainterBenchmarks : IDisposable {
             ulong full = PixelDigest(surface);
             Seq<SKRect> damage = Regime switch {
                 PaintRegime.FullPane => [],
-                PaintRegime.OneRow or PaintRegime.LiveRow => [_row],
+                PaintRegime.OneRow => [_row],
             };
             _paint = painter.Draw(canvas, painting, damage);
             ulong erased = EraseRow(surface, _row);

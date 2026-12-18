@@ -10,6 +10,87 @@ namespace Rasm.RhinoCommon.Documents.Tests.Contents;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class StatisticsTests {
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public Task FixtureBoundsCoverPlacedBlockMembersAndExcludeExistingObjects(int placements)
+        => RhinoHost.RunAsync(RhinoHost.Headless(doc => IO.lift(() => {
+            Guid existing = doc.Objects.AddPoint(new Point3d(10_000d, -20_000d, 30_000d));
+            Assert.NotEqual(Guid.Empty, existing);
+            SceneSpec spec = new(LayerCount: 0, CurveCount: 0, SurfaceCount: 0, BrepCount: 0,
+                MeshResolution: 0, BlockDefinitionCount: 1, InstancesPerBlock: placements);
+            SceneSummary summary = DeterministicFixtures.PopulateScene(doc, spec);
+            InstanceObject[] instances = [.. doc.Objects.GetObjectList(ObjectType.InstanceReference).OfType<InstanceObject>()];
+            BoundingBox expected = new(instances.SelectMany(instance => instance.InstanceDefinition.GetObjects().SelectMany(member => {
+                Brep solid = Assert.IsType<Brep>(member.Geometry);
+                return solid.Vertices.Select(vertex => instance.InstanceXform * vertex.Location);
+            })));
+
+            Assert.NotNull(doc.Objects.FindId(existing));
+            Assert.Equal(placements, instances.Length);
+            Assert.Equal(placements, summary.ObjectCount);
+            Assert.Equal(expected.IsValid, summary.Bounds.IsValid);
+            if (placements > 0) {
+                const double Tolerance = 1e-9d;
+                RhinoHost.PointsClose(expected.Min, summary.Bounds.Min, Tolerance);
+                RhinoHost.PointsClose(expected.Max, summary.Bounds.Max, Tolerance);
+            }
+            return unit;
+        })));
+
+    [Fact]
+    public Task InvalidFixtureCountLeavesDocumentTablesUntouched()
+        => RhinoHost.RunAsync(RhinoHost.Headless(doc => IO.lift(() => {
+            int layers = doc.Layers.Count;
+            int definitions = doc.InstanceDefinitions.Count;
+            SceneSpec spec = new(LayerCount: 1, CurveCount: 1, SurfaceCount: -1);
+
+            Assert.Throws<ArgumentOutOfRangeException>(nameof(SceneSpec.SurfaceCount),
+                () => DeterministicFixtures.PopulateScene(doc, spec));
+
+            Assert.Equal(layers, doc.Layers.Count);
+            Assert.Equal(definitions, doc.InstanceDefinitions.Count);
+            Assert.Empty(doc.Objects.GetObjectList(ObjectType.AnyObject));
+            return unit;
+        })));
+
+    [Fact]
+    public Task RepeatedFixtureAddsNewDefinitionsAndKeepsEarlierInstances()
+        => RhinoHost.RunAsync(RhinoHost.Headless(doc => IO.lift(() => {
+            SceneSpec spec = new(LayerCount: 4, CurveCount: 0, SurfaceCount: 0, BrepCount: 0,
+                MeshResolution: 0, BlockDefinitionCount: 1, InstancesPerBlock: 1, ObjectsPerBlock: 2);
+            int layers = doc.Layers.ActiveCount;
+            SceneSummary first = DeterministicFixtures.PopulateScene(doc, spec);
+            InstanceObject before = Assert.Single(doc.Objects.GetObjectList(ObjectType.InstanceReference).OfType<InstanceObject>());
+            Guid firstId = before.Id;
+            Guid definitionId = before.InstanceDefinition.Id;
+
+            SceneSummary second = DeterministicFixtures.PopulateScene(doc, spec);
+            InstanceObject[] instances = [.. doc.Objects.GetObjectList(ObjectType.InstanceReference).OfType<InstanceObject>()];
+
+            Assert.Equal(first.Bounds, second.Bounds);
+            Assert.Equal(layers + 2 * spec.LayerCount, doc.Layers.ActiveCount);
+            Assert.Equal(2, instances.Length);
+            Assert.Equal(definitionId, Assert.IsType<InstanceObject>(doc.Objects.FindId(firstId)).InstanceDefinition.Id);
+            Assert.Equal(2, instances.Select(static instance => instance.InstanceDefinition.Id).Distinct().Count());
+            Assert.All(instances, instance => Assert.Equal(spec.ObjectsPerBlock, instance.InstanceDefinition.GetObjects().Length));
+            return unit;
+        })));
+
+    [Fact]
+    public Task PerturbedFixtureMeshStaysClosedAndReplaysTheSameVertices()
+        => RhinoHost.RunAsync(RhinoHost.Native(IO.lift(static () => {
+            using Mesh baseline = DeterministicFixtures.CreateClosedMeshBoxes(1, subdivisions: 3, perturbation: 0d)[0];
+            using Mesh first = DeterministicFixtures.CreateClosedMeshBoxes(1, subdivisions: 3, perturbation: 0.25d)[0];
+            using Mesh replay = DeterministicFixtures.CreateClosedMeshBoxes(1, subdivisions: 3, perturbation: 0.25d)[0];
+
+            Assert.True(first.IsClosed);
+            Assert.Equal(baseline.Faces.Count, first.Faces.Count);
+            Assert.NotEqual(baseline.GetBoundingBox(false), first.GetBoundingBox(false));
+            Assert.Equal(first.Vertices.ToPoint3dArray(), replay.Vertices.ToPoint3dArray());
+            return unit;
+        })));
+
     [Fact]
     public Task HiddenAndLockedObjectsCountOnTheirOwnLayerWhileDeletedObjectsAndEmptyAncestorsDoNot()
         => Gen.Int[1, 8].Select(Gen.Int[1, 8], Gen.Int[1, 8]).SampleAsync(static async (shown, locked, hidden) => {

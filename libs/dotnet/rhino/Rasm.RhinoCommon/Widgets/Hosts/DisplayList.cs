@@ -126,6 +126,7 @@ internal sealed unsafe class DisplayList {
     private readonly Pool<rhino_part> _parts = new(rhino_display_pool.parts);
     private readonly Pool<Guid> _objects = new(rhino_display_pool.objects);
     private readonly Pool<rhino_inset_layer> _insetLayers = new(rhino_display_pool.inset_layers);
+    private readonly Pool<uint> _insetGeometry = new(rhino_display_pool.inset_geometry);
     private readonly Pool<rhino_range> _texts = new(rhino_display_pool.texts);
     private readonly Pool<char> _characters = new(rhino_display_pool.characters);
     private readonly Pool<nint> _geometries = new(rhino_display_pool.geometries);
@@ -133,7 +134,7 @@ internal sealed unsafe class DisplayList {
     public DisplayList() {
         Shapes = [_components, _landmarks, _operations, _scalars, _pieces, _formats, _graduations,
             _stops, _gradients, _styles, _fonts, _readoutRuns, _labelPlaces, _rails, _motions, _joins,
-            _snapCurves, _drags, _primitives, _parts, _objects, _texts, _characters, _insetLayers];
+            _snapCurves, _drags, _primitives, _parts, _objects, _texts, _characters, _insetLayers, _insetGeometry];
         All = [.. Shapes.Append(_values).Append(_geometries).OrderBy(static pool => pool.Kind)];
     }
 
@@ -330,6 +331,7 @@ internal sealed unsafe class DisplayList {
     private static WidgetStyle Styled(WidgetPart part, WidgetStyleSheet sheet) {
         WidgetStyle own = part.Primitives.Choose(static primitive => Optional(primitive as Primitive.Grip)).Head.Map(grip => part.Style.Combine(new WidgetStyle {
             Point = grip.Point,
+            PointRotation = Conversions.Present(grip.Rotation != 0d && double.IsFinite(grip.Rotation), (float)grip.Rotation),
             Extent = grip.Radius.Map(static radius => (Scalar)(2d * radius)),
             Width = grip.Stroke.Map(static stroke => (Scalar)stroke),
         })).IfNone(part.Style);
@@ -601,10 +603,15 @@ internal sealed unsafe class DisplayList {
         Primitive primitive, (WidgetPart Part, uint Style, uint Readout, uint Label, uint Candidate) laid, StyleEnvironment environment, Func<DisplayImage, rhino_handle> image)
         => primitive switch {
             Primitive.Geometry { Value: Point point } => [Point(At(point.Location))],
-            Primitive.Geometry { Value: var geometry, Fill: var fill, Texture: var texture } => [new rhino_primitive {
+            Primitive.Geometry shape => [new rhino_primitive {
                 kind = rhino_primitive_kind.geometry,
-                fill = Lowered(fill, environment),
-                data = new() { geometry = new() { geometry = Crossed(geometry), texture = texture.Map(Lowered).IfNone(default(rhino_range)) } },
+                fill = Lowered(shape.Fill, environment),
+                data = new() { geometry = new() {
+                    geometry = Crossed(shape.Value), texture = shape.Texture.Map(Lowered).IfNone(default(rhino_range)),
+                    display = shape.Display, feature_angle = shape.FeatureAngle,
+                    lighting = shape.Material.Map(static material => material.Lit ? rhino_preview_lighting.shaded : rhino_preview_lighting.unlit).IfNone(rhino_preview_lighting.automatic),
+                    gloss = shape.Material.Map(static material => material.Gloss).IfNone(0f),
+                } },
             }],
             Primitive.Field field => [new rhino_primitive {
                 kind = rhino_primitive_kind.field,
@@ -716,23 +723,29 @@ internal sealed unsafe class DisplayList {
         };
         return inset switch {
             Primitive.Inset.Model model when model.Viewport.Exists(static id => id == Guid.Empty) || model.Mode.Exists(static id => id == Guid.Empty)
-                || model.Section.Exists(static plane => !plane.IsValid) || model.Objects.Exists(static id => id == Guid.Empty)
+                || model.CameraPlane.Exists(static plane => !plane.IsValid) || model.CameraPlane.IsSome && model.Fit.IsSome
+                || model.Section.Exists(static plane => !plane.IsValid) || model.Sections.Exists(static plane => !plane.IsValid) || model.Objects.Exists(static id => id == Guid.Empty)
                 || model.Layers.Exists(static layer => layer.Mode.Exists(static id => id == Guid.Empty) || layer.Objects.Exists(static id => id == Guid.Empty))
+                || !model.Geometry.ForAll(IsInsetGeometry) || !model.Layers.ForAll(static layer => layer.Geometry.ForAll(IsInsetGeometry))
                 => Failing(Fault.Of(RhinoReason.Invalid, model), frame),
             Primitive.Inset.Model model => frame with {
                 viewport = model.Viewport.IfNone(Guid.Empty),
                 mode = model.Mode.IfNone(Guid.Empty),
                 objects = _objects.Add(model.Objects.AsSpan()),
-                layers = _insetLayers.Add(model.Layers.Filter(static layer => !layer.Objects.IsEmpty), layer => new rhino_inset_layer {
+                geometry = _insetGeometry.Add(model.Geometry, Crossed),
+                camera_axes = Lowered(model.CameraPlane.ToSeq().Bind(static plane => Seq((Point3d)plane.XAxis, (Point3d)plane.YAxis)), At),
+                layers = _insetLayers.Add(model.Layers.Filter(static layer => !layer.Objects.IsEmpty || !layer.Geometry.IsEmpty), layer => new rhino_inset_layer {
                     objects = _objects.Add(layer.Objects.AsSpan()),
+                    geometry = _insetGeometry.Add(layer.Geometry, Crossed),
                     mode = layer.Mode.IfNone(Guid.Empty),
                     ink = layer.Ink.Map(ink => Colors(ink, environment, floor: 0d, opaque: true).Shown).IfNone(default(rhino_color)),
                 }),
-                section = Lowered(model.Section.ToSeq().Bind(static plane => Seq(plane.Origin, (Point3d)plane.Normal)), At),
+                section = Lowered((model.Section.ToSeq() + model.Sections).Bind(static plane => Seq(plane.Origin, (Point3d)plane.Normal)), At),
                 edge = Lowered(model.Fit.ToSeq(), fit => Lowered(fit.Edge)),
                 minimum = model.Fit.Map(fit => Lowered(fit.Minimum)).IfNone(default(rhino_scalar)),
                 image = model.Annotations.Map(image).IfNone(default(rhino_handle)),
-                flags = model.Annotations.IsSome ? rhino_inset_flags.annotations : default,
+                flags = (model.Annotations.IsSome ? rhino_inset_flags.annotations : default)
+                    | (model.Selection ? rhino_inset_flags.selection : default),
             },
             Primitive.Inset.Pixels pixels => frame with {
                 image = image(pixels.Picture),
@@ -748,6 +761,8 @@ internal sealed unsafe class DisplayList {
             },
         };
     }
+
+    private static bool IsInsetGeometry(GeometryBase geometry) => geometry is Brep or Mesh or SubD or Surface or Curve or PointCloud;
 
     private rhino_primitive Labeled(Primitive.Label label, rhino_place at, WidgetStyle style, StyleEnvironment environment)
         => new() {
@@ -842,19 +857,21 @@ internal sealed unsafe class DisplayList {
             cover = style.Cover.IfNone(0d),
             gap = style.Gap.IfNone(0d),
             pickbox_radius = style.PickboxRadius.IfNone(environment.PickboxRadius),
-            occluded_opacity = style.OccludedOpacity.IfNone(0d),
+            occluded_opacity = style.OccludedOpacity.IfNone(style.Depth.Exists(static depth => depth == WidgetDepth.XRay) ? 0.30d : 0d),
             occluded_dash = style.OccludedDash.Map(static dash => new Interval(dash.On, dash.Off)).IfNone(default(Interval)),
             inactive_opacity = style.InactiveOpacity.IfNone(1d),
             inactive_width = style.InactiveWidth.IfNone(1d),
             ghosted_opacity = style.GhostedOpacity.IfNone(0d),
             tracking = style.Tracking.IfNone(0d),
             point_style = style.Point.IfNone(PointStyle.Simple),
+            point_rotation = style.PointRotation.IfNone(0f),
             taper_position = style.Taper.Map(static taper => taper.Position).IfNone(0f),
             taper_thickness = style.Taper.Map(static taper => taper.Thickness).IfNone(0f),
             end_thickness = style.Taper.Map(static taper => taper.End).IfNone(0f),
             flags = (style.Uppercase.IfNone(noneValue: false) ? rhino_style_flags.uppercase : rhino_style_flags.none)
                 | (style.Taper.IsSome ? rhino_style_flags.taper : rhino_style_flags.none)
-                | (style.Blend.Exists(static blend => blend is SKBlendMode.Plus) ? rhino_style_flags.add : rhino_style_flags.none),
+                | (style.Blend.Exists(static blend => blend is SKBlendMode.Plus) ? rhino_style_flags.add : rhino_style_flags.none)
+                | style.Depth.Map(static depth => depth.Lowered).IfNone(rhino_style_flags.none),
             reveal = style.Reveal.Map(static reveal => reveal.Lowered).IfNone(rhino_reveal.always),
         };
         rhino_style alternate = lowered with { preview = alternatePreview };
@@ -955,7 +972,8 @@ internal sealed unsafe class DisplayList {
 
     public bool Shaped(DisplayList other)
         => Pool.Equal(in _header, in other._header)
-        && _laid.Select(static row => row.Part.HoverKey).SequenceEqual(other._laid.Select(static row => row.Part.HoverKey))
+        && _laid.Count == other._laid.Count
+        && _laid.Zip(other._laid).All(static pair => pair.First.Part.SharesTarget(pair.Second.Part))
         && _crossings.Count == other._crossings.Count
         && _crossings.Zip(other._crossings).All(static pair => ReferenceEquals(pair.First.Key, pair.Second.Key)
             && pair.First.Value.Crc.IsSome && pair.First.Value.Crc == pair.Second.Value.Crc)
@@ -1023,7 +1041,7 @@ internal sealed unsafe class DisplayList {
                 or rhino_display_pool.formats or rhino_display_pool.graduations or rhino_display_pool.stops or rhino_display_pool.gradients
                 or rhino_display_pool.fonts or rhino_display_pool.label_places or rhino_display_pool.rails or rhino_display_pool.joins
                 or rhino_display_pool.snap_curves or rhino_display_pool.objects or rhino_display_pool.texts or rhino_display_pool.characters
-                or rhino_display_pool.geometries or rhino_display_pool.inset_layers => None,
+                or rhino_display_pool.geometries or rhino_display_pool.inset_layers or rhino_display_pool.inset_geometry => None,
         };
 
     private static rhino_range Dragged(rhino_part part) => new() { first = part.input.drag, count = part.input.kind is rhino_input_kind.hold ? 1u : 0u };
@@ -1040,16 +1058,15 @@ internal sealed unsafe class DisplayList {
 
     internal static IO<(ShownWidget Shown, IO<Unit> Refreshed)> Open<TState>(
         WidgetSource<TState>.State source, RhinoDoc document, IO<(Widget Widget, WidgetState<TState> State)> defined,
-        Atom<Seq<CameraPicture>> pictures) where TState : notnull
-        => Scopes.Owned(
+        Atom<Seq<CameraPicture>> pictures, Atom<HashMap<CameraPicture.FrameKey, bool>> readiness) where TState : notnull
+        => Scopes.Serialized<(ShownWidget Shown, IO<Unit> Refreshed)>(serialize =>
                 from scope in IO.env
-                from peer in IO.lift(() => new WidgetPeer<TState>(source, document, defined, pictures, scope))
+                from peer in IO.lift(() => new WidgetPeer<TState>(source, document, defined, pictures, readiness, serialize, scope))
                 from shown in peer.Added
                 from attached in peer.Attached
                 from watched in peer.Watched
                 from themed in peer.Themed
-                select (shown, peer.Refreshed))
-            .Map(static owned => owned.Value);
+                select ((shown, peer.Refreshed), unitIO));
 
     public DisplayList Cleared() {
         System.Array.ForEach(All, static pool => pool.Clear());

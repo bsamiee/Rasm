@@ -2,7 +2,7 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { Workload } from '@rasm/bench/workload';
 import { Shell } from '@rasm/shell/shell';
 import { Dialect } from '@rasm/shell/syntax/dialect';
-import { Array, Context, Effect, identity, Layer, Option, Record, Struct } from 'effect';
+import { Array, Context, Effect, Layer, Option, Record, Struct } from 'effect';
 import { LangVariant } from 'sh-syntax';
 import { processor } from 'sh-syntax/sync';
 import { assert, describe, it } from 'vitest';
@@ -56,7 +56,6 @@ describe('@rasm/shell', () => {
                         work: ({ source }) => run(shell.read(source, { dialect })),
                         verify: ({ tree }, { lines, argv }) => assert.deepStrictEqual([tree.syntax.stmts.length, tree.nodes('CallExpr').length, tree.nodes('ArithmExp').length], [lines, lines, argv.length / 2]),
                         digest: ({ tree }) => [tree.links.size, tree.syntax],
-                        cost: identity,
                     }),
                     workload(`shell.read+script.invocations ${name} lines`, {
                         work: ({ source }) =>
@@ -75,7 +74,6 @@ describe('@rasm/shell', () => {
                             );
                         },
                         digest: Array.map(({ argv }) => Option.getOrNull(argv)),
-                        cost: identity,
                     }),
                 ]);
                 await Workload.measure(bench, words, (workload) => [
@@ -86,7 +84,6 @@ describe('@rasm/shell', () => {
                                 expansions.flatMap((expansion) => (expansion._tag === 'Expanded' ? expansion.fields.map(({ text }) => Option.getOrNull(text)) : [null])),
                                 fields,
                             ),
-                        cost: identity,
                     }),
                 ]);
             });

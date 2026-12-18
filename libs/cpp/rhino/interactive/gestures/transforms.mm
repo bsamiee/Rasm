@@ -197,7 +197,10 @@ auto Defined_drag::get() -> std::expected<Drag_result, values::Rhino_error> {
         });
     };
     const auto finish = [&] {
-        CRhinoViewport* const viewport = ended.view ? &ended.view->ActiveViewport() : sampled_ ? CRhinoViewport::FromRuntimeSerialNumber(sampled_->viewport) : nullptr;
+        CRhinoViewport* const sampled = sampled_ ? CRhinoViewport::FromRuntimeSerialNumber(sampled_->viewport) : nullptr;
+        CRhinoViewport* const viewport = sampled != nullptr && (!ended.view || sampled->ParentView() == &*ended.view)
+                                              ? sampled
+                                              : ended.view ? &ended.view->ActiveViewport() : nullptr;
         return values::present(viewport, values::Rhino_error::missing).and_then(complete).transform([&ended](const std::optional<Movement>& motion) {
             Drag_result placed = ended;
             placed.transform = motion.transform([](const Movement& moved) { return moved.xform; });
@@ -291,14 +294,6 @@ auto guide(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& from, const ON_3dP
     pipeline.DrawDottedLine(from, to);
 }
 
-auto moved_past_threshold(const ON_2dPoint& origin, const CRhinoViewport& viewport, const Pointer& pointer) -> bool {
-    const double tolerance = RhinoApp().AppSettings().MouseSettings().m_mouse_move_grip_tol;
-    return pointer.typed.has_value()
-           || values::borrowed(viewport.DisplayPipeline())
-                  .transform([&](const CRhinoDisplayPipeline& pipeline) { return origin.DistanceTo(pointer.screen) > tolerance * scene::dpi_of(pipeline); })
-                  .value_or(false);
-}
-
 class Drag_subject final : public Subject {
 public:
     Drag_subject(std::shared_ptr<scene::List> list, std::optional<scene::Scene&> drawing, std::uint32_t document, scene::Clock::time_point now)
@@ -344,7 +339,7 @@ public:
         return values::borrowed(state_.get())
             .transform([&](Holding& held) -> std::expected<std::optional<Movement>, values::Rhino_error> {
                 Drag& active = *held.drag;
-                travelled_ = travelled_ || moved_past_threshold(active.screen, viewport, pointer);
+                travelled_ = travelled_ || past_grip_threshold(active.screen, viewport, pointer);
                 const auto movement = [&](const ON_Xform& xform) { return std::optional{Movement{.xform = xform, .grip_scales = grip_scales(active)}}; };
                 const auto update = [&] {
                     Pointer typed = pointer;
@@ -603,7 +598,7 @@ auto pointer_at(const CRhinoViewport& viewport, const ON_3dPoint& point, std::op
             return viewport.VP().GetXform(ON::world_cs, ON::screen_cs, screen);
         }).transform([&point](const ON_Xform& screen) { return ON_2dPoint{screen * point}; });
     };
-    return (window ? std::expected<ON_2dPoint, values::Rhino_error>{port_of(viewport, *window)} : projected()).and_then([&](ON_2dPoint at) {
+    return (window && *window != ON_2iPoint::Unset ? std::expected<ON_2dPoint, values::Rhino_error>{port_of(viewport, *window)} : projected()).and_then([&](ON_2dPoint at) {
         return pointer_through(viewport, at, point, getter, NSApp.currentEvent, now);
     });
 }
@@ -624,6 +619,12 @@ auto context_at(const CRhinoViewport& viewport, ON_2dPoint screen) -> std::optio
     return viewport.VP().GetFrustumLine(screen.x, screen.y, context.m_pick_line) && viewport.SetClippingRegionTransformation(ON_Round(screen.x), ON_Round(screen.y), context.m_pick_region)
                ? std::optional{context}
                : std::nullopt;
+}
+
+auto past_grip_threshold(const ON_2dPoint& origin, const CRhinoViewport& viewport, const Pointer& pointer) -> bool {
+    const double tolerance = RhinoApp().AppSettings().MouseSettings().m_mouse_move_grip_tol;
+    const double dpi = values::borrowed(viewport.DisplayPipeline()).transform([](const CRhinoDisplayPipeline& pipeline) { return scene::dpi_of(pipeline); }).value_or(1.0);
+    return pointer.typed.has_value() || origin.DistanceTo(pointer.screen) > tolerance * dpi;
 }
 
 // --- [ROUTES]

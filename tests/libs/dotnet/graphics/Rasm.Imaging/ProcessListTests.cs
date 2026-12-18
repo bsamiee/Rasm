@@ -102,7 +102,7 @@ public sealed class ProcessListTests {
         ColorTransform inverse = new ColorTransform.ChannelCurve(table).Inverse().ThrowIfFail();
         CancellationToken cancellation = TestContext.Current.CancellationToken;
         await using MemoryStream stream = new();
-        await LutFormat.Ctf.Encode(inverse, nameof(AnInverseLutExportsAsAnInverseNodeWithoutResamplingTheForwardTable), MetadataSamples.Studio)
+        await LutFormat.Ctf.Encode(inverse, nameof(AnInverseLutExportsAsAnInverseNodeWithoutResamplingTheForwardTable), FileMetadata.Empty)
             .ThrowIfFail()(stream).RunAsync(cancellation);
 
         stream.Position = 0;
@@ -143,7 +143,7 @@ public sealed class ProcessListTests {
     public async Task AnAscCorrectionStoresTheUnclampedForwardGradeAndReopensItEqual() {
         ColorTransform.Cdl grade = new(CdlStyle.FwdNoClamp, new Vector3(1.25f, 0.5f, 2f), new Vector3(0.125f, -0.25f, 0f), new Vector3(1f, 0.5f, 2f), 0.75f);
         await using MemoryStream stream = new();
-        await LutFormat.ColorCorrection.Encode(grade, "grade", MetadataSamples.Studio).ThrowIfFail()(stream).RunAsync(TestContext.Current.CancellationToken);
+        await LutFormat.ColorCorrection.Encode(grade, "grade", FileMetadata.Empty).ThrowIfFail()(stream).RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(grade, LutFormat.ColorCorrection.Decode(stream.ToArray()).ThrowIfFail());
     }
@@ -154,7 +154,7 @@ public sealed class ProcessListTests {
     [MemberData(nameof(ClampingOrReversedStyles), DisableDiscoveryEnumeration = true)]
     public void AnAscCorrectionRefusesTheStylesItCannotStore(CdlStyle style)
         => _ = Expect.FailedReason(LutFormat.ColorCorrection.Encode(new ColorTransform.Cdl(style, Vector3.One, Vector3.Zero, Vector3.One, 1f), "grade",
-            MetadataSamples.Studio), ImagingReason.Unsupported);
+            FileMetadata.Empty), ImagingReason.Unsupported);
 
     [Fact]
     public void AnIndexMapPlacesItsInputsOnTheTableEnds() {
@@ -191,7 +191,7 @@ public sealed class ProcessListTests {
         => _ = Expect.FailedReason(LutFormat.Clf.Encode(
             new ColorTransform.ChannelCurve(
                 Lut1D.From((float[])[float.NaN, .. new float[3 * (ushort.MaxValue + 1) - 1]], Vector3.Zero, Vector3.One, halfDomain: true).ThrowIfFail(), HueAdjust: false),
-            "half", MetadataSamples.Studio), ImagingReason.Unsupported);
+            "half", FileMetadata.Empty), ImagingReason.Unsupported);
 
     [Fact]
     public async Task AFiniteHalfDomainCurveIsWrittenUnnormalizedAndReopensEqual() {
@@ -199,7 +199,7 @@ public sealed class ProcessListTests {
         Lut1D table = Lut1D.From(samples, Vector3.Zero, Vector3.One, halfDomain: true).ThrowIfFail();
         CancellationToken cancellation = TestContext.Current.CancellationToken;
         await using MemoryStream stream = new();
-        await LutFormat.Clf.Encode(new ColorTransform.ChannelCurve(table), "half", MetadataSamples.Studio).ThrowIfFail()(stream).RunAsync(cancellation);
+        await LutFormat.Clf.Encode(new ColorTransform.ChannelCurve(table), "half", FileMetadata.Empty).ThrowIfFail()(stream).RunAsync(cancellation);
 
         stream.Position = 0;
         XDocument xml = await XDocument.LoadAsync(stream, LoadOptions.None, cancellation);

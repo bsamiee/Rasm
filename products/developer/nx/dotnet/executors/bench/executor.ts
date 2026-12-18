@@ -3,8 +3,10 @@ import { arch, platform } from 'node:process';
 import { BenchmarkError } from '@rasm/benchmark/errors';
 import { BenchGate } from '@rasm/benchmark/gate';
 import { executor } from '@rasm/nx/executor';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { Effect, FileSystem, Order, Schema } from 'effect';
+import { getBaseRef } from 'nx/src/utils/command-line-utils';
 import { decodeBdnFullJson } from '#/executors/bench/decode';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -29,26 +31,21 @@ const bench = Object.assign(
             configuration: Schema.NonEmptyString.annotate({ description: 'Optimized MSBuild configuration the benchmarks build and run in' }),
             frameworks: Schema.NonEmptyArray(Schema.NonEmptyString).annotate({ description: 'MSBuild target frameworks runnable on the current host' }),
             arguments: executor.defaulted(Schema.Array(Schema.NonEmptyString), [], 'BenchmarkDotNet arguments the configuration states through MSBuild NxBenchArguments'),
-            suite: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Gated suite name, the project name qualified by MSBuild NxBenchSuite' }),
+            suite: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Suite name, the project name qualified by MSBuild NxBenchSuite' }),
             outputDir: Schema.NonEmptyString.annotate({ description: 'Directory relative to the workspace root where BenchmarkDotNet artifacts are written' }),
             benchHost: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Optional host runtime declared via MSBuild BenchHost property' }),
             profile: executor.defaulted(Schema.Literals(PROFILES), 'default', 'BenchmarkDotNet execution profile'),
-            paired: executor.defaulted(Schema.Boolean, false, 'Compares alternating fresh processes from the merge base and current workspace'),
-            baseRef: executor.defaulted(Schema.NonEmptyString, 'origin/main', 'Ref whose merge base with HEAD a paired run measures as its base'),
-            noBuild: executor.defaulted(Schema.Boolean, false, 'Reuses the current workspace build. Paired runs build the merge base in its temporary checkout.'),
+            base: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Ref whose merge base with HEAD the default profile measures against, defaulting to the nx.json base' }),
             ...BenchGate.options({ alpha: 0.05, minDeltaRatio: 0.05, noiseFloorNs: 50, tailRatio: 0.1, allocTolerance: 0.01, allocToleranceBytes: 64 }),
-        }).annotate({ description: 'Runs BenchmarkDotNet with full reports, iteration samples, stored count baselines, and paired timing comparisons' }),
-        function* ({ project, configuration, frameworks, arguments: stated, suite, outputDir, benchHost, profile, paired, baseRef, noBuild, __unparsed__: words, ...gating }, { root, project: node }) {
+        }).annotate({ description: 'Runs BenchmarkDotNet with full reports and iteration samples, comparing the default profile with the merge base in interleaved rounds' }),
+        function* ({ project, configuration, frameworks, arguments: stated, suite, outputDir, benchHost, profile, base, __unparsed__: words, ...gating }, context) {
+            const { root, project: node, nxJsonConfiguration } = context;
             const fs = yield* FileSystem.FileSystem;
-            const artifactsDir = resolve(root, outputDir);
             const { ecosystem, profiles } = runnable(benchHost);
             yield* profiles.includes(profile) ? Effect.void : BenchmarkError.of({ _tag: 'Refused', detail: `${profile} profile runs on headless dotnet benchmarks alone` }, node.name);
-            yield* paired && (profile !== 'default' || words.length > 0) ? BenchmarkError.of({ _tag: 'Refused', detail: 'Paired timing requires the default profile and complete benchmark coverage' }, node.name) : Effect.void;
             const suiteName = suite ?? node.name;
-            yield* fs.makeDirectory(artifactsDir, { recursive: true });
-            const output = yield* fs.makeTempDirectoryScoped({ directory: artifactsDir, prefix: 'run-' });
-            const gate = yield* BenchGate.open({ root, project: node.data.root, ecosystem, suite: suiteName, diagnostic: paired || profile !== 'default', words, artifact: join(artifactsDir, 'suite.json'), ...gating });
-            const build = (at: string) => run(['dotnet', 'build', resolve(at, project), '--configuration', configuration, ...(at === root ? ['--no-restore', '-p:BuildProjectReferences=false'] : [])], { cwd: at, ...STDIO });
+            const output = yield* fs.makeTempDirectoryScoped({ prefix: 'bench-dotnet-' });
+            const gate = yield* BenchGate.open({ ecosystem, suite: suiteName, artifact: join(resolve(root, outputDir), 'suite.json'), ...gating });
             const round = Effect.fnUntraced(function* (at: string, label: string) {
                 const directory = join(output, label);
                 const reports = yield* Effect.forEach(
@@ -96,13 +93,9 @@ const bench = Object.assign(
                       );
                 return measured;
             });
-            yield* noBuild ? Effect.void : build(root);
-            yield* paired
-                ? BenchGate.base({ root, ref: baseRef }).pipe(
-                      Effect.tap(({ tree }) => build(tree)),
-                      Effect.flatMap(({ tree, sha }) => gate.paired({ base: (index) => round(tree, `base-${index}`), head: (index) => round(root, `head-${index}`), baseCommit: sha })),
-                  )
-                : gate.measure((index) => round(root, `head-${index}`));
+            return yield* profile === 'default'
+                ? BenchGate.base({ root, ref: base ?? getBaseRef(nxJsonConfiguration), prepare: NxWorkspace.restore(context) }).pipe(Effect.flatMap(({ tree, sha }) => gate.paired({ base: (index) => round(tree, `base-${index}`), head: (index) => round(root, `head-${index}`), baseCommit: sha })))
+                : Effect.flatMap(round(root, profile), gate.smoke);
         },
     ),
     { runnable },

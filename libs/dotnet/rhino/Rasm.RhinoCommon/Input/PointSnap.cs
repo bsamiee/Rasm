@@ -27,13 +27,6 @@ public sealed record DraftingAids(ModelAidSettingsState Settings, ConstructionPl
     public static IO<DraftingAids> Read(RhinoViewport viewport) => IO.lift(() => Current(viewport)).OnMainThread;
 
     internal static DraftingAids Current(RhinoViewport viewport) => new(ModelAidSettings.GetCurrentState(), viewport.GetConstructionPlane(), SmartTrackSettings.GetCurrentState());
-
-    internal Option<Line> Lattice(Vector3d direction) {
-        bool Parallel(Plane plane) => direction.IsParallelTo(plane.XAxis) is not 0 || direction.IsParallelTo(plane.YAxis) is not 0 || direction.IsParallelTo(plane.ZAxis) is not 0;
-        bool world = Parallel(Plane.WorldXY);
-        return Conversions.Present(Settings.GridSnap && Grid.SnapSpacing > 0d && double.IsFinite(Grid.SnapSpacing) && (world || Parallel(Grid.Plane)),
-            new Line(world ? Point3d.Origin : Grid.Plane.Origin, direction, Grid.SnapSpacing));
-    }
 }
 
 public sealed record SnapReference(uint Document, Guid ObjectId, ComponentIndex Component) {
@@ -52,9 +45,12 @@ public sealed record SnapReference(uint Document, Guid ObjectId, ComponentIndex 
 
 public sealed record PointSnap(OsnapModes Mode, OsnapModes Secondary) {
     public Option<Point3d> At { get; init; }
+    public Option<Point3d> Resolved { get; init; }
     public Option<Point3d> Near { get; init; }
     public Option<double> Parameter { get; init; }
     public Option<double> NearParameter { get; init; }
+    public Option<(double Depth, double Distance)> Metric { get; init; }
+    public Option<(double Depth, double Distance)> NearMetric { get; init; }
     public Option<SnapReference> On { get; init; }
     public Option<SnapReference> Across { get; init; }
     public Option<(SnapReference Edge, double Parameter, int Trim)> Edge { get; init; }
@@ -66,35 +62,50 @@ public sealed record PointSnap(OsnapModes Mode, OsnapModes Secondary) {
 
     // --- [READS]
 
-    public static IO<Option<PointSnap>> Find(RhinoView view, Point3d near)
-        => IO.lift(() => Fault.Unless(near.IsValid, RhinoReason.Invalid, near).Bind(_ =>
-            Fault.Unless(GetPoint.Snap(view, near, out Point3d snapped, out OsnapModes mode), RhinoReason.Declined, (view.ActiveViewportID, near))
-                .Map(_ => Conversions.Present(mode is not OsnapModes.None && snapped.IsValid, new PointSnap(mode, OsnapModes.None) { At = snapped })))).OnMainThread;
+    public static unsafe IO<Option<PointSnap>> Find(RhinoView view, Point3d near)
+        => IO.lift(() => Fault.Unless(near.IsValid, RhinoReason.Invalid, near).Bind(_ => Native.Available
+            ? Native.Value<rhino_snap>(view.ActiveViewportID, snap => HostNative.rhino_snap_find(view.RuntimeSerialNumber, near, snap), view)
+                .Found.Map(static found => found.Map(Raised))
+                .BindFail(error => error.Only(RhinoReason.Unavailable) ? FindManaged(view, near) : error)
+            : FindManaged(view, near))).OnMainThread;
 
-    internal static unsafe IO<Option<PointSnap>> Read(GetPoint getter, Point3d point, Option<ObjRef> picked = default)
-        => IO.lift(() => Native.Value<rhino_snap>(getter.GetType(), snap => HostNative.rhino_snap_read((void*)Rhino.Runtime.Interop.NativeNonConstPointer(getter), snap), getter)
-                .Found.Map(static found => found.Map(Raised)))
-            | @catch(
-                static error => error.Only(RhinoReason.Missing, RhinoReason.Unavailable),
-                _ => Managed(getter, point, picked));
+    private static Option<PointSnap> FindManaged(RhinoView view, Point3d near)
+        => GetPoint.Snap(view, near, out Point3d snapped, out OsnapModes mode) && mode is not OsnapModes.None && snapped.IsValid
+            ? Some(new PointSnap(mode, OsnapModes.None) { At = snapped, Resolved = snapped }) : None;
 
-    private static IO<Option<PointSnap>> Managed(GetPoint getter, Point3d point, Option<ObjRef> picked)
-        => (from mode in IO.lift(() => getter.OsnapEventType)
-            from touched in mode is OsnapModes.None || picked.IsSome ? IO.pure(picked) : Scopes.Acquired(Calls.Maybe(() => getter.PointOnObject()))
-            let parameter = mode is OsnapModes.None ? Option<double>.None : Optional<GeometryBase>(getter.PointOnCurve(out double held))
-                .Map(static curve => curve is BrepEdge { Brep: { } brep } ? brep : curve).Map(owner => fun(owner.Dispose)().Return(held))
-            select Conversions.Present(mode is not OsnapModes.None, new PointSnap(mode, OsnapModes.None) {
-                At = Conversions.Present(point),
+    internal static unsafe IO<Option<PointSnap>> Read(GetPoint getter, Point3d point, Option<Option<ObjRef>> picked = default)
+        => IO.lift(static () => Native.Available).Bind(native => native
+            ? IO.lift(() => Native.Value<rhino_snap>(getter.GetType(), snap => HostNative.rhino_snap_read((void*)Rhino.Runtime.Interop.NativeNonConstPointer(getter), point, snap), getter)
+                    .Found.Map(static found => found.Map(Raised)))
+                | @catch(static error => error.Only(RhinoReason.Missing, RhinoReason.Unavailable), _ => Managed(getter, point, picked))
+            : Managed(getter, point, picked));
+
+    private static IO<Option<PointSnap>> Managed(GetPoint getter, Point3d point, Option<Option<ObjRef>> picked)
+        => IO.lift(() => getter.OsnapEventType).Bind(mode => mode is OsnapModes.None
+            ? IO.pure(Option<PointSnap>.None)
+            : (from touched in picked.Map(IO.pure).IfNone(() => Scopes.Acquired(Calls.Maybe(() => getter.PointOnObject())))
+               from parameter in picked.IsSome ? IO.lift(() => CurveParameter(getter)) : IO.pure(Option<double>.None)
+               select Some(new PointSnap(mode, OsnapModes.None) {
+                Resolved = Conversions.Present(point),
                 Parameter = parameter,
                 On = touched.Map(static reference => SnapReference.Of(reference)),
-            })).Bracket();
+               })).Bracket();
+
+    private static Option<double> CurveParameter(GetPoint getter) {
+        Curve? curve = getter.PointOnCurve(out double parameter);
+        using GeometryBase? owner = curve is BrepEdge { Brep: { } brep } ? brep : curve;
+        return owner is null ? None : Conversions.Present(parameter);
+    }
 
     private static PointSnap Raised(rhino_snap seen)
         => new((OsnapModes)seen.mode, (OsnapModes)seen.secondary) {
             At = Conversions.Present(seen.point),
+            Resolved = Conversions.Present(seen.resolved),
             Near = Conversions.Present(seen.near_point),
             Parameter = Conversions.Present(seen.parameter),
             NearParameter = Conversions.Present(seen.near_parameter),
+            Metric = Measured(seen.depth, seen.distance),
+            NearMetric = Measured(seen.near_depth, seen.near_distance),
             On = SnapReference.Of(seen.on),
             Across = SnapReference.Of(seen.across),
             Edge = SnapReference.Of(seen.edge).Map(edge => (Edge: edge, Parameter: seen.edge_parameter, Trim: seen.trim)),
@@ -104,4 +115,9 @@ public sealed record PointSnap(OsnapModes Mode, OsnapModes Secondary) {
             SmartTrack = Conversions.Present(seen.inferred, (Point: seen.smart_point, Kinds: (InferenceKinds)seen.inference)),
             ConstructionPoint = seen.construction,
         };
+
+    private static Option<(double Depth, double Distance)> Measured(double depth, double distance)
+        => from along in Conversions.Present(depth)
+           from radial in Conversions.Present(distance)
+           select (along, radial);
 }

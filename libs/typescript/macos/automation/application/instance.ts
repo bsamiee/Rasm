@@ -83,10 +83,7 @@ const Termination = Schema.TaggedUnion({ status: { status: Schema.Int, ...ended 
 const Status = Schema.TaggedUnion({
     launching: {},
     responding: {},
-    unresponsive: {
-        thread: Schema.Literals(['running', 'runnable', 'throttled', 'uninterruptible', 'sleeping', 'stopped', 'traced']),
-        source: Schema.optionalKey(Schema.Literals(['windowServer', 'accessibility'])),
-    },
+    unresponsive: { thread: Schema.optionalKey(Schema.Literals(['running', 'runnable', 'throttled', 'uninterruptible', 'sleeping', 'stopped', 'traced'])), threadFailure: Schema.optionalKey(AutomationError.Stated), source: Schema.optionalKey(Schema.Literals(['windowServer', 'accessibility'])) },
 });
 const State = Object.assign(
     Schema.TaggedUnion({

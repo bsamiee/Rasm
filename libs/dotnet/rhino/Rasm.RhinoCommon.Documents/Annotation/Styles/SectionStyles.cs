@@ -63,10 +63,10 @@ public sealed class SectionStyles : Table<SectionStyle> {
     // --- [STANDARD]
 
     public static RowSpec<SectionStyle> Standard(RhinoDoc doc, LineGroup lines) {
-        LineWidth boundary = lines.Width(LineRole.Cut.Weight);
+        LineWidth boundary = lines.Stroke(LineRole.Cut).Width;
         return new(StyleSets.Sized("ISO 128 section", boundary), [
             Step.Write<SectionStyle>(style => IO.lift(() => {
-                (double cut, double hatching) = (PlotWeight.Of(boundary).ToHost(), PlotWeight.Of(lines.Width(LineRole.Hatching.Weight)).ToHost());
+                (double cut, double hatching) = (PlotWeight.Of(boundary).ToHost(), PlotWeight.Of(lines.Stroke(LineRole.Hatching).Width).ToHost());
                 style.RemoveBoundaryLinetype();
                 (style.SectionFillRule, style.BackgroundFillMode, style.BackgroundFillColor, style.BackgroundFillPrintColor) =
                     (ObjectSectionFillRule.ClosedCurves, SectionBackgroundFillMode.Viewport, Color.Empty, Color.Empty);

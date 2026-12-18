@@ -22,7 +22,8 @@ public sealed record ContentPreview(Size Size, PreviewQuality Quality) {
     public Option<LinearWorkflow> Workflow { get; init; }
 
     public IO<Option<Bitmap>> Of(RenderContent content)
-        => (from workflow in Workflow.Match(
+        => (from valid in IO.lift(Fault.Unless(Size.Width > 0 && Size.Height > 0, RhinoReason.OutOfRange, Size))
+            from workflow in Workflow.Match(
                 Some: IO.pure,
                 None: () => Optional(content.DocumentAssoc).Match(
                     Some: static doc => use(() => doc.RenderSettings).Bind(static settings => use(() => settings.LinearWorkflow)),
@@ -36,8 +37,10 @@ public sealed record ContentPreview(Size Size, PreviewQuality Quality) {
                     select drawn,
                 PreviewQuality.Rendered { Look: var look } =>
                     from looked in EditStage.InPlace<PreviewAppearance>().Apply(appearance, look)
-                    from signature in use(() => new PreviewJobSignature(Size.Width, Size.Height, (uint)ContentKeys.Of(nameof(PreviewJobSignature), stream => stream
+                    from signature in use(() => new PreviewJobSignature(Size.Width, Size.Height, unchecked((uint)ContentKeys.Of(nameof(PreviewJobSignature), stream => stream
                         .Integer(content.RenderHash)
+                        .Integer(workflow.Hash)
+                        .Integer(Convert.ToInt32(LocalMapping))
                         .Number(looked.Scale)
                         .Number(looked.SceneScale)
                         .Number(looked.RotationX())
@@ -45,16 +48,21 @@ public sealed record ContentPreview(Size Size, PreviewQuality Quality) {
                         .Integer((int)looked.RotationType())
                         .Rows(Optional(looked.Geometry()).Map(static geometry => geometry.ElementKind()).ToSeq(), static (held, kind) => held.Text(kind))
                         .Rows(Optional(looked.Background()).ToSeq(), static (held, background) => held.Text(background.ElementKind()).Id(background.EnvironmentInstanceId()))
-                        .Rows(Optional(looked.Lighting()).Map(static lighting => lighting.ElementKind()).ToSeq(), static (held, kind) => held.Text(kind))), content.Id))
+                        .Rows(Optional(looked.Lighting()).Map(static lighting => lighting.ElementKind()).ToSeq(), static (held, kind) => held.Text(kind)))), content.Id))
                     from drawn in IO.lift(() => Rendered(workflow, content, signature, looked))
                     select drawn,
             }
-            select image).Bracket();
+            select image).Bracket().OnMainThread;
 
     private Fin<Option<Bitmap>> Quick(LinearWorkflow workflow, RenderContent content, PreviewSceneServer server, CreatePreviewReason reason) {
         Result result = Result.Nothing;
         Bitmap? image = RenderContent.GenerateQuickContentPreview(workflow, content, Size.Width, Size.Height, server, !LocalMapping, (int)reason, ref result);
-        return result is Result.Success ? Optional(image) : Fault.Of(RhinoReason.Declined, (content.Id, result));
+        return result switch {
+            Result.Success => Optional(image),
+            Result.Nothing => Option<Bitmap>.None,
+            Result.Cancel => Errors.Cancelled,
+            _ => Fault.Of(RhinoReason.Declined, (content.Id, result)),
+        };
     }
 
     private Fin<Option<Bitmap>> Rendered(LinearWorkflow workflow, RenderContent content, PreviewJobSignature signature, PreviewAppearance appearance) {

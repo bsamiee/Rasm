@@ -185,6 +185,7 @@ class InterfaceTree extends Schema.Opaque<InterfaceTree>()(Schema.Struct({ seque
 const Element = Object.assign(Schema.TaggedUnion({ container: { ...container, children }, control: { ...control, children }, option: { ...option, children } }), {
     Ref,
     Locator,
+    Point,
     Frame,
     WindowNumber,
     Value,

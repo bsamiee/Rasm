@@ -14,6 +14,7 @@ namespace Rasm.RhinoCommon.Widgets;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record InsetLayer(Seq<Guid> Objects) {
+    public Seq<GeometryBase> Geometry { get; init; }
     public Option<Guid> Mode { get; init; }
     public Option<ColorBinding> Ink { get; init; }
 }
@@ -100,10 +101,23 @@ public sealed record LabelPlace(Vector2d Offset) {
         ];
 }
 
+public sealed record WidgetMaterial(bool Lit) {
+    public static readonly WidgetMaterial Shaded = new(true);
+    public static readonly WidgetMaterial Unlit = new(false);
+
+    public float Gloss {
+        get;
+        init => field = float.IsFinite(value) && value is >= 0f and <= 1f ? value : throw new ArgumentOutOfRangeException(nameof(Gloss));
+    }
+}
+
 public closed record Primitive {
     public sealed record Geometry(GeometryBase Value) : Primitive {
         public Option<Gradient> Fill { get; init; }
         public Option<string> Texture { get; init; }
+        public Option<WidgetMaterial> Material { get; init; }
+        internal rhino_geometry_display Display { get; init; }
+        internal double FeatureAngle { get; init; }
     }
 
     public sealed record Built(object Identity, Func<Conditions, IO<Seq<GeometryBase>>> Make) : Primitive;
@@ -136,6 +150,9 @@ public closed record Primitive {
         public DimensionStyle.ArrowType End { get; init; }
         public Option<Gradient> Fill { get; init; }
         public Option<(double Pitch, double Angle)> Hatch { get; init; }
+
+        public static Path Between(Seq<(Point3d Start, Point3d End)> stations, Scalar progress)
+            => new(stations.Map(pair => ((ScalarPoint)pair.Start).Toward(pair.End, progress)).Strict());
     }
 
     public sealed record Samples(Seq<double> Values, (Scalar From, Scalar To) Across, (Scalar From, Scalar To) Along) : Primitive;
@@ -191,10 +208,14 @@ public closed record Primitive {
 
         public sealed record Model(ScalarPoint Center, Scalar Zoom, Scalar Radius) : Inset(Center, Zoom, Radius) {
             public Option<Guid> Viewport { get; init; }
+            public Option<Plane> CameraPlane { get; init; }
             public Option<Guid> Mode { get; init; }
             public Seq<Guid> Objects { get; init; }
+            public Seq<GeometryBase> Geometry { get; init; }
+            public bool Selection { get; init; }
             public Seq<InsetLayer> Layers { get; init; }
             public Option<Plane> Section { get; init; }
+            public Seq<Plane> Sections { get; init; }
             public Option<(ScalarPoint Edge, Scalar Minimum)> Fit { get; init; }
             public Option<DisplayImage.Pixels> Annotations { get; init; }
         }

@@ -284,19 +284,18 @@ Tags:
   SwiftName: JPEGParameters
   Fields:
   - {Name: has_coded, SwiftName: hasCodedSize}
+- Name: Film_density_parameters
+  SwiftName: FilmDensityParameters
+  Fields:
+  - {Name: log_floor, SwiftName: logFloor}
+  - {Name: inverse_latitude, SwiftName: inverseLatitude}
+  - {Name: toe_power, SwiftName: toePower}
+  - {Name: shoulder_power, SwiftName: shoulderPower}
 - Name: Film_parameters
   SwiftName: FilmParameters
   Fields:
-  - {Name: pre_exposure, SwiftName: preExposure}
-  - {Name: pre_filter, SwiftName: preFilter}
-  - {Name: log_range, SwiftName: logRange}
-  - {Name: negative_exposure, SwiftName: negativeExposure}
-  - {Name: negative_density, SwiftName: negativeDensity}
-  - {Name: print_exposure, SwiftName: printExposure}
-  - {Name: print_density, SwiftName: printDensity}
-  - {Name: has_black_point, SwiftName: hasBlackPoint}
+  - {Name: print_scale, SwiftName: printScale}
   - {Name: black_point, SwiftName: blackPoint}
-  - {Name: post_filter, SwiftName: postFilter}
   - {Name: midtone_saturation, SwiftName: midtoneSaturation}
   - {Name: midtone_window, SwiftName: midtoneWindow}
 - Name: Match_apply
@@ -321,6 +320,10 @@ Tags:
   - {Name: defect_weights, SwiftName: defectWeights}
   - {Name: defect_crosstalk, SwiftName: defectCrosstalk}
   - {Name: defect_softness, SwiftName: defectSoftness}
+- Name: metal_noise_window
+  SwiftName: NoiseWindow
+  Fields:
+  - {Name: short_side, SwiftName: shortSide}
 - {Name: Grain_parameters, SwiftName: GrainParameters}
 - {Name: Phosphor_mask_parameters, SwiftName: PhosphorMaskParameters}
 - {Name: Video_noise_parameters, SwiftName: VideoNoiseParameters}
@@ -519,6 +522,11 @@ Tags:
   Fields:
   - {Name: software_linear, SwiftName: softwareLinear}
   - {Name: half_plane, SwiftName: halfPlane}
+- Name: Present_color
+  SwiftName: PresentationColor
+  Fields:
+  - {Name: source_peak, SwiftName: sourcePeak}
+  - {Name: destination_peak, SwiftName: destinationPeak}
 - Name: Present_projected_uniforms
   SwiftName: ProjectedPresentationUniforms
   Fields:

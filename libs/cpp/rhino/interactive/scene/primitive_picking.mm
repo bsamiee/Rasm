@@ -263,6 +263,14 @@ auto pick_sample(const Reader& reader, std::uint32_t primitive, Copy_pick& copy,
         const auto stroke_hit = [&](const Stroke& stroke) { return stroke.nurbs.and_then([&](const ON_NurbsCurve& curve) { return curve_hit(local, curve); }); };
         return nearer(fill_hit(local, built), pick_sequence(built.strokes, local, stroke_hit));
     };
+    const auto path_hit = [&](const CRhinoPickContext& local) {
+        const Look look = look_of(reader, reader.evaluation().at);
+        const bool background = built.fill && built.fill->GetGradientType() == ON_GradientType::None && !visible(look.fill) && !visible(look.stroke);
+        return background ? fill_hit(local, built).transform([](Pick_sample hit) static {
+            hit.background = true;
+            return hit;
+        }) : traced(local);
+    };
     const auto reached = [&](const ON_BoundingBox& box) -> std::optional<Pick_sample> {
         const double distance = box.IsValid() ? box.MinimumDistanceTo(ON_3dPoint{*pointer}) : std::numeric_limits<double>::infinity();
         return distance <= pick_radius ? std::optional{Pick_sample{.distance = distance / pick_radius}} : std::nullopt;
@@ -327,7 +335,8 @@ auto pick_sample(const Reader& reader, std::uint32_t primitive, Copy_pick& copy,
                     });
                 });
             },
-            [&](const values::One_of<rhino_sector, rhino_path, rhino_ruler, rhino_shape> auto&) { return near() ? copy.local().and_then(traced) : std::nullopt; }
+            [&](const rhino_path&) { return near() ? copy.local().and_then(path_hit) : std::nullopt; },
+            [&](const values::One_of<rhino_sector, rhino_ruler, rhino_shape> auto&) { return near() ? copy.local().and_then(traced) : std::nullopt; }
         });
     };
     return region ? boxed(bounds_of(reader, primitive)).and_then([&](bool inside) { return inside ? std::optional{Pick_sample{}} : sampled(); }) : sampled();
@@ -400,14 +409,13 @@ auto pick_point(List& list, Evaluation& evaluation, const CRhinoViewport& viewpo
                     .selection_distance = picked.distance,
                     .selection_depth = picked.selection_depth,
                     .selection_point = picked.point ? picking.placed * *picked.point : origin,
-                    .component = picked.component
+                    .component = picked.component,
+                    .background = picked.background
                 };
             });
         };
         const auto read = [&] {
-            return nearest_of(evaluation.candidates | std::views::filter([&reader](const Candidate& candidate) {
-                return candidate.part == reader.part() && candidate.claim == Claim::readout && candidate.verdict == Verdict::accepted;
-            }),
+            return nearest_of(accepted(reader, 0U, Claim::readout),
                 [&](const Candidate& candidate) -> std::optional<Hit> {
                     const double distance = candidate.anchor.box.MinimumDistanceTo(ON_3dPoint{pointer});
                     const ON_3dPoint origin = placement.frame.xform * ON_3dPoint::Origin;

@@ -5,7 +5,6 @@ using Rasm.Benchmarking;
 using Rasm.Graphics.Benchmarks;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
-using Rasm.Testing;
 
 namespace Rasm.Imaging.Benchmarks.Pixels;
 
@@ -24,14 +23,23 @@ public class PixelFrameBenchmarks {
     [ParamsAllValues]
     public bool Cropped { get; init; }
 
-    private (PixelExtent Extent, Point Origin, PixelExtent Size, Vector4[] Pixels, PixelFrame Frame) BuildFrame() {
+    [ParamsAllValues]
+    public bool Associated { get; init; }
+
+    private (PixelExtent Extent, Point Origin, PixelExtent Size, PixelFrame Frame) BuildFrame() {
         PixelExtent extent = Plates.Extent(Size);
         PixelExtent size = Cropped ? PixelExtent.Validated(extent.Width / 2, extent.Height / 2).ThrowIfFail() : extent;
-        Point origin = new((extent.Width - size.Width) / 2, (extent.Height - size.Height) / 2);
-        Vector4[] pixels = Plates.Hdr(size);
-        PixelFrame frame = new(origin, size, extent, new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb), PixelSamples.Fill(pixels));
-        return (extent, origin, size, pixels, frame);
+        Point origin = new((extent.Width - size.Width) / 3, (extent.Height - size.Height) * 2 / 3);
+        PixelContent.Colors content = new(Associated ? AlphaConvention.Associated : AlphaConvention.Straight, ColorEncoding.Srgb);
+        PixelFrame frame = Plates.Hdr(size, content, origin: origin, extent: extent);
+        DigestValidator.RequireEqual(nameof(BuildFrame), (origin, size, extent), (frame.Origin, frame.Size, frame.Extent));
+        return (extent, origin, size, frame);
     }
+
+    private static Vector4 SourceAt(PixelFrame frame, Point origin, PixelExtent size, int x, int y)
+        => (uint)(x - origin.X) < (uint)size.Width && (uint)(y - origin.Y) < (uint)size.Height
+            ? frame.View.Span[y - origin.Y, x - origin.X]
+            : Vector4.Zero;
 
     // --- [CANVAS]
 
@@ -40,15 +48,15 @@ public class PixelFrameBenchmarks {
 
     [GlobalSetup(Target = nameof(Copy))]
     public void PrepareCanvas() {
-        (PixelExtent extent, Point origin, PixelExtent size, Vector4[] pixels, PixelFrame frame) = BuildFrame();
+        (PixelExtent extent, Point origin, PixelExtent size, PixelFrame frame) = BuildFrame();
         _frame = frame;
         _canvas = new Vector4[extent.Width * extent.Height];
         _canvas.AsSpan().Fill(new Vector4(float.NaN));
         _ = Copy();
         DigestValidator.Require(nameof(Copy), _canvas.Index().All(entry => {
             (int y, int x) = int.DivRem(entry.Index, extent.Width);
-            Vector4 pixel = frame.Window.Contains(x, y) ? pixels[(y - origin.Y) * size.Width + x - origin.X] : Vector4.Zero;
-            return entry.Item == new Vector4(pixel.AsVector3() * pixel.W, pixel.W);
+            Vector4 pixel = SourceAt(frame, origin, size, x, y);
+            return entry.Item == (Associated ? pixel : new Vector4(pixel.AsVector3() * pixel.W, pixel.W));
         }));
         _canvasExpected = Plates.Digest(nameof(Copy), _canvas);
     }
@@ -69,7 +77,7 @@ public class PixelFrameBenchmarks {
 
     [GlobalSetup(Target = nameof(Samples))]
     public void PrepareSamples() {
-        (PixelExtent extent, Point origin, PixelExtent size, Vector4[] pixels, PixelFrame frame) = BuildFrame();
+        (PixelExtent extent, Point origin, PixelExtent size, PixelFrame frame) = BuildFrame();
         _frame = frame;
         _samples = new float[3 * extent.Width * extent.Height];
         _samples.AsSpan().Fill(float.NaN);
@@ -80,10 +88,11 @@ public class PixelFrameBenchmarks {
             && _samples.AsSpan().ContainsAnyExcept(_samples[0])
             && Enumerable.Range(0, extent.Width * extent.Height).All(index => {
                 (int y, int x) = int.DivRem(index, extent.Width);
-                Vector4 source = frame.Window.Contains(x, y) ? pixels[(y - origin.Y) * size.Width + x - origin.X] : Vector4.Zero;
+                Vector4 source = SourceAt(frame, origin, size, x, y);
+                Vector3 rgb = Associated && source.W is > 0f and < 1f ? source.AsVector3() / source.W : source.AsVector3();
                 Vector3 expected = source.W is 0f or 1f
-                    ? source.AsVector3() * source.W
-                    : new(signal(light(source.X) * source.W), signal(light(source.Y) * source.W), signal(light(source.Z) * source.W));
+                    ? rgb * source.W
+                    : new(signal(light(rgb.X) * source.W), signal(light(rgb.Y) * source.W), signal(light(rgb.Z) * source.W));
                 int offset = 3 * index;
                 return _samples[offset] == expected.X && _samples[offset + 1] == expected.Y && _samples[offset + 2] == expected.Z;
             }));

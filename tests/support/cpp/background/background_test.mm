@@ -9,29 +9,71 @@
 #import <AppKit/NSWindow.h>
 #include <CoreFoundation/CFNumber.h>
 #include <CoreFoundation/CFPreferences.h>
+#include <CoreFoundation/CFRunLoop.h>
 #include <CoreFoundation/CFString.h>
+#include <dispatch/dispatch.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSCharacterSet.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSFileManager.h>
+#import <Foundation/NSNotification.h>
+#import <Foundation/NSObject.h>
 #import <Foundation/NSProcessInfo.h>
-#import <Foundation/NSUUID.h>
+#import <Foundation/NSThread.h>
 #import <Foundation/NSUserDefaults.h>
+#import <Foundation/NSUUID.h>
 #import <Foundation/NSValue.h>
 #include <catch2/catch_test_macros.hpp>
+#include <objc/message.h>
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <latch>
+#include <mutex>
 #include <optional>
 #include <thread>
+#include <vector>
 
 #include "background.h"
 #import "background_spi.h"
 
+// --- [SERVICES] ------------------------------------------------------------------------
+
 namespace {
 
-// --- [SERVICES] ------------------------------------------------------------------------
+struct Sheet_reply {
+    id sender;
+    NSModalResponse response;
+    void* context;
+    bool main_thread;
+
+    auto operator==(const Sheet_reply&) const -> bool = default;
+};
+
+}
+
+@interface SheetDelegate : NSObject {
+    std::mutex mutex_;
+    std::vector<Sheet_reply> replies_;
+}
+- (void)sheetDidEnd:(id)sender returnCode:(NSInteger)response contextInfo:(void*)context;
+- (std::vector<Sheet_reply>)replies;
+@end
+
+@implementation SheetDelegate
+- (void)sheetDidEnd:(id)sender returnCode:(NSInteger)response contextInfo:(void*)context {
+    const std::scoped_lock lock{mutex_};
+    replies_.emplace_back(sender, response, context, NSThread.isMainThread != NO);
+}
+
+- (std::vector<Sheet_reply>)replies {
+    const std::scoped_lock lock{mutex_};
+    return replies_;
+}
+@end
+
+namespace {
 
 struct Profile {
     NSString* const directory = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
@@ -55,6 +97,30 @@ struct Profile {
     auto log() const -> NSString* { return [NSString stringWithContentsOfFile:alerts encoding:NSUTF8StringEncoding error:nil]; }
 };
 
+auto make_window() -> NSWindow* {
+    return [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 64, 48) styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:YES];
+}
+
+auto begin_legacy_sheet(NSApplication* app, NSWindow* sheet, NSWindow* parent, id delegate, SEL completion, void* context) -> void {
+    std::bit_cast<void (*)(NSApplication*, SEL, NSWindow*, NSWindow*, id, SEL, void*)>(&objc_msgSend)(
+        app, @selector(beginSheet:modalForWindow:modalDelegate:didEndSelector:contextInfo:), sheet, parent, delegate, completion, context);
+}
+
+auto begin_legacy_sheet(NSAlert* alert, NSWindow* parent, id delegate, SEL completion, void* context) -> void {
+    std::bit_cast<void (*)(NSAlert*, SEL, NSWindow*, id, SEL, void*)>(&objc_msgSend)(
+        alert, @selector(beginSheetModalForWindow:modalDelegate:didEndSelector:contextInfo:), parent, delegate, completion, context);
+}
+
+auto drain_main_queue() -> bool {
+    __block bool reached = false;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        reached = true;
+        CFRunLoopStop(CFRunLoopGetMain());
+    });
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 2.0, false);
+    return reached;
+}
+
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -62,13 +128,22 @@ struct Profile {
 TEST_CASE("Malformed profile arguments leave the first installation available", "[host]") {
     @autoreleasepool {
         const Profile profile;
+        const auto domain = (__bridge CFStringRef)profile.domain;
+        const auto original_value = (__bridge CFStringRef)profile.directory;
+        const auto isolated_value = (__bridge CFStringRef)profile.alerts;
+        CFPreferencesSetAppValue(domain, original_value, kCFPreferencesCurrentApplication);
         const std::array<const char*, 3> malformed{nullptr, "", "\xC3\x28"};
         std::ranges::for_each(malformed, [&](const char* invalid) {
             CHECK_FALSE(background_install(invalid, profile.alerts.UTF8String));
             CHECK_FALSE(background_install(profile.domain.UTF8String, invalid));
         });
         CHECK(NSUserDefaults.standardUserDefaults == profile.original);
-        CHECK(background_install(profile.domain.UTF8String, profile.alerts.UTF8String));
+        CHECK([profile.directory isEqual:CFBridgingRelease(CFPreferencesCopyAppValue(domain, kCFPreferencesCurrentApplication))]);
+        CHECK(CFBridgingRelease(CFPreferencesCopyAppValue(domain, domain)) == nil);
+        CFPreferencesSetAppValue(domain, nullptr, kCFPreferencesCurrentApplication);
+        CFPreferencesSetAppValue(domain, isolated_value, domain);
+        REQUIRE(background_install(profile.domain.UTF8String, profile.alerts.UTF8String));
+        CHECK([profile.alerts isEqual:CFBridgingRelease(CFPreferencesCopyAppValue(domain, kCFPreferencesCurrentApplication))]);
     }
 }
 
@@ -161,6 +236,25 @@ TEST_CASE("Every preference reader resolves the host application to the isolated
     }
 }
 
+TEST_CASE("Adding a preference suite to the host makes it searchable only through the isolated domain", "[host]") {
+    @autoreleasepool {
+        const Profile profile;
+        const Profile foreign;
+        REQUIRE(background_install(profile.domain.UTF8String, profile.alerts.UTF8String));
+        const auto domain = (__bridge CFStringRef)profile.domain;
+        const auto suite = (__bridge CFStringRef)foreign.domain;
+        const auto key = (__bridge CFStringRef)profile.alerts;
+        CFPreferencesSetAppValue(key, suite, suite);
+
+        CFPreferencesAddSuitePreferencesToApp(kCFPreferencesCurrentApplication, suite);
+        CHECK([foreign.domain isEqual:CFBridgingRelease(CFPreferencesCopyAppValue(key, domain))]);
+        CHECK(CFBridgingRelease(CFPreferencesCopyValue(key, domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)) == nil);
+        CFPreferencesRemoveSuitePreferencesFromApp((__bridge CFStringRef)NSProcessInfo.processInfo.processName, suite);
+        CHECK(CFBridgingRelease(CFPreferencesCopyAppValue(key, domain)) == nil);
+        CHECK([foreign.domain isEqual:CFBridgingRelease(CFPreferencesCopyAppValue(key, suite))]);
+    }
+}
+
 TEST_CASE("A multiline alert cannot split a refusal or overwrite its predecessor", "[host]") {
     @autoreleasepool {
         const Profile profile;
@@ -187,7 +281,7 @@ TEST_CASE("A modal window is refused with its title and every text it holds", "[
         const Profile profile;
         REQUIRE(background_install(profile.domain.UTF8String, profile.alerts.UTF8String));
         NSApplication* const app = NSApplication.sharedApplication;
-        NSWindow* const window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 64, 48) styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:YES];
+        NSWindow* const window = make_window();
         NSView* const nested = [[NSView alloc] initWithFrame:NSZeroRect];
         NSString* const outer = @"outer label";
         NSString* const inner = @"nested label";
@@ -202,12 +296,118 @@ TEST_CASE("A modal window is refused with its title and every text it holds", "[
     }
 }
 
+TEST_CASE("Refused sheets report one asynchronous cancellation each and attach no windows", "[host]") {
+    @autoreleasepool {
+        const Profile profile;
+        REQUIRE(background_install(profile.domain.UTF8String, profile.alerts.UTF8String));
+        (void)NSApplication.sharedApplication;
+        NSWindow* const parent = make_window();
+        NSWindow* const ordinary = make_window();
+        NSWindow* const critical = make_window();
+        NSAlert* const alert = [NSAlert new];
+        ordinary.title = @"ordinary window";
+        critical.title = @"critical window";
+        alert.messageText = @"alert text";
+
+        NSMutableArray<NSNumber*>* const ordinary_replies = [NSMutableArray array];
+        NSMutableArray<NSNumber*>* const critical_replies = [NSMutableArray array];
+        NSMutableArray<NSNumber*>* const alert_replies = [NSMutableArray array];
+        [parent beginSheet:ordinary completionHandler:^(NSModalResponse response) { [ordinary_replies addObject:@(response)]; }];
+        [parent beginCriticalSheet:critical completionHandler:^(NSModalResponse response) { [critical_replies addObject:@(response)]; }];
+        [alert beginSheetModalForWindow:parent completionHandler:^(NSModalResponse response) { [alert_replies addObject:@(response)]; }];
+        CHECK(ordinary_replies.count == 0U);
+        CHECK(critical_replies.count == 0U);
+        CHECK(alert_replies.count == 0U);
+        CHECK(parent.sheets.count == 0U);
+
+        REQUIRE(drain_main_queue());
+        const auto cancelled = @[@(NSModalResponseAbort)];
+        CHECK([ordinary_replies isEqualToArray:cancelled]);
+        CHECK([critical_replies isEqualToArray:cancelled]);
+        CHECK([alert_replies isEqualToArray:cancelled]);
+        CHECK(parent.sheets.count == 0U);
+        const auto log = profile.log();
+        REQUIRE(log != nil);
+        const auto entries = [log componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet];
+        REQUIRE(entries.count == 4U);
+        CHECK([entries[0U] containsString:ordinary.title]);
+        CHECK([entries[1U] containsString:critical.title]);
+        CHECK([entries[2U] containsString:alert.messageText]);
+    }
+}
+
+TEST_CASE("Refused delegate sheets return their sender and borrowed context once without attaching", "[host]") {
+    @autoreleasepool {
+        const Profile profile;
+        REQUIRE(background_install(profile.domain.UTF8String, profile.alerts.UTF8String));
+        NSApplication* const app = NSApplication.sharedApplication;
+        NSWindow* const parent = make_window();
+        NSWindow* const sheet = make_window();
+        NSAlert* const alert = [NSAlert new];
+        sheet.title = @"delegate window";
+        alert.messageText = @"delegate alert";
+        SheetDelegate* const sheet_delegate = [SheetDelegate new];
+        SheetDelegate* const alert_delegate = [SheetDelegate new];
+        char sheet_context = 0;
+        char alert_context = 0;
+        const auto completion = @selector(sheetDidEnd:returnCode:contextInfo:);
+
+        __block NSUInteger attachments = 0;
+        NSNotificationCenter* const notifications = NSNotificationCenter.defaultCenter;
+        const auto observer = [notifications addObserverForName:NSWindowWillBeginSheetNotification object:parent queue:nil usingBlock:^(NSNotification*) { ++attachments; }];
+        begin_legacy_sheet(app, sheet, parent, sheet_delegate, completion, &sheet_context);
+        begin_legacy_sheet(alert, parent, alert_delegate, completion, &alert_context);
+        CHECK([sheet_delegate replies].empty());
+        CHECK([alert_delegate replies].empty());
+        CHECK(parent.sheets.count == 0U);
+
+        const auto drained = drain_main_queue();
+        [notifications removeObserver:observer];
+        REQUIRE(drained);
+        const std::vector sheet_replies{Sheet_reply{sheet, NSModalResponseAbort, &sheet_context, true}};
+        const std::vector alert_replies{Sheet_reply{alert, NSModalResponseAbort, &alert_context, true}};
+        CHECK([sheet_delegate replies] == sheet_replies);
+        CHECK([alert_delegate replies] == alert_replies);
+        CHECK(attachments == 0U);
+        CHECK(parent.sheets.count == 0U);
+        CHECK(sheet.sheetParent == nil);
+        const auto entries = [profile.log() componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet];
+        REQUIRE(entries.count == 3U);
+        CHECK([entries[0U] containsString:sheet.title]);
+        CHECK([entries[1U] containsString:alert.messageText]);
+    }
+}
+
+TEST_CASE("Delegate sheets without a delegate or selector are refused and recorded", "[host]") {
+    @autoreleasepool {
+        const Profile profile;
+        REQUIRE(background_install(profile.domain.UTF8String, profile.alerts.UTF8String));
+        NSApplication* const app = NSApplication.sharedApplication;
+        NSWindow* const parent = make_window();
+        NSWindow* const sheet = make_window();
+        NSAlert* const alert = [NSAlert new];
+        SheetDelegate* const delegate = [SheetDelegate new];
+        sheet.title = @"sheet without a delegate";
+        alert.messageText = @"alert without a selector";
+
+        begin_legacy_sheet(app, sheet, parent, nil, @selector(sheetDidEnd:returnCode:contextInfo:), nullptr);
+        begin_legacy_sheet(alert, parent, delegate, nullptr, nullptr);
+        REQUIRE(drain_main_queue());
+        CHECK([delegate replies].empty());
+        CHECK(parent.sheets.count == 0U);
+        const auto entries = [profile.log() componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet];
+        REQUIRE(entries.count == 3U);
+        CHECK([entries[0U] containsString:sheet.title]);
+        CHECK([entries[1U] containsString:alert.messageText]);
+    }
+}
+
 TEST_CASE("Only the thread refreshing a license can suppress a modal refusal", "[host][concurrency]") {
     @autoreleasepool {
         const Profile profile;
         REQUIRE(background_install(profile.domain.UTF8String, profile.alerts.UTF8String));
         NSApplication* const app = NSApplication.sharedApplication;
-        NSWindow* const window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 64, 48) styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:YES];
+        NSWindow* const window = make_window();
         window.title = profile.domain;
         background_license_progress_set(1);
         [app _orderFrontModalWindow:window relativeToWindow:nil];

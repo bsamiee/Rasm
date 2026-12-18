@@ -39,6 +39,8 @@ public enum StoreCapabilities {
     Publish = 1 << 20,
     BatchMatching = 1 << 21,
     BatchStreams = 1 << 22,
+    StreamRows = 1 << 23,
+    StreamInserts = 1 << 24,
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -65,7 +67,7 @@ public sealed record Page(Option<string> Prefix = default, Option<string> After 
 public sealed record ExecutionPolicy(Option<Schedule> Retry = default, Option<Func<Error, bool>> RetryWhen = default, Option<ActivitySource> Trace = default) {
     internal bool CanRetry<T>(Operation<T> operation, Error error)
         => operation.Replay switch {
-            Replay.Once => false,
+            Replay.Once or Replay.Transactional => false,
             Replay.Atomic => DataReason.Contended.IsCauseOf(error),
             Replay.Pure or Replay.Idempotent => RetryWhen.Match(
                 Some: retry => DataReason.Contended.IsCauseOf(error) || retry(error),
@@ -163,6 +165,11 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
 
     protected internal virtual Fin<IO<IO<Seq<TResult>>>> QueryRows<TResult>(Func<IDataContext, IQueryable<TResult>> build, Option<Scope> scope) => Refused();
 
+    protected internal virtual Fin<IO<IO<TResult>>> StreamRows<TRow, TResult>(Func<IDataContext, IQueryable<TRow>> build,
+        Func<IAsyncEnumerable<TRow>, CancellationToken, ValueTask<TResult>> consume, Option<Scope> scope) => Refused();
+
+    protected internal virtual Fin<IO<IO<long>>> CopyRows<TRow>(IAsyncEnumerable<TRow> rows, Option<Scope> scope) where TRow : class => Refused();
+
     protected internal virtual Fin<IO<IO<long>>> WriteRows<TRow>(WriteMode mode, Seq<TRow> rows, Option<Scope> scope) where TRow : class => Refused();
 
     protected internal virtual Fin<IO<IO<long>>> UpdateRows<TRow>(Filter<TRow> where, Seq<FieldUpdate<TRow>> updates, Option<Scope> scope) where TRow : class => Refused();
@@ -222,8 +229,8 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
 
     protected internal virtual Fin<IO<IO<Unit>>> DiscardStage(Guid stageId, string prefix) => Staging?.Discard(stageId, prefix) ?? Refused();
 
-    protected internal virtual Fin<IO<IO<Seq<StageManifest>>>> RecoverStages(string prefix, NodaTime.Duration staleAfter, Option<Precondition> when)
-        => Staging?.Recover(prefix, staleAfter, when, Now) ?? Refused();
+    protected internal virtual Fin<IO<IO<Seq<StageManifest>>>> RecoverStages(string prefix, NodaTime.Duration staleAfter, Option<Precondition> when, Option<Guid> stage)
+        => Staging?.Recover(prefix, staleAfter, when, Now, stage) ?? Refused();
 
     // --- [SEARCH]
 

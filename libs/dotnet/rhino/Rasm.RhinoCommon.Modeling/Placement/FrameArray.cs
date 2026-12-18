@@ -72,15 +72,17 @@ public closed record FrameArray {
 public sealed record Arrayed(FrameArray Frames, Plane Basis) : IOperation<GeometryBase, Shapes<GeometryBase>> {
     public LawPlacement Placement { get; init; } = new();
 
-    public IO<Shapes<GeometryBase>> Run(Conditions conditions, GeometryBase subject)
-        => Calls.OnGeometry(Frames switch {
-            FrameArray.Along along => [subject, .. along.Rail.Guides],
-            FrameArray.OnSurface grid => [subject, grid.Surface],
-            FrameArray.Through or FrameArray.Linear or FrameArray.Grid or FrameArray.Polar => [subject],
-        }, IO.lift(() => Frames.Placements(conditions.Tolerances, Basis, Placement))
-            .Bind(placed => {
-                EditStage<GeometryBase> stage = EditStage.Geometry<GeometryBase>();
-                return Scopes.Transfer(placed.Map(row => stage.Apply(subject, [Step.Transformed<GeometryBase>(row.Xform)])));
-            })
-            .Map(static copies => new Shapes<GeometryBase>(copies)));
+    public IO<Shapes<GeometryBase>> Run(Conditions conditions, GeometryBase subject) => Run(conditions, Seq(subject));
+
+    public IO<Shapes<T>> Run<T>(Conditions conditions, Seq<T> subjects) where T : GeometryBase
+        => Calls.OnGeometry(subjects.Map(static GeometryBase (subject) => subject) + Frames switch {
+            FrameArray.Along along => along.Rail.Guides,
+            FrameArray.OnSurface grid => Seq<GeometryBase>(grid.Surface),
+            FrameArray.Through or FrameArray.Linear or FrameArray.Grid or FrameArray.Polar => Seq<GeometryBase>(),
+        },
+            from placements in IO.lift(() => Frames.Placements(conditions.Tolerances, Basis, Placement))
+            let stage = EditStage.Geometry<T>()
+            from copies in Scopes.Transfer(placements.Bind(placed => subjects.Map(subject => stage.Apply(subject, [Step.Transformed<T>(placed.Xform)])
+                .Bind(edited => ReferenceEquals(edited, subject) ? Calls.Copied(subject) : IO.pure(edited)))))
+            select new Shapes<T>(copies) { Sources = copies.Map((_, index) => Seq(index % subjects.Count)).Strict() });
 }

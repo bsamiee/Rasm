@@ -19,6 +19,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <format>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -379,18 +380,20 @@ auto session_of(id<MTLDevice> _Nonnull device) -> std::expected<Session, std::st
 }
 
 auto request_of(const Scene& scene, const Frame& frame) noexcept -> metal_denoise_request {
+    const auto plane = [format = scene.spec.format](
+                           id<MTLBuffer> _Nullable buffer) { return metal_denoise_plane{.buffer = (__bridge void*)buffer, .byte_offset = 0U, .row_bytes = 0U, .format = format}; };
     return metal_denoise_request{
-        .image_buffer = (__bridge void*)frame.color,
-        .output_buffer = (__bridge void*)scene.output,
-        .albedo_buffer = scene.spec.guided ? (__bridge void*)scene.albedo : nullptr,
-        .normal_buffer = scene.spec.guided ? (__bridge void*)scene.normal : nullptr,
+        .image = plane(frame.color),
+        .output = plane(scene.output),
+        .albedo = plane(scene.spec.guided ? scene.albedo : nil),
+        .normal = plane(scene.spec.guided ? scene.normal : nil),
         .width = scene.width,
         .height = scene.height,
         .input_scale = 0.0F,
-        .format = scene.spec.format,
         .kind = scene.spec.kind,
         .quality = scene.spec.quality,
         .flags = scene.spec.flags,
+        .memory_budget_mib = 0U,
         .reserved = 0U
     };
 }
@@ -515,29 +518,34 @@ auto fixture_of(const benchmark::State& state, Fixture_spec spec) -> std::expect
         return settle(warm)
             .and_then([&](double) {
                 alloc_before = fixture.scene.device.currentAllocatedSize;
-                return measure_gpu(state, timed, now);
+                return measure_gpu(state, 1, timed, now);
+            })
+            .and_then([&] {
+                const std::size_t last_index = (fixture.submitted - 1U) % fixture.scene.frames.size();
+                return sync(fixture.session)
+                    .and_then([&] { return oracle_of(fixture.scene, fixture.scene.frames[last_index]); })
+                    .and_then([&](const Oracle& actual) -> std::expected<void, std::string> {
+                        const auto expected = fixture.expected[last_index].digest;
+                        return actual.digest == expected ? std::expected<void, std::string>{}
+                                                         : std::unexpected{std::format("Expected OIDN frame {} digest {:016x}, read {:016x}", last_index, expected, actual.digest)};
+                    });
             })
             .transform([&] {
-                const std::size_t last_index = (fixture.submitted - 1U) % fixture.scene.frames.size();
-                const auto actual =
-                    sync(fixture.session).and_then([&] { return oracle_of(fixture.scene, fixture.scene.frames[last_index]); }).transform([](const Oracle& oracle) static { return oracle.digest; });
-                verify_oracle(state, fixture.expected[last_index].digest, actual);
-                const auto publish = state.skipped() ? std::nullopt : std::make_optional(totals);
-                std::ranges::for_each(publish, [&](const Submission_timing& recorded) {
-                    const double mse =
-                        std::ranges::fold_left(fixture.expected, 0.0, [](double held, const Oracle& oracle) { return held + oracle.denoised_mse; }) / static_cast<double>(fixture.expected.size());
-                    const std::size_t alloc_after = fixture.scene.device.currentAllocatedSize;
-                    const std::size_t bytes_per_frame = fixture.scene.pixels() * fixture.scene.bytes_per_pixel * (fixture.scene.spec.guided ? 4UZ : 2UZ);
-                    state.counters["encode_ns"] = benchmark::Counter{recorded.encode_ns, benchmark::Counter::kAvgIterations};
-                    state.counters["schedule_ns"] = benchmark::Counter{recorded.schedule_ns, benchmark::Counter::kAvgIterations};
-                    state.counters["cpu_wait_ns"] = benchmark::Counter{recorded.wait_ns, benchmark::Counter::kAvgIterations};
-                    state.counters["gpu_stall_ns"] = benchmark::Counter{recorded.stall_ns, benchmark::Counter::kAvgIterations};
-                    state.counters["gpu_passes"] = benchmark::Counter{static_cast<double>(recorded.passes)};
-                    state.counters["denoised_mse"] = benchmark::Counter{mse};
-                    state.counters["resource_bytes"] = benchmark::Counter{static_cast<double>(fixture.scene.resource_bytes)};
-                    state.counters["gpu_allocated_bytes"] = benchmark::Counter{static_cast<double>(alloc_after > alloc_before ? alloc_after - alloc_before : 0UZ)};
-                    record_throughput(state, fixture.scene.pixels(), bytes_per_frame, fixture.scene.pixels());
-                });
+                const std::size_t alloc_after = fixture.scene.device.currentAllocatedSize;
+                const std::size_t bytes_per_frame = fixture.scene.pixels() * fixture.scene.bytes_per_pixel * (fixture.scene.spec.guided ? 4UZ : 2UZ);
+                const auto digests = fixture.expected | std::views::transform(&Oracle::digest) | std::ranges::to<std::vector>();
+                const double mse =
+                    std::ranges::fold_left(fixture.expected, 0.0, [](double held, const Oracle& oracle) { return held + oracle.denoised_mse; }) / static_cast<double>(fixture.expected.size());
+                record_digest(state, digest(digests));
+                state.counters["encode_ns"] = benchmark::Counter{totals.encode_ns, benchmark::Counter::kAvgIterations};
+                state.counters["schedule_ns"] = benchmark::Counter{totals.schedule_ns, benchmark::Counter::kAvgIterations};
+                state.counters["cpu_wait_ns"] = benchmark::Counter{totals.wait_ns, benchmark::Counter::kAvgIterations};
+                state.counters["gpu_stall_ns"] = benchmark::Counter{totals.stall_ns, benchmark::Counter::kAvgIterations};
+                state.counters["gpu_passes"] = benchmark::Counter{static_cast<double>(totals.passes)};
+                state.counters["denoised_mse"] = benchmark::Counter{mse};
+                state.counters["resource_bytes"] = benchmark::Counter{static_cast<double>(fixture.scene.resource_bytes)};
+                state.counters["gpu_allocated_bytes"] = benchmark::Counter{static_cast<double>(alloc_after - std::min(alloc_after, alloc_before))};
+                record_throughput(state, fixture.scene.pixels(), bytes_per_frame, fixture.scene.pixels());
             });
     });
     verify_oracle(state, outcome.has_value(), outcome.error_or(""));
@@ -549,7 +557,7 @@ auto fixture_of(const benchmark::State& state, Fixture_spec spec) -> std::expect
 
 auto register_benchmarks() -> void {
     record_gpu_context();
-    describe("denoising", std::array{Metric{.name = "denoised_mse", .sampling = Sampling::context}});
+    describe("denoising", std::array{Metric{.name = "denoised_mse", .sampling = Sampling::context}, Metric{.name = "gpu_passes", .budget = Budget::ceiling, .sampling = Sampling::exact}});
     constexpr std::array rows{
         Denoise_row{.name = "denoising/beauty/fast", .spec = beauty(metal_denoise_quality_fast, metal_pixel_format_float4)},
         Denoise_row{.name = "denoising/beauty/balanced", .spec = beauty(metal_denoise_quality_balanced, metal_pixel_format_float4)},

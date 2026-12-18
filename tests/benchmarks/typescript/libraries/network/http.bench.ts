@@ -4,7 +4,7 @@ import { layer } from '@effect/platform-node/NodeCrypto';
 import { Workload } from '@rasm/bench/workload';
 import { EventSource } from '@rasm/http/event-source';
 import { MessageSignature } from '@rasm/http/message/signature';
-import { Array, ByteSize, Duration, Effect, identity, Layer, Option, Redacted, Stream } from 'effect';
+import { Array, ByteSize, Duration, Effect, Layer, Option, Redacted, Stream } from 'effect';
 import { Sse } from 'effect/encoding';
 import { Headers, HttpClientRequest, HttpServerRequest } from 'effect/http';
 import { assert, describe, it } from 'vitest';
@@ -60,7 +60,6 @@ describe('@rasm/http', () => {
                             );
                         },
                         digest: (signed) => signed.map((request) => header(request, 'content-digest')),
-                        cost: identity,
                     }),
                     workload('messageSignature.verify requests', {
                         work: ({ incoming }) => run(Effect.forEach(incoming, (request) => scheme.verify([verifier], request, Duration.hours(1)))),
@@ -70,7 +69,6 @@ describe('@rasm/http', () => {
                                 incoming.map(() => ['@method', '@target-uri', 'content-digest']),
                             ),
                         digest: (verified) => verified.map(({ components }) => components),
-                        cost: identity,
                     }),
                 ]),
             );
@@ -89,7 +87,7 @@ describe('@rasm/http', () => {
             });
             yield* Effect.promise(() =>
                 Workload.measure(bench, inputs, (workload) => [
-                    workload('messageSignature.sign MiB', { work: ({ request }) => run(scheme.sign([key], request)), verify: (signed, { digest }) => assert.strictEqual(header(signed, 'content-digest'), digest), digest: (signed) => header(signed, 'content-digest'), cost: identity }),
+                    workload('messageSignature.sign MiB', { work: ({ request }) => run(scheme.sign([key], request)), verify: (signed, { digest }) => assert.strictEqual(header(signed, 'content-digest'), digest), digest: (signed) => header(signed, 'content-digest') }),
                 ]),
             );
         }).pipe(Effect.scoped, Effect.runPromise));
@@ -111,7 +109,6 @@ describe('@rasm/http', () => {
                             parsed.map((item) => (Sse.Retry.is(item) ? item : { id: item.id, event: item.event, data: item.data })),
                             events,
                         ),
-                    cost: identity,
                 }),
             ],
         );

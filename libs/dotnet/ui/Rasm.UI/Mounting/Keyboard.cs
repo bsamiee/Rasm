@@ -1,5 +1,4 @@
 using System.Globalization;
-using Rasm.UI.Accessibility;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Input;
@@ -58,10 +57,10 @@ internal sealed record Keyboard {
     internal Keyboard Pruned(HitMap map, HitMap was) {
         Option<Focus> focus = Focus.Map(held => (from owner in map.Owner(held.Node)
                                                  from lead in owner.Layout.Lead
-                                                 where lead != held.Node && AccessibilityTree.Presents(map, lead)
-                                                     && (was.Node(owner.Path).Bind(static layout => layout.Lead) != Some(lead) || !AccessibilityTree.Presents(was, lead))
+                                                 where lead != held.Node && map.Speaks(lead)
+                                                     && (was.Node(owner.Path).Bind(static layout => layout.Lead) != Some(lead) || !was.Speaks(lead))
                                                  select held with { Node = lead }).IfNone(held))
-            .Filter(held => AccessibilityTree.Presents(map, held.Node)
+            .Filter(held => map.Speaks(held.Node)
             && (map.Owner(held.Node).IsSome || map.ScrollerAt(held.Node).IsSome || map.Triggers.Exists(view => view.Anchor == held.Node)
                 || map.Node(held.Node).Exists(static layout => layout.View is View.Plotted { Crosshair.IsSome: true })));
         return this with {
@@ -97,7 +96,7 @@ internal sealed record Keyboard {
             .Bind(static tree => tree.Shortcuts)
             .Choose(layout => from shortcut in layout.View.Spoken.Shortcut
                               where shortcut.Struck(pressed.Key, pressed.Modifiers) && (Entering.IsNone || !shortcut.Rests)
-                              from target in layout.Preorder.Find(held => !held.Style.Phase.Has(StyleState.Disabled) && AccessibilityTree.Presents(map, held.Path))
+                              from target in layout.Preorder.Find(held => !held.Style.Phase.Has(StyleState.Disabled) && map.Speaks(held.Path))
                               select (Shortcut: shortcut, Target: target.Path))
             .Head;
     }
@@ -146,7 +145,7 @@ public sealed partial record Mount {
         Mount resting = held with { Keys = held.Keys with { Pending = None } };
         return (held.Keys.Recorded(map, pressed, key).Map(recorded => (held with { Keys = recorded.Next }).WithEffects(recorded.Effects).Handled)
             || (key is ConsoleKey.Escape
-                ? resting.Pointers.Capture.IsSome ? Some(resting.Cancel().Handled) : Acted()
+                ? resting.Pointers.Capture.IsSome && resting.Keys.Entering.IsNone ? Some(resting.Cancel().Handled) : Acted()
                 : Followed() || Chorded() || Acted())
             || Keyboard.Numeric(key, Theme.Host.Format.Culture.NumberFormat).Bind(text => resting.Numbered(text, pressed.Modifiers, now))).IfNone(resting);
 
@@ -154,7 +153,7 @@ public sealed partial record Mount {
 
         Option<Mount> Followed()
             => from pending in held.Keys.Pending
-               where now < pending.Due && pending.Next.Struck(key, pressed.Modifiers) && AccessibilityTree.Presents(map, pending.Node)
+               where now < pending.Due && pending.Next.Struck(key, pressed.Modifiers) && map.Speaks(pending.Node)
                from performed in resting.Addressed(map, new Gesture.Perform(Act.Press), pending.Node)
                select performed;
 

@@ -120,10 +120,8 @@ public sealed class MediaTests(RasterFixture raster) {
                 Filter.Css.Validated(FilterFunction.Brightness, gain).ThrowIfFail(),
             ];
             SKRect bounds = SKRect.Create(32f, 24f);
-            using SKSurface flat = SKSurface.Create(raster.Format.WithSize(new SKSizeI(32, 24)));
-            Assert.NotNull(flat);
-            flat.Canvas.Clear(new SKColor(red, green, blue));
-            using ImageSource.Still unfiltered = new(flat.Captured());
+            using ImageSource.Still unfiltered = new(Snapshots.Draw(raster.Format.WithSize(SKRectI.Round(bounds).Size),
+                canvas => canvas.Clear(new SKColor(red, green, blue))));
             View view = new View.Image(unfiltered) { Style = RasterFixture.Styled(ViewStyle.Unpainted with { Filters = filters }) }.Grown();
             using SKImage image = raster.Composed(view, bounds).Image(raster.Format, 1f).Run();
             using SKPixmap pixels = image.PeekPixels();
@@ -136,10 +134,7 @@ public sealed class MediaTests(RasterFixture raster) {
     [Fact]
     public void ASpotLightIlluminatesTheConeAndLeavesDistantPixelsDark() {
         SKRect bounds = SKRect.Create(32f, 32f);
-        using SKSurface flat = SKSurface.Create(raster.Format.WithSize(new SKSizeI(32, 32)));
-        Assert.NotNull(flat);
-        flat.Canvas.Clear(SKColors.White);
-        using ImageSource.Still source = new(flat.Captured());
+        using ImageSource.Still source = new(Snapshots.Draw(raster.Format.WithSize(SKRectI.Round(bounds).Size), static canvas => canvas.Clear(SKColors.White)));
         LightSource.Spot light = new(new SKPoint3(16f, 16f, 16f), new SKPoint3(16f, 16f, 0f), 1f, Angle.FromDegrees(12d));
         Filter.Lit filter = new(light, new Reflection.Diffuse(1f), new ColorValue.Fixed(Css.White), 1f);
         View view = new View.Image(source) { Style = RasterFixture.Styled(ViewStyle.Unpainted with { Filters = Seq<Filter>(filter) }) }.Grown();

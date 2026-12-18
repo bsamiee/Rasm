@@ -7,15 +7,11 @@
         "configuration": { "type": "string", "minLength": 1, "description": "Optimized MSBuild configuration the benchmarks build and run in" },
         "frameworks": { "type": "array", "minItems": 1, "description": "MSBuild target frameworks runnable on the current host", "items": [{ "type": "string", "minLength": 1 }], "additionalItems": { "type": "string", "minLength": 1 } },
         "arguments": { "type": "array", "description": "BenchmarkDotNet arguments the configuration states through MSBuild NxBenchArguments", "default": [], "items": { "type": "string", "minLength": 1 } },
-        "suite": { "type": "string", "minLength": 1, "description": "Gated suite name, the project name qualified by MSBuild NxBenchSuite" },
+        "suite": { "type": "string", "minLength": 1, "description": "Suite name, the project name qualified by MSBuild NxBenchSuite" },
         "outputDir": { "type": "string", "minLength": 1, "description": "Directory relative to the workspace root where BenchmarkDotNet artifacts are written" },
         "benchHost": { "type": "string", "minLength": 1, "description": "Optional host runtime declared via MSBuild BenchHost property" },
         "profile": { "type": "string", "enum": ["default", "smoke", "proxy", "analysis", "simd", "trace"], "description": "BenchmarkDotNet execution profile", "default": "default" },
-        "paired": { "type": "boolean", "description": "Compares alternating fresh processes from the merge base and current workspace", "default": false },
-        "baseRef": { "type": "string", "minLength": 1, "description": "Ref whose merge base with HEAD a paired run measures as its base", "default": "origin/main" },
-        "noBuild": { "type": "boolean", "description": "Reuses the current workspace build. Paired runs build the merge base in its temporary checkout.", "default": false },
-        "updateBaseline": { "type": "boolean", "description": "Writes candidate baseline through git show HEAD: ratchet validation when no regression is detected", "default": false },
-        "forceBaselineReset": { "type": "boolean", "description": "Overrides ratchet validation during baseline updates", "default": false },
+        "base": { "type": "string", "minLength": 1, "description": "Ref whose merge base with HEAD the default profile measures against, defaulting to the nx.json base" },
         "instructionMinDeltaRatio": { "type": "number", "minimum": 0, "description": "Maximum tolerated relative rise in retired instructions" },
         "alpha": { "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1, "description": "Two-sided significance level after Benjamini-Hochberg adjustment", "default": 0.05 },
         "minDeltaRatio": { "type": "number", "minimum": 0, "description": "Minimum relative regression in paired timing", "default": 0.05 },
@@ -27,5 +23,5 @@
     },
     "required": ["project", "configuration", "frameworks", "outputDir"],
     "additionalProperties": true,
-    "description": "Runs BenchmarkDotNet with full reports, iteration samples, stored count baselines, and paired timing comparisons"
+    "description": "Runs BenchmarkDotNet with full reports and iteration samples, comparing the default profile with the merge base in interleaved rounds"
 }

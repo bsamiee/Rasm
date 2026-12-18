@@ -9,6 +9,7 @@ import { suiteOf } from '#/suite-builders';
 const micro = new Policy({ alpha: 0.05, minDeltaRatio: 0.05, noiseFloorNs: 50, tailRatio: 0.1 });
 const host = new Policy({ alpha: 0.05, minDeltaRatio: 0.08, noiseFloorNs: 1_000_000, tailRatio: 0.15, allocTolerance: 0.01, allocToleranceBytes: 64 });
 const rounded = Number.round(12);
+const exactCount = { samples: [1000], budget: 'instructions', sampling: 'exact' } as const;
 const timing = (rounds: Array.NonEmptyReadonlyArray<Array.NonEmptyReadonlyArray<number>>, unit = 'ns') => suiteOf([{ name: 'hot', metrics: { wall_ns: { rounds, unit } } }]);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -32,7 +33,7 @@ describe(Policy, () => {
     it('uses each paired process once, detecting a consistent ratio through widely different process medians', () => {
         const old = [[100], [4000], [120], [4500], [140], [5000]] as const;
         const next = [[110], [4400], [132], [4950], [154], [5500]] as const;
-        const comparison = micro.evaluateSuite(timing(old), timing(next), 'paired');
+        const comparison = micro.evaluateSuite(timing(old), timing(next));
 
         expect(comparison.regressed.map(({ deltaRatio, lower, upper, pValue, qValue, n }) => ({ ...Record.map({ deltaRatio, lower, upper }, UndefinedOr.map(rounded)), pValue, qValue, n }))).toStrictEqual([{ deltaRatio: 0.1, lower: 0.1, upper: 0.1, pValue: 2 / 64, qValue: 2 / 64, n: 6 }]);
     });
@@ -43,15 +44,15 @@ describe(Policy, () => {
         const twoMetrics = (duration: number, rounds: number) => suiteOf(['a', 'b'].map((name) => ({ name, metrics: { wall_ns: { rounds: Array.replicate([duration] as const, rounds), unit: 'ns' } } })));
         const tiedHalfBase = timing([[1000], [1000], [1000], [1000], [1000], [1000], [1000]]);
         const tiedHalfNext = timing([[1000], [1000], [1000], [1000], [1500], [1500], [1500]]);
-        const stored = (sample: number) => suiteOf([{ name: 'hot', metrics: { instructions: { rounds: Array.replicate(Array.replicate(sample, 100), 3), budget: 'instructions' } } }]);
+        const sampledCounts = (sample: number) => suiteOf([{ name: 'hot', metrics: { instructions: { rounds: Array.replicate(Array.replicate(sample, 100), 3), budget: 'instructions' } } }]);
 
         expect({
-            fivePairs: micro.evaluateSuite(timing(fiveBase), timing(fiveNext), 'paired').insufficient.map(({ statistic, pValue, reason }) => [statistic, pValue, reason]),
-            highAlphaFivePairs: new Policy({ alpha: 0.2 }).evaluateSuite(timing(fiveBase), timing(fiveNext), 'paired').insufficient.map(({ statistic, reason }) => [statistic, reason]),
-            sixTwoMetrics: micro.evaluateSuite(twoMetrics(1000, 6), twoMetrics(2000, 6), 'paired').insufficient.map(({ benchmark, reason }) => [benchmark, reason]),
-            sevenTwoMetrics: micro.evaluateSuite(twoMetrics(1000, 7), twoMetrics(2000, 7), 'paired').regressed.map(({ benchmark, reason }) => [benchmark, reason]),
-            tiedHalf: micro.evaluateSuite(tiedHalfBase, tiedHalfNext, 'paired').insufficient.map(({ reason }) => reason),
-            threeCountRounds: micro.evaluateSuite(stored(100), stored(120)).insufficient.map(({ metric, pValue, reason }) => [metric, pValue, reason]),
+            fivePairs: micro.evaluateSuite(timing(fiveBase), timing(fiveNext)).insufficient.map(({ statistic, pValue, reason }) => [statistic, pValue, reason]),
+            highAlphaFivePairs: new Policy({ alpha: 0.2 }).evaluateSuite(timing(fiveBase), timing(fiveNext)).insufficient.map(({ statistic, reason }) => [statistic, reason]),
+            sixTwoMetrics: micro.evaluateSuite(twoMetrics(1000, 6), twoMetrics(2000, 6)).insufficient.map(({ benchmark, reason }) => [benchmark, reason]),
+            sevenTwoMetrics: micro.evaluateSuite(twoMetrics(1000, 7), twoMetrics(2000, 7)).regressed.map(({ benchmark, reason }) => [benchmark, reason]),
+            tiedHalf: micro.evaluateSuite(tiedHalfBase, tiedHalfNext).insufficient.map(({ reason }) => reason),
+            threeCountRounds: micro.evaluateSuite(sampledCounts(100), sampledCounts(120)).insufficient.map(({ metric, pValue, reason }) => [metric, pValue, reason]),
             pairsFor: [1, 2, 12, 25, 51].map((metrics) => Policy.pairsFor(metrics)),
             roundsFor: [1, 6, 23, 85].map((metrics) => Policy.roundsFor(metrics)),
         }).toStrictEqual({
@@ -78,9 +79,9 @@ describe(Policy, () => {
     it('corrects median and P90 over one family, honors polarity and noise floor, and catches persistent upper-tail regressions', () => {
         const steady = Array.replicate(Array.replicate(1000, 10), 7);
         const tails = Array.replicate([...Array.replicate(1000, 8), 2100, 2250] as const, 7);
-        const tailComparison = micro.evaluateSuite(timing(steady), timing(tails), 'paired');
-        const underFloor = micro.evaluateSuite(timing(Array.replicate([100] as const, 6)), timing(Array.replicate([120] as const, 6)), 'paired');
-        const overFloor = micro.evaluateSuite(timing(Array.replicate([100] as const, 6)), timing(Array.replicate([160] as const, 6)), 'paired');
+        const tailComparison = micro.evaluateSuite(timing(steady), timing(tails));
+        const underFloor = micro.evaluateSuite(timing(Array.replicate([100] as const, 6)), timing(Array.replicate([120] as const, 6)));
+        const overFloor = micro.evaluateSuite(timing(Array.replicate([100] as const, 6)), timing(Array.replicate([160] as const, 6)));
         const higher = (value: number) => suiteOf([{ name: 'bw', metrics: { throughput_mb: { rounds: Array.replicate([value] as const, 6), polarity: 'higher' } } }]);
 
         expect({
@@ -106,33 +107,61 @@ describe(Policy, () => {
         const baseline = timing(rounds, 'ms');
         const converted = Array.map(rounds, ([value]) => [value * 1000] as const);
         const changed = suiteOf(baseline.benchmarks.map((entry) => ({ ...entry, digest: 'second-workload' })));
-        const paired = (candidate: Suite) => micro.evaluateSuite(baseline, candidate, 'paired');
+        const evaluated = (candidate: Suite) => micro.evaluateSuite(baseline, candidate);
 
         expect({
-            converted: paired(timing(converted, 'μs')).comparisons.map(({ unit, status }) => [unit, status]),
-            mismatched: paired(timing(rounds, 'ops/s')).incompatible,
-            changed: paired(changed).incompatible,
-            missingObservation: paired(timing([[1000]], 'ns')).insufficient.map(({ reason }) => reason),
+            converted: evaluated(timing(converted, 'μs')).comparisons.map(({ unit, status }) => [unit, status]),
+            mismatched: evaluated(timing(rounds, 'ops/s')).incompatible,
+            changed: evaluated(changed).incompatible,
+            missingObservation: evaluated(timing([[1000]], 'ns')).insufficient.map(({ reason }) => reason),
         }).toStrictEqual({ converted: [['ns', 'unchanged']], mismatched: ['hot [wall_ns]: unit, polarity, budget, or sampling differs'], changed: ['hot [wall_ns]: workload digest differs'], missingObservation: ['invalid-observations'] });
     });
 
-    it('evaluates sampled counts at their own tolerance, exposes canonical defaults, and names the update command for added stored metrics', () => {
+    it('judges sampled counts at their own tolerance and exact or zero-tolerance counts by any change', () => {
         const bytes = (start: number) => suiteOf([{ name: 'hot', metrics: { alloc_bytes: { rounds: Array.makeBy(6, (index) => [start + index] as const), unit: 'bytes' } } }]);
         const exactly = (instructions: number, live: number) => suiteOf([{ name: 'hot', metrics: { instructions: { samples: [instructions], budget: 'instructions', sampling: 'exact' }, live_bytes: { samples: [live], unit: 'bytes', budget: 'zero-tolerance' } } }]);
-        const first = exactly(1000, 0);
         const ceiling = [1010, 1200].map((start) => host.evaluateSuite(bytes(1000), bytes(start)));
-        const exact = host.evaluateSuite(first, exactly(1100, 1));
-        const added = host.evaluateSuite(first, suiteOf([...first.benchmarks, { name: 'extra', metrics: { instructions: { samples: [10], budget: 'instructions', sampling: 'exact' } } }]));
-        const acceptedAdded = Policy.accept(added, '@rasm/bench-unit', 'stored').pipe(Effect.flip, Effect.runSync);
+        const exact = host.evaluateSuite(exactly(1000, 0), exactly(1100, 1));
 
-        expect({ defaults: Policy.defaults, ceiling: ceiling.map(({ regressed }) => regressed.map(Struct.get('metric'))), exact: exact.regressed.map(({ metric, pValue, reason }) => [metric, pValue, reason]) }).toStrictEqual({
-            defaults: { alpha: 0.05, minDeltaRatio: 0.05, noiseFloorNs: 500, tailRatio: 0.1, allocTolerance: 0.05 },
+        expect({ ceiling: ceiling.map(({ regressed }) => regressed.map(Struct.get('metric'))), exact: exact.regressed.map(({ metric, pValue, reason }) => [metric, pValue, reason]) }).toStrictEqual({
             ceiling: [[], ['alloc_bytes']],
             exact: [
                 ['instructions', undefined, 'median-regression'],
                 ['live_bytes', undefined, 'zero-tolerance'],
             ],
         });
-        expect(acceptedAdded).toMatchObject({ reason: { findings: [expect.stringMatching(/^baseline lacks extra, recorded by `nx run .+ --updateBaseline`$/v)] } });
+    });
+
+    it.for([
+        { rounds: 'one timing sample per round', metrics: { wall_ns: { samples: [100], unit: 'ns' } }, pairs: 6 },
+        { rounds: 'ten timing samples per round, adding the P90 test', metrics: { wall_ns: { samples: Array.replicate(100, 10), unit: 'ns' } }, pairs: 7 },
+        { rounds: 'an exact count alone', metrics: { instructions: { samples: [1000], budget: 'instructions', sampling: 'exact' } }, pairs: 1 },
+        { rounds: 'one sampled count per round', metrics: { alloc_bytes: { samples: [64], unit: 'bytes' } }, pairs: 4 },
+        { rounds: 'a rate alone', metrics: { items_per_second: { samples: [900], polarity: 'higher' } }, pairs: 1 },
+    ] as const)('requires $pairs interleaved pairs for $rounds', ({ metrics, pairs }) => {
+        expect(micro.required(suiteOf([{ name: 'hot', metrics }]))).toBe(pairs);
+    });
+
+    it.for([
+        { coverage: 'a case the head drops', head: [{ name: 'hot', metrics: { instructions: exactCount } }], findings: ['dropped from the candidate: cold'] },
+        { coverage: 'a metric the head drops', head: [{ name: 'hot', metrics: { instructions: exactCount } }, { name: 'cold', metrics: { instructions: exactCount } }], findings: ['dropped from the candidate: cold [alloc_count]'] },
+    ] as const)('refuses $coverage', ({ head, findings }) => {
+        const base = suiteOf([
+            { name: 'hot', metrics: { instructions: exactCount } },
+            { name: 'cold', metrics: { instructions: exactCount, alloc_count: { samples: [3], sampling: 'exact' } } },
+        ]);
+
+        expect(Policy.accept(micro.evaluateSuite(base, suiteOf(head)), 'unit').pipe(Effect.flip, Effect.runSync)).toMatchObject({ reason: { _tag: 'Refused', findings } });
+    });
+
+    it('refuses a comparison where both builds measured rates alone, and accepts a head adding a case', () => {
+        const rates = suiteOf([{ name: 'hot', metrics: { items_per_second: { samples: [900], polarity: 'higher' } } }]);
+        const counted = suiteOf([{ name: 'hot', metrics: { instructions: exactCount } }]);
+        const extended = suiteOf([...counted.benchmarks, { name: 'extra', metrics: { instructions: exactCount } }]);
+
+        expect({
+            rates: Policy.accept(micro.evaluateSuite(rates, rates), 'unit').pipe(Effect.flip, Effect.runSync).reason,
+            added: Policy.accept(micro.evaluateSuite(counted, extended), 'unit').pipe(Effect.runSync).added,
+        }).toMatchObject({ rates: { _tag: 'Refused', findings: ['no metric measured in both builds'] }, added: ['extra'] });
     });
 });

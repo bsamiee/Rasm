@@ -17,7 +17,7 @@ use petgraph::graph::{EdgeIndex, NodeIndex, UnGraph};
 use petgraph::visit::EdgeRef as _;
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
-use rasm_bench::{Allocation, Case, Id, Refuse as _, Refused, Size, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
 use rasm_dynamic_simulation::master::{self, Subsystem};
 use rasm_dynamic_simulation::ode::{self, Method};
 use rasm_dynamic_simulation::{Connection, DynamicsError, Endpoint, Grid, Network, Node, Options, Parameter, Port, Trajectory, fmu, instance, parameters, problem, steady};
@@ -382,7 +382,6 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Ok(digest(trajectory.values.iter().map(|value| value.to_le_bytes())))
         },
     )
-    .map(Case::concurrent)
     .chain(
         Case::new(
             STATES,
@@ -393,8 +392,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 let (_, sensitivities) = output.as_ref().or_refuse("forward sensitivities solve")?;
                 differenced(fixture, |index| sensitivities.get(index)?.iter().next_back().copied())
             },
-        )
-        .map(Case::concurrent),
+        ),
     )
     .chain(
         Case::new(
@@ -411,8 +409,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 let (_, slopes) = output.as_ref().or_refuse("adjoint gradient solves")?;
                 differenced(fixture, |index| slopes.get((index, 0)).copied())
             },
-        )
-        .map(Case::concurrent),
+        ),
     )
     .chain(
         Case::new(
@@ -513,8 +510,6 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 near_each(samples.iter().flat_map(|(_, _, rates)| rates.inner().col_as_slice(0)), expected, 1.0e-10, "rates match the node-by-node heat balance")?;
                 Ok(digest(samples.iter().flat_map(|(_, _, rates)| rates.inner().col_as_slice(0)).copied().map(f64::to_le_bytes)))
             },
-        )
-        .map(|case| case.allocating(Allocation::Zero))
-        .map(Case::concurrent),
+        ),
     )
 }

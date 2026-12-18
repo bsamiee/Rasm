@@ -5,19 +5,18 @@ Verdicts become edits in an order where each step rests on the one before, and a
 ## [01]-[ORDER]
 
 1. Delete: take out cases and harness code in a change of their own, as each case left raises the evidence every other one needs
-2. Move: hand counts and growth promises to tests, their cases and records leaving in the same change
+2. Move: hand counts and growth promises to the subject's tests, their cases and fixtures leaving in the same change
 3. Harness: build one case model, one comparison, and its controls, and pass one build against itself before any case arrives
-4. Pilot: carry the longest wait through whole (real input, independent check, metric, record) until its planted edit turns it red
+4. Pilot: carry the longest wait through whole (real input, independent check, metric, base comparison) until its planted edit turns it red
 5. Port: bring each remaining case over with its expected cost and growth written down before its first run
-6. Read: treat a first reading that departs from its expectation as a defect in code or case, and fix it there
-7. Record: store counts after those fixes, as a record taken earlier makes the defect normal
-8. Retire: run old and new suites together once, explain each disagreement, and delete the old one whole
+6. Read: treat a first reading that departs from its expectation as a defect in code or case, and fix it there before a bound takes the reading in
+7. Retire: run old and new suites together once, explain each disagreement, and delete the old one whole
 
 ## [02]-[DELETION]
 
 Cases leave with everything that served them alone, found by searching for the case id and each symbol it read:
 - Inputs: corpora, generators, and captured files
-- Records: rows, limits, and report columns keyed by the case
+- Reports: limits and report columns keyed by the case
 - Code: helpers, harness options, metrics, and reporters, and tests of those helpers
 - Product: exports, flags, and hooks opened for the benchmark, made private again, and rival forms kept as a thing to beat
 - Runner: its configuration and package once no case uses it, with jobs and documents naming it
@@ -53,7 +52,7 @@ Operation kind decides the check:
 
 Moved counts keep what made them useful and lose the runner:
 - Seam: count through a value the code already takes (comparator, hasher, statement log, process runner, allocator)
-- Bound: state the number its algorithm gives at each size, in place of the number the old record held
+- Bound: state the number its algorithm gives at each size, in place of a number one run printed
 - Input: carry the regime that exposed the fault, at sizes where the wrong order passes the bound
 - Remainder: keep a time case beside the test where an event also waits on the operation's constant cost
 
@@ -71,7 +70,7 @@ Suites hold cases, and each policy has one owner whatever runner executes it, re
 
 - Subject tells kinds of call apart: a pure operation takes one input again, a consuming one a fresh copy, a caching one distinct keys
 - Drivers are a runner's own options with one decode, so a runner enters a tree as one driver and no suite changes
-- Corrected harness faults void results taken through them, records included
+- Corrected harness faults void every result taken through them
 - Every suite calling a rebuilt function changes in the same edit, as an old form kept beside it leaves both to maintain
 
 | [INDEX] | [FOUND]                                                             | [REBUILD]                                                   |

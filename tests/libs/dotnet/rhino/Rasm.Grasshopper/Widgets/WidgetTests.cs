@@ -62,7 +62,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public Task AReopenedWidgetClampsShortLinksAndFallsBackPerSiteForEmptyBranchesAndNulls()
+    public Task AReopenedWidgetMatchesNativePathsAndFallsBackAtMissingSites()
         => RhinoHost.RunAsync((
             from paths in IO.lift(static () => Paths.CreateConsecutive(4, new Grasshopper2.Data.Path(8, 3), 1))
             from graph in Definition.With<WidgetProbe>(Garden.TreeFromList([2]), Garden.TreeFromArrays<WidgetState>(paths,
@@ -70,7 +70,8 @@ public sealed class WidgetTests(Fixtures fixtures) {
             let link = Assert.Single(Assert.IsType<ModularComponent>(graph.Component, exactMatch: false).ModularInputs.OptionalParameters)
             from shown in DocumentEdit.Apply(graph.Document, ("Show", link.Nomen.Name), new DocumentEdit.Sides(graph.Component, new SideEdit.Show(link, Shown: true)))
             from assigned in DocumentEdit.Apply(graph.Document, ("Set", link.Nomen.Name),
-                new DocumentEdit.Assign(link, Garden.TreeFromArrays<double>([[31, 37], [], [41, 0]], nulls: [[false, false], [], [false, true]])))
+                new DocumentEdit.Assign(link, Garden.TreeFromArrays<double>(new Paths([Grasshopper2.Data.Path.Zero, paths[0], paths[1], paths[2]]),
+                    [[999], [31, 37], [], [41, 0]], nulls: [[false], [false, false], [], [false, true]])))
             let archive = GrasshopperIO.DataBase.Node.Create(nameof(Document))
             from stored in IO.lift(() => graph.Document.Store(archive, FileContents.Objects)).OnMainThread
             from stream in use(() => new MemoryStream(GrasshopperIO.IO.WriteNodeToByteArray(archive, pathHint: null)))
@@ -81,7 +82,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
                 Tree<double> output = Definition.Output<double>(restored);
                 Assert.Equal(paths, output.Paths);
                 Assert.Equal([3, 2, 2, 2], output.AllTwigs.Select(static twig => twig.LeafCount));
-                Assert.Equal([62d, 74d, 74d, 14d, 22d, 82d, 38d, 82d, 58d], output.AllItems);
+                Assert.Equal([62d, 74d, 10d, 14d, 22d, 82d, 38d, 46d, 58d], output.AllItems);
             })
             select unit).Bracket());
 
@@ -94,7 +95,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
             from assigned in DocumentEdit.Apply(graph.Document, ("Set", link.Nomen.Name), new DocumentEdit.Assign(link, Garden.TreeFromList([17d])))
             from first in Solutions.Solve(graph.Document, SolutionMode.Headless)
             from undo in IO.lift(() => {
-                Assert.Equal([34d, 34d], Definition.Output<double>(graph.Component).AllItems);
+                Assert.Equal([34d, 14d], Definition.Output<double>(graph.Component).AllItems);
                 graph.Document.Undo.Undo();
             }).OnMainThread
             from original in Solutions.Solve(graph.Document, SolutionMode.Headless)
@@ -103,6 +104,6 @@ public sealed class WidgetTests(Fixtures fixtures) {
                 graph.Document.Undo.Redo();
             }).OnMainThread
             from overridden in Solutions.Solve(graph.Document, SolutionMode.Headless)
-            from observed in IO.lift(() => Assert.Equal([34d, 34d], Definition.Output<double>(graph.Component).AllItems))
+            from observed in IO.lift(() => Assert.Equal([34d, 14d], Definition.Output<double>(graph.Component).AllItems))
             select unit).Bracket());
 }

@@ -114,30 +114,32 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
              from resolution in IO.lift(Resolution.Validated(metrics.Resolution))
              let units = (Page: doc.PageUnits, Model: doc.ModelUnits)
              let modelPerPage = Quantities.As(metrics.Scale.ToModel(Quantities.From(1d, units.Page)), units.Model)
-             from paper in use(Calls.Of(() => LengthValue.Create(1d, units.Model, LengthValue.StringFormat.CleanProperFraction)))
+             from representable in IO.lift(Fault.Unless(modelPerPage is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, metrics.Scale))
+             from paper in use(Calls.Of(() => LengthValue.Create(1d, units.Page, LengthValue.StringFormat.CleanProperFraction)))
              from model in use(Calls.Of(() => LengthValue.Create(modelPerPage, units.Model, LengthValue.StringFormat.CleanProperFraction)))
              from scale in use(Calls.Of(() => ScaleValue.Create(paper, model, ScaleValue.ScaleStringFormat.RatioFormat)))
              from written in IO.lift(() => {
                  double Page(UnitsNet.Length length) => Quantities.As(length, units.Page);
-                 double gap = Page(metrics.CharacterSpacing);
-                 double offset = Page(metrics.ExtensionOffset);
-                 (DimensionStyle.ArrowType arrow, double arrowLength) = (
-                     metrics.Convention.Terminator.Map(
-                         closedArrow: DimensionStyle.ArrowType.SolidTriangle, openArrow: DimensionStyle.ArrowType.OpenArrow,
-                         oblique: DimensionStyle.ArrowType.Tick, dot: DimensionStyle.ArrowType.Dot),
-                     Page(metrics.TerminatorLength));
+                 DimensionMetrics dimensions = metrics.Dimensions;
+                 double gap = Page(dimensions.TextGap);
                  (staged.UnitSystem, staged.DimensionScaleValue) = (doc.PageUnitSystem, scale);
                  (staged.TextHeight, staged.TextGap, staged.MaskOffset, staged.BaselineSpacing) =
-                     (Page(metrics.Height), gap, gap, Page(metrics.DimensionLineSpacing));
+                     (Page(metrics.Height), gap, gap, Page(dimensions.BaselineSpacing));
                  (staged.LineSpaceScale, staged.StackHeightScale) = ((metrics.BaselineSpacing / metrics.Height).ToDouble() / advance, (metrics.LowercaseHeight / metrics.Height).ToDouble());
-                 (staged.ArrowType1, staged.ArrowType2, staged.ArrowLength, staged.LeaderArrowLength, staged.ClippingArrowLength) = (arrow, arrow, arrowLength, arrowLength, arrowLength);
+                 (staged.ArrowType1, staged.ArrowType2, staged.LeaderArrowType) = (Arrow(dimensions.Start), Arrow(dimensions.End), Arrow(dimensions.Leader));
+                 (staged.ArrowLength, staged.LeaderArrowLength, staged.ClippingArrowLength) =
+                     (Page(dimensions.ArrowLength), Page(dimensions.LeaderArrowLength), Page(dimensions.ArrowLength));
                  (staged.ExtensionLineOffset, staged.ExtensionLineExtension, staged.LeaderLandingLength) =
-                     (offset, offset, Page(metrics.ReferenceLineLength));
+                     (Page(dimensions.ExtensionOffset), Page(dimensions.ExtensionOverrun), Page(dimensions.LeaderLanding));
                  (staged.LengthResolution, staged.AlternateLengthResolution) = (
                      resolution.Precision(staged.DimensionLengthDisplay, LengthUnit.FromKnownUnitSystem(staged.DimensionLengthDisplayUnit(doc.RuntimeSerialNumber))),
                      resolution.Precision(staged.AlternateDimensionLengthDisplay, LengthUnit.FromKnownUnitSystem(staged.AlternateDimensionLengthDisplayUnit(doc.RuntimeSerialNumber))));
              })
              select written).Bracket());
+
+    private static DimensionStyle.ArrowType Arrow(Terminator terminator)
+        => terminator.Map(closedArrow: DimensionStyle.ArrowType.SolidTriangle, openArrow: DimensionStyle.ArrowType.OpenArrow,
+            oblique: DimensionStyle.ArrowType.Tick, dot: DimensionStyle.ArrowType.Dot);
 
     private static IO<double> Advance(DimensionStyle staged)
         => (from probe in use(() => staged.Duplicate())

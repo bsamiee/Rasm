@@ -116,7 +116,9 @@ extension ApplicationSession {
                         }
                     }
                 ]
-            case .region(let frame): [.success((row: nil, crop: frame))]
+            case .region(let frame, nil): [.success((row: nil, crop: frame))]
+            case .region(let frame, let number?):
+                [rows[number].map { row in .success((row: row, crop: frame)) } ?? .failure(AutomationError(.absent))]
             }
         let content: Result<SCShareableContent?, AutomationError> =
             switch (targets.first(where: { target in target.map { resolved in resolved.row?.onScreen != false } == .success(true) }), cached) {
@@ -133,7 +135,7 @@ extension ApplicationSession {
                     let named: SCWindow? = target.row.flatMap { row in listed.first { window in window.windowID == row.number && window.owningApplication?.processID == owner } }
                     let bounds = (named?.frame ?? target.row?.frame ?? .infinite).intersection(target.crop ?? .infinite)
                     let joined: [SCWindow] =
-                        named.map { window in
+                        (target.crop == nil ? named : nil).map { window in
                             listed.filter { other in
                                 other.windowID != window.windowID && other.owningApplication?.processID == owner
                                     && (Swift.sequence(first: other.windowID) { number in parents[number] }.dropFirst().prefix(parents.count).contains(window.windowID)

@@ -1,3 +1,4 @@
+using System.Numerics;
 using CsCheck;
 using Xunit;
 using Xunit.Sdk;
@@ -38,10 +39,11 @@ public sealed class ExpectTests {
     public void FailuresCollectEveryMatchingLeafAcrossNestedManyErrors()
         => Gen.Int[1, 6].Select(Gen.Int[0, 4]).Sample(static (matchingCount, noiseCount) => {
             Seq<Fault<ProbeReason>> matching = toSeq(Enumerable.Range(0, matchingCount).Select(static index => Fault.Of(ProbeReason.Invalid, index, index))).Strict();
-            Seq<Error> matched = matching.Map<Error>(static fault => fault).Strict();
-            Seq<Error> noise = toSeq(Enumerable.Range(0, noiseCount).Select(static index => (Error)Fault.Of(OtherReason.Denied, index))).Strict();
-            Error nested = Error.Many(Error.Many(matched.Take(1) + noise), Error.Many(matched.Tail));
-            Assert.Equal(matching, Fin.Fail<int>(nested).RequireFailure().Failures<Fault<ProbeReason>>());
+            Seq<Error> matched = matching.Map<Error>(static fault => fault);
+            Seq<Error> noise = toSeq(Enumerable.Range(0, noiseCount).Select(static index => (Error)Fault.Of(OtherReason.Denied, index)));
+            Error cause = Error.New("wrapped", Fault.Of(ProbeReason.Invalid, "inner cause"));
+            Error nested = new ManyErrors([new ManyErrors(matched.Take(1) + noise), cause, ManyErrors.Empty, new ManyErrors(matched.Tail)]);
+            Assert.Collection(nested.Failures<Fault<ProbeReason>>(), [.. matching.Map<Action<Fault<ProbeReason>>>(fault => actual => Assert.Same(fault, actual))]);
         });
 
     [Fact]
@@ -64,6 +66,16 @@ public sealed class ExpectTests {
     public void FailedReasonRefusesAnotherReasonAndAReasonlessFault() {
         Assert.Throws<FailException>(static () => Expect.FailedReason(Fin.Fail<int>(Fault.Of(ProbeReason.Invalid, "a")), ProbeReason.Missing));
         Assert.Throws<FailException>(static () => Expect.FailedReason(Fin.Fail<int>(new Fault<ProbeReason>("plain", None)), ProbeReason.Missing));
+        FailException wrongType = Assert.Throws<FailException>(static () => Expect.FailedReason(Fin.Fail<int>(Fault.Of(OtherReason.Denied, "b")), ProbeReason.Missing));
+        Assert.Contains(ProbeReason.Missing.Message, wrongType.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void FailedReasonReportsTheExpectedReasonWhenTheOperationSucceeds() {
+        const int result = 42;
+        FailException failure = Assert.Throws<FailException>(() => Expect.FailedReason(Fin.Succ(result), ProbeReason.Taken));
+        Assert.Contains(ProbeReason.Taken.Message, failure.Message, StringComparison.Ordinal);
+        Assert.Contains("42", failure.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -82,11 +94,49 @@ public sealed class ExpectTests {
         Expect.Close(1d, 1.25d, 0.25d, distance);
         Assert.ThrowsAny<XunitException>(() => Expect.Close(1d, 1.5d, 0.25d, distance));
         Assert.ThrowsAny<XunitException>(() => Expect.Close(1d, double.NaN, 0.25d, distance));
+        Expect.Close(Vector2.Zero, new Vector2(float.MaxValue, 0f), float.MaxValue);
+        Assert.ThrowsAny<XunitException>(static () => Expect.Close(Vector3.Zero, new Vector3(0f, float.Epsilon, 0f), 0d));
     }
 
     [Fact]
-    public void AChannelAtTheToleranceIsCloseWhileANaNChannelIsNot() {
+    public void ChannelComparisonReportsTheFirstDifferenceAndRejectsNonfiniteChannels() {
         Expect.Close([1f, 2f], [1.5f, 2f], 0.5f);
-        Assert.ThrowsAny<XunitException>(static () => Expect.Close([1f, 2f], [1f, float.NaN], 0.5f));
+        Assert.ThrowsAny<XunitException>(static () => Expect.Close([1f], [-float.ScaleB(1f, -25)], 1f));
+        Assert.ThrowsAny<XunitException>(static () => Expect.Close([1f], [1f, 2f], 0f));
+        Assert.ThrowsAny<XunitException>(static () => {
+            ReadOnlySpan<float> invalid = [float.PositiveInfinity];
+            Expect.Close(invalid, invalid, 0f);
+        });
+        XunitException mismatch = Assert.ThrowsAny<XunitException>(static () => {
+            ReadOnlySpan<Vector4> pixels = [Vector4.One, new(1f, 1f, float.NaN, 1f), Vector4.Zero];
+            Expect.Close([Vector4.One, Vector4.One, Vector4.One], pixels, 0.5f);
+        });
+        Assert.Contains("pixels[1][2]", mismatch.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(1f, -float.Epsilon)]
+    [InlineData(-float.Epsilon, 1f)]
+    [InlineData(-1f, float.Epsilon)]
+    [InlineData(float.Epsilon, -1f)]
+    public void ChannelsRejectADistanceAboveToleranceEvenWhenSubtractionRoundsDown(float expected, float actual)
+        => Assert.Throws<FailException>(() => Expect.Close([expected], [actual], 1f));
+
+    [Theory]
+    [InlineData(1f, float.Epsilon)]
+    [InlineData(float.Epsilon, 1f)]
+    [InlineData(-1f, -float.Epsilon)]
+    [InlineData(-float.Epsilon, -1f)]
+    public void ChannelsAcceptADistanceBelowToleranceEvenWhenSubtractionRoundsUp(float expected, float actual)
+        => Expect.Close([expected], [actual], 1f);
+
+    [Theory]
+    [InlineData(-1f)]
+    [InlineData(float.NaN)]
+    [InlineData(float.PositiveInfinity)]
+    public void InvalidToleranceIsRejectedBeforeAnyDistanceIsMeasured(float tolerance) {
+        const string parameter = nameof(tolerance);
+        Assert.Throws<ArgumentOutOfRangeException>(parameter, () => Expect.Close(0d, 0d, tolerance, static (_, _) => throw new InvalidOperationException()));
+        Assert.Throws<ArgumentOutOfRangeException>(parameter, () => Expect.Close([0f], [0f], tolerance));
     }
 }

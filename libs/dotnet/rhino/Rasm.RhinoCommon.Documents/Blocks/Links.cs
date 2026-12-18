@@ -95,7 +95,10 @@ public static class Links {
 
     // --- [CLOSURE]
 
-    public static IO<LinkClosure> Closure(LinkedModel root) => GraphSearch.Reach(root, Read, static reading => reading.Links).Map(reached => new LinkClosure(root, reached.Graph, reached.Readings));
+    public static IO<LinkClosure> Closure(LinkedModel root)
+        => GraphSearch.Reach([root], Read, static (_, reading) => reading.Links.Map(static edge => edge.Target))
+            .Map(reached => new LinkClosure(root, reached.Vertices.ToBidirectionalGraph(vertex =>
+                reached.Readings[vertex].ToSeq().Bind(static reading => reading.Links)).ToArrayBidirectionalGraph(), reached.Readings));
 
     private static IO<LinkReading> Read(LinkedModel model)
         => model switch {

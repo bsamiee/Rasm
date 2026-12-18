@@ -172,7 +172,6 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             verified(archive.topics, archive.view, issues)
         },
     )
-    .map(Case::concurrent)
     .chain(
         Case::new(
             iproduct!(View::VARIANTS, TOPICS),
@@ -184,8 +183,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Refused::unless(reread == held.issues, "read of write equals the source")?;
                 verified(held.topics, held.view, &reread)
             },
-        )
-        .map(Case::concurrent),
+        ),
     )
     .chain(Case::per_call(
         iproduct!(Overlap::VARIANTS, TOPICS),

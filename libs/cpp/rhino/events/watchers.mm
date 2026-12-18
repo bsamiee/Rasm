@@ -119,6 +119,9 @@ auto Watcher::publish(std::shared_ptr<const Listeners> listeners) noexcept -> vo
 }
 
 auto Watcher::prune() noexcept -> void {
+    if (wanted_.load(std::memory_order_acquire) == 0U) {
+        return;
+    }
     std::shared_ptr<const Listeners> inactive;
     const auto wanted = gate_.run([&] noexcept {
         const auto kinds = listeners_ ? listeners_->kinds() : 0U;
@@ -207,6 +210,11 @@ private:
 
 constinit Watcher::Queue Watcher::Queue::queue{};
 
+auto Watcher::ensure_attached() -> std::expected<void, values::Rhino_error> {
+    return attached_ ? std::expected<void, values::Rhino_error>{}
+                     : values::require(!Queue::in_host_callback(), values::Rhino_error::declined).and_then([this] { return attach(); }).transform([this] { attached_ = true; });
+}
+
 auto Watcher::deliver_to(const std::shared_ptr<const Listeners>& listeners, rhino_event_kind kind, Event event) -> void {
     const auto origin = values::on_main_thread() ? std::optional{origin_of(event.document)} : std::nullopt;
     const bool synchronous = origin && (callback_kinds & bit_for(kind)) != 0U;
@@ -278,14 +286,9 @@ private:
 };
 
 Watchers::Watchers(const ON_UUID& product, std::uint32_t first_pool)
-    : open_{std::make_shared<std::atomic<bool>>(true)}, subscriptions_{first_pool}, loops_{first_pool + 1U} {
-    const auto keep = [this](std::shared_ptr<Watcher> watcher) { sources_.push_back(std::move(watcher)); };
-    constexpr auto drop = [] static noexcept {};
-    const auto add = [&](std::shared_ptr<Watcher> watcher) { watcher->attach() ? keep(std::move(watcher)) : drop(); };
-    auto shared = application();
-    shared ? keep(std::move(shared)) : drop();
-    add(rendering_watcher());
-    std::ranges::for_each(notification_watchers(product), add);
+    : open_{std::make_shared<std::atomic<bool>>(true)}, subscriptions_{first_pool}, loops_{first_pool + 1U}, sources_{notification_watchers(product)} {
+    sources_.push_back(application());
+    sources_.push_back(rendering_watcher());
 }
 
 Watchers::~Watchers() {
@@ -303,13 +306,13 @@ auto Watchers::targets(const rhino_watch& watch, const ON_UUID& subject) -> std:
     auto held = sources_ | std::views::filter([&](const auto& source) { return source->subject_ == subject && (source->covers_ & watch.kinds) != 0U; }) | std::ranges::to<std::vector>();
     const auto use_existing = [&] {
         const auto covered = std::ranges::fold_left(held | std::views::transform([](const auto& source) static { return source->covers_; }), std::uint64_t{}, std::bit_or{});
-        return values::require((watch.kinds & ~covered) == 0U, values::Rhino_error::declined).transform([&held] { return std::move(held); });
+        return values::require((watch.kinds & ~covered) == 0U, values::Rhino_error::declined)
+            .and_then([&] { return values::each(held, [](const auto& source) static { return source->ensure_attached(); }); })
+            .transform([&held] { return std::move(held); });
     };
     const auto create_window = [&] {
-        return values::require(!Watcher::Queue::in_host_callback(), values::Rhino_error::declined).and_then([&subject] {
-            auto source = render_window_watcher(subject);
-            return source->attach().transform([&] { return std::vector{std::move(source)}; });
-        });
+        auto source = render_window_watcher(subject);
+        return source->ensure_attached().transform([&] { return std::vector{std::move(source)}; });
     };
     return ON_UuidIsNil(subject) || !held.empty() ? use_existing() : create_window();
 }

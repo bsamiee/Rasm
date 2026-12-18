@@ -57,6 +57,24 @@ struct Edges {
 struct Attribute {
     std::variant<ON_Color, Fade, Dither, rhino_look_hatch, Edges, rhino_look_wireframe> value;
 
+    static auto wires(CDisplayPipelineAttributes& attrs, rhino_wireframe_lines lines) -> void {
+        const auto shown = [lines](rhino_wireframe_lines kind) { return magic_enum::enum_flags_test(lines, kind); };
+        attrs.m_bShowEdges = shown(rhino_wireframe_lines_edges);
+        attrs.m_bShowNakedEdges = shown(rhino_wireframe_lines_boundary);
+        attrs.m_bShowNonmanifoldEdges = shown(rhino_wireframe_lines_nonmanifold);
+        attrs.m_bShowMeshEdges = attrs.m_bShowEdges;
+        attrs.m_bShowMeshNakedEdges = attrs.m_bShowNakedEdges;
+        attrs.m_bShowMeshNonmanifoldEdges = attrs.m_bShowNonmanifoldEdges;
+        attrs.m_bShowMeshWires = shown(rhino_wireframe_lines_mesh_wires);
+        attrs.m_bShowIsocurves = shown(rhino_wireframe_lines_isocurves);
+        attrs.SetShowTangentEdges(shown(rhino_wireframe_lines_tangent_edges));
+        attrs.SetShowTangentSeams(shown(rhino_wireframe_lines_tangent_seams));
+        attrs.SetSubDEdgeVisibility(CDisplayPipelineAttributes::SubDEdgeType::SmoothInterior, shown(rhino_wireframe_lines_smooth_subd));
+        attrs.SetSubDEdgeVisibility(CDisplayPipelineAttributes::SubDEdgeType::CreaseInterior, attrs.m_bShowEdges);
+        attrs.SetSubDEdgeVisibility(CDisplayPipelineAttributes::SubDEdgeType::NonManifold, attrs.m_bShowNonmanifoldEdges);
+        attrs.SetSubDEdgeVisibility(CDisplayPipelineAttributes::SubDEdgeType::Boundary, attrs.m_bShowNakedEdges);
+    }
+
     auto apply(CDisplayPipelineAttributes& attrs) const -> void {
         value.visit(values::Overloaded{
             [&](const ON_Color& color) { attrs.m_ObjectColor = color.WindowsRGB(); },
@@ -72,13 +90,16 @@ struct Attribute {
                 attrs.m_bIgnoreHighlights = true;
                 attrs.m_bShadeSurface = wireframe.face_opacity > 0.0F && attrs.m_bShadeSurface;
                 attrs.m_bShowCurves = true;
-                attrs.m_bShowIsocurves = false;
-                attrs.m_bShowEdges = true;
-                attrs.m_bShowNakedEdges = true;
-                attrs.m_bShowMeshEdges = true;
-                attrs.m_bShowMeshNakedEdges = true;
-                attrs.m_bShowMeshWires = false;
-                attrs.SetSubDEdgeVisibility(true);
+                const auto usual = [&attrs] {
+                    attrs.m_bShowIsocurves = false;
+                    attrs.m_bShowEdges = true;
+                    attrs.m_bShowNakedEdges = true;
+                    attrs.m_bShowMeshEdges = true;
+                    attrs.m_bShowMeshNakedEdges = true;
+                    attrs.m_bShowMeshWires = false;
+                    attrs.SetSubDEdgeVisibility(true);
+                };
+                wireframe.override_lines ? wires(attrs, wireframe.lines) : usual();
                 attrs.SetDitherTransparencyEffect(attrs.m_bShadeSurface ? std::max(attrs.GetDitherTransparencyEffectAmount(), 1.0F - wireframe.face_opacity) : 0.0F);
                 attrs.SetCurveThicknessUsage(1U);
                 attrs.SetSurfaceThicknessUsage(1U);
@@ -88,8 +109,7 @@ struct Attribute {
                 attrs.m_nMeshEdgeThickness = wireframe.width;
                 attrs.m_nMeshNakedEdgeThickness = wireframe.width;
                 attrs.SetSubDThicknessUsage(1U);
-                std::ranges::for_each(magic_enum::enum_values<CDisplayPipelineAttributes::SubDEdgeType>(),
-                    [&](auto edge) { attrs.SetSubDEdgeThickness(edge, static_cast<float>(wireframe.width)); });
+                std::ranges::for_each(magic_enum::enum_values<CDisplayPipelineAttributes::SubDEdgeType>(), [&](auto edge) { attrs.SetSubDEdgeThickness(edge, static_cast<float>(wireframe.width)); });
             }
         });
     }
@@ -450,7 +470,10 @@ auto effect_of(const rhino_look_effect& spec) -> std::expected<Effect, values::R
             },
             [](magic_enum::enum_constant<rhino_look_kind_hidden>) static { return Effect{.pose = {.visible = false}}; },
             [&](magic_enum::enum_constant<rhino_look_kind_wireframe>) {
-                return values::all(fraction(data.wireframe.face_opacity), values::require(data.wireframe.width > 0, values::Rhino_error::out_of_range))
+                return values::all(fraction(data.wireframe.face_opacity),
+                    values::require(data.wireframe.width > 0, values::Rhino_error::out_of_range),
+                    values::require(
+                        !data.wireframe.override_lines || data.wireframe.lines == rhino_wireframe_lines_none || magic_enum::enum_flags_contains(data.wireframe.lines), values::Rhino_error::invalid))
                     .transform([&data] { return Effect{.attribute = Attribute{data.wireframe}}; });
             }
         });

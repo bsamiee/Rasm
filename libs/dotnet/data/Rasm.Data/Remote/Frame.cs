@@ -249,7 +249,7 @@ internal closed record Command {
 
     internal sealed record DiscardStage(Guid StageId, string Prefix) : Command;
 
-    internal sealed record RecoverStages(string Prefix, NodaTime.Duration StaleAfter, Option<Precondition> When) : Command;
+    internal sealed record RecoverStages(string Prefix, NodaTime.Duration StaleAfter, Option<Precondition> When, Option<Guid> Stage) : Command;
 
     internal sealed record QueryIndex(string Type, SearchMode Mode, Option<FilterExpression> Filter, int Limit) : Command;
 

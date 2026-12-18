@@ -9,8 +9,6 @@
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <Configurations>Interface;Headless;Debug</Configurations>
         <Configurations Condition="$([MSBuild]::IsOSPlatform(`OSX`))">$(Configurations);guard-malloc</Configurations>
-        <TestingPlatformCommandLineArguments>$(TestingPlatformCommandLineArguments) --report-trx --fail-skips on</TestingPlatformCommandLineArguments>
-        <TestingPlatformCommandLineArguments Condition="'$(Configuration)' != 'Debug'">$(TestingPlatformCommandLineArguments) --hangdump --hangdump-timeout 10m --hangdump-type Mini --crashdump --crashdump-type Mini --crash-report-if-supported</TestingPlatformCommandLineArguments>
         <RhinoMode>Interface</RhinoMode>
         <RhinoMode Condition="'$(Configuration)' == 'Headless'">Headless</RhinoMode>
         <Optimize Condition="'$(Configuration)' == '$(RhinoMode)'">true</Optimize>
@@ -29,7 +27,9 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Rhino for Mac" Condition="'$(_IsHostTargetFramework)' == 'true' and '$(_RhinoBoot)' == ''">
-        <_UserRhinoApplication>$([System.Environment]::GetFolderPath(SpecialFolder.UserProfile))/Applications/Rhino $(RhinoSdkMajor).app</_UserRhinoApplication>
+        <_RhinoUserProfile Condition="'$(HOST_APPLICATION_SUPPORT)' != ''">$([MSBuild]::NormalizePath('$(HOST_APPLICATION_SUPPORT)', '..', '..'))</_RhinoUserProfile>
+        <_RhinoUserProfile Condition="'$(HOST_APPLICATION_SUPPORT)' == ''">$([System.Environment]::GetFolderPath(SpecialFolder.UserProfile))</_RhinoUserProfile>
+        <_UserRhinoApplication>$(_RhinoUserProfile)/Applications/Rhino $(RhinoSdkMajor).app</_UserRhinoApplication>
         <RhinoApplication Condition="'$(RhinoApplication)' == '' and Exists('$(_UserRhinoApplication)')">$(_UserRhinoApplication)</RhinoApplication>
         <RhinoApplication Condition="'$(RhinoApplication)' == ''">/Applications/Rhino $(RhinoSdkMajor).app</RhinoApplication>
         <_RhinoResources>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(RhinoApplication)', 'Contents', 'Frameworks', 'RhCore.framework', 'Resources'))</_RhinoResources>

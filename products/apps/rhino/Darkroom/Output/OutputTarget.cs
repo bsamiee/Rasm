@@ -233,7 +233,7 @@ internal closed record OutputTarget {
             }
             : this;
 
-    public bool SupportsLayers => this is Exr or Layered;
+    public bool SupportsLayers => this is Exr { HasLayers: true } or Layered;
 
     public HashSet<LayerKey> Omissions
         => this switch {
@@ -301,10 +301,10 @@ internal closed record OutputTarget {
 
     // --- [PUBLICATION]
 
-    public Fin<StagedFile> Staged(FramePrint print, EffectChain stack, Seq<NamePart> parts = default)
+    public Fin<StagedFile> Staged(FramePrint print, EffectChain stack, Seq<NamePart> parts = default, Option<double> density = default)
         => from valid in Fault.Unless(OfferedDepths.Exists(offered => offered == BitDepth), DarkroomReason.ColorDepth, BitDepth)
            from extension in Extension
-           select new FrameSave.Encoded(extension, (_, stream) => Metadata(print.Document, Some(print.Camera))
+           select new FrameSave.Encoded(extension, (_, stream) => Metadata(print.Document, Some(print.Camera), density)
                .Bind(metadata => Write(print, stack, metadata, stream))) { Parts = parts }.Staged(print.Frame);
 
     private IO<Unit> Write(FramePrint print, EffectChain stack, FileMetadata metadata, Stream stream) {
@@ -336,15 +336,15 @@ internal closed record OutputTarget {
         };
     }
 
-    internal static IO<FileMetadata> Metadata(RhinoDoc doc, Option<CameraView> camera = default)
+    internal static IO<FileMetadata> Metadata(RhinoDoc doc, Option<CameraView> camera = default, Option<double> density = default)
         => from plugIn in IO.lift(static () => Session.PlugIn)
            from product in IO.lift(static () => Session.Product)
-           from density in RenderSettingsSource.Read(doc, static settings => IO.lift(() => settings.ImageDpi))
+           from resolution in density.Map(IO.pure).IfNone(() => RenderSettingsSource.Read(doc, static settings => IO.lift(() => settings.ImageDpi)))
            from created in IO.lift(static () => DarkroomPlugIn.Clock.GetLocalNow())
            from encoded in IO.lift(camera.Traverse(static view => s_camera.Encode(view)
                .Map(static stored => Encoding.UTF8.GetString(stored.Bytes.Span))).As())
            let fields = toMap(Seq((nameof(PlugIn.Version), plugIn.Version), (nameof(PlugIn.Id), product.ToString("D", CultureInfo.InvariantCulture))))
-           select new FileMetadata(plugIn.Name, created, density, encoded.Fold(fields, static (held, view) => held.Add(nameof(CameraView), view)));
+           select new FileMetadata(plugIn.Name, created, resolution, encoded.Fold(fields, static (held, view) => held.Add(nameof(CameraView), view)));
 
     // --- [RENDERING]
 
@@ -384,7 +384,7 @@ internal closed record OutputTarget {
            let graph = prepared.Graph
            let naming = exr.Reader.IfNone(LayerReader.Blender).Naming
            let working = graph.Start.Encoding
-           from beauty in Some<LayerKey>(new LayerKey.Beauty()).Filter(key => !exr.Omitted.Contains(key))
+           from beauty in Some<LayerKey>(new LayerKey.Beauty()).Filter(key => !exr.HasLayers || !exr.Omitted.Contains(key))
                .Traverse(_ => Raster(print.Window, prepared.Pixels, Converted(graph.Root, graph.Context.Encoding, working), working)).As()
            from raw in Some<LayerKey>(new LayerKey.Raw()).Filter(key => exr.HasLayers && !exr.Omitted.Contains(key))
                .Traverse(_ => Raster(print.Window, prepared.Pixels, new PixelPass.Frame(), working)).As()

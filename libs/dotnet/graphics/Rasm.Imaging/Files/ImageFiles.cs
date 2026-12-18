@@ -1,7 +1,9 @@
+using System.Buffers;
 using System.Globalization;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using BitMiracle.LibTiff.Classic;
 using CommunityToolkit.HighPerformance.Buffers;
@@ -31,15 +33,20 @@ public sealed record FileMetadata(Option<string> Software, Option<DateTimeOffset
     private const string StampForm = "yyyy:MM:dd HH:mm:ss";
     private const string ZoneForm = "zzz";
     private const string FieldBreak = ": ";
+    private static readonly SearchValues<char> s_descriptionDelimiters = SearchValues.Create("\0\r\n\f\u0085\u2028\u2029");
+
+    public static FileMetadata Empty { get; } = new(None, None, None, Map<string, string>());
 
     public Option<string> Stamp => Created.Map(static created => created.ToString(StampForm, CultureInfo.InvariantCulture));
     public Option<string> Zone => Created.Map(static created => string.Create(CultureInfo.InvariantCulture, $"{created:zzz}"));
     public Fin<Option<string>> Description
-        => Fields.ToSeq().Find(static row => row.Key.Length is 0 || row.Key.Contains(FieldBreak, StringComparison.Ordinal)
-                || !string.Equals(row.Key + row.Value, (row.Key + row.Value).ReplaceLineEndings(""), StringComparison.Ordinal))
-            .Match<Fin<Option<string>>>(
-                Some: static row => Fault.Of(ImagingReason.Malformed, row.Key),
-                None: () => Some(string.Join('\n', Fields.ToSeq().Map(static row => row.Key + FieldBreak + row.Value))).Filter(static text => text.Length > 0));
+        => Fields.IsEmpty
+            ? Option<string>.None
+            : Fields.ToSeq().Find(static row => row.Key.Length is 0 || row.Key.Contains(FieldBreak, StringComparison.Ordinal)
+                    || row.Key.AsSpan().ContainsAny(s_descriptionDelimiters) || row.Value.AsSpan().ContainsAny(s_descriptionDelimiters))
+                .Match<Fin<Option<string>>>(
+                    Some: static row => Fault.Of(ImagingReason.Malformed, row.Key),
+                    None: () => Some(string.Join('\n', Fields.ToSeq().Map(static row => row.Key + FieldBreak + row.Value))));
 
     public static Option<DateTimeOffset> Stamped(string stamp, TimeSpan offset)
         => DateTime.TryParseExact(stamp, StampForm, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime local)
@@ -123,6 +130,8 @@ public closed record ImageFile {
     public abstract IO<Unit> Write(FileMetadata metadata, Stream stream);
 
     public sealed record Raster(PixelFrame Frame, bool Alpha, RasterCodec Codec) : ImageFile {
+        private static readonly UTF8Encoding s_strictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
         public override IO<Unit> Write(FileMetadata metadata, Stream stream)
             => Codec switch {
                 RasterCodec.Png png => Portable(png.Wide ? OutputDepth.UInt16 : OutputDepth.UInt8, metadata, stream),
@@ -143,9 +152,10 @@ public closed record ImageFile {
 
         private IO<Unit> Portable(OutputDepth depth, FileMetadata metadata, Stream stream)
             => (from tagged in IO.lift(Frame.Content.Encoding.Traverse(encoding => (Icc: encoding.Icc(metadata.Created), encoding.Cicp) switch {
-                    { Icc.IsNone: true, Cicp.IsNone: true } => Fault.Of(ImagingReason.Unsupported, encoding),
+                { Icc.IsNone: true, Cicp.IsNone: true } => Fault.Of(ImagingReason.Unsupported, encoding),
                 var forms => Fin.Succ(forms),
             }).As())
+                from valid in IO.lift(ValidatePngText(metadata.Fields))
                 from image in use(static () => new SixLabors.ImageSharp.Image<Rgba64>(1, 1))
                 from header in use(static () => new MemoryStream())
                 from described in IO.lift(() => {
@@ -158,6 +168,14 @@ public closed record ImageFile {
                 from encoded in IO.liftAsync(environment => image.SaveAsync(header, encoder, environment.Token).ToUnit())
                 from written in PngBands.Written(header.GetBuffer().AsMemory(0, (int)header.Length), Frame, depth, Alpha ? 4 : 3, stream)
                 select written).Bracket();
+
+        private static Fin<Unit> ValidatePngText(Map<string, string> fields)
+            => fields.ToSeq().Find(static field => field.Key.Length is < 1 or > 79
+                    || field.Key[0] is ' ' || field.Key[^1] is ' ' || field.Key.Contains("  ", StringComparison.Ordinal)
+                    || field.Key.AsSpan().ContainsAnyExceptInRange(' ', '\u00ff') || field.Key.AsSpan().ContainsAnyInRange('\u007f', '\u00a0')
+                    || field.Value.AsSpan().Contains('\0') || (field.Value.AsSpan().ContainsAnyInRange('\ud800', '\udfff')
+                        && Try.lift(() => s_strictUtf8.GetByteCount(field.Value)).Run().IsFail))
+                .Match<Fin<Unit>>(Some: static field => Fault.Of(ImagingReason.Malformed, field.Key), None: static () => unit);
 
         private IO<Unit> Packed<TPixel>(Func<ColorEncoding, Option<DateTimeOffset>, Fin<Option<IccProfile>>> tag, IImageEncoder encoder, FileMetadata metadata, Stream stream)
             where TPixel : unmanaged, IPixel<TPixel>
@@ -219,6 +237,8 @@ public closed record ImageFile {
         public PixelFrame Merged { get; }
 
         public static IO<Document> Read(string path) => Documents.Read(path);
+
+        public static IO<Seq<DocumentLayerSource>> Sources(string path) => Documents.Sources(path);
 
         public static Seq<OutputDepth> Depths { get; } = toSeq(OutputDepth.Items).Filter(Documents.Keys.ContainsKey).Strict();
 

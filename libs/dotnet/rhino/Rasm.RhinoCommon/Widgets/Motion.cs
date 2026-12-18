@@ -55,11 +55,11 @@ public sealed record Rail(Either<Curve, Primitive.Path> Shape, Scalar From, Scal
     public static Rail Around(Circle circle) => new(new ArcCurve(circle), 0d, double.Tau);
 
     public static Option<Rail> Through(Seq<(double At, Point3d Point)> stations)
-        => from ends in stations is [var first, .., var last]
+        => from ends in stations is [var first, .., var last] && first.At != last.At
                && double.IsFinite(last.At - first.At)
                && stations.ForAll(static station => station.Point.IsValid)
-               && stations.Zip(stations.Tail).ForAll(pair => (last.At > first.At && pair.Second.At > pair.First.At)
-                   || (last.At < first.At && pair.Second.At < pair.First.At))
+               && stations.Zip(stations.Tail).ForAll(pair =>
+                   pair.First.Point != pair.Second.Point && (last.At > first.At ? pair.Second.At > pair.First.At : pair.Second.At < pair.First.At))
                ? Some((First: first.At, Last: last.At))
                : None
            let curve = new PolylineCurve(stations.Map(static station => station.Point))
@@ -78,44 +78,57 @@ public sealed record Rail(Either<Curve, Primitive.Path> Shape, Scalar From, Scal
                 var through => new PolylineCurve(through),
             });
 
-    private Option<(Scale Scale, bool Reversed)> Scaled(ScalarScope scope)
-        => (From.Value(scope), To.Value(scope)) switch {
-            var (from, to) when from != to && double.IsFinite(from) && double.IsFinite(to)
-                => Some((new Scale(new Notation.Number()) { Low = double.Min(from, to), High = double.Max(from, to), Curve = Scaling }, from > to)),
-            _ => None,
-        };
+    private (double From, double To) Warped(ScalarScope scope) => (Scaling.Warped(From.Value(scope)), Scaling.Warped(To.Value(scope)));
 
     internal Fin<double> Share(ScalarScope scope, double value)
-        => Scaled(scope).Map(held => (double)(float)held.Scale.Share(value) switch {
-            var share when held.Reversed => 1d - share,
-            var share => share,
-        }).IfNone(0d);
+        => Warped(scope) switch {
+            var (from, to) when from == to && double.IsFinite(from) => 0d,
+            var (from, to) when double.IsFinite(to - from) && double.IsFinite(Scaling.Warped(value) - from)
+                => (Scaling.Warped(value) - from) / (to - from),
+            var range => Fault.Of(RhinoReason.OutOfRange, (range, value)),
+        };
 
     internal Fin<double> Valued(ScalarScope scope, double share)
-        => Scaled(scope).Map(held => held.Scale.Moved(held.Scale.Low, held.Reversed ? 1d - share : share, Gear.Normal)).IfNone(() => From.Value(scope));
+        => Warped(scope) switch {
+            var (from, to) when double.IsFinite(to - from) && double.IsFinite(share) => Scaling.Unwarped(double.Lerp(from, to, share)),
+            var range => Fault.Of(RhinoReason.OutOfRange, (range, share)),
+        };
+
+    internal Fin<T> OnCurve<T>(ScalarScope scope, Func<Curve, Fin<T>> read)
+        => Shape.Match(Left: read, Right: _ => Shaped(scope).Bind(shape => {
+            using Curve curve = shape;
+            return read(curve);
+        }));
 
     internal Fin<Plane> At(ScalarScope scope, double value)
-        => from curve in Shaped(scope)
-           from share in Share(scope, value)
-           let parameter = Parameter(curve, double.Clamp(share, 0d, 1d))
-           let tangent = curve.TangentAt(parameter)
-           let across = Vector3d.CrossProduct(Vector3d.ZAxis, tangent)
-           select new Plane(curve.PointAt(parameter), tangent, across.IsTiny() ? Vector3d.CrossProduct(Vector3d.YAxis, tangent) : across);
+        => OnCurve(scope, curve => Located(scope, curve, value));
 
-    internal Fin<double> Closest(ScalarScope scope, Point3d to)
-        => from curve in Shaped(scope)
-           from parameter in curve.ClosestPoint(to, out double found) ? Fin.Succ(found) : Fault.Of(RhinoReason.Declined, to)
-           from value in Valued(scope, ByLength && curve.GetLength() is > 0d and var whole
-               ? curve.GetLength(new Interval(curve.Domain.T0, parameter)) / whole
-               : curve.Domain.NormalizedParameterAt(parameter))
+    private Fin<Plane> Located(ScalarScope scope, Curve curve, double value)
+        => Share(scope, value).Map(share => {
+            double parameter = Parameter(curve, curve.IsClosed ? share - double.Floor(share) : double.Clamp(share, 0d, 1d));
+            Vector3d tangent = curve.TangentAt(parameter);
+            Vector3d across = Vector3d.CrossProduct(Vector3d.ZAxis, tangent);
+            return new Plane(curve.PointAt(parameter), tangent, across.IsTiny() ? Vector3d.CrossProduct(Vector3d.YAxis, tangent) : across);
+        });
+
+    private Fin<double> Closest(ScalarScope scope, Curve curve, Point3d to, double current)
+        => from parameter in curve.ClosestPoint(to, out double found) ? Fin.Succ(found) : Fault.Of(RhinoReason.Declined, to)
+           let fraction = ByLength && curve.GetLength() is > 0d and var whole
+               ? parameter > curve.Domain.T0 ? curve.GetLength(new Interval(curve.Domain.T0, parameter)) / whole : 0d
+               : curve.Domain.NormalizedParameterAt(parameter)
+           from near in curve.IsClosed ? Share(scope, current) : Fin.Succ(fraction)
+           from value in Valued(scope, fraction + double.Round(near - fraction))
            select value;
 
+    internal Fin<double> Moved(ScalarScope scope, double value, Point3d start, Point3d end, bool snapped)
+        => OnCurve(scope, curve => (snapped ? Fin.Succ(end) : Located(scope, curve, value).Map(frame => frame.Origin + (end - start)))
+            .Bind(at => Closest(scope, curve, at, value)));
+
     internal Option<Func<Scalar, ScalarPoint>> Place
-        => Shape.Swap().ToOption().Filter(_ => ByLength && Scaling is ScaleCurve.Linear).Bind(curve => (curve.TryGetArc(out Arc arc), curve.IsLinear()) switch {
-            (true, _) => Some<Func<Scalar, ScalarPoint>>(at => ScalarPoint.Polar(arc.Plane, arc.Radius, arc.StartAngle + arc.Angle * Shared(at))),
-            (false, true) => Some<Func<Scalar, ScalarPoint>>(at => ((ScalarPoint)curve.PointAtStart).Toward(curve.PointAtEnd, Shared(at))),
-            (false, false) => None,
-        });
+        => Shape.Swap().ToOption().Filter(_ => ByLength && Scaling is ScaleCurve.Linear).Bind(curve =>
+            curve.TryGetArc(out Arc arc) ? Some<Func<Scalar, ScalarPoint>>(at => ScalarPoint.Polar(arc.Plane, arc.Radius, arc.StartAngle + arc.Angle * Shared(at)))
+                : curve.IsLinear() ? Some<Func<Scalar, ScalarPoint>>(at => ((ScalarPoint)curve.PointAtStart).Toward(curve.PointAtEnd, Shared(at)))
+                : None);
 
     private Scalar Shared(Scalar at) => (at - From) / (To - From);
 
@@ -156,17 +169,19 @@ public closed record Motion {
         public bool FollowsTangent { get; init; }
 
         internal Fin<Plane> Station(ScalarScope scope, Option<Point3d> touched)
-            => from curve in Rail.Shaped(scope)
+            => Rail.OnCurve(scope, curve =>
                from parameter in touched.Match<Fin<double>>(
                    Some: at => curve.ClosestPoint(at, out double closest) ? closest : Fault.Of(RhinoReason.Declined, at),
                    None: () => curve.Domain.ParameterAt(0.31d))
                let tangent = curve.TangentAt(parameter)
-               select new Plane(curve.PointAt(parameter), tangent, Plane.ZAxis - Plane.ZAxis * tangent * tangent);
+               select new Plane(curve.PointAt(parameter), tangent, Plane.ZAxis - Plane.ZAxis * tangent * tangent));
     }
 
     public Motion Times(Scalar factor)
-        => factor is Scalar.Constant { Amount: 1d } ? this : this
-            with { Spans = By.Rows.Map(rows => rows.Map(row => (factor * row.Range.T0, factor * row.Range.T1))).IfFail(Seq<(Scalar, Scalar)>()) };
+        => factor is Scalar.Constant { Amount: 1d } ? this : this with {
+            Spans = (Spans + By.Rows.Map(rows => rows.Skip(Spans.Count).Map(static row => ((Scalar)row.Range.T0, (Scalar)row.Range.T1))).IfFail([]))
+                .Map(span => (factor * span.Item1, factor * span.Item2)).Strict(),
+        };
 
     internal Plane Frame
         => this switch {
@@ -179,9 +194,9 @@ public closed record Motion {
     // --- [TRACKS]
 
     internal Scalar Mapped(ComponentRow row, Scalar value)
-        => Spans.Head.Map(span => span.From + (span.To - span.From) * row.Range.Length switch {
-            0d => (Scalar)0d,
-            var length => (value - row.Range.T0) / length,
+        => Spans.Head.Map(span => row.Range.Length switch {
+            not 0d and > double.NegativeInfinity and < double.PositiveInfinity and var length => span.From + (span.To - span.From) * ((value - row.Range.T0) / length),
+            _ => span.From,
         }).IfNone(value);
 
     internal Scalar Pace
@@ -197,9 +212,9 @@ public closed record Motion {
     private Point3d Anchored(ScalarScope scope, Plane plane) => Origin.Map(origin => origin.Value(scope)).IfNone(plane.Origin);
 
     private double Mapped(ScalarScope scope, int index, Interval range, double value)
-        => Spans.At(index).Map(span => span.From.Value(scope) + (span.To.Value(scope) - span.From.Value(scope)) * range.Length switch {
-            0d => 0d,
-            var length => (value - range.T0) / length,
+        => Spans.At(index).Map(span => range.Length switch {
+            not 0d and > double.NegativeInfinity and < double.PositiveInfinity and var length => double.Lerp(span.From.Value(scope), span.To.Value(scope), (value - range.T0) / length),
+            _ => span.From.Value(scope),
         }).IfNone(value);
 
     private double Unmapped(ScalarScope scope, int index, Interval range, double value)
@@ -240,7 +255,7 @@ public closed record Motion {
             _ => (factors.At(System.Numerics.BitOperations.PopCount(axes.Mask & (axis.Mask - 1u))) || factors.Last).IfNone(1d),
         };
 
-    public Fin<Seq<double>> Moved(ScalarScope scope, Seq<(Interval Range, double Value)> held, Point3d start, Point3d end)
+    public Fin<Seq<double>> Moved(ScalarScope scope, Seq<(Interval Range, double Value)> held, Point3d start, Point3d end, bool snapped = false)
         => this switch {
             Translate { Plane: var plane, Axes: var axes } => axes.Along(plane)
                 .Zip(held)
@@ -252,7 +267,8 @@ public closed record Motion {
                            select Seq(row.Value + double.Ieee754Remainder(angle, double.Tau) / Slope(scope, 0, row.Range)),
             Scale { Plane: var plane, Axes: var axes } => Scaled(scope, plane, axes, held, start, end),
             Along { Rail: var rail } => from row in held.Head.ToFin(Fault.Of(RhinoReason.Missing, By.Key))
-                                        from value in rail.Closest(scope, end)
+                                        let current = Mapped(scope, 0, row.Range, row.Value)
+                                        from value in rail.Moved(scope, current, start, end, snapped)
                                         select Unmapped(scope, 0, row.Range, value).Cons(held.Tail.Map(static rest => rest.Value)),
             Outward outward => from row in held.Head.ToFin(Fault.Of(RhinoReason.Missing, By.Key))
                                from station in outward.Station(scope, Some(start))
@@ -464,8 +480,8 @@ public sealed record Drag(params Seq<Motion> Motions) {
                 return IO.lift(write).Flatten();
             });
         IO<Unit> Follow(Point3d point, Option<System.Drawing.Point> window, Option<PointSnap> snap, EditPhase phase)
-            => together(snap.IsSome ? Moved(scope, anchor, point, phase)
-                : lanes.Bind(scrub => window.Map(at => scrub(at, phase))).IfNone(() => Moved(scope, anchor, Snapped(point), phase)));
+            => together(snap.IsSome ? Moved(scope, anchor, point, phase, snapped: true)
+                : lanes.Bind(scrub => window.Map(at => scrub(at, phase))).IfNone(() => Moved(scope, anchor, Snapped(point), phase, snapped: grid.IsSome)));
         return (new PointRequest {
             Guide = Guide with { Constraint = path },
             Base = Some(Base.Map(place => place.Value(scope)).IfNone(anchor)),
@@ -477,18 +493,18 @@ public sealed record Drag(params Seq<Motion> Motions) {
         }, pick => Follow(pick.Point, pick.WindowPoint, pick.Snap, EditPhase.Commit));
     }
 
-    internal IO<Unit> Moved(ScalarScope scope, Point3d start, Point3d end, EditPhase phase)
+    internal IO<Unit> Moved(ScalarScope scope, Point3d start, Point3d end, EditPhase phase, bool snapped = false)
         => IO.lift(Motions.Map(static (motion, index) => (Motion: motion, Index: index))
-                .FoldM((Scope: scope, Start: start, End: end, Writes: Seq<IO<Unit>>()), (outer, step) => Carried(outer, step, phase)).As())
+                .FoldM((Scope: scope, Start: start, End: end, Writes: Seq<IO<Unit>>()), (outer, step) => Carried(outer, step, phase, snapped)).As())
             .Bind(static outer => outer.Writes.MapM(static write => write))
             .Map(static _ => unit);
 
     private Fin<(ScalarScope Scope, Point3d Start, Point3d End, Seq<IO<Unit>> Writes)> Carried(
-        (ScalarScope Scope, Point3d Start, Point3d End, Seq<IO<Unit>> Writes) outer, (Motion Motion, int Index) step, EditPhase phase)
+        (ScalarScope Scope, Point3d Start, Point3d End, Seq<IO<Unit>> Writes) outer, (Motion Motion, int Index) step, EditPhase phase, bool snapped)
         => from codec in BoundComponents.For(step.Motion.By)
            from rows in codec.Rows(step.Motion.By)
            let held = step.Motion.Held(outer.Scope, rows)
-           from asked in step.Motion.Moved(outer.Scope, held, outer.Start, outer.End)
+           from asked in step.Motion.Moved(outer.Scope, held, outer.Start, outer.End, snapped)
            let values = asked.Map((value, index) => rows.At(index).Map(row => row.Scale.Nearest(value).At).IfNone(value)).ToArray()
            from write in codec.Written(step.Motion.By, values, phase)
            let moved = outer.Scope with { Component = (bound, index) => ReferenceEquals(bound, step.Motion.By) ? values[index] : outer.Scope.Component(bound, index) }

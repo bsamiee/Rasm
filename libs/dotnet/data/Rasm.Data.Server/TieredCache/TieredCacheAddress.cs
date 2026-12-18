@@ -14,6 +14,10 @@ public sealed record TieredCacheAddress(
     Option<string> Backplane = default,
     Option<CacheEntryPolicy> DefaultPolicy = default,
     Option<JsonSerializerOptions> JsonOptions = default) : StoreAddress {
+    public bool InvalidateAcrossNodes { get; init; } = true;
+
+    internal Option<string> Invalidation => Backplane || (InvalidateAcrossNodes ? Distributed.Map(static held => held.Configuration) : None);
+
     internal Option<CacheTiers> Shared { get; init; }
 
     internal Option<(StackExchangeRedisInstrumentation Tracing, ILoggerFactory Loggers)> Telemetry { get; init; }

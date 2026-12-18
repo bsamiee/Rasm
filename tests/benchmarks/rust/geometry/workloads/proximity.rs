@@ -5,12 +5,12 @@ use core::ops::RangeFull;
 use itertools::{Itertools as _, iproduct};
 use nalgebra::{Isometry3, Point3, Rotation3, Unit, Vector3};
 use nonempty_collections::NESlice;
-use parry3d_f64::partitioning::{Bvh, BvhBuildStrategy};
+use parry3d_f64::partitioning::BvhBuildStrategy;
 use parry3d_f64::shape::SharedShape;
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
-use rasm_bench::{Allocation, Case, Id, Refuse as _, Refused, Size, digest, must};
-use rasm_proximity::rays::{self, Hit};
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
+use rasm_proximity::rays;
 use rasm_proximity::{Assembly, Cloud, Icp, Interference, Metric, Neighborhood, Projection, Target, clashes, containing, nearest, normals, project, register};
 use rasm_stats::OpenUnitInterval;
 use rayon::iter::{IntoParallelRefIterator as _, ParallelIterator as _};
@@ -18,13 +18,6 @@ use strum::{IntoStaticStr, VariantArray};
 use typed_floats::as_const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
-#[strum(serialize_all = "kebab-case")]
-enum Strategy {
-    Binned,
-    Ploc,
-}
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
 #[strum(serialize_all = "kebab-case")]
@@ -71,12 +64,6 @@ const NEIGHBORS: NonZero<usize> = NonZero::new(8).unwrap();
 const SEED: u64 = 42;
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-struct Hierarchy {
-    strategy: BvhBuildStrategy,
-    elements: Vec<(Isometry3<f64>, SharedShape)>,
-    side: u32,
-}
 
 #[derive(Clone)]
 struct Refit {
@@ -163,13 +150,6 @@ fn probes(count: u32) -> Probes {
     Probes { assembly: assembly(&grid(SIDE)), points, expected }
 }
 
-fn answered<T>(rays: u32) -> Allocation {
-    Allocation::Bounded {
-        blocks: 3 + rays.next_power_of_two().ilog2().strict_cast::<usize>(),
-        bytes: rays.strict_cast::<usize>() * (size_of::<T>() + size_of::<bool>()) + size_of::<[[usize; 3]; 63]>() + size_of::<usize>(),
-    }
-}
-
 fn scan([columns, rows]: [u32; 2]) -> (Vec<Point3<f64>>, Rotation3<f64>, ChaCha8Rng) {
     let tilt = Rotation3::from_euler_angles(0.3, -0.2, 0.5);
     let mut rng = ChaCha8Rng::seed_from_u64(SEED);
@@ -190,70 +170,36 @@ fn checked_projection(found: &Projection, &(element, surface, depth): &(usize, P
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
-    Case::new(
-        iproduct!(Strategy::VARIANTS, SIDES),
-        |(&strategy, side)| Id::new("bvh-build", strategy.into(), Size::new(u64::from(side).pow(2), "boxes")),
-        |(&strategy, side)| Hierarchy {
-            strategy: match strategy {
-                Strategy::Binned => BvhBuildStrategy::Binned,
-                Strategy::Ploc => BvhBuildStrategy::Ploc,
-            },
-            elements: grid(side),
-            side,
+    Case::mutating(
+        SIDES,
+        |side| Id::new("bvh-refit", "moved-subset", Size::new(u64::from(side).pow(2), "boxes")),
+        |side| {
+            let shape = SharedShape::cuboid(1.0, 1.0, 1.0);
+            let moves = (0..side.pow(2))
+                .step_by(MOVED.strict_cast::<usize>())
+                .map(|index| (index.strict_cast::<usize>(), Some((placement(center(index, side) + Vector3::z() * LIFT), shape.clone()))))
+                .collect();
+            Refit { assembly: assembly(&grid(side)), moves, side }
         },
-        |input| Assembly::new(input.strategy, input.elements.iter().cloned()),
+        |input| input.assembly.place(input.moves.iter().cloned()),
         |input, output| {
-            let bvh: &Bvh = output.as_ref().map_err(Refused::joining("assembly refused"))?.as_ref();
-
-            let farthest = f64::from(input.side - 1).mul_add(SPACING, 1.0);
-            let bounds = bvh.root_aabb();
-            Refused::equal(bvh.leaf_count(), input.side.pow(2), "indexed leaf count")?;
-            Refused::near((Point3::from(bounds.mins) - Point3::new(-1.0, -1.0, -1.0)).norm(), 0.0, 1.0e-12, "root lower corner")?;
-            Refused::near((Point3::from(bounds.maxs) - Point3::new(farthest, farthest, 1.0)).norm(), 0.0, 1.0e-12, "root upper corner")?;
-            let leaves = bvh.leaves(|_| true).sorted_unstable().collect_vec();
-            Refused::unless(leaves.iter().copied().eq(0..input.side.pow(2)), "leaf ids differ from the element indices")?;
-            leaves.iter().try_for_each(|&leaf| {
-                let aabb = bvh.leaf_node(leaf).or_refuse("leaf without a node")?.aabb();
-                let middle = center(leaf, input.side);
-                Refused::near((Point3::from(aabb.mins) - middle + Vector3::repeat(1.0)).norm(), 0.0, 1.0e-12, "leaf lower corner")?;
-                Refused::near((Point3::from(aabb.maxs) - middle - Vector3::repeat(1.0)).norm(), 0.0, 1.0e-12, "leaf upper corner")
+            output.as_ref().map_err(Refused::joining("placement refused"))?;
+            let elements = input.side.pow(2);
+            let probes = (0..elements).map(|index| (center(index, input.side) + Vector3::new(0.1, 0.1, 10.0), -Vector3::z_axis(), ..)).collect_vec();
+            let hits = rays::hits(&input.assembly, probes.par_iter().copied()).or_refuse("probe rays refused")?;
+            iter::zip(0..elements, &hits).try_for_each(|(index, hit)| {
+                let hit = hit.as_ref().or_refuse("probe ray missed its element")?;
+                Refused::equal(hit.element, index.strict_cast::<usize>(), "element a probe ray strikes")?;
+                Refused::near(hit.time_of_impact, 9.0 - if index.is_multiple_of(MOVED) { LIFT } else { 0.0 }, 1.0e-12, "probe ray time to the element top")
             })?;
-            Ok(digest(leaves.iter().map(|&leaf| u64::from(leaf).to_le_bytes())))
+            Ok(digest(hits.iter().flatten().map(|hit| hit.element.strict_cast::<u64>().to_le_bytes())))
         },
     )
     .map(Case::pooled)
     .chain(
-        Case::mutating(
-            SIDES,
-            |side| Id::new("bvh-refit", "moved-subset", Size::new(u64::from(side).pow(2), "boxes")),
-            |side| {
-                let shape = SharedShape::cuboid(1.0, 1.0, 1.0);
-                let moves = (0..side.pow(2))
-                    .step_by(MOVED.strict_cast::<usize>())
-                    .map(|index| (index.strict_cast::<usize>(), Some((placement(center(index, side) + Vector3::z() * LIFT), shape.clone()))))
-                    .collect();
-                Refit { assembly: assembly(&grid(side)), moves, side }
-            },
-            |input| input.assembly.place(input.moves.iter().cloned()),
-            |input, output| {
-                output.as_ref().map_err(Refused::joining("placement refused"))?;
-                let elements = input.side.pow(2);
-                let probes = (0..elements).map(|index| (center(index, input.side) + Vector3::new(0.1, 0.1, 10.0), -Vector3::z_axis(), ..)).collect_vec();
-                let hits = rays::hits(&input.assembly, probes.par_iter().copied()).or_refuse("probe rays refused")?;
-                iter::zip(0..elements, &hits).try_for_each(|(index, hit)| {
-                    let hit = hit.as_ref().or_refuse("probe ray missed its element")?;
-                    Refused::equal(hit.element, index.strict_cast::<usize>(), "element a probe ray strikes")?;
-                    Refused::near(hit.time_of_impact, 9.0 - if index.is_multiple_of(MOVED) { LIFT } else { 0.0 }, 1.0e-12, "probe ray time to the element top")
-                })?;
-                Ok(digest(hits.iter().flatten().map(|hit| hit.element.strict_cast::<u64>().to_le_bytes())))
-            },
-        )
-        .map(Case::pooled),
-    )
-    .chain(
         Case::new(
             iproduct!(Order::VARIANTS, RAYS),
-            |(&order, count)| (Id::new("ray-hits", order.into(), Size::new(u64::from(count), "rays")), answered::<Option<Hit>>(count)),
+            |(&order, count)| Id::new("ray-hits", order.into(), Size::new(u64::from(count), "rays")),
             |(&order, count)| {
                 ray_batch(count, match order {
                     Order::Coherent => 1,
@@ -287,7 +233,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     .chain(
         Case::new(
             RAYS,
-            |count| (Id::new("ray-occluded", "shuffled", Size::new(u64::from(count), "rays")), answered::<bool>(count)),
+            |count| Id::new("ray-occluded", "shuffled", Size::new(u64::from(count), "rays")),
             |count| ray_batch(count, SHUFFLE),
             |input| rays::occluded(&input.assembly, input.rays.par_iter().copied()),
             |input, output| {

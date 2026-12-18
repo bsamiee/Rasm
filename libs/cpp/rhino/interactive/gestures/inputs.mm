@@ -134,48 +134,72 @@ auto guide_object(CRhinoGetObject& getter, const rhino_getter_guide& guide) -> s
 
 // --- [SNAPS]
 
-auto snap_of(CRhinoGetPoint& getter) -> std::expected<rhino_snap, values::Rhino_error> {
-    const CRhinoSnapEvent& event = getter.SnapEvent();
-    ON_Line locked;
-    int tab_mode{};
-    const bool tab_locked = getter.GetTabModeSettings(&tab_mode, &locked) && tab_mode != 0 && locked.IsValid();
-    const auto elevator = Defined_drag::elevator_of(getter);
-    CRhinoObjRef picked;
-    double edge_parameter{};
-    const ON_BrepTrim* trim{};
-    const auto edge = values::borrowed(getter.PointOnObject(picked) != 0 ? getter.PointOnEdge(&edge_parameter, trim) : nullptr);
+struct Snap_edge {
+    rhino_object_component reference;
+    double parameter;
+    int trim;
+};
+
+auto edge_of(const CRhinoObjRef& reference, const ON_BrepEdge* edge, double parameter, const ON_BrepTrim* trim) -> std::optional<Snap_edge> {
+    return values::borrowed(edge).transform([&](const ON_BrepEdge& held) {
+        return Snap_edge{
+            .reference = {.object = values::component_of(reference).object, .component = std::bit_cast<rhino_component_index>(held.ComponentIndex())},
+            .parameter = parameter,
+            .trim = trim == nullptr ? -1 : trim->m_trim_index
+        };
+    });
+}
+
+auto snap_of(const CRhinoSnapEvent& event, const ON_3dPoint& resolved, std::optional<ON_Line> locked = {}, std::optional<ON_Line> elevator = {}, std::optional<Snap_edge> accepted = {})
+    -> std::expected<rhino_snap, values::Rhino_error> {
     const auto line = [](const ON_Line& held) { return rhino_line{.from = std::bit_cast<rhino_point>(held.from), .to = std::bit_cast<rhino_point>(held.to)}; };
-    return values::require(event.m_snap_mode != CRhinoAppSettings::os_none || event.m_bInferred || event.m_bConstructionPointSnap || tab_locked || edge || elevator, values::Rhino_error::declined)
-        .transform([&] {
-            return rhino_snap{
-                .point = std::bit_cast<rhino_point>(event.m_snap___point),
-                .near_point = std::bit_cast<rhino_point>(event.m_near_point),
-                .on = values::component_of(event.m_objref),
-                .across = values::component_of(event.m_second_objref),
-                .edge =
-                    edge.transform([&picked](const ON_BrepEdge& held) {
-                            return rhino_object_component{.object = values::component_of(picked).object, .component = std::bit_cast<rhino_component_index>(held.ComponentIndex())};
-                        })
-                        .value_or(rhino_object_component{}),
-                .reserved0 = 0U,
-                .locked = tab_locked ? line(locked) : rhino_line{},
-                .elevator = elevator.transform(line).value_or(rhino_line{}),
-                .parameter = event.m_snap_t,
-                .near_parameter = event.m_near_t,
-                .edge_parameter = edge_parameter,
-                .mode = static_cast<std::uint32_t>(event.m_snap_mode),
-                .secondary = event.SecondarySnapModes(),
-                .trim = (edge ? values::borrowed(trim) : std::nullopt).transform([](const ON_BrepTrim& held) { return held.m_trim_index; }).value_or(-1),
-                .added_point = event.m_snap_point_index,
-                .smart_point = event.m_smart_point_index,
-                .inference = static_cast<rhino_inference_flags>(event.m_type),
-                .construction = event.m_bConstructionPointSnap,
-                .inferred = event.m_bInferred,
-                .tab_locked = tab_locked,
-                .elevating = elevator.has_value(),
-                .reserved1 = {}
-            };
-        });
+    const bool snapped = event.m_snap_mode != CRhinoAppSettings::os_none || event.m_bInferred || event.m_bConstructionPointSnap;
+    const auto edge = accepted.or_else([&] { return snapped ? edge_of(event.m_objref, event.m_objref.Edge(), event.m_snap_t, event.m_objref.Trim()) : std::nullopt; });
+    return values::require(snapped || locked || edge || elevator, values::Rhino_error::declined).transform([&] {
+        return rhino_snap{
+            .point = std::bit_cast<rhino_point>(snapped ? event.m_snap___point : ON_3dPoint::UnsetPoint),
+            .resolved = std::bit_cast<rhino_point>(resolved),
+            .near_point = std::bit_cast<rhino_point>(snapped ? event.m_near_point : ON_3dPoint::UnsetPoint),
+            .on = snapped ? values::component_of(event.m_objref) : rhino_object_component{},
+            .across = snapped ? values::component_of(event.m_second_objref) : rhino_object_component{},
+            .edge = edge.transform(&Snap_edge::reference).value_or(rhino_object_component{}),
+            .reserved0 = 0U,
+            .locked = locked.transform(line).value_or(rhino_line{}),
+            .elevator = elevator.transform(line).value_or(rhino_line{}),
+            .parameter = snapped ? event.m_snap_t : ON_UNSET_VALUE,
+            .near_parameter = snapped ? event.m_near_t : ON_UNSET_VALUE,
+            .edge_parameter = edge.transform(&Snap_edge::parameter).value_or(ON_UNSET_VALUE),
+            .depth = snapped ? event.m_snap_depth : ON_UNSET_VALUE,
+            .distance = snapped ? event.m_snap_distance : ON_UNSET_VALUE,
+            .near_depth = snapped ? event.m_near_depth : ON_UNSET_VALUE,
+            .near_distance = snapped ? event.m_near_distance : ON_UNSET_VALUE,
+            .mode = static_cast<std::uint32_t>(event.m_snap_mode),
+            .secondary = snapped ? event.SecondarySnapModes() : 0U,
+            .trim = edge.transform(&Snap_edge::trim).value_or(-1),
+            .added_point = snapped ? event.m_snap_point_index : -1,
+            .smart_point = event.m_bInferred ? event.m_smart_point_index : -1,
+            .inference = event.m_bInferred ? static_cast<rhino_inference_flags>(event.m_type) : rhino_inference_flags_none,
+            .construction = event.m_bConstructionPointSnap,
+            .inferred = event.m_bInferred,
+            .tab_locked = locked.has_value(),
+            .elevating = elevator.has_value(),
+            .reserved1 = {}
+        };
+    });
+}
+
+auto snap_of(CRhinoGetPoint& getter, const ON_3dPoint& resolved) -> std::expected<rhino_snap, values::Rhino_error> {
+    ON_Line line;
+    int tab_mode{};
+    const auto locked = getter.GetTabModeSettings(&tab_mode, &line) && tab_mode != 0 && line.IsValid() ? std::optional{line} : std::nullopt;
+    const auto accepted = [&] {
+        CRhinoObjRef reference;
+        double parameter = ON_UNSET_VALUE;
+        const ON_BrepTrim* trim{};
+        const auto* edge = getter.PointOnObject(reference) != 0 ? getter.PointOnEdge(&parameter, trim) : nullptr;
+        return edge_of(reference, edge, parameter, trim);
+    };
+    return snap_of(getter.SnapEvent(), resolved, locked, Defined_drag::elevator_of(getter), getter.Result() == CRhinoGet::point ? accepted() : std::nullopt);
 }
 
 // --- [KEYBOARD]
@@ -226,8 +250,8 @@ auto has_components(const ON_Mesh& mesh, std::span<const std::int32_t> edges, st
 }
 
 auto has_components(const ON_SubD& subd, std::span<const std::int32_t> edges, std::span<const std::int32_t> vertices) -> bool {
-    return std::ranges::all_of(edges, [&subd](std::int32_t id) { return std::in_range<std::uint32_t>(id) && subd.EdgeFromId(static_cast<std::uint32_t>(id)) != nullptr; })
-           && std::ranges::all_of(vertices, [&subd](std::int32_t id) { return std::in_range<std::uint32_t>(id) && subd.VertexFromId(static_cast<std::uint32_t>(id)) != nullptr; });
+    return std::ranges::all_of(edges, [&subd](std::int32_t id) { return id > 0 && subd.EdgeFromId(static_cast<std::uint32_t>(id)) != nullptr; })
+           && std::ranges::all_of(vertices, [&subd](std::int32_t id) { return id > 0 && subd.VertexFromId(static_cast<std::uint32_t>(id)) != nullptr; });
 }
 
 template <typename Slider, typename Geometry>
@@ -263,8 +287,10 @@ auto create_slider(const ON_Geometry& geometry, std::span<const std::int32_t> ed
 // --- [SLIDING]
 
 auto slide_edges(rhino_edge_slider& slider, rhino_edge_slide slide) -> std::expected<std::unique_ptr<ON_Geometry>, values::Rhino_error> {
-    return slider.held.visit([slide]<typename Geometry, typename Slider>(const Edge_slider<Geometry, Slider>& edge_slider) {
-        return values::modify(std::make_unique<Geometry>(), [&](Geometry& slid) { return edge_slider.slider->Slide(slid, slide.across, slide.absolute, slide.amount, slide.smoothness); });
+    return values::require(ON_IsValid(slide.amount) && slide.smoothness >= 0.0 && slide.smoothness <= 1.0, values::Rhino_error::out_of_range).and_then([&] {
+        return slider.held.visit([slide]<typename Geometry, typename Slider>(const Edge_slider<Geometry, Slider>& edge_slider) {
+            return values::modify(std::make_unique<Geometry>(), [&](Geometry& slid) { return edge_slider.slider->Slide(slid, slide.across, slide.absolute, slide.amount, slide.smoothness); });
+        });
     });
 }
 
@@ -327,9 +353,24 @@ extern "C" rhino_status rhino_number_option_add(void* getter, const rhino_number
         values::borrowed(option));
 }
 
-extern "C" rhino_status rhino_snap_read(void* getter, rhino_snap* snap) noexcept {
-    return values::boundary(
-        values::borrowed(snap), [](CRhinoGetPoint& held) { return values::require_main_thread().and_then([&] { return snap_of(held); }); }, values::borrowed(static_cast<CRhinoGetPoint*>(getter)));
+extern "C" rhino_status rhino_snap_read(void* getter, rhino_point resolved, rhino_snap* snap) noexcept {
+    return values::boundary(values::borrowed(snap), [resolved](CRhinoGetPoint& held) {
+        return values::require_main_thread().and_then([&] { return snap_of(held, std::bit_cast<ON_3dPoint>(resolved)); });
+    }, values::borrowed(static_cast<CRhinoGetPoint*>(getter)));
+}
+
+extern "C" rhino_status rhino_snap_find(uint32_t view, rhino_point near, rhino_snap* snap) noexcept {
+    return values::boundary(values::borrowed(snap), [view, near] {
+        return values::require_main_thread().and_then([&] {
+            return values::build_from(
+                [](CRhinoView& held, const ON_3dPoint& point) static {
+                    CRhinoSnapEvent event;
+                    ON_3dPoint resolved;
+                    return values::require(RhinoGetSnapPoint(held, point, resolved, &event), values::Rhino_error::declined).and_then([&] { return snap_of(event, resolved); });
+                },
+                values::view_of(view), values::point_of(near));
+        });
+    });
 }
 
 extern "C" rhino_status rhino_input_state_read(uint32_t document, rhino_input_state_flags* state) noexcept {
@@ -372,22 +413,16 @@ extern "C" void rhino_edge_slider_destroy(rhino_edge_slider* _Nullable slider) n
 extern "C" rhino_status rhino_edge_slider_track(rhino_edge_slider* slider, rhino_point point, rhino_edge_slide slide, rhino_edge_slide_track* track) noexcept {
     return values::boundary(values::borrowed(track), [&] {
         return values::require_main_thread().and_then([&] {
-            return values::build_from([slide](rhino_edge_slider& held, const ON_3dPoint& at, double) { return track_edges(held, at, slide); },
-                values::present(slider, values::Rhino_error::invalid),
-                values::point_of(point),
-                values::valid(slide.smoothness));
+            return values::build_from(
+                [slide](rhino_edge_slider& held, const ON_3dPoint& at) { return track_edges(held, at, slide); }, values::present(slider, values::Rhino_error::invalid), values::point_of(point));
         });
     });
 }
 
 extern "C" rhino_status rhino_edge_slider_apply(rhino_edge_slider* slider, rhino_edge_slide slide, void* _Nullable* _Nonnull slid) noexcept {
     return values::boundary(values::borrowed(slid), [&] {
-        return values::require_main_thread().and_then([&] {
-            return values::build_from([slide](rhino_edge_slider& held, double, double) { return slide_edges(held, slide); },
-                values::present(slider, values::Rhino_error::invalid),
-                values::valid(slide.amount),
-                values::valid(slide.smoothness));
-        });
+        return values::require_main_thread().and_then(
+            [&] { return values::present(slider, values::Rhino_error::invalid).and_then([slide](rhino_edge_slider& held) { return slide_edges(held, slide); }); });
     });
 }
 

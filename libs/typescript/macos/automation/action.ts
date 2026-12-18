@@ -3,6 +3,7 @@ import { Instance } from '#/application/instance';
 import { Capture } from '#/capture';
 import { AutomationError } from '#/errors';
 import { Element } from '#/interface/element';
+import { InterfaceQuery } from '#/interface/query';
 import { omitDefault } from '#/omit-default';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -33,6 +34,7 @@ const pointed = Schema.makeFilter(
     { expected: 'coordinates within 32 bits, by of 1 or more, path without by or count, pen data on every point of a left press without by' },
 );
 const modifiers = Schema.Array(Element.Modifier).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([])));
+const Target = Schema.Union([Element.Ref, InterfaceQuery.Reference]);
 const Timing = { hold: Schema.optionalKey(Span), count: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: Duration.toMillis(DEADLINE) }))), every: Schema.optionalKey(Span), jitter: Schema.optionalKey(Span), edge: Schema.optionalKey(Schema.Literals(['down', 'up'])) };
 const input = <Position extends Schema.Top>(position: Position) =>
     Schema.Struct({
@@ -61,7 +63,7 @@ class StepOutcome extends Schema.Opaque<StepOutcome>()(
         popUps: omitDefault.list(Schema.Struct({ window: Element.WindowNumber, closed: Schema.Boolean })),
         scrolled: Schema.optionalKey(Schema.Struct({ horizontal: Schema.optionalKey(Schema.Finite), vertical: Schema.optionalKey(Schema.Finite), rows: Schema.optionalKey(Schema.Int), showing: Schema.Array(Schema.Struct({ index: Schema.Int, label: Schema.optionalKey(Schema.String) })) })),
         resolved: Schema.optionalKey(Schema.Struct({ ref: Element.Ref, effect: Schema.Literals(['pressed', 'selected', 'focused']) })),
-        evidence: Schema.optionalKey(Schema.Struct({ ref: Schema.optionalKey(Element.Ref), change: Schema.Literals(['value', 'selection', 'title', 'expanded', 'focused', 'opened', 'closed', 'window', 'drawn']) })),
+        evidence: Schema.optionalKey(Schema.Struct({ ref: Schema.optionalKey(Schema.Int), change: Schema.Literals(['value', 'selection', 'title', 'expanded', 'focused', 'opened', 'closed', 'window', 'drawn']) })),
         openedContainer: Schema.optionalKey(Element.Ref),
         restored: Schema.optionalKey(AutomationError.Stated),
         blockedBy: Schema.optionalKey(Schema.Natural),
@@ -91,9 +93,10 @@ class Recording extends Schema.Opaque<Recording>()(Schema.Struct({ ...Struct.pic
 
 const Action = {
     Route,
+    Target,
     Policy: Schema.Struct({ observe: Schema.Literals(['diagnostics', 'files', 'foreground', 'pixels', 'pasteboard', 'pasteboardText']).pipe(Schema.Array, Schema.optionalKey), through: NativeRoute, batch: Schema.optionalKey(Schema.Literals(['sequential', 'independent'])) }),
     Step: Schema.Union([
-        Schema.TaggedStruct('key', { key: Schema.optionalKey(Element.Shortcut.fields.key), text: Schema.optionalKey(Schema.NonEmptyString), modifiers, at: Schema.optionalKey(Element.Ref), ...Timing, from: NativeRoute }).check(
+        Schema.TaggedStruct('key', { key: Schema.optionalKey(Element.Shortcut.fields.key), text: Schema.optionalKey(Schema.NonEmptyString), modifiers, at: Schema.optionalKey(Target), ...Timing, from: NativeRoute }).check(
             paced,
             Schema.makeFilter(
                 ({ key, text, modifiers: held = [], hold = Duration.zero, edge }: { readonly key?: unknown; readonly text?: string; readonly modifiers?: readonly (typeof Element.Modifier.Type)[]; readonly hold?: Duration.Duration; readonly edge?: string }) =>
@@ -101,8 +104,8 @@ const Action = {
                 { expected: 'key or text; multi-character text cannot use hold, edge, command, or control' },
             ),
         ),
-        input(Schema.Union([Element.Ref, Sample])).mapFields((fields) => ({ _tag: Schema.tag('pointer'), ...fields, windows: Element.WindowNumber.pipe(Schema.Array, Schema.optionalKey), from: NativeRoute }), { unsafePreserveChecks: true }),
-        Schema.TaggedStruct('press', { at: Element.Ref, action: Schema.optionalKey(Schema.String), to: Schema.optionalKey(Schema.Union([Element.Value, Element.Frame])), range: Schema.optionalKey(Schema.Union([Element.TextRange, Schema.String])), from: NativeRoute }).check(
+        input(Schema.Union([Target, Sample])).mapFields((fields) => ({ _tag: Schema.tag('pointer'), ...fields, windows: Element.WindowNumber.pipe(Schema.Array, Schema.optionalKey), from: NativeRoute }), { unsafePreserveChecks: true }),
+        Schema.TaggedStruct('press', { at: Target, action: Schema.optionalKey(Schema.String), to: Schema.optionalKey(Schema.Union([Element.Value, Element.Frame])), range: Schema.optionalKey(Schema.Union([Element.TextRange, Schema.String])), from: NativeRoute }).check(
             Schema.makeFilter(({ action, to, range }) => action !== 'AXRaise' && (range === undefined || to === undefined || Predicate.isString(to)), { expected: 'action other than AXRaise, and to as text beside range' }),
         ),
         Schema.TaggedStruct('hold', { modifiers: Schema.NonEmptyArray(Element.Modifier), hold: Span }),

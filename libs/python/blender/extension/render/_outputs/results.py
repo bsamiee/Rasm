@@ -91,6 +91,7 @@ class CompletedRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     space: Option[str] = NOTHING
     raw: Option[RenderSource] = NOTHING
     view: Option[DisplayView] = NOTHING
+    slot: int | None = None
     codes: Outcome[Option[NDArray[numpy.uint8 | numpy.uint16]]] = Ok(NOTHING)
 
     @classmethod
@@ -137,7 +138,7 @@ class _Frame(msgspec.Struct, frozen=True, kw_only=True):
     consumers: tuple[Outcome[Consume], ...]
     coding: Outcome[Option[tuple[Snapshot, str]]] | None
 
-    def completed(self, file: Multilayer, codes: Outcome[Option[NDArray[numpy.uint8 | numpy.uint16]]]) -> CompletedRender:
+    def completed(self, file: Multilayer, codes: Outcome[Option[NDArray[numpy.uint8 | numpy.uint16]]], slot: int | None) -> CompletedRender:
         """Resolves actual final and raw source ownership from native saved parts."""
         owners = _owners(file)
         raw = tuple(name for name in owners if name and name != _COMPOSITE)
@@ -154,6 +155,7 @@ class _Frame(msgspec.Struct, frozen=True, kw_only=True):
             number=self.number,
             encoding=space.to_result_with(partial(Fault.of, Reason.ABSENT, file.path, member="encoding colorspace")).bind(lambda name: self.encodings[name]),
             source_encoding=self.encodings[self.source_space],
+            slot=slot,
             codes=codes,
         )
 
@@ -412,14 +414,13 @@ def _origins(identity: Identity) -> Generator[_RenderOrigins]:
     """Captures requested frames before native slots can be reused, then queues their prepared consumers."""
     service, intermediates = _RenderOrigins(), INTERMEDIATES[identity]
 
+    def active_target(scene: bpy.types.Scene) -> Option[tuple[bpy.types.Image, bpy.types.RenderSlot]]:
+        return option.of_optional(scene.render_image).bind(lambda image: option.of_optional(image.render_slots.active).map(lambda slot: (image, slot)))
+
     def opened(scene: bpy.types.Scene) -> Outcome[None]:
         match service.requests.get(scene.session_uid):
             case _Job() as job if scene.session_uid not in intermediates:
-                target = (
-                    option.of_optional(scene.render_image).bind(lambda image: option.of_optional(image.render_slots.active).map(lambda slot: (image, slot)))
-                    if job.review
-                    else NOTHING
-                )
+                target = active_target(scene) if job.review else NOTHING
                 service.pending[scene.session_uid] = msgspec.structs.replace(job, target=target)
         return Ok(None)
 
@@ -489,7 +490,7 @@ def _origins(identity: Identity) -> Generator[_RenderOrigins]:
                 else None
             ),
         )
-        service.pending[scene.session_uid] = msgspec.structs.replace(job, frame=Ok(Some(frame)), written=NOTHING)
+        service.pending[scene.session_uid] = msgspec.structs.replace(job, frame=Ok(Some(frame)), written=NOTHING, target=job.target.or_else_with(lambda: active_target(scene)))
         return Ok(None)
 
     def written(scene: bpy.types.Scene) -> Outcome[None]:
@@ -510,6 +511,8 @@ def _origins(identity: Identity) -> Generator[_RenderOrigins]:
             case job:
                 pass
 
+        borrowed = msgspec.structs.replace(job, target=job.target.or_else_with(lambda: active_target(scene))) if job.review else job
+
         def retained(frame: _Frame) -> Outcome[None]:
             scope = ExitStack()
             files = service.files
@@ -518,7 +521,8 @@ def _origins(identity: Identity) -> Generator[_RenderOrigins]:
 
             def saved(folder: TemporaryDirectory[str]) -> Outcome[CompletedRender]:
                 root = Path(scope.enter_context(folder))
-                return job.saved(scene, root / "render.exr").bind(Multilayer.read).map(lambda file: frame.completed(file, job.codes(scene, frame, root, identity)))
+                slot = borrowed.target.map(lambda target: target[1].as_pointer()).to_optional()
+                return borrowed.saved(scene, root / "render.exr").bind(Multilayer.read).map(lambda file: frame.completed(file, borrowed.codes(scene, frame, root, identity), slot))
 
             saved_frame = catch(lambda: TemporaryDirectory[str](dir=bpy.app.tempdir), exception=OSError)().map_error(partial(Fault.of, Reason.UNWRITABLE, bpy.app.tempdir)).bind(saved)
             match saved_frame:

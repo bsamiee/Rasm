@@ -136,45 +136,54 @@ public static partial class RhinoProcess {
     }
 
     private static int Run(string[] args) {
-        DirectoryInfo? profile = CreateProfile();
+        Prepare(Option("RhinoApplication"));
+        Task<int> tests = Task.Run(() => TestPlatformTestFramework.RunAsync(args, SelfRegisteredExtensions.AddSelfRegisteredExtensions));
+        if (Task.WaitAny(Requested.Task, tests) is not 0 || tests.IsCompleted)
+            return tests.GetAwaiter().GetResult();
+
+        string launchDirectory = Environment.CurrentDirectory;
+        DirectoryInfo? profile = null;
         try {
-            Prepare(Option("RhinoApplication"), profile);
-            Task<int> tests = Task.Run(() => TestPlatformTestFramework.RunAsync(args, SelfRegisteredExtensions.AddSelfRegisteredExtensions));
-            if (Task.WaitAny(Requested.Task, tests) is 0)
+            ExceptionAggregator failures = new();
+            failures.Run(() => {
+                profile = CreateProfile();
+                if (profile is not null)
+                    Seed(profile);
                 HostRhino(tests);
+            });
+            failures.Run(static () => RhinoFaults.Check(Ready ? "during shutdown" : "during startup"));
+            if (failures.ToException() is { } fault)
+                _ = Hosted.TrySetException(fault) || Licensed.TrySetException(fault) || Stopped.TrySetException(fault);
+            else
+                Stopped.SetResult();
             return tests.GetAwaiter().GetResult();
         } finally {
-            profile?.Delete(recursive: true);
+            try {
+                Environment.CurrentDirectory = launchDirectory;
+            } finally {
+                profile?.Delete(recursive: true);
+            }
         }
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void HostRhino(Task<int> tests) {
-        ExceptionAggregator failures = new();
-        failures.Run(() => {
-            Reserve();
-            HostUtils.OnExceptionReport += RhinoFaults.Report;
-            HostUtils.OnExceptionReport += static (_, _) => RhinoTestHost.RunPosted();
-            RhinoApp.LicenseStateChanged += LicenseChanged;
-            using RhinoCore core = new(["/batchmode", "/nosplash", .. OperatingSystem.IsWindows() ? (string[])["/notemplate"] : []], (WindowStyle)Mode);
-            RhinoApp.CommandWindowCaptureEnabled = true;
-            Assert.True(RhinoApp.Version >= SdkBuild, $"Rhino {RhinoApp.Version} is older than RhinoCommon {SdkBuild}, which the tests compile against.");
-            Assert.True(
-                RhinoApp.IsRunningHeadless == Mode is RhinoMode.Headless && RhinoApp.IsOnMainThread && RhinoApp.IsRunningUnattended,
-                $"Rhino did not start in unattended {Mode} mode on the main thread.");
-            if (Mode is RhinoMode.Interface && !RhinoApp.CanSave)
-                RequestWindowedLicense();
-            if (RhinoApp.CanSave)
-                Licensed.TrySetResult();
-            RhinoFaults.Check("during startup");
-            Hosted.SetResult();
-            Pump(core, Task.WhenAny(tests, ShutdownRequested.Task));
-        });
-        failures.Run(static () => RhinoFaults.Check(Ready ? "during shutdown" : "during startup"));
-        if (failures.ToException() is { } fault)
-            _ = Hosted.TrySetException(fault) || Licensed.TrySetException(fault) || Stopped.TrySetException(fault);
-        else
-            Stopped.SetResult();
+        HostUtils.OnExceptionReport += RhinoFaults.Report;
+        HostUtils.OnExceptionReport += static (_, _) => RhinoTestHost.RunPosted();
+        RhinoApp.LicenseStateChanged += LicenseChanged;
+        using RhinoCore core = new(["/batchmode", "/nosplash", .. OperatingSystem.IsWindows() ? (string[])["/notemplate"] : []], (WindowStyle)Mode);
+        RhinoApp.CommandWindowCaptureEnabled = true;
+        Assert.True(RhinoApp.Version.Major == SdkBuild.Major && RhinoApp.Version >= SdkBuild, $"Rhino {RhinoApp.Version} must match the major version of RhinoCommon {SdkBuild} and meet its minimum build.");
+        Assert.True(
+            RhinoApp.IsRunningHeadless == (Mode is RhinoMode.Headless) && RhinoApp.IsOnMainThread && RhinoApp.IsRunningUnattended,
+            $"Rhino did not start in unattended {Mode} mode on the main thread.");
+        if (Mode is RhinoMode.Interface && !RhinoApp.CanSave)
+            RequestWindowedLicense();
+        if (RhinoApp.CanSave)
+            Licensed.TrySetResult();
+        RhinoFaults.Check("during startup");
+        Hosted.SetResult();
+        Pump(core, Task.WhenAny(tests, ShutdownRequested.Task));
     }
 
     private static void LicenseChanged(object? sender, LicenseStateChangedEventArgs args) {
@@ -200,9 +209,9 @@ public static partial class RhinoProcess {
 
     private static partial DirectoryInfo? CreateProfile();
 
-    private static partial void Prepare(string application, DirectoryInfo? profile);
+    private static partial void Prepare(string application);
 
-    static partial void Reserve();
+    static partial void Seed(DirectoryInfo profile);
 
     static partial void RequestWindowedLicense();
 

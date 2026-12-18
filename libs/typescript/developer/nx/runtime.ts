@@ -1,9 +1,15 @@
 import { ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
+import process from 'node:process';
 import { emitPluginWorkerLog, killChildOnHostExit } from '@nx/devkit/internal';
 import { spawn } from '@rasm/process/child/spawn';
-import { Array, Cause, ConfigProvider, Effect, Formatter, Inspectable, Layer, Logger, ManagedRuntime, Match, Scope } from 'effect';
+import { Array, Cause, ConfigProvider, Effect, Formatter, Inspectable, Layer, Logger, ManagedRuntime, Match, Scope, Stream } from 'effect';
 import { FetchHttpClient } from 'effect/http';
 import { ChildProcessSpawner } from 'effect/process';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const SIGNALS: readonly NodeJS.Signals[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -50,12 +56,27 @@ const normalizeError = (error: unknown): Error =>
         Match.orElse((other) => new Cause.UnknownError(other, Formatter.format(other))),
     );
 
+// Effect aborts each pending Node subscription when the run or another signal wins.
+const cancellation = Effect.raceAllFirst(
+    SIGNALS.map((name) => Effect.promise((signal) => once(process, name, { signal })).pipe(Effect.andThen(() => Effect.fail(new Error(`Task cancelled by ${name}`))))),
+);
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const managed = ManagedRuntime.make(services);
 type Runtime = { readonly Services: Layer.Success<typeof services> | Scope.Scope };
 const provide = <A, E>(effect: Effect.Effect<A, E, Runtime['Services']>) => managed.contextEffect.pipe(Effect.flatMap((context) => effect.pipe(Effect.mapError(normalizeError), Effect.scoped, Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv()), Effect.provideContext(context))));
-const Runtime = Object.assign(<A, E>(effect: Effect.Effect<A, E, Runtime['Services']>) => effect.pipe(provide, Effect.runPromise), { layer: services, provide, normalizeError });
+const batch = <A, E>(stream: Stream.Stream<A, E, Layer.Success<typeof services>>) =>
+    managed.contextEffect.pipe(
+        Effect.map((context) => stream.pipe(Stream.mapError(normalizeError), Stream.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv()), Stream.provideContext(context))),
+        Stream.unwrap,
+        Stream.interruptWhen(cancellation),
+        Stream.toReadableStream,
+    );
+const Runtime = Object.assign(
+    <A, E>(effect: Effect.Effect<A, E, Runtime['Services']>) => Effect.runPromise(Effect.raceFirst(provide(effect), cancellation)),
+    { layer: services, provide, batch, normalizeError },
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

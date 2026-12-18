@@ -19,8 +19,7 @@ public sealed class GainMapTests(Fixtures fixtures, GainMapReader reader) : ICla
     private static readonly Vector4 s_shadow = new(0.25f, 0.25f, 0.25f, 1f);
     private static readonly Vector4 s_highlight = new(4f, 4f, 4f, 1f);
     private static readonly PixelFrame s_scene = new(default, s_extent, s_extent, new PixelContent.Colors(AlphaConvention.Associated, s_linearSrgb),
-        PixelSamples.Fill(PixelSamples.Create(s_extent.Width, s_extent.Height, static sample => sample.X < s_extent.Width / 2 ? s_shadow : s_highlight)));
-    private static readonly FileMetadata s_untagged = new(None, None, None, Empty);
+        PixelSamples.Fill(s_extent.Width, s_extent.Height, static sample => sample.X < s_extent.Width / 2 ? s_shadow : s_highlight));
 
     public static TheoryData<GainMapContainer> Containers => [GainMapContainer.Heic, GainMapContainer.Jpeg];
 
@@ -28,7 +27,7 @@ public sealed class GainMapTests(Fixtures fixtures, GainMapReader reader) : ICla
     [MemberData(nameof(Containers), DisableDiscoveryEnumeration = true)]
     public async Task ExportedHighlightsStayVisibleInBothStandardAndExpandedDecodes(GainMapContainer container) {
         string path = await fixtures.PathAsync(nameof(ExportedHighlightsStayVisibleInBothStandardAndExpandedDecodes) + container.Extension);
-        await WriteAsync(path, new GainMapImage(s_scene, container, 100), s_untagged with { Software = Some("Studio") });
+        await WriteAsync(path, new GainMapImage(s_scene, container, 100), FileMetadata.Empty with { Software = Some("Studio") });
         using NSUrl address = NSUrl.FromFilename(path);
         using CGImageSource? source = CGImageSource.FromUrl(address);
         Assert.NotNull(source);
@@ -54,7 +53,7 @@ public sealed class GainMapTests(Fixtures fixtures, GainMapReader reader) : ICla
     [MemberData(nameof(Containers), DisableDiscoveryEnumeration = true)]
     public async Task GainMapReopenExpandsLightInTheDeclaredLinearEncoding(GainMapContainer container) {
         string path = await fixtures.PathAsync(nameof(GainMapReopenExpandsLightInTheDeclaredLinearEncoding) + container.Extension);
-        await WriteAsync(path, new GainMapImage(s_scene, container, 100), s_untagged with { Software = Some("Studio") });
+        await WriteAsync(path, new GainMapImage(s_scene, container, 100), FileMetadata.Empty with { Software = Some("Studio") });
 
         PixelFrame decoded = await ImageDecoding.Read(path).RunAsync(TestContext.Current.CancellationToken);
 
@@ -106,7 +105,7 @@ public sealed class GainMapTests(Fixtures fixtures, GainMapReader reader) : ICla
         await using MemoryStream stream = new();
         GainMapImage image = new(s_scene, GainMapContainer.Jpeg, quality);
 
-        await Expect.FailReasonAsync(image.Write(s_untagged, stream), ImagingReason.Range);
+        await Expect.FailReasonAsync(image.Write(FileMetadata.Empty, stream), ImagingReason.Range);
 
         Assert.Equal(0L, stream.Length);
     }

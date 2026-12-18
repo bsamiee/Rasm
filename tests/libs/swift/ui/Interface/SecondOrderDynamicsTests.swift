@@ -30,6 +30,33 @@ struct SecondOrderDynamicsTests {
         #expect(abs(finalState.position - 1.0) < 0.01)
     }
 
+    @Test(arguments: [1, 3, 8]) func criticalDampingFollowsTheClosedFormAcrossDifferentFrameRates(frameCount: Int) throws {
+        let frequency = 2.0
+        let response = 0.25
+        let parameters = try #require(SecondOrderDynamicsParameters(frequency: frequency, damping: 1, response: response))
+        let system = SecondOrderDynamics(parameters: parameters)
+        let start = 2.0
+        let initialVelocity = 3.0
+        let previousTarget = 7.0
+        let target = 12.0
+        let duration = 0.25
+        let initial = SecondOrderDynamics.State(position: start, velocity: initialVelocity, target: previousTarget)
+        let sampled = (1...frameCount).reduce(initial) { state, frame in
+            system.sample(target: target, at: duration * Double(frame) / Double(frameCount), from: state)
+        }
+
+        let angularFrequency = 2 * Double.pi * frequency
+        let initialOffset = start - target
+        let impulse = (target - previousTarget) * angularFrequency * response
+        let coefficient = initialVelocity + impulse + angularFrequency * initialOffset
+        let offsetBeforeDecay = initialOffset + coefficient * duration
+        let decay = exp(-angularFrequency * duration)
+        #expect(abs(sampled.position - (target + offsetBeforeDecay * decay)) < 1e-6)
+        #expect(abs(sampled.velocity - (coefficient - angularFrequency * offsetBeforeDecay) * decay) < 1e-6)
+        #expect(sampled.time == duration)
+        #expect(!sampled.isAtRest)
+    }
+
     @Test func underdampedOvershootsWhileOverdampedDoesNot() throws {
         let underdamped = try #require(SecondOrderDynamicsParameters(frequency: 2.5, damping: 0.35, response: 0))
         let overdamped = try #require(SecondOrderDynamicsParameters(frequency: 2.5, damping: 1.6, response: 0))

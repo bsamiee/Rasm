@@ -24,7 +24,7 @@ public sealed class FunicularTests {
             Load load = Load.Region(reverse ? triangle.Rev() : triangle, 2d).ThrowIfFail();
 
             Assert.Equal(new Complex(0, -(double)width * height), load.Force);
-            Expect.Close(new Complex(-4 + width / 3d, 5 + height / 3d), load.At, 1e-12, static (a, b) => Complex.Abs(a - b));
+            Expect.Close(new Complex(-4 + width / 3d, 5 + height / 3d), load.At, 1e-12);
         });
 
     // --- [EQUILIBRIUM]
@@ -50,7 +50,7 @@ public sealed class FunicularTests {
 
                 Assert.Equal(thrust, polygon.Horizontal, 1e-12);
                 Assert.All(loads.Map(static (load, index) => (Load: load, Index: index)), row => {
-                    Expect.Close(row.Load.Force, polygon.Forces[row.Index + 1] - polygon.Forces[row.Index], 1e-9, static (a, b) => Complex.Abs(a - b));
+                    Expect.Close(row.Load.Force, polygon.Forces[row.Index + 1] - polygon.Forces[row.Index], 1e-9);
                     Assert.Equal(0d, Offline(polygon.Vertices[row.Index + 1], row.Load.At, row.Load.Force), 1e-9);
                 });
                 Assert.All(polygon.Forces.Map(static (force, index) => (Force: force, Index: index)), row =>

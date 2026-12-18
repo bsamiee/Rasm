@@ -1,4 +1,8 @@
 {
+    "Value.Decrease": "کاهش {field}",
+    "Value.Increase": "افزایش {field}",
+    "Value.Edit": "ویرایش {field}",
+    "Value.Component": "{field}، مقدار {index}",
     "Back": "بازگشت",
     "Next": "بعدی",
     "Done": "انجام شد",

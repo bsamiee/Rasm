@@ -175,6 +175,15 @@ public sealed record WidgetShadow(Vector2d Offset, double Blur, double Alpha) {
     public Option<ColorBinding> Color { get; init; }
 }
 
+[SmartEnum]
+public sealed partial class WidgetDepth {
+    public static readonly WidgetDepth Visible = new(rhino_style_flags.visible);
+    public static readonly WidgetDepth XRay = new(rhino_style_flags.xray);
+    public static readonly WidgetDepth Overlay = new(rhino_style_flags.overlay);
+
+    internal rhino_style_flags Lowered { get; }
+}
+
 public sealed record WidgetStyle : Monoid<WidgetStyle> {
 
     // --- [PAINTS]
@@ -188,6 +197,7 @@ public sealed record WidgetStyle : Monoid<WidgetStyle> {
     public Option<SKBlendMode> Blend { get; init; }
     public Option<WidgetShadow> Shadow { get; init; }
     public Option<Scalar> Opacity { get; init; }
+    public Option<WidgetDepth> Depth { get; init; }
     public Option<double> OccludedOpacity { get; init; }
     public Option<(double On, double Off)> OccludedDash { get; init; }
     public Option<double> InactiveOpacity { get; init; }
@@ -210,6 +220,7 @@ public sealed record WidgetStyle : Monoid<WidgetStyle> {
     public Option<Vector2d> Inset { get; init; }
     public Option<double> Gap { get; init; }
     public Option<PointStyle> Point { get; init; }
+    public Option<float> PointRotation { get; init; }
 
     // --- [TEXT]
 
@@ -257,6 +268,7 @@ public sealed record WidgetStyle : Monoid<WidgetStyle> {
                 Blend = other.Blend | Blend,
                 Shadow = other.Shadow | Shadow,
                 Opacity = other.Opacity | Opacity,
+                Depth = other.Depth | Depth,
                 OccludedOpacity = other.OccludedOpacity | OccludedOpacity,
                 OccludedDash = other.OccludedDash | OccludedDash,
                 InactiveOpacity = other.InactiveOpacity | InactiveOpacity,
@@ -276,6 +288,7 @@ public sealed record WidgetStyle : Monoid<WidgetStyle> {
                 Inset = other.Inset | Inset,
                 Gap = other.Gap | Gap,
                 Point = other.Point | Point,
+                PointRotation = other.PointRotation | PointRotation,
                 Face = other.Face | Face,
                 FontSize = other.FontSize | FontSize,
                 Weight = other.Weight | Weight,

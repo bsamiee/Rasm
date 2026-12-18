@@ -90,7 +90,7 @@ constexpr std::array refusals{
     Refusal{.shape = {.format = std::bit_cast<metal_pixel_format>(2U)}, .reason = "format"},
     Refusal{.shape = {.kind = std::bit_cast<metal_denoise_kind>(4U)}, .reason = "filter kind"},
     Refusal{.shape = {.quality = std::bit_cast<metal_denoise_quality>(3U)}, .reason = "quality"},
-    Refusal{.shape = {.flags = std::bit_cast<metal_denoise_flags>(8U)}, .reason = "flags"},
+    Refusal{.shape = {.flags = std::bit_cast<metal_denoise_flags>(16U)}, .reason = "flags"},
     Refusal{.shape = {.reserved = 1U}, .reason = "reserved"},
     Refusal{.shape = {.flags = metal_denoise_flags_directional}, .reason = "flags"},
     Refusal{.shape = {.flags = metal_denoise_flags_clean_aux}, .reason = "require albedo"},
@@ -173,18 +173,20 @@ struct Denoiser {
     }
 
     auto request(const Request_shape& shape, id<MTLBuffer> image, id<MTLBuffer> output = nil) const -> metal_denoise_request {
+        const auto plane = [format = shape.format](
+                               id<MTLBuffer> _Nullable buffer) { return metal_denoise_plane{.buffer = (__bridge void*)buffer, .byte_offset = 0U, .row_bytes = 0U, .format = format}; };
         return {
-            .image_buffer = (__bridge void*)image,
-            .output_buffer = (__bridge void*)output,
-            .albedo_buffer = shape.albedo ? (__bridge void*)albedo : nullptr,
-            .normal_buffer = shape.normal ? (__bridge void*)normal : nullptr,
+            .image = plane(image),
+            .output = plane(output),
+            .albedo = plane(shape.albedo ? albedo : nil),
+            .normal = plane(shape.normal ? normal : nil),
             .width = shape.width,
             .height = shape.height,
             .input_scale = shape.input_scale,
-            .format = shape.format,
             .kind = shape.kind,
             .quality = shape.quality,
             .flags = shape.flags,
+            .memory_budget_mib = 0U,
             .reserved = shape.reserved
         };
     }
@@ -376,13 +378,13 @@ TEST_CASE("Denoise refuses malformed or unsupported requests without writing eit
 
 TEST_CASE("Each supplied image and guide must span the full RGBA extent", "[abi][gpu]") {
     @autoreleasepool {
-        const auto [member, sample] = GENERATE(table<void* metal_denoise_request::*, std::array<float, 4>>(
-            {{&metal_denoise_request::image_buffer, albedo_pixel},
-                {&metal_denoise_request::output_buffer, albedo_pixel},
-                {&metal_denoise_request::albedo_buffer, albedo_pixel},
-                {&metal_denoise_request::normal_buffer, normal_pixel}}));
+        const auto [member, sample] = GENERATE(table<metal_denoise_plane metal_denoise_request::*, std::array<float, 4>>(
+            {{&metal_denoise_request::image, albedo_pixel},
+                {&metal_denoise_request::output, albedo_pixel},
+                {&metal_denoise_request::albedo, albedo_pixel},
+                {&metal_denoise_request::normal, normal_pixel}}));
         const auto delta = GENERATE(-1, 0, 1);
-        const bool destination = member == &metal_denoise_request::image_buffer || member == &metal_denoise_request::output_buffer;
+        const bool destination = member == &metal_denoise_request::image || member == &metal_denoise_request::output;
         CAPTURE(delta, destination, sample);
         const Denoiser fixture;
         const auto input = std::vector(pixels, std::array{0.4F, 0.6F, 0.8F, 0.25F});
@@ -393,7 +395,7 @@ TEST_CASE("Each supplied image and guide must span the full RGBA extent", "[abi]
         const auto filled = std::views::indices(size) | std::views::transform([bytes](std::size_t at) { return at < bytes.size() ? bytes[at] : std::byte{0xA5}; }) | std::ranges::to<std::vector>();
         const auto candidate = fixture.buffer(filled);
         auto request = fixture.request({.albedo = true, .normal = true}, image);
-        request.*member = (__bridge void*)candidate;
+        (request.*member).buffer = (__bridge void*)candidate;
         Error_slot error;
         const auto status = metal_denoiser_execute(fixture.denoiser.get(), &request, &error.held);
         REQUIRE(status == (delta < 0 ? metal_status_invalid : metal_status_done));

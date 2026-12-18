@@ -5,7 +5,7 @@ description: "Use when calling a LanguageExt member"
 
 # [DOTNET_LANGUAGEEXT]
 
-Covers LanguageExt.Core `5.0.0-beta-78.2`, from result types and conversions to shared state.
+Covers result composition, deferred effects, traits, and shared state.
 
 [REFERENCES]:
 - [01]-[TRAITS_AND_TRANSFORMERS](references/traits-and-transformers.md): Trait encoding, transformer stacks, and the wrappers over them
@@ -141,10 +141,12 @@ internal static class Construction {
 `use(Func<A>)` acquires an `IDisposable` and registers it in the current resource scope.
 - `use(Func<A>, Func<A, IO<Unit>>)` names the release step
 - Apply `Bracket()` to the chain starting at acquisition to release its resources on success, failure or cancellation
+- A `use` acquisition registers after it succeeds. If acquiring a later dependency can fail, register the earlier resource before that step
 - Scope disposal runs each release synchronously with `CancellationToken.None`. A throwing release stops the remaining releases
 - `use` registers `DisposeAsync` as the release of a value implementing `IAsyncDisposable`
 - `Run` blocks the caller. An asynchronous release can deadlock if the `IO` loop awaits it on that thread’s synchronization context
-- `BracketFail()` releases on failure or cancellation. Success discards the scope without release or transfer to the parent, so callers own cleanup
+- `BracketFail()` releases on failure or cancellation. On success the caller owns returned resources and registrations in the local scope are discarded
+- Keep unsubscription, unlock, and restore actions in an always-released scope. Use a longer-lived `EnvIO` for registrations owned by a session
 - `Finally` and `Bracket(Use:, Fin:)` run cleanup under their receiver's token, so cancelled and `IO.fail` receivers skip it
 - Cleanup that must run and finishes synchronously takes `use(<acquire>, <release>)` under `Bracket()`
 - Inside `IO.liftAsync`, use `await using` or await cleanup in `finally` with `CancellationToken.None` so cancellation cannot skip it

@@ -62,7 +62,8 @@ internal closed record LoadedMedia : IDisposable {
             Lottie { Motion: var motion } => fun(() => motion.Seek(Decoded.Phase(now, motion.Duration.ToDuration())))(),
         };
 
-    internal Unit Draw(SKCanvas canvas, SKRect into, Option<SKPaint> tint) {
+    internal Unit Draw(SKCanvas canvas, SKRect into, NodaTime.Duration now, Option<SKPaint> tint) {
+        _ = Seek(now);
         using SKAutoCanvasRestore restore = new(canvas);
         SKRect bounds = Bounds;
         canvas.Concat(ImageFit.Mapping(bounds, into));
@@ -120,15 +121,21 @@ internal abstract class Decoded : IDisposable {
     }
 
     internal sealed class Played(Reel reel, Seq<NodaTime.Duration> ends, SKImage first) : Decoded {
+        private readonly NodaTime.Duration[] _ends = [.. ends];
         private (int Index, SKImage Image) _shown = (0, first);
 
         internal override bool Animated => true;
 
         internal override SKImage At(NodaTime.Duration now) {
-            NodaTime.Duration phase = ends[^1] * Phase(now, ends[^1]);
-            int index = toSeq(Range(0, ends.Count)).Find(at => ends[at] > phase).IfNone(ends.Count - 1);
-            _shown = index == _shown.Index ? _shown : (index, reel.Frame(index).Map(Replaced).IfFail(_shown.Image));
+            NodaTime.Duration period = _ends[^1];
+            int index = Next(period * Phase(now, period), 0, _ends.Length - 1);
+            _shown = index == _shown.Index ? _shown : reel.Frame(index).Map(next => (index, Replaced(next))).IfFail(_shown);
             return _shown.Image;
+        }
+
+        private int Next(NodaTime.Duration phase, int first, int last) {
+            int middle = first + (last - first) / 2;
+            return first >= last ? first : phase < _ends[middle] ? Next(phase, first, middle) : Next(phase, middle + 1, last);
         }
 
         public override void Dispose() => Seq<IDisposable>(_shown.Image, reel, reel.Codec).Iter(static held => held.Dispose());
@@ -305,7 +312,7 @@ internal sealed class Decoding {
     }
 
     internal static Fin<Unit> Read(SKCodec codec, SKImageInfo raw, SKBitmap into, SKCodecOptions options)
-        => codec.GetPixels(raw, into.GetPixels(), options) switch {
+        => codec.GetPixels(raw, into.GetPixels(), into.RowBytes, options) switch {
             SKCodecResult.Success or SKCodecResult.IncompleteInput => unit,
             var result => Fault.Of(UIReason.Unreadable, result),
         };

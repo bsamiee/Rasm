@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq.Expressions;
 using System.Reflection;
 using LinqToDB;
@@ -56,6 +57,20 @@ public static class Tables {
         where T : class => new(Replay.Idempotent, (target, scope, _) => target.SelectRows(where, order, limit, scope));
 
     public static Operation<Seq<TResult>> Query<TResult>(Func<IDataContext, IQueryable<TResult>> build) => new(Replay.Idempotent, (target, scope, _) => target.QueryRows(build, scope));
+
+    /// <summary>Consumes rows while the query session is open. Pass the supplied cancellation token to the enumerator.</summary>
+    public static Operation<TResult> Query<TRow, TResult>(Func<IDataContext, IQueryable<TRow>> build,
+        Func<IAsyncEnumerable<TRow>, CancellationToken, ValueTask<TResult>> consume)
+        => new(Replay.Once, (target, scope, _) => target.StreamRows(build, consume, scope));
+
+    /// <summary>Inserts rows from an asynchronous source using the provider's bulk loader.</summary>
+    public static Operation<long> BulkCopy<TRow>(IAsyncEnumerable<TRow> rows) where TRow : class
+        => new(Replay.Once, (target, scope, _) => Scope.Writable(scope).Bind(_ => target.CopyRows(rows, scope)));
+
+    /// <summary>Inserts a projection into the mapped table in one SQL statement.</summary>
+    public static Operation<long> Insert<TSource, TRow>(Func<IDataContext, IQueryable<TSource>> source, Expression<Func<TSource, TRow>> project) where TRow : class
+        => Operation.For<SqlInterpreter, long>(Replay.Atomic, (engine, scope) => Scope.Writable(scope)
+            .Bind(_ => engine.Session(SqlAccess.Write, db => SqlTables.Insert(db, source, project), scope: scope)));
 
     public static Operation<long> Write<T>(WriteMode mode, Seq<T> rows) where T : class
         => new(mode is WriteMode.Insert or WriteMode.BulkCopy ? Replay.Atomic : Replay.Idempotent,

@@ -4,6 +4,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Toolbars;
 using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.UI.Views;
@@ -100,60 +101,13 @@ public closed record Notice {
     private static IO<Unit> Trayed(Tray tray)
         => from indicator in Scopes.Acquired(IO.lift(() => new Eto.Forms.TrayIndicator { Title = tray.Presentation.Text }), static tray => IO.lift(tray.Dispose).OnMainThread)
            from themed in tray.Presentation.Drawn.Traverse(icon => Icons.Themed(icon, IconSlot.Small, None, frames => indicator.Image = frames)).As()
-           from menu in Menu(tray.Groups)
+           from menu in new CommandMenu<IO<Unit>>(tray.Groups, static (_, action) => action).Create
            from assigned in IO.lift(() => indicator.Menu = menu)
            from activated in tray.Primary.Filter(static primary => primary.Presentation.Platforms.IsCurrent).Traverse(primary =>
                HostEvent.Of<EventArgs>(h => indicator.Activated += h, h => indicator.Activated -= h)
                    .Within(_ => primary.Read(Optional(RhinoDoc.ActiveDoc)).Bind(state => when(state.Enabled, primary.Action).As()), Delivery.Started)).As()
            from shown in IO.lift(indicator.Show)
            select unit;
-
-    // --- [TRAY_MENU]
-
-    private static IO<Eto.Forms.ContextMenu> Menu(Seq<Seq<CommandItem<IO<Unit>>>> groups) => Items(groups, None).Bind(static items => use(() => new Eto.Forms.ContextMenu(items)));
-
-    private static IO<Seq<Eto.Forms.MenuItem>> Items(Seq<Seq<CommandItem<IO<Unit>>>> groups, Option<Condition<Option<RhinoDoc>>> parent)
-        => groups.Map(group => group.Filter(static item => item.Presentation.Platforms.IsCurrent))
-            .Filter(static group => !group.IsEmpty)
-            .MapM(group => group.MapM(item => Item(item, parent)))
-            .Bind(static built => built.Map((group, index) => index is 0
-                ? IO.pure(group)
-                : use<Eto.Forms.MenuItem>(static () => new Eto.Forms.SeparatorMenuItem()).Map(separator => separator.Cons(group)))
-                .MapM(identity).Map(static groups => groups.Flatten().Strict()));
-
-    private static IO<Eto.Forms.MenuItem> Item(CommandItem<IO<Unit>> item, Option<Condition<Option<RhinoDoc>>> parent)
-        => item switch {
-            CommandItem<IO<Unit>>.Run run => Pressed(run.Within(parent)),
-            CommandItem<IO<Unit>>.Choice choice => choice.Runs.Filter(static run => run.Presentation.Platforms.IsCurrent).MapM(run => Pressed(run.Within(parent)))
-                .Bind(members => Nested(choice.Presentation, members)),
-            CommandItem<IO<Unit>>.Menu menu => Items(menu.Groups, (from outer in parent from inner in menu.Enabled select outer & inner) | parent | menu.Enabled)
-                .Bind(items => Nested(menu.Presentation, items)),
-            CommandItem<IO<Unit>>.Link link => link.Runs.Find(static run => run.Presentation.Platforms.IsCurrent).Map(run => Pressed(run.Within(parent)))
-                .IfNone(() => use(() => new Eto.Forms.ButtonMenuItem { Text = link.Presentation.Text, Enabled = false }).Map(static item => (Eto.Forms.MenuItem)item)),
-        };
-
-    private static IO<Eto.Forms.MenuItem> Nested(Presentation presentation, Seq<Eto.Forms.MenuItem> items)
-        => from nested in use(() => new Eto.Forms.ButtonMenuItem { Text = presentation.Text })
-           from added in IO.lift(() => nested.Items.AddRange(items))
-           select (Eto.Forms.MenuItem)nested;
-
-    private static IO<Eto.Forms.MenuItem> Pressed(CommandItem<IO<Unit>>.Run run)
-        => from command in IO.lift(() => new Eto.Forms.Command((_, _) => ignore(Session.StartAsync(run.Action))))
-           from made in run.Marked.IsSome
-               ? use(() => new Eto.Forms.CheckMenuItem { Text = run.Presentation.Text, Command = command }).Map(static item => (Eto.Forms.MenuItem)item)
-               : Button(run, command)
-           let validate = IO.lift(static () => Optional(RhinoDoc.ActiveDoc)).Bind(run.Read).Bind(state => IO.lift(() => {
-               command.Enabled = state.Enabled;
-               Optional(made as Eto.Forms.CheckMenuItem).Iter(check => check.Checked = state.Marked.IfNone(noneValue: false));
-           }))
-           from first in validate
-           from follows in HostEvent.Of<EventArgs>(h => made.Validate += h, h => made.Validate -= h).Within(_ => validate)
-           select made;
-
-    private static IO<Eto.Forms.MenuItem> Button(CommandItem<IO<Unit>>.Run run, Eto.Forms.Command command)
-        => from image in run.Presentation.Drawn.Traverse(static icon => Icons.Frames(icon, IconSlot.Small)).As()
-           from button in use(() => new Eto.Forms.ButtonMenuItem { Text = run.Presentation.Text, Image = image.ValueUnsafe(), Command = command })
-           select (Eto.Forms.MenuItem)button;
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------

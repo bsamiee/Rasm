@@ -175,11 +175,11 @@ public sealed record Mounted(Eto.Forms.Control Content) {
     internal static Mounted Joined(Eto.Forms.Control stack, Seq<Mounted> parts)
         => new(stack) {
             Fills = parts.Exists(static part => part.Fills),
-            Listen = parts.MapM(static part => part.Listen).Map(static _ => unit),
-            Reread = parts.MapM(static part => part.Reread).Map(static _ => unit),
-            Reset = parts.MapM(static part => part.Reset).Map(static _ => unit),
+            Listen = parts.IterM(static part => part.Listen),
+            Reread = parts.IterM(static part => part.Reread),
+            Reset = parts.IterM(static part => part.Reset),
             Edited = Monoid.combine(parts.Map(static part => part.Edited)),
-            Scripted = doc => parts.MapM(part => part.Scripted(doc)).Map(static _ => unit),
+            Scripted = doc => parts.IterM(part => part.Scripted(doc)),
         };
 }
 

@@ -1,112 +1,124 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { availableParallelism } from 'node:os';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { execPath } from 'node:process';
 import { BenchGate } from '@rasm/benchmark/gate';
 import { Suite } from '@rasm/benchmark/suite';
 import { Runtime } from '@rasm/nx/runtime';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Array, Effect, MutableRef, Option, Stream, Struct } from 'effect';
-import { Csv } from 'effect/encoding';
-import { describe, expect, vi } from 'vitest';
+import { Array, Effect, FileSystem, MutableRef, Record, Schema, Struct } from 'effect';
+import { describe, expect } from 'vitest';
 import { suiteOf } from '#/suite-builders';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const { it } = Workspace;
 
-const counts = (instructions: number) => [{ name: 'hot', metrics: { instructions: { samples: [instructions], budget: 'instructions', sampling: 'exact' }, alloc_bytes: { samples: [64], unit: 'bytes', sampling: 'exact' } } }] as const;
+const decodeReport = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ head: Suite, base: Schema.optionalKey(Suite), comparisons: Schema.Unknown.pipe(Schema.Array, Schema.optionalKey) })));
+const readReport = (artifact: string) => decodeReport(readFileSync(artifact, 'utf-8'));
 const timing = (duration: number) => suiteOf([{ name: 'hot', metrics: { wall_ns: { samples: [duration], unit: 'ns' } } }]);
+const opened = (artifact: string, suite = 'unit') => BenchGate.open({ ecosystem: 'cpp', suite, artifact, alpha: 0.05, minDeltaRatio: 0.05, noiseFloorNs: 1 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('benchmark gate', () => {
-    it('names the command recording a baseline when none exists, stores only counts, and logs each comparison before refusing a regression', async ({ workspace }) => {
-        vi.stubEnv('NX_TASK_TARGET_PROJECT', '@rasm/bench-unit');
-        vi.stubEnv('NX_TASK_TARGET_TARGET', 'bench');
-        vi.stubEnv('NX_TASK_TARGET_CONFIGURATION', 'counters');
-        const measured = (instructions: number, duration: number) => suiteOf([...counts(instructions), { name: 'timer', metrics: { wall_ns: { samples: [duration], unit: 'ns' } } }]);
-        const check = (candidate: Suite, updateBaseline = false) => Runtime(BenchGate.open({ root: workspace.root, project: 'benchmarks/unit', ecosystem: 'cpp', suite: 'unit', artifact: join(workspace.root, 'suite.json'), updateBaseline }).pipe(Effect.flatMap((gate) => gate.check(candidate))));
-        const path = Suite.resolvePath({ directory: join(workspace.root, 'benchmarks/baselines'), ecosystem: 'cpp', suite: 'unit', cpuCores: availableParallelism() });
+    it('checks out the merge base of HEAD and the ref, prepares that tree, and removes it after success or a failed preparation', async ({ workspace }) => {
+        const git = workspace.write({ 'input.txt': 'fork' }).committed();
+        const fork = git('rev-parse', 'HEAD').toString().trim();
+        git('switch', '--quiet', '--create', 'upstream');
+        workspace.write({ 'input.txt': 'upstream' });
+        git('commit', '--quiet', '--all', '--message', 'upstream');
+        git('switch', '--quiet', 'main');
+        workspace.write({ 'input.txt': 'head' });
+        git('commit', '--quiet', '--all', '--message', 'head');
+        const refused = join(workspace.root, 'refused-tree');
 
-        await expect(check(measured(1000, 750))).rejects.toThrow(/committed count baseline, recorded by `nx run @rasm\/bench-unit:bench:counters --updateBaseline`/v);
-
-        await check(measured(1000, 750), true);
-        await check(measured(800, 100_000));
-
-        await expect(check(measured(1300, 100))).rejects.toThrow(/regressed:median-regression/v);
-
-        const ledger = readFileSync(join(workspace.root, 'benchmarks/ledger/decision.tsv'), 'utf-8');
-        const decisions = await Runtime(Stream.make(ledger).pipe(Stream.pipeThroughChannel(Csv.decodeString({ delimiter: '\t', headers: true })), Stream.runCollect));
-        const artifact = await Runtime(Suite.read(join(workspace.root, 'suite.json')));
-
-        expect(decisions.map(({ mode, metric, decision }) => [mode, metric, decision])).toStrictEqual([
-            ['stored', 'instructions', 'keep'],
-            ['stored', 'alloc_bytes', 'unchanged'],
-            ['stored', 'instructions', 'revert'],
-            ['stored', 'alloc_bytes', 'unchanged'],
-        ]);
-        await expect(Runtime(Suite.read(path)).then(Option.map(Struct.get('benchmarks')))).resolves.toStrictEqual(Option.some(suiteOf(counts(1000)).benchmarks));
-        expect(Option.map(artifact, Struct.get('benchmarks'))).toStrictEqual(Option.some(measured(1300, 100).benchmarks));
-    });
-
-    it('isolates merge-base checkouts and removes them after success or a failed install', async ({ workspace }) => {
-        workspace.write({ 'package.txt': 'committed input' }).committed();
-        const options = { root: workspace.root, ref: 'HEAD' };
-        const install = [execPath, '-e', 'require("node:fs").writeFileSync("prepared", "ready")'] as const;
-        const failedInstall = join(workspace.root, 'failed-install');
-
-        await expect(Runtime(BenchGate.base({ ...options, install: [execPath, '-e', 'require("node:fs").writeFileSync(process.argv[1], process.cwd()); process.exit(1)', failedInstall] }))).rejects.toThrow(/exited 1/v);
-
-        const { plain, prepared, read } = await Runtime(
-            Effect.all({ plain: BenchGate.base(options), prepared: BenchGate.base({ ...options, install }) }).pipe(
-                Effect.map((bases) => ({ ...bases, read: { committed: readFileSync(join(bases.prepared.tree, 'package.txt'), 'utf-8'), prepared: readFileSync(join(bases.prepared.tree, 'prepared'), 'utf-8'), plain: existsSync(join(bases.plain.tree, 'prepared')) } })),
+        const prepared = await Runtime(
+            BenchGate.base({ root: workspace.root, ref: 'upstream', prepare: (tree) => FileSystem.FileSystem.use((fs) => fs.writeFileString(join(tree, 'prepared'), 'ready')) }).pipe(
+                Effect.map(({ sha, tree }) => ({ sha, tree, input: readFileSync(join(tree, 'input.txt'), 'utf-8'), prepared: readFileSync(join(tree, 'prepared'), 'utf-8') })),
             ),
         );
+        await expect(Runtime(BenchGate.base({ root: workspace.root, ref: 'upstream', prepare: (tree) => FileSystem.FileSystem.use((fs) => fs.writeFileString(refused, tree)).pipe(Effect.andThen(Effect.fail('offline install refused'))) }))).rejects.toThrow(/offline install refused/v);
 
-        expect({ sha: prepared.sha, ...read }).toStrictEqual({ sha: plain.sha, committed: 'committed input', prepared: 'ready', plain: false });
-        expect([plain.tree, prepared.tree, readFileSync(failedInstall, 'utf-8')].map((tree) => existsSync(dirname(tree)))).toStrictEqual([false, false, false]);
+        expect({ ...Struct.omit(prepared, ['tree']), retained: [prepared.tree, readFileSync(refused, 'utf-8')].map((tree) => existsSync(dirname(tree))) }).toStrictEqual({ sha: fork, input: 'fork', prepared: 'ready', retained: [false, false] });
     });
 
-    it.for([
-        { run: 'a partial run', options: { words: ['--filter=hot'] }, pattern: /not a partial one/v },
-        { run: 'an update from a diagnostic run', options: { diagnostic: true, updateBaseline: true }, pattern: /diagnostic benchmark run/v },
-        { run: 'an update outside a benchmarks folder', options: { project: 'unit', updateBaseline: true }, pattern: /benchmarks folder holding the project/v },
-    ])('refuses $run before measuring', async ({ options, pattern }, { workspace }) => {
-        await expect(Runtime(BenchGate.open({ root: workspace.root, project: 'benchmarks/unit', ecosystem: 'cpp', suite: 'unit', alpha: 0.05, ...options }))).rejects.toThrow(pattern);
-    });
-
-    it.for([
-        { run: 'an errored benchmark', benchmarks: [{ name: 'bad', metrics: {}, error: 'boom' }], pattern: /bad: boom/v },
-        { run: 'a skipped benchmark', benchmarks: [{ name: 'idle', metrics: {}, skipped: true }], pattern: /idle: benchmark was skipped/v },
-        { run: 'no benchmark', benchmarks: [], pattern: /benchmark entries/v },
-    ])('refuses a run with $run and records no baseline, a forced reset included', async ({ benchmarks, pattern }, { workspace }) => {
-        const opened = BenchGate.open({ root: workspace.root, project: 'benchmarks/unit', ecosystem: 'cpp', suite: 'unit', updateBaseline: true, forceBaselineReset: true, alpha: 0.05 }).pipe(Effect.flatMap(({ check }) => check(suiteOf(benchmarks))));
-
-        await expect(Runtime(opened)).rejects.toThrow(pattern);
-
-        expect(existsSync(join(workspace.root, 'benchmarks/baselines'))).toBe(false);
-    });
-
-    it('alternates base and head in ABBA order in BenchGate.paired and evaluates paired rounds through gate.paired', async ({ workspace }) => {
+    it('measures base and head in ABBA order for every required pair and stamps the base commit on the merged base', async () => {
         const order = MutableRef.make<readonly string[]>([]);
-        const roundOf = (side: 'base' | 'head', value: number) => (pair: number) =>
+        const roundOf = (side: 'base' | 'head') => (pair: number) =>
             Effect.sync(() => {
                 MutableRef.update(order, Array.append(`${side}:${pair}`));
-                return timing(value + pair);
+                return timing(100 + pair);
             });
-        const paired = await Runtime(BenchGate.paired({ base: roundOf('base', 100), head: roundOf('head', 100), required: () => 4, baseCommit: 'abc1234' }));
+        const paired = await Runtime(BenchGate.paired({ base: roundOf('base'), head: roundOf('head'), required: () => 4, baseCommit: 'abc1234' }));
 
-        expect(MutableRef.get(order)).toStrictEqual(['base:0', 'head:0', 'head:1', 'base:1', 'base:2', 'head:2', 'head:3', 'base:3']);
-        expect(paired.base.host?.commit).toBe('abc1234');
-        expect(paired.base.benchmarks[0]?.metrics['wall_ns']?.rounds).toStrictEqual([[100], [101], [102], [103]]);
+        expect({ order: MutableRef.get(order), commit: paired.base.host?.commit, rounds: paired.base.benchmarks[0]?.metrics['wall_ns']?.rounds }).toStrictEqual({
+            order: ['base:0', 'head:0', 'head:1', 'base:1', 'base:2', 'head:2', 'head:3', 'base:3'],
+            commit: 'abc1234',
+            rounds: [[100], [101], [102], [103]],
+        });
+    });
 
-        const runPaired = (headValue: number) =>
-            Runtime(
-                BenchGate.open({ root: workspace.root, project: 'unit', ecosystem: 'cpp', suite: 'unit', alpha: 0.05, minDeltaRatio: 0.05, noiseFloorNs: 1 }).pipe(Effect.flatMap((gate) => gate.paired({ base: () => Effect.succeed(timing(1000)), head: () => Effect.succeed(timing(headValue)), baseCommit: 'abc1234' }))),
-            );
+    it('measures a workload whose first pair errors once instead of for every required pair', async () => {
+        const order = MutableRef.make<readonly string[]>([]);
+        const roundOf = (side: 'base' | 'head', measured: Suite) => (pair: number) =>
+            Effect.sync(() => {
+                MutableRef.update(order, Array.append(`${side}:${pair}`));
+                return measured;
+            });
 
-        await expect(runPaired(1000)).resolves.toBeUndefined();
-        await expect(runPaired(1200)).rejects.toThrow(/regressed:median-regression/v);
+        await Runtime(BenchGate.paired({ base: roundOf('base', timing(100)), head: roundOf('head', suiteOf([{ name: 'hot', metrics: {}, error: 'boom' }])), required: () => 4 }));
+
+        expect(MutableRef.get(order)).toStrictEqual(['base:0', 'head:0']);
+    });
+
+    it.for([
+        { outcome: 'a run with no measurements', failure: { metrics: {}, error: 'device lost' }, finding: 'hot: device lost' },
+        { outcome: 'a skipped run with partial metrics', failure: { skipped: true, skipReason: 'counter unavailable' }, finding: 'hot: counter unavailable' },
+    ])('keeps the original failure when a later pair contains $outcome', async ({ failure, finding }, { workspace }) => {
+        const artifact = join(workspace.root, 'suite.json');
+        const first = timing(1000);
+        const failed = new Suite({ ...first, benchmarks: first.benchmarks.map((entry) => ({ ...entry, ...failure })) });
+        const compared = opened(artifact).pipe(Effect.flatMap((gate) => gate.paired({ base: () => Effect.succeed(first), head: (index) => Effect.succeed(index === 0 ? first : failed) })));
+
+        await expect(Runtime(compared)).rejects.toMatchObject({ reason: { _tag: 'Refused', findings: [finding] } });
+        expect(existsSync(artifact)).toBe(false);
+    });
+
+    it('compares at least the caller minimum of pairs, replaces the report with the latest comparison, and refuses a regression', async ({ workspace }) => {
+        const artifact = join(workspace.root, 'reports', 'suite.json');
+        const compared = (head: number) => Runtime(opened(artifact).pipe(Effect.flatMap((gate) => gate.paired({ base: () => Effect.succeed(timing(1000)), head: () => Effect.succeed(timing(head)), baseCommit: 'abc1234', minimum: 8 }))));
+
+        const unchanged = await compared(1000);
+        await expect(compared(1200)).rejects.toMatchObject({ reason: { _tag: 'Refused', findings: [expect.stringMatching(/^hot \[wall_ns, median\]: 1000\.00 -> 1200\.00 ns \(20\.00%\).+\[regressed:median-regression\]$/v)] } });
+
+        expect({ unchanged: unchanged.comparisons.map(Struct.get('status')), files: readdirSync(dirname(artifact)) }).toStrictEqual({ unchanged: ['unchanged'], files: ['suite.json'] });
+        expect(readReport(artifact)).toMatchObject({
+            base: { host: { commit: 'abc1234' }, benchmarks: [{ name: 'hot', metrics: { wall_ns: { rounds: Array.replicate([1000], 8) } } }] },
+            head: { benchmarks: [{ name: 'hot', metrics: { wall_ns: { rounds: Array.replicate([1200], 8) } } }] },
+            comparisons: [{ benchmark: 'hot', metric: 'wall_ns', statistic: 'median', n: 8, status: 'regressed', reason: 'median-regression' }],
+        });
+    });
+
+    it.for([
+        { run: 'an errored benchmark', suite: 'unit', benchmarks: [{ name: 'bad', metrics: {}, error: 'boom' }], finding: 'bad: boom' },
+        { run: 'a skipped benchmark', suite: 'unit', benchmarks: [{ name: 'idle', metrics: {}, skipped: true }], finding: 'idle: benchmark was skipped' },
+        { run: 'a benchmark with no metrics', suite: 'unit', benchmarks: [{ name: 'empty', metrics: {} }], finding: 'empty: benchmark recorded no metrics' },
+        { run: 'no benchmark', suite: 'unit', benchmarks: [], finding: 'no benchmark entries' },
+        { run: 'another suite', suite: 'other', benchmarks: timing(750).benchmarks, finding: 'expected cpp/other, observed cpp/unit' },
+    ])('refuses a smoke run with $run and writes no report', async ({ suite, benchmarks, finding }, { workspace }) => {
+        const artifact = join(workspace.root, 'suite.json');
+
+        await expect(Runtime(opened(artifact, suite).pipe(Effect.flatMap((gate) => gate.smoke(suiteOf(benchmarks)))))).rejects.toMatchObject({ reason: { _tag: 'Refused', findings: [finding] } });
+
+        expect(existsSync(artifact)).toBe(false);
+    });
+
+    it('writes a smoke run as the head alone, with no base or comparison', async ({ workspace }) => {
+        const artifact = join(workspace.root, 'suite.json');
+        const measured = timing(750);
+
+        await Runtime(opened(artifact).pipe(Effect.flatMap((gate) => gate.smoke(measured))));
+        const report = readReport(artifact);
+
+        expect({ fields: Record.keys(report), benchmarks: report.head.benchmarks }).toStrictEqual({ fields: ['head'], benchmarks: measured.benchmarks });
     });
 });

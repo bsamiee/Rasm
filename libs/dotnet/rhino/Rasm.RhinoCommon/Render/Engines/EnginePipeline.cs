@@ -47,33 +47,44 @@ internal sealed class EnginePipeline : RenderPipeline {
 
         private Unit Rendered(RenderWindow window, IO<Unit> render, Option<ExecutionControl> control, string caption)
             => ignore(Session.Run(
-                from answer in IO.liftVAsync(() => render.RunAsync(_cancellation.Token)).Map(static _ => RenderWindow.RenderSuccessCode.Completed)
-                    | @catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure(RenderWindow.RenderSuccessCode.Completed))
-                    | @catch(error => IO.lift(() => Session.Failed(error, caption)).Map(static _ => RenderWindow.RenderSuccessCode.Failed))
-                from ended in Calls.Each(Seq(IO.lift(() => window.SetProgress(caption, 1f)), IO.lift(() => window.EndAsyncRender(answer))))
+                from answer in IO.liftVAsync(() => render.RunAsync(_cancellation.Token)).Map(_ =>
+                    _cancellation.IsCancellationRequested ? rhino_render_outcome.canceled : rhino_render_outcome.completed)
+                    | @catch(static error => error.Is(Errors.Cancelled) || error.IsCancellation, static _ => IO.pure(rhino_render_outcome.canceled))
+                    | @catch(error => IO.lift(() => Session.Failed(error, caption)).Map(static _ => rhino_render_outcome.failed))
+                from ended in when(answer is rhino_render_outcome.completed, IO.lift(() => window.SetProgress(caption, 1f))).As()
+                    .Ensuring(IO.lift(() => Ended(window, answer)))
                 from kept in IO.lift(() => control.Iter(GC.KeepAlive))
                 select unit));
+
+        private static unsafe Fin<Unit> Ended(RenderWindow window, rhino_render_outcome outcome)
+            => Native.Available
+                ? Native.Value<byte>(window.SessionId, _ => HostNative.rhino_render_window_finish(window.SessionId, outcome), window).Map(static _ => unit)
+                : Try.lift(() => window.EndAsyncRender(outcome is rhino_render_outcome.failed
+                    ? RenderWindow.RenderSuccessCode.Failed : RenderWindow.RenderSuccessCode.Completed)).Run();
     }
 
     // --- [STATE]
 
-    private sealed record Region(ViewportRef Port, Rectangle Area, RegionOutput Output);
+    internal sealed record Region(ViewportRef Port, Rectangle Area, RegionOutput Output) {
+        internal Size ViewportSize { get; } = Port.Viewport.Size;
+    }
 
     private readonly RhinoDoc _document;
     private readonly RenderEngine _engine;
     private readonly RenderStart _start;
     private readonly bool _preview;
     private readonly Option<Region> _region;
+    private readonly Option<CameraView> _camera;
     private readonly EngineContext _context;
 
     private EnginePipeline(
         RhinoDoc doc, PlugIn plugIn, RunMode mode, RenderEngine engine, RenderStart start, bool preview,
-        Option<Region> region, Size size, EngineContext context)
-        : this(doc, plugIn, mode, engine, start, preview, region, size, context, context) { }
+        Option<Region> region, Size size, EngineContext context, Option<CameraView> camera)
+        : this(doc, plugIn, mode, engine, start, preview, region, size, context, context, camera) { }
 
     private EnginePipeline(
         RhinoDoc doc, PlugIn plugIn, RunMode mode, RenderEngine engine, RenderStart start, bool preview,
-        Option<Region> region, Size size, EngineContext context, AsyncRenderContext handed)
+        Option<Region> region, Size size, EngineContext context, AsyncRenderContext handed, Option<CameraView> camera)
         : base(
             doc,
             mode,
@@ -88,25 +99,23 @@ internal sealed class EnginePipeline : RenderPipeline {
                 .Fold(Rhino.Render.RenderWindow.StandardChannels.None, static (channels, channel) => channels | channel),
             reuseRenderWindow: false,
             clearLastRendering: false,
-            ref handed) => (_document, _engine, _start, _preview, _region, _context) = (doc, engine, start, preview, region, context);
+            ref handed) => (_document, _engine, _start, _preview, _region, _context, _camera) = (doc, engine, start, preview, region, context, camera);
 
     // --- [RENDERS]
 
     internal static IO<Guid> Start(RhinoDoc doc, RenderEngine engine, RenderStart start, RunMode mode, bool preview)
-        => Run(doc, engine, start, mode, preview, static id => IO.pure(id));
-
-    internal static IO<T> Run<T>(RhinoDoc doc, RenderEngine engine, RenderStart start, RunMode mode, bool preview, Func<Guid, IO<T>> finished)
         => start switch {
-            RenderStart.Full => Started(doc, engine, start, mode, preview, None, finished),
+            RenderStart.Full => Run(doc, engine, start, mode, preview, None, static id => IO.pure(id), None),
             RenderStart.Region region => region.Framed(doc, (port, area) =>
-                IO.lift(area).Bind(rectangle => Started(doc, engine, start, mode, preview, Some(new Region(port, rectangle, region.Output)), finished))),
+                IO.lift(area).Bind(rectangle => Run(doc, engine, start, mode, preview, Some(new Region(port, rectangle, region.Output)), static id => IO.pure(id), None))),
         };
 
-    private static IO<T> Started<T>(RhinoDoc doc, RenderEngine engine, RenderStart start, RunMode mode, bool preview, Option<Region> region, Func<Guid, IO<T>> finished)
+    internal static IO<T> Run<T>(RhinoDoc doc, RenderEngine engine, RenderStart start, RunMode mode, bool preview, Option<Region> region, Func<Guid, IO<T>> finished,
+        Option<CameraView> camera)
         => (from plugIn in IO.lift(Session.PlugIn)
             from context in Scopes.Acquired(IO.lift(static () => new EngineContext()), context => when(mode is RunMode.Scripted, IO.lift(context.Dispose).OnMainThread).As())
             from pipeline in Scopes.Acquired(
-                IO.lift(() => new EnginePipeline(doc, plugIn, mode, engine, start, preview, region, Sized(doc, region), context)).OnMainThread,
+                IO.lift(() => new EnginePipeline(doc, plugIn, mode, engine, start, preview, region, Sized(doc, region), context, camera)).OnMainThread,
                 static opened => IO.lift(opened.Dispose).OnMainThread)
             from confirmed in engine.ConfirmationSeconds.Traverse(seconds => IO.lift(() => ignore(pipeline.ConfirmationSeconds = seconds)).OnMainThread).As()
             from code in IO.lift(() => region
@@ -117,8 +126,8 @@ internal sealed class EnginePipeline : RenderPipeline {
             select value).Bracket();
 
     internal static IO<Unit> Requested(RenderFrame frame, Seq<RenderChannel> own, Option<RenderChannel> initial)
-        => frame.Channels.Bind(channels => frame.Add(toSeq(RenderChannel.Standards.Map(static RenderChannel (standard) => standard).Concat(in own)
-            .Filter(channel => channels.Requested.Exists(id => id == channel.Id) || initial.Exists(output => output.Id == channel.Id))
+        => frame.RequestedChannels.Bind(channels => frame.Add(toSeq(RenderChannel.Standards.Map(static RenderChannel (standard) => standard).Concat(in own)
+            .Filter(channel => channels.Contains(channel.Id) || initial.Exists(output => output.Id == channel.Id))
             .DistinctBy(static channel => channel.Id))));
 
     private static Size Sized(RhinoDoc doc, Option<Region> region)
@@ -160,28 +169,30 @@ internal sealed class EnginePipeline : RenderPipeline {
             member).IfFail(alternative: false);
 
     private IO<RenderWork> Opened(RenderWindow window, RenderFrame frame, Option<Size> quiet)
+        => _camera.Match(
+            Some: camera => Opened(window, frame, quiet, camera),
+            None: () => _start switch {
+                RenderStart.Full => IO.env.Bind(scope =>
+                    (from source in use(() => new RenderSourceView(_document))
+                     from view in use(Calls.Of(source.GetViewInfo))
+                     from camera in IO.lift(CameraSource.Viewed(view.Viewport, view.Viewport.ScreenPort.Size, _document.ModelUnits, Some(FocalBlur.Of(view))))
+                     from work in Opened(window, frame, quiet, camera).Scoped(Some(scope))
+                     select work).Bracket()),
+                RenderStart.Region region => new CameraSource.Port(region.Viewport).Read(_document).Bind(camera =>
+                    IO.lift(_region.Match(Some: held => region.Framed(camera, held.Area), None: () => Fin.Succ(camera)))
+                        .Bind(sized => Opened(window, frame, quiet, sized))),
+            });
+
+    private IO<RenderWork> Opened(RenderWindow window, RenderFrame frame, Option<Size> quiet, CameraView camera)
         => from size in frame.Size
            from added in Requested(frame, _engine.RenderChannels, _engine.InitialChannel)
-           from view in _region.Match(
-               Some: held => use(() => new ViewInfo(held.Port.Viewport)),
-               None: () => use(() => new RenderSourceView(_document)).Bind(static source => use(Calls.Of(source.GetViewInfo))))
+           from sized in IO.lift(camera.Pixels == size ? Fin.Succ(camera) : camera.Sized(size))
+           from view in use(IO.lift(sized.Info))
+           from applied in IO.lift(() => window.SetView(view))
            from wired in when(_engine.HostWireframe, Calls.Accepted(() =>
-               window.AddWireframeChannel(_document, view.Viewport, size, _region.Map(static held => held.Area).IfNone(new Rectangle(System.Drawing.Point.Empty, size))))).As()
+               window.AddWireframeChannel(_document, view.Viewport, size, new Rectangle(System.Drawing.Point.Empty, size)))).As()
            from feed in SceneFeed.Of(new FeedSource.Document(_document, view), _engine.Feed)
            from world in feed.World
-           from camera in Source.Read(_document)
-           from sized in IO.lift(Narrowed(camera).Sized(size))
            from work in _engine.Open(new EngineStart(_document, _start, _preview, frame, sized, feed) { Quiet = quiet })
            select work;
-
-    private CameraSource Source
-        => _start switch {
-            RenderStart.Full => new CameraSource.Rendered(),
-            RenderStart.Region { Viewport: var target } => new CameraSource.Port(target),
-        };
-
-    private CameraView Narrowed(CameraView camera)
-        => _start is RenderStart.Region region
-            ? _region.Map(held => region.Framed(camera, held.Area)).IfNone(camera)
-            : camera;
 }

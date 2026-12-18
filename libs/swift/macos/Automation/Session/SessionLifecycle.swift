@@ -389,13 +389,13 @@ extension ApplicationSession {
                     case .some: windowUpdates.continuation.yield()
                     case nil: ()
                     }
-                    let thread = try AutomationError.catching(as: AutomationError.Reason.system) { () throws(Errno) in try MainThread(of: instance.process) }
+                    let thread = Result { () throws(Errno) in try MainThread(of: instance.process).state }
                     let pending = try pendingInputAge()
-                    let paused = [.stopped, .traced].contains(thread.state)
+                    let paused = thread[case: \.success].map { [.stopped, .traced].contains($0) } == true
                     switch (paused, pending) {
                     case (true, _), (false, .some):
                         reconciliation.deferredNotifications = reconciling ? marked : reconciliation.deferredNotifications
-                        return try activity(pending: pending, thread: thread.state)
+                        return activity(pending: pending, thread: thread)
                     case (false, nil): await register()
                     }
                     let (deferred, again): ([AXUIElement: (names: Set<NSAccessibility.Notification>, since: ContinuousClock.Instant)], Bool) =
@@ -427,7 +427,7 @@ extension ApplicationSession {
                         }
                     reconciliation.deferredNotifications = reconciling ? deferred : reconciliation.deferredNotifications
                     _ = again ? updates.continuation.yield() : nil
-                    return try activity(pending: pendingInputAge())
+                    return try activity(pending: pendingInputAge(), thread: thread)
                 }
             let next: InstanceState? =
                 switch (state, read) {
@@ -491,7 +491,7 @@ extension ApplicationSession {
         }
     }
 
-    private func activity(pending: Duration?, thread: MainThread.Status? = nil) throws(AutomationError) -> InstanceState.Activity {
+    private func activity(pending: Duration?, thread: Result<MainThread.Status, Errno>) -> InstanceState.Activity {
         let asked = [reconciliation.accessibility?.silence?.since, sampling?.began].compactMap(\.self).min().map { began in began.duration(to: .now) }
         let pendingInput = pending.map { age in reportedInputStall || (asked.map { elapsed in elapsed < age } ?? true) } ?? false
         let source: InstanceState.Activity.Status.StallSource? =
@@ -501,13 +501,9 @@ extension ApplicationSession {
             case (false, false): nil
             }
         let status: InstanceState.Activity.Status =
-            switch (source, thread) {
-            case (let source?, let sampled?): .unresponsive(thread: sampled, source: source)
-            case (let source?, nil):
-                .unresponsive(
-                    thread: try AutomationError.catching(as: AutomationError.Reason.system) { () throws(Errno) in try MainThread(of: instance.process).state },
-                    source: source)
-            case (nil, _): .init(ready: instance.isFinishedLaunching || open.values.contains(where: \.prompting))
+            switch source {
+            case let source?: .init(stall: source, thread: thread)
+            case nil: .init(ready: instance.isFinishedLaunching || open.values.contains(where: \.prompting))
             }
         let usage =
             source != nil

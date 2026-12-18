@@ -169,7 +169,9 @@ public closed record PositionalOperation {
     public sealed record DamageMarks(
         SpotMarks Specks, SpotMarks Dirt, SpotMarks Blotches, FilmMark Scratches, float ScratchCount,
         float ScratchWidth, float ScratchDrift, float Wander, float Run, float Opacity,
-        FilmMark Hairs, float HairCount, float HairWidth, float HairLength, float HairCurl, float HairDrift, Octaves CurlOctaves, float Gate) : PositionalOperation;
+        FilmMark Hairs, float HairCount, float HairWidth, float HairLength, float HairCurl, float HairDrift, Octaves CurlOctaves, float Gate) : PositionalOperation {
+        public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+    }
     public sealed record FlickerGain(float Depth, float Position, Octaves Flutter, HashSeed Seed) : PositionalOperation;
     public sealed record VideoNoise(float Length, int Lines, float Luma, float Chroma, float Link, HashSeed Seed) : PositionalOperation;
     public sealed record Raster(int Lines, bool Interlaced, long Count, Vector2 Beam, PhosphorMask Mask, double Pitch, float Strength,
@@ -255,7 +257,13 @@ public closed class PixelPass {
 
     public PixelPass Exposed(float stops) => stops is 0f ? this : new Point(this, new ColorTransform.Affine(Matrix4x4.CreateScale(float.Exp2(stops))));
 
-    public PixelPass Graded(ColorTransform grade, float amount = 1f) => BlendingMode.Normal.Mixed(this, new Point(this, grade), amount, []).IfNone(this);
+    public PixelPass Graded(ColorTransform grade, float amount = 1f)
+        => amount switch {
+            0f => this,
+            1f => new Point(this, grade),
+            > 0f and < 1f when grade is ColorTransform.Affine affine => new Point(this, new ColorTransform.Affine(Matrix4x4.Lerp(Matrix4x4.Identity, affine.Matrix, amount))),
+            _ => BlendingMode.Normal.Mixed(this, new Point(this, grade), amount, []).IfNone(this),
+        };
 
     public PixelPass Recolored(PixelPass color) => new Positional(color.WithAlpha(this), new PositionalOperation.Premultiply());
 
@@ -337,6 +345,7 @@ public closed class PixelPass {
         public PixelPass Input { get; } = input;
         public DenoiseFilter Filter { get; } = filter;
         public DenoiseQuality Quality { get; } = quality;
+        public uint MemoryBudgetMiB { get; init; }
     }
 
     public sealed class Upscaled(PixelPass input, PixelExtent extent, UpscaleMethod method) : PixelPass {

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -313,35 +314,109 @@ auto meshed_form(const ON_Brep& source, const ON_MeshParameters& parameters) -> 
     return form;
 }
 
-auto build_geometry(const Reader& reader, const rhino_geometry_primitive& geometry, const std::optional<Primitive_cache::Gradient>& gradient) -> Primitive_cache {
-    const ON_wString& texture = text_of(reader.rows(), geometry.texture);
-    const auto textured = [&] {
-        ON_Material material;
-        material.SetDiffuse(ON_Color::White);
-        material.SetDisableLighting(true);
-        material.AddTexture(static_cast<const wchar_t*>(texture), ON_Texture::TYPE::bitmap_texture);
-        return material;
+auto topology_strokes(std::ranges::input_range auto&& curves) -> Primitive_cache {
+    auto strokes = std::ranges::fold_left(curves, std::vector<Stroke>{}, [](std::vector<Stroke> prior, auto curve) static {
+        curve ? prior.push_back(Stroke{.curve = std::move(curve)}) : static_cast<void>(0);
+        return prior;
+    });
+    return {.strokes = std::move(strokes)};
+}
+
+auto brep_edges(const ON_Brep& brep, const rhino_geometry_primitive& geometry) -> Primitive_cache {
+    auto edges = brep.m_E | std::views::filter([&](const ON_BrepEdge& edge) {
+        return geometry.display == rhino_geometry_display_boundary ? edge.m_ti.Count() == 1
+               : geometry.display == rhino_geometry_display_features ? !edge.IsSmoothManifoldEdge(geometry.feature_angle)
+                                                                   : true;
+    });
+    return topology_strokes(edges | std::views::transform([](const ON_BrepEdge& edge) static { return std::unique_ptr<ON_Curve>{edge.DuplicateCurve()}; }));
+}
+
+auto mesh_edges(const ON_Mesh& mesh, const rhino_geometry_primitive& geometry) -> Primitive_cache {
+    const ON_MeshTopology& topology = mesh.Topology();
+    const ON_3dPointListRef vertices{&mesh};
+    const auto normal_of = [&](const ON_MeshFace& face) {
+        ON_3dVector normal = ON_3dVector::ZeroVector;
+        return face.ComputeFaceNormal(vertices, normal) && normal.Unitize() ? normal : ON_3dVector::UnsetVector;
     };
-    const auto shaded = [&](std::shared_ptr<const ON_Brep> form, CRhinoSubDDisplay subd) {
-        auto edges = form ? form->m_E | std::views::transform(nurbs_of) | std::views::join | std::ranges::to<std::vector>() : std::vector<ON_NurbsCurve>{};
-        return Primitive_cache{
-            .solid = std::make_unique<Solid>(
-                Solid{.form = std::move(form), .edges = std::move(edges), .subd = std::move(subd), .material = CDisplayPipelineMaterial{texture.IsEmpty() ? ON_Material{} : textured()}})
+    const bool features = geometry.display == rhino_geometry_display_features;
+    const auto normals = features ? mesh.m_F | std::views::transform(normal_of) | std::ranges::to<std::vector>() : std::vector<ON_3dVector>{};
+    const double cosine = std::cos(geometry.feature_angle);
+    const auto exposed = [&](int index) {
+        const ON_MeshTopologyEdge& edge = topology.m_tope[index];
+        const auto crease = [&] {
+            const auto& first = normals[static_cast<std::size_t>(edge.m_topfi[0])];
+            const auto& last = normals[static_cast<std::size_t>(edge.m_topfi[1])];
+            return !first.IsValid() || !last.IsValid() || ON_DotProduct(first, last) <= cosine;
         };
+        return geometry.display == rhino_geometry_display_boundary ? edge.m_topf_count == 1
+               : features ? edge.m_topf_count != 2 || !topology.IsWeldedEdge(index) || crease()
+                          : true;
+    };
+    return topology_strokes(std::views::indices(topology.TopEdgeCount()) | std::views::filter(exposed)
+                            | std::views::transform([&](int index) { return std::make_unique<ON_LineCurve>(topology.TopEdgeLine(index)); }));
+}
+
+auto subd_edges(const ON_SubD& subd, rhino_geometry_display display) -> Primitive_cache {
+    ON_SubDEdgeIterator iterator = subd.EdgeIterator();
+    const auto curves = std::views::indices(subd.EdgeCount()) | std::views::transform([&](unsigned int) {
+        const auto* edge = iterator++;
+        const auto shown = [display](const ON_SubDEdge& held) {
+            return display == rhino_geometry_display_boundary ? held.FaceCount() == 1U
+                   : display == rhino_geometry_display_features ? held.FaceCount() != 2U || held.IsCrease() || held.IsSharp()
+                                                                : true;
+        };
+        return std::unique_ptr<ON_Curve>{edge != nullptr && shown(*edge) ? edge->EdgeSurfaceCurve(true) : nullptr};
+    });
+    return topology_strokes(curves);
+}
+
+auto build_geometry(const Reader& reader, const rhino_geometry_primitive& geometry, const std::optional<Primitive_cache::Gradient>& gradient) -> Primitive_cache {
+    const auto material = [&] {
+        const ON_wString& texture = text_of(reader.rows(), geometry.texture);
+        ON_Material finish;
+        finish.SetDisableLighting(geometry.lighting == rhino_preview_lighting_unlit || (geometry.lighting == rhino_preview_lighting_automatic && !texture.IsEmpty()));
+        finish.SetShine(static_cast<double>(geometry.gloss) * ON_Material::MaxShine);
+        texture.IsEmpty() ? static_cast<void>(0) : static_cast<void>(finish.AddTexture(static_cast<const wchar_t*>(texture), ON_Texture::TYPE::bitmap_texture));
+        return CDisplayPipelineMaterial{finish};
+    };
+    const auto display = geometry.display;
+    const bool wires = display == rhino_geometry_display_edges || display == rhino_geometry_display_boundary || display == rhino_geometry_display_features;
+    const auto solid = [](Solid value) static { return Primitive_cache{.solid = std::make_unique<Solid>(std::move(value))}; };
+    const auto with_brep = [&](const std::shared_ptr<const ON_Brep>& form) {
+        const auto shaded = [&] {
+            auto edges = display == rhino_geometry_display_default ? form->m_E | std::views::transform(nurbs_of) | std::views::join | std::ranges::to<std::vector>()
+                                                                 : std::vector<ON_NurbsCurve>{};
+            return solid(Solid{.form = form, .edges = std::move(edges), .material = material()});
+        };
+        return !form ? Primitive_cache{} : wires ? brep_edges(*form, geometry) : display == rhino_geometry_display_silhouette ? solid(Solid{.form = form}) : shaded();
     };
     return reader.rows().geometries[geometry.geometry].visit(values::Overloaded{
-        [&](const std::shared_ptr<const ON_Curve>& curve) { return outlined(gradient, stroke_of(std::unique_ptr<ON_Curve>{curve->DuplicateCurve()}, {})); },
+        [&](const std::shared_ptr<const ON_Curve>& curve) {
+            auto strokes = stroke_of(std::unique_ptr<ON_Curve>{curve->DuplicateCurve()}, {});
+            return wires ? Primitive_cache{.strokes = std::move(strokes)} : outlined(gradient, std::move(strokes));
+        },
         [&](const std::shared_ptr<const ON_Hatch>& hatch) {
             std::vector<Stroke> strokes = std::views::indices(hatch->LoopCount())
                                           | std::views::transform([&hatch](int loop) { return Stroke{.curve = std::unique_ptr<ON_Curve>{hatch->LoopCurve3d(loop)}}; })
                                           | std::ranges::to<std::vector>();
             std::erase_if(strokes, [](const Stroke& stroke) { return stroke.curve == nullptr; });
-            return Primitive_cache{.strokes = std::move(strokes), .fill = grade(decltype(Primitive_cache::fill){hatch->Duplicate()}, gradient)};
+            return Primitive_cache{.strokes = std::move(strokes), .fill = wires ? nullptr : grade(decltype(Primitive_cache::fill){hatch->Duplicate()}, gradient)};
         },
-        [&](const std::shared_ptr<const ON_Mesh>&) { return shaded(nullptr, {}); },
-        [&](const std::shared_ptr<const ON_Brep>& brep) { return shaded(brep, {}); },
-        [&](const std::shared_ptr<const ON_Surface>& surface) { return shaded(std::shared_ptr<const ON_Brep>{surface->BrepForm()}, {}); },
-        [&](const std::shared_ptr<const ON_SubD>& subd) { return shaded(nullptr, CRhinoSubDDisplay::Create(*subd)); },
+        [&](const std::shared_ptr<const ON_Mesh>& mesh) {
+            const auto silhouette = [&] {
+                auto object = std::make_unique<CRhinoMeshObject>();
+                object->SetMesh(mesh);
+                return solid(Solid{.silhouette = std::move(object)});
+            };
+            return wires ? mesh_edges(*mesh, geometry) : display == rhino_geometry_display_silhouette ? silhouette() : solid(Solid{.material = material()});
+        },
+        with_brep,
+        [&](const std::shared_ptr<const ON_Surface>& surface) { return with_brep(std::shared_ptr<const ON_Brep>{surface->BrepForm()}); },
+        [&](const std::shared_ptr<const ON_SubD>& subd) {
+            return wires ? subd_edges(*subd, display)
+                   : display == rhino_geometry_display_silhouette ? with_brep(std::shared_ptr<const ON_Brep>{subd->BrepForm()})
+                                                                 : solid(Solid{.subd = CRhinoSubDDisplay::Create(*subd), .material = material()});
+        },
         [](const std::shared_ptr<const ON_Annotation>& annotation) {
             return Primitive_cache{.solid = std::make_unique<Solid>(Solid{.annotation = decltype(Solid::annotation){annotation->Duplicate()}})};
         },

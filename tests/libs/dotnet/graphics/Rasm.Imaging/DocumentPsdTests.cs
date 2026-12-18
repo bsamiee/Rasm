@@ -44,7 +44,7 @@ public sealed class DocumentPsdTests(Fixtures fixtures) {
 
         string path = await fixtures.PathAsync("layers.tif");
         await using (FileStream stream = File.Create(path))
-            await document.Write(MetadataSamples.Studio, stream).RunAsync(cancellation);
+            await document.Write(FileMetadata.Empty, stream).RunAsync(cancellation);
 
         await using FileStream source = File.OpenRead(path);
         byte[] raw = await TiffFiles.Opened(source, path, "r")
@@ -93,7 +93,7 @@ public sealed class DocumentPsdTests(Fixtures fixtures) {
             (_, _) => IO.pure(preview)).RunAsync(cancellation);
         string path = await fixtures.PathAsync("reopened.tif");
         await using (FileStream stream = File.Create(path))
-            await document.Write(MetadataSamples.Studio, stream).RunAsync(cancellation);
+            await document.Write(FileMetadata.Empty, stream).RunAsync(cancellation);
 
         ImageFile.Document reopened = await ImageFile.Document.Read(path).RunAsync(cancellation);
         DocumentLayer.Folder folderLayer = Assert.IsType<DocumentLayer.Folder>(reopened.Layers[1]);
@@ -121,7 +121,7 @@ public sealed class DocumentPsdTests(Fixtures fixtures) {
         ImageFile.Document document = await ImageFile.Document.From(OutputDepth.UInt8, [layer], (_, _) => IO.pure(frame)).RunAsync(cancellation);
         string path = await fixtures.PathAsync("corrupt-preview.tif");
         await using (FileStream stream = File.Create(path))
-            await document.Write(MetadataSamples.Studio, stream).RunAsync(cancellation);
+            await document.Write(FileMetadata.Empty, stream).RunAsync(cancellation);
 
         long stripOffset;
         await using (FileStream source = File.OpenRead(path))
@@ -165,7 +165,7 @@ public sealed class DocumentPsdTests(Fixtures fixtures) {
 
     private static PixelFrame SolidFrame(PixelExtent extent, Vector4 color)
         => new(Point.Empty, extent, extent, new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb),
-            PixelSamples.Fill(PixelSamples.Create(extent.Width, extent.Height, _ => color)));
+            PixelSamples.Fill(extent.Width, extent.Height, color));
 
     private static string ReadFourCc(BinaryReader reader) => Encoding.ASCII.GetString(reader.ReadBytes(4));
 

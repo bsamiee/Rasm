@@ -14,9 +14,8 @@
         "gpuBackend": { "type": "string", "enum": ["auto", "metal", "vulkan", "opengl"], "description": "Explicit GPU backend passed to Blender via --gpu-backend (auto resolves metal on macOS and vulkan on Linux)" },
         "timeout": { "type": "integer", "maximum": 9007199254740991, "exclusiveMinimum": 0, "description": "Session timeout in seconds passed to the script of the support package" },
         "debugCycles": { "type": "boolean", "description": "Pass --debug-cycles to Blender for Cycles timing and memory metrics" },
-        "smoke": { "type": "boolean", "description": "Disable benchmark sampling iterations (--benchmark-disable) for fast bit-rot verification" },
-        "updateBaseline": { "type": "boolean", "description": "Writes candidate baseline through git show HEAD: ratchet validation when no regression is detected", "default": false },
-        "forceBaselineReset": { "type": "boolean", "description": "Overrides ratchet validation during baseline updates", "default": false },
+        "smoke": { "type": "boolean", "description": "Runs every benchmark of the workspace once and reports it with no comparison" },
+        "base": { "type": "string", "minLength": 1, "description": "Ref whose merge base with HEAD a benchmark comparison measures as its base, defaulting to the nx.json base" },
         "alpha": { "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1, "description": "Two-sided significance level after Benjamini-Hochberg adjustment" },
         "minDeltaRatio": { "type": "number", "minimum": 0, "description": "Minimum relative regression in paired timing" },
         "noiseFloorNs": { "type": "number", "minimum": 0, "description": "Absolute nanosecond noise floor for paired time metrics" },
@@ -28,5 +27,5 @@
     },
     "required": ["manifest", "workspace", "mode", "testSupport"],
     "additionalProperties": true,
-    "description": "Runs native in-Blender pytest suites or benchmarks against the packed extension archive via the script of the support package and verifies session verdict, JUnit XML, and @rasm/benchmark gates"
+    "description": "Runs native in-Blender pytest suites against the packed extension archive via the script of the support package and verifies session verdict and JUnit XML, or measures benchmark sessions of the workspace and of its merge base in interleaved rounds"
 }

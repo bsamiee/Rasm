@@ -7,12 +7,8 @@ const { it } = Workspace;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.for([
-    { engine: 'Colima', home: '.cache/colima' },
-    { engine: 'a system service', home: undefined },
-])('a root task hashes the same beside the engine project of $engine as in a workspace without one', async ({ home }, { workspace }) => {
-    vi.stubEnv('COLIMA_HOME', home === undefined ? home : join(workspace.root, home));
-    vi.stubEnv('CACHE_DIR', join(workspace.root, '.cache'));
+it('a root task hashes the same beside a workspace Colima engine project as in a workspace without one', async ({ workspace }) => {
+    vi.stubEnv('COLIMA_HOME', join(workspace.root, '.cache/colima'));
     workspace.write({ 'nx.json': '{}', '.gitignore': '.cache/\n', 'project.json': '{ "name": "repository", "targets": { "check": { "command": "true", "cache": true } } }' });
     const without = await workspace.graph({});
     const beside = await workspace.graph(docker);

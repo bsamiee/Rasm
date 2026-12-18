@@ -184,7 +184,10 @@ typedef enum __attribute__((flag_enum)) rhino_style_flags : uint32_t {
     rhino_style_flags_none = 0U,
     rhino_style_flags_uppercase = 1U << 0U,
     rhino_style_flags_taper = 1U << 1U,
-    rhino_style_flags_add = 1U << 2U
+    rhino_style_flags_add = 1U << 2U,
+    rhino_style_flags_visible = 1U << 3U,
+    rhino_style_flags_xray = 1U << 4U,
+    rhino_style_flags_overlay = 1U << 5U
 } rhino_style_flags;
 
 typedef enum rhino_easing : uint32_t {
@@ -298,7 +301,8 @@ typedef enum rhino_display_pool : uint32_t {
     rhino_display_pool_texts,
     rhino_display_pool_characters,
     rhino_display_pool_geometries,
-    rhino_display_pool_inset_layers
+    rhino_display_pool_inset_layers,
+    rhino_display_pool_inset_geometry
 } rhino_display_pool;
 
 typedef enum rhino_display_event_kind : uint32_t {
@@ -557,7 +561,7 @@ typedef struct rhino_style {
     rhino_point_style point_style;
     rhino_style_flags flags;
     rhino_reveal reveal;
-    uint32_t reserved;
+    float point_rotation;
 } rhino_style;
 
 typedef struct rhino_font {
@@ -633,9 +637,28 @@ typedef struct rhino_sweep {
     int32_t longitude_highlight;
 } rhino_sweep;
 
+typedef enum rhino_geometry_display : uint32_t {
+    rhino_geometry_display_default,
+    rhino_geometry_display_faces,
+    rhino_geometry_display_edges,
+    rhino_geometry_display_boundary,
+    rhino_geometry_display_features,
+    rhino_geometry_display_silhouette
+} rhino_geometry_display;
+
+typedef enum rhino_preview_lighting : uint32_t {
+    rhino_preview_lighting_automatic,
+    rhino_preview_lighting_shaded,
+    rhino_preview_lighting_unlit
+} rhino_preview_lighting;
+
 typedef struct rhino_geometry_primitive {
     rhino_range texture;
     uint32_t geometry;
+    rhino_geometry_display display;
+    rhino_preview_lighting lighting;
+    float gloss;
+    double feature_angle;
 } rhino_geometry_primitive;
 
 typedef struct rhino_sector {
@@ -715,12 +738,14 @@ typedef enum rhino_inset_filter : uint32_t { rhino_inset_filter_automatic, rhino
 typedef enum __attribute__((flag_enum)) rhino_inset_flags : uint32_t {
     rhino_inset_flags_none = 0U,
     rhino_inset_flags_associated_alpha = 1U << 0U,
-    rhino_inset_flags_annotations = 1U << 1U
+    rhino_inset_flags_annotations = 1U << 1U,
+    rhino_inset_flags_selection = 1U << 2U
 } rhino_inset_flags;
 
 typedef struct rhino_inset_layer {
     rhino_uuid mode;
     rhino_range objects;
+    rhino_range geometry;
     rhino_color ink;
 } rhino_inset_layer;
 
@@ -742,6 +767,8 @@ typedef struct rhino_inset {
     uint32_t clip;
     rhino_inset_filter filter;
     rhino_inset_flags flags;
+    rhino_range camera_axes;
+    rhino_range geometry;
 } rhino_inset;
 
 typedef union rhino_primitive_data {
@@ -803,7 +830,7 @@ typedef struct rhino_span {
 } rhino_span;
 
 typedef struct rhino_display_list {
-    rhino_span pools[rhino_display_pool_inset_layers + 1];
+    rhino_span pools[rhino_display_pool_inset_geometry + 1];
     double scale;
     rhino_range singular;
     rhino_range plural;

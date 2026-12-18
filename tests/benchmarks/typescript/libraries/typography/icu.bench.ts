@@ -40,7 +40,6 @@ describe('icu', () => {
                         assert.deepStrictEqual([lines.at(0), lines.at(-1)], [0, mixed.length]);
                         assert.isTrue(lines.every((boundary) => boundary === 0 || boundary === mixed.length || mixed[boundary - 1] === ' ' || mixed[boundary - 1] === '-'));
                     },
-                    cost: identity,
                 }),
                 workload('bidi.reorderVisual chars', {
                     work: ({ mixed }) => {
@@ -54,9 +53,8 @@ describe('icu', () => {
                         assert.isTrue(Array.zipWith(levels, characters, (level, character) => (Bidi.levelIsRtl(level) ? !LEFT_TO_RIGHT.test(character) : !RIGHT_TO_LEFT.test(character))).every(Boolean));
                         assert.deepStrictEqual(visual.toSorted(Order.Number), Array.makeBy(characters.length, identity));
                     },
-                    cost: identity,
                 }),
-                workload('CaseMapper.uppercase Turkish chars', { work: ({ turkish: text }) => CaseMapper.uppercaseWithCompiledData(text, turkish), verify: (output, { turkish: text }) => assert.strictEqual(output, text.toLocaleUpperCase('tr')), cost: identity }),
+                workload('CaseMapper.uppercase Turkish chars', { work: ({ turkish: text }) => CaseMapper.uppercaseWithCompiledData(text, turkish), verify: (output, { turkish: text }) => assert.strictEqual(output, text.toLocaleUpperCase('tr')) }),
             ],
         );
     });

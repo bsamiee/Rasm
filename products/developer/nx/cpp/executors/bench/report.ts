@@ -25,7 +25,7 @@ const Classes = Schema.Record(
         sampling: Schema.optionalKey(Schema.Literals(['exact', 'sampled', 'context'])),
     }),
 );
-const Note = Schema.fromJsonString(Schema.Struct({ sites: Schema.Array(CallSite), counts: Schema.Array(Schema.NonEmptyString) }));
+const Note = Schema.fromJsonString(Schema.Struct({ sites: Schema.Array(CallSite) }));
 const Context = Schema.StructWithRest(
     Schema.Struct({
         ...Struct.Record([...METADATA, ...Struct.keys(CONDITIONS), 'date'] as const, Schema.optionalKey(Schema.String)),
@@ -56,20 +56,14 @@ const formatted = (value: number) => globalThis.Number(value.toPrecision(6)).toS
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-class Report extends Data.Class<{ readonly suite: Suite; readonly classes: typeof Classes.Type; readonly sites: Record.ReadonlyRecord<string, readonly (typeof CallSite.Type)[]>; readonly conditions: readonly string[]; readonly environment: Record.ReadonlyRecord<string, string>; readonly counting?: 'true' | 'false' }> {
-    static readonly decode = Effect.fnUntraced(function* (text: string, suiteName: string, subject: string, inherited?: typeof Classes.Type) {
+class Report extends Data.Class<{ readonly suite: Suite; readonly sites: Record.ReadonlyRecord<string, readonly (typeof CallSite.Type)[]>; readonly conditions: readonly string[]; readonly environment: Record.ReadonlyRecord<string, string>; readonly counting?: 'true' | 'false' }> {
+    static readonly decode = Effect.fnUntraced(function* (text: string, suiteName: string, subject: string) {
         const { benchmarks, context = {} } = yield* BenchmarkError.decode(GoogleBenchmarkJson, subject)(text);
         const { counting_environment: environment = {}, ...report } = context;
         const rows = benchmarks.filter((row) => row.error_occurred === true || row.skipped === true || row.run_type !== 'aggregate');
         const cases = Array.groupBy(rows, (row) => row.run_name ?? row.name);
-        const parsedNotes = Record.map(cases, (held) => held.flatMap(({ label }) => Array.fromNullishOr(label)).flatMap((label) => Option.toArray(Schema.decodeOption(Note)(label))));
-        const sites = Record.map(parsedNotes, (stated) => stated[0]?.sites ?? []);
-        const classes: typeof Classes.Type = {
-            ...NATIVE,
-            ...inherited,
-            ...Record.fromEntries(Object.values(report).flatMap((held) => (typeof held === 'object' ? Record.toEntries(held) : []))),
-            ...Record.fromEntries(Array.dedupe(Record.values(parsedNotes).flatMap((stated) => stated.flatMap(Struct.get('counts')))).map((name) => [name, { budget: 'ceiling', sampling: 'exact' }] as const)),
-        };
+        const sites = Record.map(cases, (held) => held.flatMap(({ label }) => Array.fromNullishOr(label)).flatMap((label) => Option.toArray(Schema.decodeOption(Note)(label)))[0]?.sites ?? []);
+        const classes: typeof Classes.Type = { ...NATIVE, ...Record.fromEntries(Object.values(report).flatMap((held) => (typeof held === 'object' ? Record.toEntries(held) : []))) };
         const placements = rows.filter(({ invalid = 0 }) => invalid === 0).flatMap((row) => Array.fromNullishOr(row.p_core_ratio));
         const runtimeFlags = METADATA.flatMap((key) => Array.fromNullishOr(report[key]).map((value) => `${key}=${value}`));
         const suite = yield* BenchmarkError.decode(
@@ -100,7 +94,7 @@ class Report extends Data.Class<{ readonly suite: Suite; readonly classes: typeo
                     return classification === undefined ? Result.fail(metric) : Result.succeed({ metric, classification, kept: all.filter(({ thrown }) => !thrown || !Suite.isTiming(metric, classification)), thrown: all.some(Struct.get('thrown')) });
                 });
                 const uneven = series.filter(({ kept, thrown }) => kept.length > 0 && kept.length < held.length && !thrown).map(Struct.get('metric'));
-                const errors = [...(inherited !== undefined || unclassified.length === 0 ? [] : [`unclassified counter ${unclassified.join(', ')}`]), ...(uneven.length === 0 ? [] : [`incomplete repetitions for ${uneven.join(', ')}`])];
+                const errors = [...(unclassified.length === 0 ? [] : [`unclassified counter ${unclassified.join(', ')}`]), ...(uneven.length === 0 ? [] : [`incomplete repetitions for ${uneven.join(', ')}`])];
                 const metrics = Record.fromEntries(
                     series.flatMap(({ metric, classification, kept }) =>
                         Array.match(kept, { onEmpty: () => [], onNonEmpty: (values) => [[metric, { polarity: Suite.inferPolarity(metric), budget: 'latency' as const, sampling: 'sampled' as const, ...classification, samples: Array.map(values, Struct.get('value')) }] as const] }),
@@ -120,7 +114,7 @@ class Report extends Data.Class<{ readonly suite: Suite; readonly classes: typeo
                 .filter((v) => distorting.has(v))
                 .map((v) => `${key}=${v}`),
         );
-        return new Report({ suite, classes, sites, environment, conditions, ...Struct.pick(report, ['counting']) });
+        return new Report({ suite, sites, environment, conditions, ...Struct.pick(report, ['counting']) });
     });
 
     causes(name: string) {
@@ -131,21 +125,21 @@ class Report extends Data.Class<{ readonly suite: Suite; readonly classes: typeo
             .map(({ stack, allocations, bytes }) => `${formatted(allocations)} allocations, ${formatted(bytes)} bytes per iteration in ${stack}`);
     }
 
-    get counts() {
-        return new Report({ ...this, suite: new Suite({ ...this.suite, benchmarks: this.suite.benchmarks.map((e) => ({ ...e, metrics: Record.filter(e.metrics, (s, m) => !Suite.isTiming(m, s)) })) }) });
-    }
-
-    beside(ledger: Report) {
+    beside(counted: Report) {
+        const countedCases = new Map(counted.suite.benchmarks.map((entry) => [entry.name, entry] as const));
+        const failures = new Map(counted.suite.erroredEntries().map(({ benchmark, message }) => [benchmark, message] as const));
         return new Report({
             ...this,
-            classes: { ...this.classes, ...ledger.classes },
-            sites: ledger.sites,
+            sites: counted.sites,
             suite: new Suite({
                 ...this.suite,
                 benchmarks: this.suite.benchmarks.map((entry) => {
-                    const counted = ledger.suite.benchmarks.find(({ name }) => name === entry.name);
-                    const errors = Array.dedupe([...Array.fromNullishOr(entry.error), ...(counted === undefined ? ['the counting process skipped it'] : Array.fromNullishOr(counted.error))]);
-                    return { ...entry, metrics: { ...counted?.metrics, ...entry.metrics }, ...(errors.length > 0 && { error: errors.join(', ') }) };
+                    const held = countedCases.get(entry.name);
+                    const readings = Record.filter(held?.metrics ?? {}, (series, metric) => !Suite.isTiming(metric, series));
+                    const failure = held === undefined ? 'the counting process skipped it' : failures.get(entry.name);
+                    const mismatched = entry.digest !== undefined && held?.digest !== undefined && entry.digest !== held.digest;
+                    const errors = Array.dedupe([...Array.fromNullishOr(entry.error ?? entry.skipReason), ...Array.fromNullishOr(failure), ...(mismatched ? ['workload digest differs between timing and counting processes'] : [])]);
+                    return { ...entry, metrics: { ...readings, ...entry.metrics }, ...(errors.length > 0 && { error: errors.join(', ') }) };
                 }),
             }),
         });

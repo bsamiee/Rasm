@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <limits>
 #include <ranges>
 #include <span>
 #include <tuple>
@@ -32,10 +33,10 @@ namespace {
 using test::metal::Buffer_binding;
 using test::metal::checked;
 using test::metal::Compute_harness;
+using test::metal::Dispatch;
 using test::metal::Render_attachment;
 using test::metal::Render_draw;
 using test::metal::Render_pass;
-using test::metal::rgba32f_pass;
 using test::metal::Step;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -69,19 +70,24 @@ inline constexpr auto tile_count_of = [](vector_tile_uniforms uniforms) static {
     return std::size_t{grid.x} * std::size_t{grid.y};
 };
 
-inline constexpr auto binned = [](const Compute_harness& harness, const vector_tile_uniforms uniforms, std::span<const vector_primitive> primitives, std::span<const std::uint32_t> initial) {
+inline constexpr auto tile_pass = [](const Compute_harness& harness, const vector_tile_uniforms uniforms, std::span<const vector_primitive> primitives, std::span<const std::uint32_t> initial) {
     const simd_uint2 grid = vector_tile_grid(uniforms);
     const auto ranges = primitives
                         | std::views::transform([uniforms](const vector_primitive& primitive) { return vector_tiles_covered(primitive.bounds, primitive.stroke_width, uniforms); })
                         | std::ranges::to<std::vector>();
-    const std::array bindings{
-        Buffer_binding{.index = 0, .buffer = checked(harness.upload(std::array{uniforms}))},
-        Buffer_binding{.index = 1, .buffer = checked(harness.upload(ranges))},
-        Buffer_binding{.index = 2, .buffer = checked(harness.upload(std::vector<vector_tile_bin>(tile_count_of(uniforms))))},
-        Buffer_binding{.index = 3, .buffer = checked(harness.upload(initial))}
+    const auto threads = MTLSizeMake(32, 1, 1);
+    return Dispatch{
+        .entry = "vector_tile_bins",
+        .grid = MTLSizeMake(threads.width * grid.x, grid.y, 1),
+        .buffers = {
+            {.index = 0, .buffer = checked(harness.upload(std::array{uniforms}))},
+            {.index = 1, .buffer = checked(harness.upload(ranges))},
+            {.index = 2, .buffer = checked(harness.upload(std::vector<vector_tile_bin>(tile_count_of(uniforms), {UINT32_MAX, UINT32_MAX})))},
+            {.index = 3, .buffer = checked(harness.upload(initial))}
+        },
+        .threadgroup = threads,
+        .threadgroups = MTLSizeMake(grid.x, grid.y, 1)
     };
-    checked(harness.dispatch("vector_tile_bins", MTLSizeMake(NSUInteger{32U} * grid.x, grid.y, 1), bindings, MTLSizeMake(32U, 1U, 1U)));
-    return bindings;
 };
 
 inline constexpr auto resolve = [](const Pipeline pipeline,
@@ -105,11 +111,18 @@ inline constexpr auto resolve = [](const Pipeline pipeline,
         const MTLSize extent = MTLSizeMake(uniforms.viewport_width, uniforms.viewport_height, 1);
         switch (pipeline) {
         case Pipeline::compute: {
-            const auto bins = binned(harness, uniforms, primitives, std::vector<std::uint32_t>(tile_count_of(uniforms) * primitives.size()));
-            return rgba32f_pass(harness,
-                {.entry = "vector_resolve_compute",
-                    .grid = extent,
-                    .buffers = {scene[0], scene[1], scene[2], Buffer_binding{.index = 3, .buffer = bins[2].buffer}, Buffer_binding{.index = 4, .buffer = bins[3].buffer}, scene[3], scene[4]}});
+            auto tiles = tile_pass(harness, uniforms, primitives, std::vector<std::uint32_t>(tile_count_of(uniforms) * primitives.size()));
+            const std::vector untouched(extent.width * extent.height * 4UZ, std::numeric_limits<float>::quiet_NaN());
+            const auto output = checked(harness.texture(extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderWrite, std::as_bytes(std::span{untouched})));
+            auto resolve_tiles = Dispatch{
+                .entry = "vector_resolve_compute",
+                .grid = extent,
+                .buffers = {scene[0], scene[1], scene[2], {.index = 3, .buffer = tiles.buffers[2].buffer}, {.index = 4, .buffer = tiles.buffers[3].buffer}, scene[3], scene[4]},
+                .textures = {{.index = 0, .texture = output}}
+            };
+            return checked(harness.run(std::array{Step{std::move(tiles)}, Step{std::move(resolve_tiles)}}).and_then([&](const auto&) {
+                return harness.read_texture<std::array<float, 4>>(output);
+            }));
         }
         case Pipeline::render: {
             const auto target = checked(harness.texture(extent, MTLPixelFormatRGBA16Float, MTLTextureUsageRenderTarget));
@@ -188,15 +201,17 @@ TEST_CASE("Tile bins preserve painter order and exact compact extents across thr
         }) | std::ranges::to<std::vector>();
         const auto expected = std::views::concat(members | std::views::join, std::views::single(UINT32_MAX)) | std::ranges::to<std::vector>();
         const std::vector<std::uint32_t> initial(expected.size(), UINT32_MAX);
-        const auto bindings = binned(harness, uniforms, primitives, initial);
-        const auto bins = checked(harness.read<vector_tile_bin>(bindings[2].buffer));
+        auto pass = tile_pass(harness, uniforms, primitives, initial);
+        const auto bins_buffer = pass.buffers[2].buffer;
+        const auto members_buffer = pass.buffers[3].buffer;
+        const auto bins = checked(harness.run(std::array{Step{std::move(pass)}}).and_then([&](const auto&) { return harness.read<vector_tile_bin>(bins_buffer); }));
         REQUIRE(bins.size() == members.size());
         std::ranges::for_each(std::views::indices(bins.size()), [&](std::size_t index) {
             CAPTURE(count, index);
             CHECK(bins[index].offset == static_cast<std::size_t>(std::ranges::distance(std::span{members}.first(index) | std::views::join)));
             CHECK(bins[index].count == members[index].size());
         });
-        CHECK_THAT(checked(harness.read<std::uint32_t>(bindings[3].buffer)), Catch::Matchers::RangeEquals(expected));
+        CHECK_THAT(checked(harness.read<std::uint32_t>(members_buffer)), Catch::Matchers::RangeEquals(expected));
     }
 }
 

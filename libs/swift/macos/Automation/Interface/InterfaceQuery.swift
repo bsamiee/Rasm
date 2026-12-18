@@ -11,6 +11,7 @@ internal import OrderedCollections
 internal import Processes
 internal import Search
 internal import System
+internal import Tagged
 public import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -34,7 +35,7 @@ public struct InterfaceQuery: Decodable, Sendable {
         case application
         case window(id: CGWindowID)
         case focused
-        case point(at: CGPoint)
+        case point(at: CGPoint, window: CGWindowID? = nil)
         case element(ref: ElementReference)
     }
 
@@ -273,10 +274,14 @@ extension InterfaceQuery {
             return done
         case (_, _, false, false):
             var next = current
+            let capacity = min(available, remainingBudget)
+            let matches = min(capacity, limit - max(0, current.hits - offset))
+            let skipped = min(capacity - matches, max(0, offset - current.hits))
+            let needed = matches + skipped
             let waveSize: Int =
                 switch order {
                 case .depthFirst: 1
-                case .breadthFirst, .native: min(available, remainingBudget, max(8, (limit + offset - current.hits) * 2))
+                case .breadthFirst, .native: min(capacity, max(8, needed + min(needed, capacity - needed)))
                 }
             let batch: [(element: AXUIElement, depth: Int)] =
                 switch order {
@@ -440,6 +445,20 @@ extension ApplicationSession {
     func invoke(_ action: NSAccessibility.Action, on reference: ElementReference) async throws(AutomationError) -> ActionStep.StepOutcome {
         try requireOpen()
         let target = try scopedElement(reference)
+        switch open.values.contains(where: { $0.modal && !$0.closed }) {
+        case false: ()
+        case true:
+            let location = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) -> (window: CGWindowID?, point: CGPoint?) in
+                try await target.read(in: instance.process, via: axWorkers) { element throws(WindowServerError) -> (window: CGWindowID?, point: CGPoint?) in
+                    let placed = element.attributeBatch([.window, .activationPoint, .position, .size])
+                    let values = try placed.answer.answered(placed.values, process: element.process) ?? [:]
+                    let window = element.drawingWindowID ?? values[.window]?.element.flatMap { id in placed.handles[id.rawValue].drawingWindowID }
+                    let point = values[.activationPoint]?.point ?? values.frame.map { frame in CGPoint(x: frame.midX, y: frame.midY) }
+                    return (window, point)
+                }
+            }
+            try requireReachable(control: reference.binding, window: location.window, point: location.point)
+        }
         let result = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in
             try await target.read(in: instance.process, via: axWorkers) { element -> (status: AXError, available: [String], disabled: Bool) in
                 let enabled: (answer: AXError, value: AttributeValue?) = element.value(.enabled)
@@ -489,7 +508,8 @@ extension ApplicationSession {
         case .element(let ref): return try scopedElement(ref)
         case .window(let number): return try await queryWindow(number, missing: absent)
         case .application: reached = applicationElement
-        case .focused, .point:
+        case .point(let point, let number): return try await queryPoint(point, in: number)
+        case .focused:
             let app =
                 switch ScopedQueryElement(applicationElement, in: scope) {
                 case let app?: app
@@ -497,25 +517,58 @@ extension ApplicationSession {
                 }
             reached = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in
                 try await app.read(in: scope, via: axWorkers) { target throws(WindowServerError) -> AXUIElement? in
-                    switch root {
-                    case .focused:
-                        let read = target.rawAttribute(.focusedUIElement)
-                        return try read.answer.answered(read.value, process: target.process).flatMap(AXUIElement.decode)
-                    case .point(let point):
-                        switch (Float(point.x).isFinite, Float(point.y).isFinite) {
-                        case (true, true):
-                            let hit = AXUIElementCreateSystemWide().element(at: point)
-                            return try hit.answer.answered(hit.element, process: target.process)
-                        case (_, _): throw .init(.absent)
-                        }
-                    case .application, .element, .window: return nil
-                    }
+                    let read = target.rawAttribute(.focusedUIElement)
+                    return try read.answer.answered(read.value, process: target.process).flatMap(AXUIElement.decode)
                 }
             }
         }
         return switch reached.flatMap({ element in ScopedQueryElement(element, in: scope) }) {
         case let target?: target
         case nil: throw absent
+        }
+    }
+
+    private func queryPoint(_ point: CGPoint, in number: CGWindowID?) async throws(AutomationError) -> ScopedQueryElement {
+        guard Float(point.x).isFinite, Float(point.y).isFinite else { throw .init(.outsideDisplays) }
+        let absent = AutomationError(.absent)
+        let scope = instance.process
+        let records = number == nil ? [] : connection.windows(reading: [.title])
+        let window: WindowRecord? =
+            switch number {
+            case let number?:
+                switch records.first(where: { $0.id == number }) {
+                case let record? where record.bounds.contains(point): record
+                case .some: throw AutomationError(.outsideWindow)
+                case nil: throw absent
+                }
+            case nil: nil
+            }
+        let root = window.map { AXUIElementCreateApplication($0.ownerPID) } ?? applicationElement
+        guard let application = ScopedQueryElement(root, in: scope) else { throw absent }
+        let reached = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) -> AXUIElement? in
+            try await application.read(in: scope, via: axWorkers) { target throws(WindowServerError) -> AXUIElement? in
+                let result = (window == nil ? AXUIElementCreateSystemWide() : target).element(at: point)
+                return try result.answer.answered(result.element, process: target.process)
+            }
+        }
+        guard let reached, let hit = ScopedQueryElement(reached, in: scope) else { throw absent }
+        switch window {
+        case nil: return hit
+        case let window?:
+            let matches = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) -> Bool in
+                try await hit.read(in: scope, via: axWorkers) { element throws(WindowServerError) -> Bool in
+                    let identifies = { (element: AXUIElement) in element.drawingWindowID == window.id || element.drawingWindow(using: records) == window.id }
+                    switch element.drawingWindowID {
+                    case .some: return identifies(element)
+                    case nil:
+                        let enclosing = element.rawAttribute(.window)
+                        return try enclosing.answer.answered(enclosing.value, process: element.process).flatMap(AXUIElement.decode).map(identifies) ?? false
+                    }
+                }
+            }
+            let current = connection.window(id: window.id, reading: [])
+            guard matches, current?.ownerPID == window.ownerPID, current?.bounds == window.bounds else { throw absent }
+            return hit
         }
     }
 

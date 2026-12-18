@@ -60,7 +60,7 @@ public sealed record PixelSort(
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => Fault.Unless(Jitter is >= 0f and < float.PositiveInfinity, ImagingReason.Range, Jitter)
-            .Map(_ => Some<EffectResult>(Direction.Sorted(input, Key, context.Formed ? GradingStyle.Video : GradingStyle.Linear, context.Working, Low, High, Jitter, Seed)));
+            .Map(_ => Some<EffectResult>(Direction.Sorted(input, Key, context.Signal is Transfer.Linear ? GradingStyle.Linear : GradingStyle.Video, context.Working, Low, High, Jitter, Seed)));
 }
 
 public sealed record CodecDamage(

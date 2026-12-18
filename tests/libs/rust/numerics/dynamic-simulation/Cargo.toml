@@ -10,6 +10,10 @@ edition.workspace = true
 name = "dynamic-simulation"
 path = "main.rs"
 
+[[test]]
+name = "allocation"
+path = "allocation.rs"
+
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
@@ -20,6 +24,7 @@ nonempty-collections    = { workspace = true }
 petgraph                = { workspace = true }
 proptest                = { workspace = true }
 rasm-dynamic-simulation = { workspace = true }
+rasm-testing            = { workspace = true }
 rstest                  = { workspace = true }
 thiserror               = { workspace = true }
 uom                     = { workspace = true }

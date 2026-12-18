@@ -7,6 +7,7 @@ using QuikGraph.Algorithms;
 using QuikGraph.Algorithms.Condensation;
 using QuikGraph.Graphviz;
 using QuikGraph.Graphviz.Dot;
+using Rasm.Traversals;
 
 namespace Rasm.Grasshopper.Documents;
 
@@ -57,10 +58,7 @@ public sealed class WireGraph {
 
     public Seq<SEquatableEdge<Guid>> Redundant() => _redundant.Value;
 
-    public Option<Seq<SEquatableEdge<Guid>>> Path(Guid upstream, Guid downstream)
-        => Graph.ContainsVertex(upstream) && Graph.ContainsVertex(downstream) && Graph.TreeBreadthFirstSearch(upstream)(downstream, out IEnumerable<SEquatableEdge<Guid>> path)
-            ? Some(toSeq(path).Strict())
-            : None;
+    public Option<Seq<SEquatableEdge<Guid>>> Path(Guid upstream, Guid downstream) => Graph.ShortestPath(upstream, downstream);
 
     public string Dot()
         => Graph.ToGraphviz(algorithm => {

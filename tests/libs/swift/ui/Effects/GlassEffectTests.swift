@@ -10,9 +10,12 @@ import Testing
 // --- [SUITE] ---------------------------------------------------------------------------
 
 @Suite(.metal4) struct GlassEffectTests {
+    private static let clearTransmission = GlassEffect.Transmission(transmittance: SIMD3(repeating: 1), recessOpacity: 0)
+
     @Test(arguments: [
-        GlassEffect.clearGlass(cornerRadii: SIMD4(repeating: 24), tint: .white, tintOpacity: 0.1, rimColor: .white, rimOpacity: 0.4, bend: 0.18, dispersion: 4, frost: 0),
-        .liquidLens(cornerRadius: 24, thickness: 10, refractiveIndex: 1.52, dispersion: 1.8, fresnelStrength: 0.75)
+        GlassEffect.clearGlass(
+            cornerRadii: SIMD4(repeating: 24), tintOpacity: 0, rimOpacity: 0, bend: 0.18, dispersion: 4, frost: 0, specularStrength: 0, transmission: Self.clearTransmission),
+        .liquidLens(cornerRadius: 24, thickness: 10, refractiveIndex: 1.52, dispersion: 1.8, fresnelStrength: 0, tintOpacity: 0, rimOpacity: 0, transmission: Self.clearTransmission)
     ]) func refractsInteriorWhilePreservingCornersAndPremultipliedAlpha(_ effect: GlassEffect) async throws {
         let device = try MetalDevice.current
         let ring = try FrameRing(device: device, depth: .double)
@@ -29,7 +32,8 @@ import Testing
         let output = try destination.texels()
         let corners = [0, side - 1, side * (side - 1), side * side - 1]
         #expect(corners.allSatisfy { output[$0] == input[$0] })
-        #expect(output.allSatisfy { Int(max($0.x, $0.y, $0.z)) <= Int($0.w) + 1 })
-        #expect(zip(input, output).contains { before, after in before.maximumDifference(from: after) > 2 })
+        let invalidAlpha = output.indices.filter { index in Int(max(output[index].x, output[index].y, output[index].z)) > Int(output[index].w) + 1 }
+        #expect(invalidAlpha.isEmpty)
+        #expect(zip(input, output).contains { before, after in abs(Int(before.w) - Int(after.w)) > 2 })
     }
 }

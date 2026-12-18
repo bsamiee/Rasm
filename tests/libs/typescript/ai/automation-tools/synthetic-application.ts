@@ -18,6 +18,7 @@ import { ToolCall } from '@rasm/mcp/protocol/tool-call';
 import { Server } from '@rasm/mcp/server';
 import { Array, Cause, Context, Deferred, Duration, Effect, type Exit, FiberDiagnostics, FileSystem, Layer, Option, Path, PubSub, Queue, Ref, Result, Schema, type Scope, Stream, SubscriptionRef } from 'effect';
 import { McpProtocol, type McpSchema, type McpServer, McpTest, Tool, Toolkit } from 'effect/ai';
+import { SecureRandom } from 'effect/crypto';
 import { Jwk } from 'effect/jose';
 import { RpcTest, type Rpc, type RpcGroup } from 'effect/rpc';
 
@@ -81,7 +82,7 @@ const SyntheticApplication: {
     }) => Effect.Effect<
         {
             readonly run: <A, E>(
-                task: Effect.Effect<A, E, Server | Context.Service.Identifier<typeof Server.Handle> | AutomationClient | ApplicationCatalog | InterfaceMap | Host | Cli | Path.Path | Context.Service.Identifier<typeof View.Side>>,
+                task: Effect.Effect<A, E, Server | Context.Service.Identifier<typeof Server.Handle> | AutomationClient | ApplicationCatalog | InterfaceMap | Host | Cli | Path.Path | Context.Service.Identifier<typeof View.Side> | SecureRandom.SecureRandom>,
             ) => Effect.Effect<{ readonly value: A; readonly result: McpSchema.CallToolResult }, E | Error | McpSchema.McpErrorBase>;
             readonly client: McpTest.Client;
             readonly running: SubscriptionRef.SubscriptionRef<readonly Instance[]>;
@@ -112,6 +113,8 @@ const SyntheticApplication: {
             watch: (request) => SubscriptionRef.update(watches, Array.append(request)).pipe(Effect.as(instance)),
             release: () => Effect.void,
             interface: ({ scope }: Rpc.Payload<Extract<RpcGroup.Rpcs<typeof AutomationClient.Rpcs>, { readonly _tag: 'interface' }>>) => read(scope),
+            query: unexpected,
+            actions: unexpected,
             intern: unexpected,
             installationsOpening: unexpected,
             launch: () => Stream.die(new Error('unexpected launch')),
@@ -163,13 +166,14 @@ const SyntheticApplication: {
             pressureChanges: Stream.empty,
             changes: Stream.empty,
         });
-        const path = yield* Effect.provide(Path.Path, Path.layer);
+        const [path, random] = yield* Effect.all([Effect.provide(Path.Path, Path.layer), Effect.provide(SecureRandom.SecureRandom, layerSecureRandom)]);
         const state = install === undefined ? '/synthetic/state' : yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped()).pipe(Effect.provide(layer));
         const services = Context.make(AutomationClient, automation).pipe(
             Context.add(ApplicationCatalog, catalog),
             Context.add(InterfaceMap.Store, maps),
             Context.add(Host, host),
             Context.add(Path.Path, path),
+            Context.add(SecureRandom.SecureRandom, random),
             Context.add(View.Side, 640),
             Context.add(Cli, { logs: '/synthetic/logs', state, cache: (owner, kind) => `${owner}/${kind}`, user: { username: 'artist', homedir: '/Users/artist' } }),
         );
@@ -203,7 +207,7 @@ const SyntheticApplication: {
             { protocols: [McpProtocol.v2025_11_25] },
         );
         const handle = yield* Ref.make<string | undefined>(restored?.handle);
-        const run = Effect.fnUntraced(function* <A, E>(task: Effect.Effect<A, E, Server | Context.Service.Identifier<typeof Server.Handle> | AutomationClient | ApplicationCatalog | InterfaceMap | Host | Cli | Path.Path | Context.Service.Identifier<typeof View.Side>>) {
+        const run = Effect.fnUntraced(function* <A, E>(task: Effect.Effect<A, E, Server | Context.Service.Identifier<typeof Server.Handle> | AutomationClient | ApplicationCatalog | InterfaceMap | Host | Cli | Path.Path | Context.Service.Identifier<typeof View.Side> | SecureRandom.SecureRandom>) {
             const done = yield* Deferred.make<Exit.Exit<A, E>>();
             const action = task.pipe(
                 Effect.provideContext(services),

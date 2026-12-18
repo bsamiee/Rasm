@@ -238,7 +238,9 @@ class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
 
         def handled(operator: bpy.types.Operator, context: bpy.types.Context, event: bpy.types.Event) -> Outcome["rna_enums.OperatorReturnItems"]:
             """Returns event outcome, matching modal items against the keys held before the event and precision against the keys held after it."""
-            prior = runs[operator]
+            prior = runs.get(operator)
+            if prior is None:
+                return Ok("CANCELLED")
             match any(origin is not None and origin != current for origin, current in ((prior.window, context.window), (prior.area, context.area), (prior.region, context.region))):
                 case True:
                     return Ok("CANCELLED")

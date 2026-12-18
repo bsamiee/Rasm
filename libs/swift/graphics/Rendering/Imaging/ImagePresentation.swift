@@ -1,9 +1,36 @@
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
+public import ShadingLayout
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct ImagePresentation: Sendable {
+    public struct ColorMapping: Sendable {
+        public var source: PixelEncoding
+        public var destination: PixelEncoding
+        public var highlights: HighlightMapping?
+
+        public init(from source: PixelEncoding, to destination: PixelEncoding, highlights: HighlightMapping? = nil) {
+            self.source = source
+            self.destination = destination
+            self.highlights = highlights
+        }
+
+        fileprivate func record(from texture: any MTLTexture, to target: any MTLTexture) throws(RenderingError) -> PresentationColor {
+            let allowed: ClosedRange<Float> = 1...Float.greatestFiniteMagnitude
+            let peaks: (source: Float, destination: Float) = switch highlights {
+            case nil: (0, 0)
+            case .clip(let peak): (0, peak ?? 1)
+            case .compress(let source?, let peak) where allowed.contains(source): (source, peak ?? 1)
+            case .compress(nil, _): throw RenderingError(.unmet(.requiredInput))
+            case .compress: throw RenderingError(.unmet(.headroom(allowed)))
+            }
+            try RenderingError.require(highlights == nil || allowed.contains(peaks.destination) && (peaks.source == 0 || allowed.contains(peaks.source)), .headroom(allowed))
+            let peak = peaks.source == 0 || peaks.source > peaks.destination ? peaks.destination : 0
+            return PresentationColor(source: source.stored(in: texture.pixelFormat), destination: destination.stored(in: target.pixelFormat), sourcePeak: peaks.source, destinationPeak: peak)
+        }
+    }
+
     public var opacity: Float
     public var flipped: Bool
     public var softwareInterpolation: Bool
@@ -23,18 +50,24 @@ public struct ImagePresentation: Sendable {
         self.clip = clip
     }
 
-    public func pass(_ source: any MTLTexture, into target: any MTLTexture, load: MTLLoadAction = .clear) throws(RenderingError) -> Pass {
-        try ImageGPU.requireDisjoint([source], from: target)
-        let record = try uniforms
+    public func pass(_ source: any MTLTexture, into target: any MTLTexture, color: ColorMapping? = nil, load: MTLLoadAction = .clear) throws(RenderingError) -> Pass {
+        let conversion = try colorRecord(color, from: source, to: target)
         return Pass(
-            vertex: "present_vertex", fragment: "present_fragment", into: target, vertexCount: 3, blend: blend, load: load, library: .rendering,
-            sharedBindings: Pass.bindings([source], buffers: [.value(record)]))
+            vertex: "present_vertex", fragment: conversion == nil ? "present_fragment" : "present_color_fragment", into: target, vertexCount: 3, blend: blend, load: load, library: .rendering,
+            fragmentBindings: conversion.map { [.buffer(1): .value($0)] } ?? [:], sharedBindings: Pass.bindings([source], buffers: [.value(try uniforms(for: source))]))
     }
 
     public func projected(
-        _ source: any MTLTexture, into target: any MTLTexture, projection: ProjectedPresentationUniforms, depth: (any MTLTexture)? = nil, load: MTLLoadAction = .clear
+        _ source: any MTLTexture, into target: any MTLTexture, projection: ProjectedPresentationUniforms, depth: (any MTLTexture)? = nil, color: ColorMapping? = nil, load: MTLLoadAction = .clear
     ) throws(RenderingError) -> Pass {
-        try ImageGPU.requireDisjoint([source] + (depth.map { [$0] } ?? []), from: target)
+        let conversion = try colorRecord(color, from: source, to: target)
+        switch depth {
+        case let depth?:
+            try RenderingError.require(depth.device === source.device, .sameDevice)
+            try RenderingError.require(depth.textureType == .type2D, .textureType(.type2D))
+            try ImageGPU.requireDisjoint([depth], from: target)
+        case nil: ()
+        }
         let grid: (columns: UInt32, rows: UInt32) = depth == nil ? (1, 1) : (projection.columns, projection.rows)
         try RenderingError.require(
             grid.columns > 0 && grid.rows > 0 && UInt64(grid.columns) * UInt64(grid.rows) <= UInt64(UInt32.max / 6)
@@ -43,25 +76,41 @@ public struct ImagePresentation: Sendable {
         record.columns = grid.columns
         record.rows = grid.rows
         record.worn = depth == nil ? 0 : 1
-        record.presentation = try uniforms
+        record.presentation = try uniforms(for: source)
+        let fragment = "present_projected_\(conversion == nil ? "fragment" : "color_fragment")"
+        let fragmentBindings: [Pass.Binding: Pass.Argument] = [.texture(0): .texture(source), .buffer(1): conversion.map { .value($0) }].compactMapValues(\.self)
         return Pass(
-            vertex: "present_projected_vertex", fragment: "present_projected_fragment", into: target, vertexCount: 6 * Int(grid.columns) * Int(grid.rows), blend: blend, load: load,
-            library: .rendering, vertexBindings: [.texture(0): .texture(depth ?? source)], fragmentBindings: [.texture(0): .texture(source)], sharedBindings: [.buffer(0): .value(record)])
+            vertex: "present_projected_vertex", fragment: fragment, into: target, vertexCount: 6 * Int(grid.columns) * Int(grid.rows), blend: blend, load: load,
+            library: .rendering, vertexBindings: [.texture(0): .texture(depth ?? source)], fragmentBindings: fragmentBindings, sharedBindings: [.buffer(0): .value(record)])
     }
 
-    private var uniforms: PresentationUniforms {
-        get throws(RenderingError) {
-            let plane = halfPlane ?? HalfPlane()
-            try RenderingError.require(
-                (0...1).contains(opacity) && (0..<4).allSatisfy { clip[$0].isFinite } && clip.x <= clip.z && clip.y <= clip.w
-                    && [plane.start.x, plane.start.y, plane.end.x, plane.end.y].allSatisfy(\.isFinite), .parameters)
-            return PresentationUniforms(opacity: opacity, flipped: flipped ? 1 : 0, softwareLinear: softwareInterpolation ? 1 : 0, halfPlane: plane, clip: clip)
+    private func colorRecord(_ mapping: ColorMapping?, from source: any MTLTexture, to target: any MTLTexture) throws(RenderingError) -> PresentationColor? {
+        try RenderingError.require(source.device === target.device, .sameDevice)
+        try RenderingError.require(source.textureType == .type2D, .textureType(.type2D))
+        try ImageGPU.requireDisjoint([source], from: target)
+        return try mapping.map { color throws(RenderingError) in
+            let record = try color.record(from: source, to: target)
+            let encoding = record.destination.encoding
+            try RenderingError.require(blend == .disabled || encoding == encoding.linear && record.destination.alpha == .premultiplied, .parameters)
+            return record
         }
     }
 
-    public static func copy(_ source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
+    private func uniforms(for source: any MTLTexture) throws(RenderingError) -> PresentationUniforms {
+        let plane = halfPlane ?? HalfPlane()
+        try RenderingError.require(
+            (0...1).contains(opacity) && (0..<4).allSatisfy { clip[$0].isFinite } && clip.x <= clip.z && clip.y <= clip.w
+                && [plane.start.x, plane.start.y, plane.end.x, plane.end.y].allSatisfy(\.isFinite), .parameters)
+        let filterable = source.device.supports32BitFloatFiltering || ![.r32Float, .rg32Float, .rgba32Float].contains(source.pixelFormat)
+        return PresentationUniforms(opacity: opacity, flipped: flipped ? 1 : 0, softwareLinear: softwareInterpolation || !filterable ? 1 : 0, halfPlane: plane, clip: clip)
+    }
+
+    public static func copy(_ source: any MTLTexture, into target: any MTLTexture, color: ColorMapping? = nil) throws(RenderingError) -> Pass {
         try ImageGPU.match([source], target)
-        return ImageGPU.kernel("present_copy", into: target, reading: [source])
+        return switch color {
+        case let mapping?: ImageGPU.kernel("present_convert", into: target, reading: [source], buffers: [.value(try mapping.record(from: source, to: target))])
+        case nil: ImageGPU.kernel("present_copy", into: target, reading: [source])
+        }
     }
 }
 

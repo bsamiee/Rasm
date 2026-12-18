@@ -27,25 +27,55 @@ public sealed partial class LetteringStandard {
     public partial UnitsNet.Length Height(SheetSize size);
 }
 
+public closed record TerminatorShape {
+    public sealed record Blank : TerminatorShape;
+
+    public sealed record Circle(double Radius) : TerminatorShape;
+
+    public sealed record Path(Seq<(double Along, double Across)> Vertices, bool Filled) : TerminatorShape;
+}
+
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class Terminator {
-    public static readonly Terminator ClosedArrow = new(proportion: 1);
-    public static readonly Terminator OpenArrow = new(proportion: 1);
-    public static readonly Terminator Oblique = new(proportion: 1);
-    public static readonly Terminator Dot = new(proportion: QuantityValue.FromTerms(1, 2));
+    private static Seq<(double Along, double Across)> Arrow { get; } = [(1d, -0.25d), (0d, 0d), (1d, 0.25d)];
 
-    internal QuantityValue Proportion { get; }
+    public static readonly Terminator ClosedArrow = new(1, new TerminatorShape.Path(Arrow, Filled: true));
+    public static readonly Terminator OpenArrow = new(1, new TerminatorShape.Path(Arrow, Filled: false));
+    public static readonly Terminator Oblique = new(1, new TerminatorShape.Path([(-0.5d, -0.5d), (0.5d, 0.5d)], Filled: false));
+    public static readonly Terminator Dot = new(QuantityValue.FromTerms(1, 2), new TerminatorShape.Circle(0.5d));
+
+    private readonly QuantityValue _proportion;
+    public TerminatorShape Shape { get; }
+
+    public UnitsNet.Length Length(UnitsNet.Length letteringHeight) => letteringHeight * _proportion;
+}
+
+public sealed record DimensionMetrics(
+    Terminator Start, Terminator End, Terminator Leader, UnitsNet.Length ArrowLength, UnitsNet.Length LeaderArrowLength, UnitsNet.Length TextGap,
+    UnitsNet.Length ExtensionOffset, UnitsNet.Length ExtensionOverrun, UnitsNet.Length BaselineSpacing, UnitsNet.Length LeaderLanding) {
+    internal static DimensionMetrics From(Terminator terminator, UnitsNet.Length height, UnitsNet.Length thickness, UnitsNet.Length characterSpacing, UnitsNet.Length lineSpacing) {
+        UnitsNet.Length arrow = terminator.Length(height);
+        return new(terminator, terminator, terminator, arrow, arrow, characterSpacing, thickness * 8, thickness * 8, lineSpacing * 2, thickness * 20);
+    }
+
+    internal bool Measured => DraftingConvention.Measured(ArrowLength) && DraftingConvention.Measured(LeaderArrowLength)
+        && DraftingConvention.Measured(TextGap) && DraftingConvention.Measured(ExtensionOffset) && DraftingConvention.Measured(ExtensionOverrun)
+        && DraftingConvention.Measured(BaselineSpacing) && DraftingConvention.Measured(LeaderLanding);
 }
 
 public sealed record StyleMetrics {
 
     // --- [LETTERING]
 
-    public StyleMetrics(SheetSize size, DraftingConvention convention, DrawingScale scale, Option<LetteringForm> form = default) {
-        (Size, Convention, Scale, Form) = (size, convention, scale, form.IfNone(LetteringForm.TypeB));
-        Height = convention.Lettering.Height(size);
+    public StyleMetrics(SheetSize size, DraftingConvention convention, DrawingScale scale, Option<LetteringForm> form = default)
+        : this(size, convention, scale, convention.Lettering.Height(size), form.IfNone(LetteringForm.TypeB), None) { }
+
+    private StyleMetrics(SheetSize size, DraftingConvention convention, DrawingScale scale, UnitsNet.Length height, LetteringForm form,
+        Option<DimensionMetrics> dimensions) {
+        (Size, Convention, Scale, Form, Height) = (size, convention, scale, form, height);
         LineThickness = Height / Form.Divisor;
         BaselineSpacing = LineThickness * Form.Pitch;
+        Dimensions = dimensions.IfNone(() => DimensionMetrics.From(convention.Terminator, Height, LineThickness, CharacterSpacing, BaselineSpacing));
     }
 
     public SheetSize Size { get; }
@@ -61,8 +91,11 @@ public sealed record StyleMetrics {
 
     // --- [DIMENSIONING]
 
-    public UnitsNet.Length TerminatorLength => Height * Convention.Terminator.Proportion;
-    public UnitsNet.Length ExtensionOffset => LineThickness * 8;
-    public UnitsNet.Length DimensionLineSpacing => BaselineSpacing * 2;
-    public UnitsNet.Length ReferenceLineLength => LineThickness * 20;
+    public DimensionMetrics Dimensions { get; }
+
+    public static Fin<StyleMetrics> Validated(SheetSize size, DraftingConvention convention, DrawingScale scale, UnitsNet.Length height,
+        Option<LetteringForm> form = default, Option<DimensionMetrics> dimensions = default)
+        => (guard<Error>(DraftingConvention.Measured(height) && height > UnitsNet.Length.Zero, () => new DraftingReason.LetteringHeight(height)).ToFin(),
+            dimensions.Traverse(static held => guard<Error>(held.Measured, () => new DraftingReason.DimensionLengths(held)).ToFin().Map(_ => held)).As())
+            .Apply((_, held) => new StyleMetrics(size, convention, scale, height, form.IfNone(LetteringForm.TypeB), held)).As();
 }

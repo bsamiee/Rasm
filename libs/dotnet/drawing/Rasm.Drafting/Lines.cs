@@ -33,7 +33,8 @@ public sealed partial class LineWeight {
 
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class LineGroup {
-    private static readonly FrozenDictionary<LineWidth, int> s_positions = LineWidth.Items.Index().ToFrozenDictionary(static row => row.Item, static row => row.Index);
+    private static readonly LineWidth[] s_widths = [.. LineWidth.Items.OrderBy(static line => line.Width)];
+    private static readonly FrozenDictionary<LineWidth, int> s_positions = s_widths.Index().ToFrozenDictionary(static row => row.Item, static row => row.Index);
 
     public static readonly LineGroup Group025 = new(LineWidth.Width025);
     public static readonly LineGroup Group035 = new(LineWidth.Width035);
@@ -42,8 +43,16 @@ public sealed partial class LineGroup {
     public static readonly LineGroup Group100 = new(LineWidth.Width100);
 
     private readonly LineWidth _wide;
-    public (Angle Angle, UnitsNet.Length Spacing) Hatching => (Angle.FromDegrees(45), Width(LineRole.Hatching.Weight).Width * 10);
-    public LineWidth Width(LineWeight weight) => LineWidth.Items[s_positions[_wide] + weight.Steps];
+    public (Angle Angle, UnitsNet.Length Spacing) Hatching => (Angle.FromDegrees(45), Stroke(LineRole.Hatching).Width.Width * 10);
+    public LineWidth Width(LineWeight weight) => s_widths[s_positions[_wide] + weight.Steps];
+
+    public StrokeStyle Stroke(LineRole role) => new(role.Type, Width(role.Weight), role.Cap);
+
+    public Seq<StrokeStyle> StandardStrokes() {
+        LineWidth narrow = Width(LineWeight.Narrow);
+        return (toSeq(LineType.Items).Map(type => new StrokeStyle(type, narrow, LineCap.Butt))
+            + toSeq(LineRole.Items).Map(Stroke).Filter(static style => !style.IsContinuous)).Distinct();
+    }
 }
 
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None)]
@@ -88,14 +97,20 @@ public sealed partial class LineType {
 
 // --- [APPLICATIONS]
 
+public sealed record StrokeStyle(LineType Type, LineWidth Width, LineCap Cap) {
+    public bool IsContinuous => Type == LineType.Continuous;
+    public IterableNE<UnitsNet.Length> Pattern => Type.Pattern(Width, Cap);
+}
+
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class LineRole {
-    public static readonly LineRole Outline = new(LineType.Continuous, LineWeight.Wide);
-    public static readonly LineRole Hidden = new(LineType.Dashed, LineWeight.Narrow);
-    public static readonly LineRole Cut = new(LineType.Continuous, LineWeight.ExtraWide);
-    public static readonly LineRole Tangent = new(LineType.Continuous, LineWeight.Narrow);
-    public static readonly LineRole Hatching = new(LineType.Continuous, LineWeight.Narrow);
+    public static readonly LineRole Outline = new(LineType.Continuous, LineWeight.Wide, LineCap.Butt);
+    public static readonly LineRole Hidden = new(LineType.Dashed, LineWeight.Narrow, LineCap.Butt);
+    public static readonly LineRole Cut = new(LineType.Continuous, LineWeight.ExtraWide, LineCap.Butt);
+    public static readonly LineRole Tangent = new(LineType.Continuous, LineWeight.Narrow, LineCap.Butt);
+    public static readonly LineRole Hatching = new(LineType.Continuous, LineWeight.Narrow, LineCap.Butt);
 
     public LineType Type { get; }
     public LineWeight Weight { get; }
+    public LineCap Cap { get; }
 }

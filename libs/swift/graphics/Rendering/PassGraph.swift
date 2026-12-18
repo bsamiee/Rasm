@@ -1011,7 +1011,8 @@ public struct PassGraph: ~Copyable, ~Sendable {
     public var scratch: ScratchArena
     public var argumentTables: ArgumentTablePool
     public var residency = RecordingResidency()
-    var measurements: PassMeasurements?
+    private var measurements: PassMeasurements?
+    private var timestampHeap: (any MTL4CounterHeap)?
     let history: FrameHistory
     package var historyRevision: UInt64 { history.revision }
     var submittedHistory: [ObjectIdentifier: @Sendable () -> Void] = [:]
@@ -1020,7 +1021,7 @@ public struct PassGraph: ~Copyable, ~Sendable {
 
     init(
         commandQueue: any MTL4CommandQueue, commandBuffer: any MTL4CommandBuffer, scratch: consuming ScratchArena, argumentTables: consuming ArgumentTablePool, fences: consuming FencePool,
-        tracker: BarrierTracker, history: FrameHistory
+        tracker: BarrierTracker, history: FrameHistory, timestampHeap: (any MTL4CounterHeap)? = nil
     ) {
         self.commandQueue = commandQueue
         self.commandBuffer = commandBuffer
@@ -1029,6 +1030,7 @@ public struct PassGraph: ~Copyable, ~Sendable {
         self.fences = fences
         self.tracker = tracker
         self.history = history
+        self.timestampHeap = timestampHeap
     }
 
     // --- [BINDINGS]
@@ -1135,11 +1137,19 @@ public struct PassGraph: ~Copyable, ~Sendable {
         commandBuffer.writeTimestamp(counterHeap: counterHeap, index: index)
     }
 
+    mutating func measurePasses(labels: [String]) throws(RenderingError) -> PassMeasurements {
+        let measurements = try PassMeasurements(labels: labels, device: commandQueue.device, reusing: timestampHeap)
+        timestampHeap = measurements.heap
+        self.measurements = measurements
+        return measurements
+    }
+
     // --- [LIFECYCLE]
 
     consuming func finish() -> FinishedPassGraph {
         FinishedPassGraph(
-            scratch: scratch, argumentTables: argumentTables, fences: fences, tracker: tracker, retentions: residency.finalize(), measurements: measurements, submittedHistory: submittedHistory)
+            scratch: scratch, argumentTables: argumentTables, fences: fences, tracker: tracker, retentions: residency.finalize(), measurements: measurements, timestampHeap: timestampHeap,
+            submittedHistory: submittedHistory)
     }
 
     private mutating func preparePass(
@@ -1202,5 +1212,6 @@ struct FinishedPassGraph: ~Copyable {
     var tracker: BarrierTracker
     let retentions: SubmissionRetentions
     let measurements: PassMeasurements?
+    let timestampHeap: (any MTL4CounterHeap)?
     let submittedHistory: [ObjectIdentifier: @Sendable () -> Void]
 }

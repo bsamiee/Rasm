@@ -266,15 +266,51 @@ public sealed class EffectChainTests(Fixtures fixtures) {
 
     [Fact]
     public void ChangingAnInstalledKindsDefaultsAffectsOnlyOmittedSettings() {
-        EffectKind<SceneExposure> kind = EffectKind.Of<SceneExposure>(Guid.NewGuid(), EffectStage.SceneLight, EffectFamily.Grading);
+        EffectKind<SceneExposure> kind = EffectKind.Of<SceneExposure>(Guid.NewGuid(), EffectStage.SceneLight, EffectFamily.Grading) with {
+            State = new SceneExposure(1f),
+        };
+        Effect<SceneExposure> omitted = EffectSamples.Entry(kind);
+        Effect<SceneExposure> reset = EffectSamples.Entry(kind, new SceneExposure(0f));
         EffectCatalog updated = EffectCatalog.Validated(kind with { State = new SceneExposure(3f) }).ThrowIfFail();
         JsonElement rows = JsonSerializer.SerializeToElement(new object[] {
-            new { Id = Guid.NewGuid(), Kind = kind.Id, State = new { } },
-            new { Id = Guid.NewGuid(), Kind = kind.Id, State = new { Stops = -1f } },
+            new { omitted.Id, Kind = omitted.Kind.Id, State = new { } },
+            new { reset.Id, Kind = reset.Kind.Id, State = reset.State },
         });
 
         EffectChain loaded = Assert.IsType<EffectChain>(rows.Deserialize(updated.Info));
-        Assert.Equal(2d, loaded.Graph(new PixelPass.Frame(), EffectSamples.Context(), EffectFiles.Create()).Run().Context.Exposure);
+
+        Assert.Empty(loaded.Unread);
+        Assert.Equal<(Guid Id, float Stops)>([(omitted.Id, 3f), (reset.Id, 0f)],
+            loaded.Effects.Select(static effect => (effect.Id, Assert.IsType<Effect<SceneExposure>>(effect).State.Stops)));
+        Assert.Equal(3d, loaded.Graph(new PixelPass.Frame(), EffectSamples.Context(), EffectFiles.Create()).Run().Context.Exposure);
+    }
+
+    [Fact]
+    public void AnUnnamedEffectAndItsNamedPresetFillOmittedSettingsFromTheirOwnDefaults() {
+        Guid noiseKind = new("77743df8-86ad-48bc-b60a-a08a5dc51818");
+        Guid fireKind = new("36ac0f92-c557-4d37-a728-cb2249510efe");
+        Effect<NoiseTexture> noise = EffectSamples.Entry<NoiseTexture>();
+        Effect<NoiseTexture> fire = EffectSamples.Entry<NoiseTexture>(stage: EffectStage.SceneLight, preset: nameof(NoiseTexture.Fire));
+        JsonElement rows = JsonSerializer.SerializeToElement(new object[] {
+            new { noise.Id, Kind = noiseKind, State = new { Seed = 17 } },
+            new { fire.Id, Kind = fireKind, State = new { Seed = 29, Noise = new { DriftY = 0f } } },
+        });
+
+        EffectChain loaded = Assert.IsType<EffectChain>(rows.Deserialize(EffectCatalog.Standard.Info));
+
+        Assert.Empty(loaded.Unread);
+        Assert.Equal((noiseKind, fireKind), (noise.Kind.Id, fire.Kind.Id));
+        Assert.True(fire.State.Flame.IsSome);
+        Assert.Collection(loaded.Effects,
+            entry => {
+                NoiseTexture state = Assert.IsType<Effect<NoiseTexture>>(entry).State;
+                Assert.Equal((noise.Id, 17, false), (entry.Id, state.Seed, state.Flame.IsSome));
+            },
+            entry => {
+                NoiseTexture state = Assert.IsType<Effect<NoiseTexture>>(entry).State;
+                Assert.Equal((fire.Id, 29, NoiseTexture.Fire.Flame, 0f, NoiseTexture.Fire.Noise.ScaleX),
+                    (entry.Id, state.Seed, state.Flame, state.Noise.DriftY, state.Noise.ScaleX));
+            });
     }
 
     [Fact]

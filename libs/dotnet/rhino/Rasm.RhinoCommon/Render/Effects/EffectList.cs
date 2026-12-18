@@ -60,7 +60,7 @@ public static class EffectList {
 
     internal const string StateParameter = "state";
 
-    private const PostEffectType ToneMappingStage = PostEffectType.ToneMapping + 1;
+    private const PostEffectType ToneMappingStage = (PostEffectType)rhino_post_effect_stage.tone_mapping;
 
     // --- [READS]
 
@@ -118,7 +118,11 @@ public static class EffectList {
             ListEdit.Switched { Effect: var id, On: var on, Shown: var shown } => Step.Write<PostEffectCollection>(effects =>
                 Data(effects, id).Bind(data => IO.lift(() => ignore((data.On, data.Shown) = (on, shown))))),
             ListEdit.Selected { ToneMapper: var id } => Step.Write<PostEffectCollection>(effects =>
-                Data(effects, id).Bind(_ => IO.lift(() => effects.SetSelectedPostEffect(ToneMappingStage, id)))),
+                from data in Data(effects, id)
+                let stage = data.Type
+                from valid in IO.lift(Fault.Unless(stage is PostEffectType.ToneMapping, RhinoReason.Mismatched, (id, stage)))
+                from selected in IO.lift(() => effects.SetSelectedPostEffect(ToneMappingStage, id))
+                select unit),
             ListEdit.Ordered { Effects: var ids } => Step.Write<PostEffectCollection>(effects => Ordered(effects, ids)),
             ListEdit.Parameter { Effect: var id, Name: var name, Value: var value } => Step.Write<PostEffectCollection>(effects =>
                 Data(effects, id).Bind(data => new ParameterOwner.Effect(data).Write(name, value))),
@@ -186,7 +190,7 @@ public static class EffectList {
                         .Filter(session => session.Document.Exists(doc => doc.RuntimeSerialNumber == changed.RuntimeSerialNumber))
                         .Map(static session => session.Id));
                     Seq<(Guid Rendering, Guid Effect, Func<Guid, Option<string>, IO<Unit>> Refresh)> matching = running.Filter(row => owned.Contains(row.Rendering));
-                    return matching.IsEmpty ? unitIO : Stored(changed, toHashSet(matching.Map(static row => row.Effect)))
+                    return matching.IsEmpty ? unitIO : Stored(changed, matching.Map(static row => row.Effect).Distinct())
                         .Bind(states => Calls.Each(matching.Map(row => row.Refresh(row.Rendering, states.Find(row.Effect))))).Map(unit);
                 })
                 select unit)).As().Scoped();
@@ -196,11 +200,11 @@ public static class EffectList {
 
     internal static Unit Released(PostEffect effect) => s_running.Remove(effect.SerialNumber);
 
-    private static IO<HashMap<Guid, string>> Stored(RhinoDoc doc, HashSet<Guid> effects)
+    private static IO<HashMap<Guid, string>> Stored(RhinoDoc doc, Seq<Guid> effects)
         => RenderSettingsSource.Read(doc, settings => Collected(settings, collection =>
-            from entries in Scopes.Acquired(Calls.Many(() => collection, minimum: 0))
-            from rows in entries.Filter(entry => effects.Contains(entry.Id)).MapM(entry =>
-                new ParameterOwner.Effect(entry).Read<string>(StateParameter).Map(text => text.Map(value => (entry.Id, value))))
+            from rows in effects.MapM(id => Found(collection, id)
+                .Bind(entry => entry.Traverse(held => new ParameterOwner.Effect(held).Read<string>(StateParameter)).As())
+                .Map(text => text.Flatten().Map(value => (id, value))))
             select toHashMap(rows.Somes())));
 
     // --- [SCOPES]
@@ -218,6 +222,6 @@ public static class EffectList {
 
     private static IO<T> Collected<T>(RenderSettings settings, Func<PostEffectCollection, IO<T>> body) => use(Calls.Of(() => settings.PostEffects)).Bind(body).Bracket();
 
-    private static IO<Option<PostEffectData>> Found(PostEffectCollection effects, Guid id) => Scopes.Acquired(Calls.Many(() => effects, minimum: 0)).Map(held => held.Find(data => data.Id == id));
+    private static IO<Option<PostEffectData>> Found(PostEffectCollection effects, Guid id) => Scopes.Acquired(Calls.Maybe(() => effects.PostEffectDataFromId(id)));
     private static IO<PostEffectData> Data(PostEffectCollection effects, Guid id) => Found(effects, id).Bind(found => IO.lift(Conversions.Required(found, subject: id)));
 }

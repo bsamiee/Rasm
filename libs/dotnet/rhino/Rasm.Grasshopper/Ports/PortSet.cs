@@ -17,6 +17,7 @@ using Grasshopper2.UI;
 using GrasshopperIO;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Data;
+using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Types;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -41,6 +42,7 @@ internal sealed record Inlet(Seq<Port> Ports, Func<Solving, Fin<object?>> Read) 
 
 internal sealed record Outlet(Seq<Port> Ports, Func<Solving, object?, Fin<Unit>> Write) {
     public Seq<Error> Errors { get; init; }
+    public bool HasPreview { get; init; }
 
     internal static Outlet Failed(Error error) => new([], (_, _) => error) { Errors = [error] };
 }
@@ -66,7 +68,7 @@ internal sealed record Slot(Option<Name> Key, Option<string> Title, Option<objec
         => this with {
             Key = Some(Joined(member.Key.Identifier)),
             Title = Some(member.Name),
-            Fallback = member.Fallback,
+            Fallback = Fallback.Bind(value => ShapeArchive.Held(member, value)) || member.Fallback,
             Help = member.Help,
             Path = Path.Add((member.Owner, member.Key.Identifier)),
         };
@@ -89,6 +91,9 @@ public sealed partial record PortSet {
         (typeof(Language), new([], static at => at.Language) { Pins = [LinguisticCulturePin.Id] }),
         (typeof(CultureInfo), new([], static at => at.Language.Info()) { Pins = [LinguisticCulturePin.Id] }),
         (typeof(CancellationToken), new([], static at => at.Token)),
+        (typeof(AnimationFrame), new([], static at => at.Animation.ToFin(Fault.Of(RhinoReason.Missing, typeof(AnimationFrame)))
+            .Map(static object? (frame) => frame))),
+        (typeof(Option<AnimationFrame>), new([], static at => Fin.Succ<object?>(at.Animation))),
         (typeof(IProgress<double>), new([], static at => Fin.Succ<object?>(at.Progress))),
         (typeof(Option<IProgress<double>>), new([], static at => Some(at.Progress)))));
 
@@ -97,9 +102,12 @@ public sealed partial record PortSet {
     public Seq<Error> Unresolved { get; private init; }
 
     internal bool IsWhole { get; private init; }
+    internal bool HasPreview { get; private init; }
     internal Seq<Guid> Pins { get; private init; }
     internal Seq<Port> Parameters { get; private init; }
     internal bool Variable { get; private init; }
+    internal HashMap<Name, Seq<Seq<(Name Chooser, int Index)>>> CaseInputs { get; private init; }
+    internal LanguageExt.HashSet<Name> CaseChoosers { get; private init; }
 
     private HashMap<(Side Side, Name Key), Port> Bindings { get; init; }
     private Seq<Func<Solving, Fin<object?>>> Arguments { get; init; }
@@ -107,6 +115,15 @@ public sealed partial record PortSet {
     private Func<Solving, object?, Fin<Unit>> Result { get; init; } = static (_, _) => unit;
 
     // --- [CHANGES]
+
+    public Option<Port> Find(Side side, Name key)
+        => (side switch {
+            Side.Input => Inputs,
+            Side.Output => Outputs,
+        }).Find(port => port.Key == key);
+
+    public PortSet With<TState, T>(Expression<Func<TState, T>> member, Func<Port<T>, Port<T>> change) where T : notnull
+        => With<T>(member, change);
 
     public PortSet With<T>(LambdaExpression member, Func<Port<T>, Port<T>> change) where T : notnull => With((Inputs + Outputs).Filter(Matching(member)).OfType<Port<T>>(), change, member);
 
@@ -179,6 +196,7 @@ public sealed partial record PortSet {
                Unresolved = (inlets.Bind(static inlet => inlet.Errors) + outlet.Errors).Strict(),
                Pins = inlets.Bind(static inlet => inlet.Pins).Strict(),
                IsWhole = whole.IsSome,
+               HasPreview = outlet.HasPreview,
                Arguments = inlets.Map(static inlet => inlet.Read).Strict(),
                Solve = arguments => call.Invoke(function, arguments.AsSpan()),
                Result = outlet.Write,
@@ -186,18 +204,31 @@ public sealed partial record PortSet {
            let ports = configure(signature)
            let keys = toHashMap(ports.Inputs.Map(static port => (port.Origin, port.Key)))
            let inputs = ports.Inputs.Map(port => port with {
-               Requirement = port.Placement is Placement.Optional ? Requirement.MayBeMissing : port.Requirement,
-               Cases = port.Cases.Map(row => (keys.Find(row.Chooser).IfNone(row.Chooser), row.Index)).Strict(),
+               Requirement = port.Access is Access.Item && port.HasDefault
+                   ? Requirement.MayBeMissing : port.Requirement,
+               Cases = port.Cases.Map(branch => branch.Map(row => (keys.Find(row.Chooser).IfNone(row.Chooser), row.Index)).Strict()).Strict(),
            }).Strict()
-           let parameters = inputs.Bind(static port => port.Placement switch {
+           let linked = inputs.SelectMany(static port => port.Placement is Placement.Viewport { Widget: var widget }
+               ? widget.Ports(port).Select(link => (Owner: port.Key, Link: link))
+               : []).ToLookup(static row => row.Owner, static row => row.Link)
+           let aliases = linked.SelectMany(static group => group.SelectMany(static link => link.Formerly))
+               .GroupBy(static name => name)
+               .Where(static group => !group.Skip(1).Any())
+               .Select(static group => group.Key)
+               .Except(inputs.SelectMany(static input => input.Formerly.Prepend(input.Key)))
+               .Except(linked.SelectMany(static group => group.Select(static link => link.Key))).ToFrozenSet()
+           let parameters = inputs.Bind(port => port.Placement switch {
                Placement.Panel or Placement.Pinned => Seq<Port>(),
-               Placement.Viewport { Widget: var widget } => Seq(port) + widget.Ports,
+               Placement.Viewport => Seq(port) + toSeq(linked[port.Key].Select(link => link with { Formerly = link.Formerly.Filter(aliases.Contains).Strict() })),
                Placement.Wired or Placement.Optional or Placement.Repeated => Seq(port),
            }).Strict()
+           let caseInputs = inputs.Filter(static port => port.CaseVisibility && port.Placement is Placement.Optional)
            select ports with {
                Inputs = inputs,
                Parameters = parameters,
                Variable = parameters.Exists(static port => port.Placement is Placement.Repeated),
+               CaseInputs = toHashMap(caseInputs.Map(static port => (port.Key, port.Cases))),
+               CaseChoosers = toHashSet(caseInputs.Bind(static port => port.Cases.Bind(static branch => branch.Map(static row => row.Chooser)))),
                Pins = (ports.Pins + inputs.Bind(static port => port.Pins) + ports.Outputs.Bind(static port => port.Pins)).Distinct().Strict(),
                Bindings = toHashMap(inputs.Map<((Side, Name), Port)>(static port => ((Side.Input, port.Origin), port))
                    + ports.Outputs.Map<((Side, Name), Port)>(static port => ((Side.Output, port.Origin), port))),
@@ -210,9 +241,11 @@ public sealed partial record PortSet {
                 Succ: static _ => Seq<Error>(),
                 Fail: static error => error is ManyErrors many ? many.Errors : Seq(error))
             + ports.Zip(declared, Option<Error> (port, expected) => (side, port.Placement) switch {
+                _ when port.Key == Name.Empty => Some<Error>(Fault.Of(RhinoReason.Missing, (side, port.Nomen.Name))),
+                _ when port.Wire.Item != port.ValueType => Some<Error>(Fault.Of(RhinoReason.Mismatched, (port.Key, port.ValueType, port.Wire.Item))),
                 (Side.Output, Placement.Repeated or Placement.Panel or Placement.Pinned or Placement.Viewport) =>
                     Some<Error>(Fault.Of(RhinoReason.Unsupported, (side, port.Key, port.Placement))),
-                (Side.Input, Placement.Panel) when port.Fallback.IsNone => Some<Error>(Fault.Of(RhinoReason.Missing, port.Key)),
+                (Side.Input, Placement.Panel) when !port.HasDefault => Some<Error>(Fault.Of(RhinoReason.Missing, port.Key)),
                 (Side.Input, Placement.Panel or Placement.Pinned or Placement.Viewport) when port.Access is not Access.Item =>
                     Some<Error>(Fault.Of(RhinoReason.Mismatched, (port.Key, port.Access))),
                 (Side.Input, Placement.Repeated repeat) when repeat.Minimum < 0 || repeat.Maximum < repeat.Minimum || port.Key.IsIndexed =>
@@ -225,17 +258,28 @@ public sealed partial record PortSet {
                     port.Access == expected.Access && port.Variability is AccessVariability.None
                         ? None
                         : Some<Error>(Fault.Of(RhinoReason.Mismatched, (side, port.Key, expected.Access, port.Access, port.Variability))),
-            }).Somes();
+            }).Somes()
+            + toSeq(parameters.SelectMany(port => port.Formerly.Prepend(port.Key).Distinct().Select(key => (Key: key, Port: port.Key)))
+                .GroupBy(static row => row.Key)
+                .Where(static group => group.Select(static row => row.Port).Distinct().Skip(1).Any())
+                .Select(group => (Error)Fault.Of(RhinoReason.Repeated, (side, group.Key, toSeq(group.Select(static row => row.Port)).Strict()))));
 
     private static Seq<Port> Coded(Seq<Port> ports) {
-        ILookup<string, Port> prefixes = ports.SelectMany(port => Enumerable.Range(1, port.Nomen.Name.Length)
-                .Select(length => (Prefix: port.Nomen.Name[..length], Port: port)))
-            .ToLookup(static row => row.Prefix, static row => row.Port, StringComparer.OrdinalIgnoreCase);
+        Port[] ordered = [.. ports.OrderBy(static port => port.Nomen.Name, StringComparer.OrdinalIgnoreCase)];
+        FrozenDictionary<Port, string> codes = ordered.Select((port, index) => {
+            string name = port.Nomen.Name;
+            int prior = index == 0 ? 0 : Prefix(ordered[index - 1].Nomen.Name, name);
+            int next = index == ordered.Length - 1 ? 0 : Prefix(ordered[index + 1].Nomen.Name, name);
+            return (port, Code: name[..Math.Min(name.Length, Math.Max(prior, next) + 1)]);
+        }).ToFrozenDictionary(static row => row.port, static row => row.Code, ReferenceEqualityComparer.Instance);
         return ports.Map(port => port with {
             Origin = port.Key,
-            Code = Enumerable.Range(1, port.Nomen.Name.Length).Select(length => port.Nomen.Name[..length])
-                .FirstOrDefault(prefix => !prefixes[prefix].Skip(1).Any(), port.Nomen.Name),
+            Code = codes[port],
         }).Strict();
+
+        static int Prefix(string neighbour, string name)
+            => Enumerable.Range(1, Math.Min(neighbour.Length, name.Length))
+                .TakeWhile(length => name.AsSpan(0, length).Equals(neighbour.AsSpan(0, length), StringComparison.OrdinalIgnoreCase)).Count();
     }
 
     private static Option<Type> Argument(Type type, Type definition)
@@ -253,10 +297,25 @@ public sealed partial record PortSet {
                 slot.Help.IfNone(() => Naming.Format<T>(GrammarNumber.Singular, GrammarArticle.None, GrammarCasing.Upper))),
             Code = slot.Named(typeof(T)).ToString(),
             Access = access,
-            Requirement = slot.Fallback.IsSome ? Requirement.MayBeMissing : requirement,
+            Requirement = requirement,
             Wire = wire,
-            Default = slot.Fallback.Bind(static held => held is T value ? Some(value) : None),
-            Path = slot.Path,
+            Default = slot.Fallback.Bind(held => held switch {
+                T value => Some(value),
+                Option<T> option when !wire.CanInitialize => option,
+                _ => None,
+            }),
+            Initial = slot.Fallback.Bind(held => (access, held) switch {
+                (_, Tree<T> tree) => Some(tree),
+                (Access.Item, Pear<T> pear) => Some(Garden.TreeFromPears([pear])),
+                (Access.Item, Option<T> option) when wire.CanInitialize => option.Map(static value => Garden.TreeFromList([value])),
+                (Access.Twig, Twig<T> twig) => Some(Garden.TreeFromTwigs<T>([twig])),
+                (Access.Twig, IEnumerable<T> items) => Some(Garden.TreeFromList(items)),
+                (Access.Twig, IEnumerable<Option<T>> items) => Some(Garden.TreeFromPears(items.Select(static item =>
+                    item.Map(static value => Garden.Pear(value)).ValueUnsafe()))),
+                (Access.Tree, IEnumerable<Seq<T>> branches) => Some(Garden.TreeFromTwigs(branches.Select(static branch => Garden.TwigFromList(branch)))),
+                _ => None,
+            }),
+            MemberPaths = slot.Path.IsEmpty ? [] : [slot.Path],
         };
 
     private static Option<Wire> Wired<T>(Side side) where T : notnull
@@ -321,7 +380,7 @@ public sealed partial record PortSet {
 
     private static Inlet Indexed(Slot slot) {
         Port<int> port = Leaf<int>(slot, Access.Twig, Requirement.MustExist,
-            new Wire<int> { Source = Some<Func<Port, AbstractParameter>>(static held => new IntegerParameter(held.Nomen, held.Access) { IsIndex = true }) });
+            new Wire<int> { Source = Some<Func<Port, Parameter<int>>>(static held => new IntegerParameter(held.Nomen, held.Access) { IsIndex = true }) });
         return new([port], at => {
             Port bound = at.Ports.Bound(Side.Input, port);
             return from index in at.Located(bound, Side.Input)
@@ -382,6 +441,8 @@ public sealed partial record PortSet {
                 ( { IsSome: true } wire, _) => StateShape.Collection<TCollection, T>().Bind(static form => form.Made)
                     .Map(make => Items<T>((Wire)wire, values => make(values))).IfNone(() => Inlet.Failed(Missing(Slot, typeof(TCollection)))),
                 (_, StateShape.Sequence { Element: var inner }) => inner.Read(new Opening.Nested(Slot, typeof(TCollection))),
+                (_, StateShape.Maybe { Inner: var inner }) when Argument(typeof(T), typeof(Option<>)).IsSome =>
+                    inner.Read(new OptionalCollection<TCollection>(Slot)),
                 (_, StateShape.Record record) when typeof(TCollection) == typeof(Seq<T>) => Rows<T>(Slot, record.Stored),
                 (_, StateShape.Value or StateShape.Choice or StateShape.Record or StateShape.Cases or StateShape.Mapping or StateShape.Maybe)
                     => Inlet.Failed(Missing(Slot, typeof(TCollection))),
@@ -390,6 +451,18 @@ public sealed partial record PortSet {
         private Inlet Items<T>(Wire wire, Func<Seq<T>, object> make) where T : notnull
             => Single<T>(Slot, wire, Access.Twig, Requirement.MayBeMissing, held => Conversions.Cast<Twig<T>>(held, Slot.Key)
                 .Map(object? (twig) => make(toSeq(twig.NonNullItems).Strict())));
+    }
+
+    private sealed record OptionalCollection<TCollection>(Slot Slot) : IShapeReader<Inlet> where TCollection : notnull {
+        public Inlet Read<T>() where T : notnull
+            => (from wire in Wired<T>(Side.Input)
+                from make in typeof(TCollection) == typeof(Seq<Option<T>>)
+                    ? Some<Func<Seq<Option<T>>, object>>(static values => values)
+                    : StateShape.Collection<TCollection, Option<T>>().Bind(static form => form.Made)
+                        .Map(static build => new Func<Seq<Option<T>>, object>(values => build(values)))
+                select Single<T>(Slot, wire, Access.Twig, Requirement.MayBeMissing, held => Conversions.Cast<Twig<T>>(held, Slot.Key)
+                    .Map(object? (twig) => make(toSeq(twig.Pears).Map(static pear => Optional(pear).Map(static item => item.Item)).Strict()))))
+                .IfNone(() => Inlet.Failed(Missing(Slot, typeof(TCollection))));
     }
 
     private static Inlet Nested<T>(Slot slot, Type carrier) where T : notnull
@@ -457,40 +530,45 @@ public sealed partial record PortSet {
         Seq<Preset<T>> presets = DerivedDefaults<T>.Presets;
         Seq<T> choices = presets.Map(static preset => preset.Value).Strict();
         return new Wire<int> { Presets = presets.Map(static (preset, index) => new Preset<int>(preset.Name, preset.Info, index)).Strict() }.Map(
-            (_, index) => Conversions.Within(index, choices.Count).Map(_ => choices[index]),
-            (_, value) => Conversions.Present(choices.IndexOf(value)).ToFin(Fault.Of(RhinoReason.Missing, (key, value)))) with { Presets = presets };
+            index => Conversions.Within(index, choices.Count).Map(_ => choices[index]),
+            value => Conversions.Present(choices.IndexOf(value)).ToFin(Fault.Of(RhinoReason.Missing, (key, value)))) with { Presets = presets };
     }
 
     private static Inlet Cased<T>(Slot slot, StateShape.Cases cases) where T : notnull {
         Name key = slot.Named(typeof(T));
         Seq<string> ids = CaseIds(cases);
-        Func<int, Slot> own = index => slot.Under(typeof(T), ids[index]);
-        Seq<Inlet> shared = cases.Variants.Map((variant, index) => Variant(variant.Shape switch {
-            StateShape.Record => slot,
-            StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => own(index),
-        }, cases, index)).Strict();
+        Option<(int Index, object Payload)> preferred = slot.Fallback.Bind(cases.Unmarshal);
+        Slot OfCase(int index, bool separate) => (separate ? slot.Under(typeof(T), ids[index]) : slot) with {
+            Fallback = preferred.Filter(held => held.Index == index).Map(static held => held.Payload),
+        };
+        Seq<Inlet> shared = cases.Variants.Map((variant, index) => Variant(OfCase(index, variant.Shape is not StateShape.Record), cases, index)).Strict();
         Seq<Inlet> variants = Clashing(shared) switch {
-            true => cases.Variants.Map((_, index) => Variant(own(index), cases, index)).Strict(),
+            true => cases.Variants.Map((_, index) => Variant(OfCase(index, separate: true), cases, index)).Strict(),
             false => shared,
         };
-        Option<int> fallback = slot.Fallback.Bind(cases.Unmarshal).Map(static row => row.Index);
-        Seq<Name> shown = variants.At(fallback.IfNone(0)).Map(static inlet => inlet.Ports.Map(static port => port.Key)).IfNone([]);
+        int selected = preferred.Map(static row => row.Index).IfNone(0);
         Inlet chooser = Single<int>(
-            slot with { Key = Some(key), Fallback = fallback.Map(static object (index) => index) },
+            slot with { Key = Some(key), Fallback = Some<object>(selected) },
             Choices(cases),
             Access.Item,
             Requirement.MustExist,
             static held => Conversions.Cast<Pear<int>>(held, typeof(int)).Map(static object? (pear) => pear.Item));
         Seq<Port> ports = toSeq(variants
-                .Map((inlet, index) => inlet.Ports.Map(port => port with { Cases = port.Cases.Add((key, index)) }))
+                .Map((inlet, index) => inlet.Ports.Map(port => (Port: port, Index: index)))
                 .Bind(static held => held)
-                .GroupBy(static port => port.Key)
-                .Select(group => group.First() with {
-                    Cases = toSeq(group.SelectMany(static port => port.Cases)).Distinct(),
-                    Placement = new Placement.Optional(slot.Category(typeof(T))) {
-                        Hidden = group.First().Placement is Placement.Optional { Hidden: true } || !shown.Exists(held => held == group.Key),
-                    },
-                    Requirement = Requirement.MayBeMissing,
+                .GroupBy(static row => row.Port.Key)
+                .Select(group => {
+                    Port offered = group.FirstOrDefault(row => row.Index == selected).Port ?? group.First().Port;
+                    Placement.Optional placement = offered.Placement as Placement.Optional ?? new Placement.Optional(slot.Category(typeof(T)));
+                    return offered with {
+                        MemberPaths = toSeq(group.SelectMany(static row => row.Port.MemberPaths)).Distinct().Strict(),
+                        Cases = toSeq(group.SelectMany(row => row.Port.Cases.IsEmpty
+                            ? Seq(Seq((key, row.Index)))
+                            : row.Port.Cases.Map(branch => branch.Add((key, row.Index))))).Distinct().Strict(),
+                        CaseVisibility = group.Any(static row => row.Port.CaseVisibility || row.Port.Placement is not Placement.Optional { Hidden: true }),
+                        Placement = placement with { Hidden = !group.Any(row => row.Index == selected && row.Port.Placement is not Placement.Optional { Hidden: true }) },
+                        Requirement = Requirement.MayBeMissing,
+                    };
                 }))
             .Strict();
         return new(chooser.Ports + ports, at => chooser.Read(at)
@@ -536,12 +614,7 @@ public sealed partial record PortSet {
 
     private static Inlet Single<T>(Slot slot, Wire wire, Access access, Requirement requirement, Func<object?, Fin<object?>> shaped) where T : notnull {
         Port<T> port = Leaf<T>(slot, access, requirement, wire);
-        return new([port], at => {
-            Port bound = at.Ports.Bound(Side.Input, port);
-            return bound.Read(at).Bind(value => value is null
-                ? slot.Fallback.Match(Some: static held => Fin.Succ<object?>(held), None: () => shaped(null))
-                : shaped(value));
-        });
+        return new([port], at => at.Ports.Bound(Side.Input, port).Read(at).Bind(shaped));
     }
 
     // --- [OUTPUTS]
@@ -552,6 +625,8 @@ public sealed partial record PortSet {
             { IsConstructedGenericType: true } type when type.GetGenericTypeDefinition() is var kind
                 && (kind == typeof(IO<>) || kind == typeof(Fin<>) || kind == typeof(Reported<>))
                 => StateShape.Of(type.GenericTypeArguments[0]).Read(new Emitting.Wrapped(slot, names, whole)),
+            { IsConstructedGenericType: true } type when type.GetGenericTypeDefinition() == typeof(Previewed<>)
+                => StateShape.Of(type.GenericTypeArguments[0]).Read(new Emitting.Preview(slot, names, whole)),
             var type when whole.IsSome => StateShape.Of<T>() is StateShape.Sequence sequence
                 ? Distributed(sequence.Element.Read(new Emitting.Result(slot, names)), type)
                 : Outlet.Failed(Fault.Of(RhinoReason.Mismatched, (whole, type))),
@@ -569,6 +644,15 @@ public sealed partial record PortSet {
                 Reported<T> reported => at.Notify(reported.Notices).RunSafe(at.Environment).Map(_ => reported.Value),
                 _ => Fault.Of(RhinoReason.Mismatched, (typeof(T), value?.GetType())),
             }).Bind(held => inner.Write(at, held)),
+        };
+    }
+
+    private static Outlet Previewed<T>(Slot slot, Seq<string?> names, Option<Type> whole) where T : notnull {
+        Outlet inner = Resulted<T>(slot, names, whole);
+        return inner with {
+            HasPreview = true,
+            Write = (at, value) => Conversions.Cast<Previewed<T>>(value, slot.Key)
+                .Bind(preview => inner.Write(at, preview.Value).Map(_ => at.Preview(preview.Draw))),
         };
     }
 
@@ -592,6 +676,7 @@ public sealed partial record PortSet {
                 .Bind(values => parts.Traverse(part => part.Outlet.Write(at, values[part.Index])).As())
                 .Map(static _ => unit)) {
             Errors = parts.Bind(static part => part.Outlet.Errors).Strict(),
+            HasPreview = parts.Exists(static part => part.Outlet.HasPreview),
         };
     }
 
@@ -626,12 +711,19 @@ public sealed partial record PortSet {
     private static Outlet EmittedListed<T>(Slot slot, Type carrier) where T : notnull
         => (Argument(typeof(T), typeof(Fin<>)), Wired<T>(Side.Output), StateShape.Of<T>()) switch {
             ( { IsSome: true } failed, _, _) => StateShape.Of((Type)failed).Read(new Emitting.Failed(slot)),
+            (_, _, StateShape.Maybe { Inner: var inner }) when Argument(typeof(T), typeof(Option<>)).IsSome =>
+                inner.Read(new Emitting.OptionalItems(slot, carrier)),
             (_, { IsSome: true } wire, _) => Out<T>(slot, (Wire)wire, Access.Twig, held => Conversions.Cast<IEnumerable<T>>(held, carrier)
-                .Map(static object? (items) => toSeq(items).Strict())),
+                .Map(static object? (items) => items)),
             (_, _, StateShape.Sequence { Element: var inner }) => inner.Read(new Emitting.Nested(slot)),
             (_, _, StateShape.Record { Members: var members }) => RowsOut(slot, members),
             (_, _, StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Mapping or StateShape.Maybe) => Outlet.Failed(Missing(slot, typeof(T))),
         };
+
+    private static Outlet EmittedOptional<T>(Slot slot, Type carrier) where T : notnull
+        => Wired<T>(Side.Output).Map(wire => Out<T>(slot, wire, Access.Twig,
+                held => Conversions.Cast<IEnumerable<Option<T>>>(held, carrier).Map(static object? (items) => items)))
+            .IfNone(() => Outlet.Failed(Missing(slot, carrier)));
 
     private static Outlet EmittedNested<T>(Slot slot) where T : notnull
         => Wired<T>(Side.Output).Map(wire => Out<T>(slot, wire, Access.Tree, static held => Conversions.Cast<IEnumerable>(held, typeof(T))
@@ -672,6 +764,7 @@ public sealed partial record PortSet {
                 .Bind(record => parts.Traverse(part => part.Outlet.Write(at, part.Member.Held(record).ValueUnsafe())).As())
                 .Map(static _ => unit)) {
             Errors = parts.Bind(static part => part.Outlet.Errors).Strict(),
+            HasPreview = parts.Exists(static part => part.Outlet.HasPreview),
         };
     }
 
@@ -694,6 +787,7 @@ public sealed partial record PortSet {
                 .ToFin(Fault.Of(RhinoReason.Mismatched, (key, value?.GetType())))
                 .Bind(row => chooser.Write(at, row.Index).Bind(_ => row.Variant.Write(at, row.Payload)))) {
             Errors = variants.Bind(static variant => variant.Errors).Strict(),
+            HasPreview = variants.Exists(static variant => variant.HasPreview),
         };
     }
 
@@ -707,6 +801,7 @@ public sealed partial record PortSet {
                 .ToFin(Fault.Of(RhinoReason.Mismatched, (key, value?.GetType())))
                 .Bind(row => row.Outlet.Write(at, row.Payload))) {
             Errors = payloads.Bind(static payload => payload.Errors).Strict(),
+            HasPreview = payloads.Exists(static payload => payload.HasPreview),
         };
     }
 
@@ -747,7 +842,7 @@ public sealed partial record PortSet {
     }
 
     private static Outlet Out<T>(Slot slot, Wire wire, Access access, Func<object?, Fin<object?>> shaped) where T : notnull {
-        Port<T> port = Leaf<T>(slot, access, Requirement.MayBeMissing, wire);
+        Port<T> port = Leaf<T>(slot with { Fallback = None }, access, Requirement.MayBeMissing, wire);
         return new([port], (at, value) => shaped(value).Bind(held => Assigned(at, port, held)));
     }
 
@@ -815,9 +910,13 @@ public sealed partial record PortSet {
 
         public sealed record Wrapped(Slot Slot, Seq<string?> Names, Option<Type> Whole) : Emitting;
 
+        public sealed record Preview(Slot Slot, Seq<string?> Names, Option<Type> Whole) : Emitting;
+
         public sealed record Carried(Slot Slot, Type Carrier) : Emitting;
 
         public sealed record Listed(Slot Slot, Type Carrier) : Emitting;
+
+        public sealed record OptionalItems(Slot Slot, Type Carrier) : Emitting;
 
         public sealed record Nested(Slot Slot) : Emitting;
 
@@ -829,8 +928,10 @@ public sealed partial record PortSet {
             => this switch {
                 Result result => Resulted<T>(result.Slot, result.Names, result.Whole),
                 Wrapped wrapped => Wrapped<T>(wrapped.Slot, wrapped.Names, wrapped.Whole),
+                Preview preview => Previewed<T>(preview.Slot, preview.Names, preview.Whole),
                 Carried { Slot: var slot, Carrier: var carrier } => EmittedCarried<T>(slot, carrier),
                 Listed { Slot: var slot, Carrier: var carrier } => EmittedListed<T>(slot, carrier),
+                OptionalItems { Slot: var slot, Carrier: var carrier } => EmittedOptional<T>(slot, carrier),
                 Nested { Slot: var slot } => EmittedNested<T>(slot),
                 Column { Slot: var slot } => EmittedColumn<T>(slot),
                 Failed { Slot: var slot } => Failures<T>(slot),

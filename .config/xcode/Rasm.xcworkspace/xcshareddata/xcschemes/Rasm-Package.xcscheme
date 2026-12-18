@@ -97,6 +97,7 @@
     <TestAction buildConfiguration="Debug">
         <TestPlans>
             <TestPlanReference reference="container:Rasm-Package.xctestplan" default="YES"></TestPlanReference>
+            <TestPlanReference reference="container:Rasm-Package-Metal.xctestplan"></TestPlanReference>
         </TestPlans>
     </TestAction>
 </Scheme>

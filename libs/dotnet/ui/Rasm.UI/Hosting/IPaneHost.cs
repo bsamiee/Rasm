@@ -17,6 +17,8 @@ public interface IPaneHost : IDisposable {
     public IO<Unit> Listen(Func<HostSignal, IO<bool>> answer);
     public IO<Unit> Apply(Seq<PaneChange> changes);
     public IO<Unit> Run(bool frames);
+
+    public IO<Unit> Dispatch(object owner, IO<Unit> actions) => actions;
 }
 
 // --- [MODELS] --------------------------------------------------------------------------

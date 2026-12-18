@@ -121,11 +121,10 @@ auto transition_of(const rhino_transition& transition) -> std::expected<rhino_tr
 
 auto span_of(const rhino_transition& transition) -> double { return transition.seconds <= 0.0 ? 0.0 : physical(transition) ? settling_of(transition) : transition.seconds; }
 
-auto progress(const rhino_transition& transition, Clock::time_point since, Clock::time_point now) -> std::optional<double> {
+auto progress(const rhino_transition& transition, double duration, Clock::time_point since, Clock::time_point now) -> std::optional<double> {
     const double elapsed = Clock::elapsed(since, now);
-    const double span = span_of(transition);
-    const auto moved = [&] { return physical(transition) ? 1.0 - remaining(transition, elapsed) : eased(transition, elapsed / span); };
-    return elapsed < span ? std::optional{moved()} : std::nullopt;
+    const auto moved = [&] { return physical(transition) ? 1.0 - remaining(transition, elapsed) : transition.easing == rhino_easing_linear ? elapsed / duration : eased(transition, elapsed / duration); };
+    return elapsed < duration ? std::optional{moved()} : std::nullopt;
 }
 
 // --- [TRANSITIONS]
@@ -142,12 +141,13 @@ auto ease(List& list, std::uint32_t first, std::span<const double> values, const
                 return (!edit || !edit->components.contains(component)) && !(equal(value.current, target) && equal(value.requested, target) && equal(value.initial, target));
             };
             const auto moved = std::views::zip(std::views::iota(first), values) | std::views::filter(moves) | std::views::keys | std::ranges::to<std::vector>();
+            const double duration = moved.empty() ? 0.0 : span_of(transition);
             std::ranges::for_each(moved, [&](std::uint32_t component) {
                 Value& value = list.values[component];
                 const double target = values[component - first];
-                value = Value{.current = transition.seconds > 0.0 ? value.current : target, .initial = target, .requested = target, .from = value.current, .changed = now, .transition = transition};
+                value = Value{.current = duration > 0.0 ? value.current : target, .initial = target, .requested = target, .from = value.current, .changed = now, .transition = transition, .duration = duration};
             });
-            const auto settled = moved.empty() ? std::nullopt : std::optional{Clock::after(now, std::max(list.rows->longest_transition, span_of(transition)))};
+            const auto settled = moved.empty() ? std::nullopt : std::optional{Clock::after(now, std::max(list.rows->longest_transition, duration))};
             std::ranges::for_each(settled, [&list](Clock::time_point at) {
                 list.revision += 1U;
                 list.settled = std::max(list.settled, at);
@@ -161,7 +161,7 @@ auto track(List& list, std::uint32_t component, double current, double requested
     value.current = current;
     value.requested = requested;
     value.from = current;
-    value.transition.seconds = 0.0;
+    value.duration = 0.0;
     list.revision += 1U;
 }
 
@@ -169,6 +169,8 @@ auto hold(List& list) noexcept -> void {
     std::ranges::for_each(list.values, [](Value& value) {
         value.initial = value.current;
         value.requested = value.current;
+        value.from = value.current;
+        value.duration = 0.0;
     });
     list.revision += 1U;
 }
@@ -202,7 +204,7 @@ auto restore(List& list) noexcept -> void {
         value.current = value.initial;
         value.requested = value.initial;
         value.from = value.initial;
-        value.transition.seconds = 0.0;
+        value.duration = 0.0;
     });
     list.revision += 1U;
 }

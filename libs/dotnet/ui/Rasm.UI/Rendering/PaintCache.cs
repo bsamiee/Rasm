@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using Rasm.UI.Layout;
 using Rasm.UI.Media;
 using Rasm.UI.Plotting;
+using Rasm.UI.Styling;
 using Rasm.UI.Typography;
 using SkiaSharp;
 using SkiaSharp.Skottie;
@@ -23,27 +24,24 @@ internal sealed class Slot<TKey, TValue>(Action<TValue> release, Action<TKey>? r
     private System.Collections.Generic.Dictionary<TKey, (TKey Owner, TValue Value)> _live = [];
     private System.Collections.Generic.Dictionary<TKey, (TKey Owner, TValue Value)> _aging = [];
 
-    internal Seq<TValue> Values {
-        get {
-            lock (_gate) return toSeq(_live.Values.Concat(_aging.Values)).Map(static held => held.Value).Strict();
-        }
+    internal Option<TValue> Find(TKey key) {
+        lock (_gate) return Found(key);
     }
 
-    internal Option<TValue> Find(TKey key) {
-        lock (_gate) return _live.TryGetValue(key, out (TKey Owner, TValue Value) live) ? Some(live.Value)
+    private Option<TValue> Found(TKey key)
+        => _live.TryGetValue(key, out (TKey Owner, TValue Value) live) ? Some(live.Value)
             : _aging.Remove(key, out (TKey Owner, TValue Value) aged) ? Some(Added(aged.Owner, aged.Value)) : None;
-    }
 
     internal TValue GetOrAdd(TKey key, Func<TValue> make) {
-        lock (_gate) return Find(key).IfNone(() => Added(key, make()));
+        lock (_gate) return Found(key).IfNone(() => Added(key, make()));
     }
 
     internal Fin<TValue> GetOrAdd(TKey key, Func<Fin<TValue>> make) {
-        lock (_gate) return Find(key).Match(Some: Fin.Succ, None: () => make().Map(made => Added(key, made)));
+        lock (_gate) return Found(key).Match(Some: Fin.Succ, None: () => make().Map(made => Added(key, made)));
     }
 
     internal Fin<TValue> GetOrAdd(TKey key, Func<TKey, Fin<TKey>> acquire, Func<TKey, Fin<TValue>> make) {
-        lock (_gate) return Find(key).Match(Some: Fin.Succ, None: () => acquire(key).Bind(owner =>
+        lock (_gate) return Found(key).Match(Some: Fin.Succ, None: () => acquire(key).Bind(owner =>
             Try.lift(() => make(owner)).Run().BiMap(
                 Succ: value => Added(owner, value),
                 Fail: error => { relinquish?.Invoke(owner); return error; })));
@@ -92,19 +90,20 @@ internal sealed class PaintCache : IDisposable {
             Hinting = properties.IsUseDeviceIndependentFonts ? SKFontHinting.None : SKFontHinting.Slight,
             SubpixelPositioning = true,
         };
-        Blobs = run => TextBlobs.GetOrAdd(run, () => Blob(run));
-        _sceneSlots = [TextOutlines, TextBlobs, Outlines, Interiors, Contours, Sprites, Levels, Labels, Slopes, Arts, Decoded, Pictures];
-        _frameSlots = [Filters, Brushes, Valued, Dots, Stamps, Fields, Glyphs, MotionFrames, Shadows, Casts, Strokes, Fades, Opacities, Tints, Solids];
+        _sceneSlots = [TextOutlines, Outlines, Interiors, Contours, Sprites, Levels, Labels, Slopes, Arts, Decoded, Pictures];
+        _frameSlots = [Filters, Brushes, Valued, Dots, Stamps, Fields, Glyphs, MotionFrames, Shadows, Casts, Strokes, Fades, Opacities, Tints, Solids,
+            Drafts, TextBlobs, GlyphPaints, TextRules, BackdropFilters, GlassRims];
         Precision = target.BytesPerPixel < 8 ? SKCanvasSaveLayerRecFlags.F16ColorType : SKCanvasSaveLayerRecFlags.None;
     }
 
     internal TextPaintOptions Raster { get; }
     internal SKColorSpace Space { get; }
     internal SKCanvasSaveLayerRecFlags Precision { get; }
-    internal Func<Typeset.Run, Option<SKTextBlob>> Blobs { get; }
     internal Seq<Unicolour> Series => _retained.Map(static held => held.Series).IfNone([]);
 
-    private Option<SKTextBlob> Blob(Typeset.Run run) {
+    internal Option<SKTextBlob> Blob(Typeset.Run run) => TextBlobs.GetOrAdd(run, () => Positioned(run));
+
+    private Option<SKTextBlob> Positioned(Typeset.Run run) {
         using SKFont font = new(run.Typeface, run.FontSize) { Edging = Raster.Edging, Hinting = Raster.Hinting, Subpixel = Raster.SubpixelPositioning };
         using SKTextBlobBuilder builder = new();
         builder.AddPositionedRun(run.Glyphs.Span, font, run.Positions.Span);
@@ -140,6 +139,12 @@ internal sealed class PaintCache : IDisposable {
     private Slot<(float Alpha, Option<SKImageFilter> Filter), SKPaint> Opacities { get; } = new(Release);
     private Slot<SKColorF, SKPaint> Tints { get; } = new(Release);
     private Slot<(SKColorF Color, Option<SKBlender> Blend), SKPaint> Solids { get; } = new(Release);
+    private Slot<(LayoutNode.Text Layout, TextSelection Selection), (Typeset Set, Inking Ink)> Drafts { get; } = new(static _ => { });
+    private Slot<(SKColorF Color, float Width, float Blur, float Dash), SKPaint> GlyphPaints { get; } = new(Release);
+    internal Slot<(Typeset Set, int Run, UnderlineStyle Underline, StrikeThroughStyle Strike),
+        Seq<(float Position, float Weight, bool Dashed, Seq<(float Start, float End)> Segments)>> TextRules { get; } = new(static _ => { });
+    internal Slot<(FillKey Fill, Backdrop Backdrop, Option<Material.Image> Map), Option<SKImageFilter>> BackdropFilters { get; } = new(Release);
+    internal Slot<(GlassStyle Style, bool Dark, Material.Image Map, SKRect Frame), Option<SKPaint>> GlassRims { get; } = new(Release);
 
     private static void Release(IDisposable held) => held.Dispose();
 
@@ -196,6 +201,25 @@ internal sealed class PaintCache : IDisposable {
 
     internal SKPaint Solid(SKColorF color, Option<SKBlender> blend) => Solids.GetOrAdd((color, blend), () => new SKPaint { IsAntialias = true, ColorF = color, Blender = blend.ValueUnsafe() });
 
+    internal (Typeset Set, Inking Ink) Draft(LayoutNode.Text layout, TextSelection selection, Shaping shaping)
+        => Drafts.GetOrAdd((layout, selection), () => {
+            (Passage passage, Inking ink) = Typesetting.Composed(shaping, layout.Inner, layout.Written with { Spans = [selection.Text] },
+                Some(selection), layout.Cascade.Theme.Host.Format.Culture);
+            Typeset set = layout.Typeset.Paragraph.Passage == passage ? layout.Typeset : new Paragraph(passage).At(layout.Typeset.Width);
+            return (set, ink);
+        });
+
+    internal SKPaint GlyphPaint(SKColorF color, float width = 0f, float sigma = 0f, float dashLength = 0f)
+        => GlyphPaints.GetOrAdd((color, width, sigma, dashLength), () => {
+            using SKMaskFilter? blur = sigma > 0f ? SKMaskFilter.CreateBlur(SKBlurStyle.Normal, sigma) : null;
+            using SKPathEffect? dash = dashLength > 0f ? SKPathEffect.CreateDash([dashLength, dashLength], dashLength) : null;
+            return new SKPaint {
+                ColorF = color, IsAntialias = Raster.Edging is not SKFontEdging.Alias,
+                Style = width > 0f ? SKPaintStyle.Stroke : SKPaintStyle.Fill,
+                StrokeWidth = width, StrokeCap = SKStrokeCap.Square, StrokeJoin = SKStrokeJoin.Round, MaskFilter = blur, PathEffect = dash,
+            };
+        });
+
     internal Option<SKPicture> Glyph(OutlineKey key, SKColorF color)
         => Outline.Keyed(Outlines, key).ToOption().Map(outline => Glyphs.GetOrAdd((key, color), () => Recorded(key.Frame, canvas => outline.Draw(canvas, Solid(color, None)))));
 
@@ -233,7 +257,6 @@ internal sealed class PaintCache : IDisposable {
 
     private Fin<Unit> Retained(Painting painting, Seq<LayoutNode> roots, float scale) {
         Seq<LayoutNode> drawn = roots.Bind(static layout => layout.Preorder).Strict();
-        drawn.Choose(static layout => layout.TextNode).Bind(static text => text.Typeset.Lines).Bind(static line => line.Runs).Iter(held => TextBlobs.Find(held.Run));
         _retained = None;
         _sceneSlots.Iter(static slot => slot.Evict());
         Decoding media = _media.GetValue(painting.Shaping, shaping => new Decoding(_target, shaping, info => Optional(Offscreen(info))));
@@ -275,20 +298,19 @@ internal sealed class PaintCache : IDisposable {
                           from keyword in row.Keywords
                           select (keyword, (SKColor)color)));
 
-    internal Unit Framed(PaintPass pass) {
-        _frameSlots.Iter(static slot => slot.Evict());
-        return _retained.Iter(held => toSeq(held.Art.Values).Filter(static shown => shown.Animated).Distinct().Iter(shown => shown.Seek(pass.Painting.Now)));
-    }
+    internal Unit Framed() => _frameSlots.Iter(static slot => slot.Evict());
 
     internal Option<LoadedMedia> Art(LayoutNode layout, Icon.Art source) => _retained.Bind(held => held.Art.Find((layout, source)));
 
     internal Option<SKPicture> ArtFrame(LayoutNode layout, Icon.Art source, NodaTime.Duration now)
-        => Art(layout, source).Bind(held => held switch {
-            LoadedMedia.Lottie { Motion: var motion } => Some(MotionFrames.GetOrAdd((motion, now), () => {
+        => Art(layout, source).Bind(held => {
+            if (held is LoadedMedia.Lottie { Motion: var motion }) return Some(MotionFrames.GetOrAdd((motion, now), () => {
                 SKRect bounds = SKRect.Create(motion.Size);
+                held.Seek(now);
                 return Recorded(bounds, canvas => motion.Render(canvas, bounds));
-            })),
-            LoadedMedia.Picture or LoadedMedia.Smil => held.Still,
+            }));
+            _ = held.Seek(now);
+            return held.Still;
         });
 
     internal Option<SKImage> Frame(LayoutNode layout, View.Image image, NodaTime.Duration now)

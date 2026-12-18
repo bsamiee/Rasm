@@ -870,7 +870,6 @@ addopts                          = [
     "--disable-socket",
     "--allow-unix-socket",
 ]
-benchmark_storage                = ".artifacts/pytest-benchmark"
 cache_dir                        = ".cache/.build/pytest"
 collect_imported_tests           = false
 empty_parameter_set_mark         = "fail_at_collect"

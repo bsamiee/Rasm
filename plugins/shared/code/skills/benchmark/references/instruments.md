@@ -18,7 +18,7 @@ Memory quantities move apart, so a result names one of them:
 - Resident memory rises by whole pages and allocator arenas and falls late, so small operations read zero or one arena
 - Lifetime peak of a process never falls, so cases sharing a process all read their largest, and larger setup hides an operation
 - Units of one system call differ across systems (bytes, kibibytes), and a reader converts at the boundary
-- Runtime and process readings that part by a growing amount locate memory outside the runtime's heap, and both stay in the record
+- Runtime and process readings that part by a growing amount locate memory outside the runtime's heap, and both stay in the report
 - Operations spawning processes are read over their whole tree
 
 ### [01.1]-[ALLOCATION]

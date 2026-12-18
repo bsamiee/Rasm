@@ -124,11 +124,13 @@ public sealed class MotionTests(Fixtures fixtures) {
 
     [Fact]
     public void TwoPointUpTurningToItsOppositeStaysUnitAndClosesTheHalfTurnEvenly()
-        => ModelGrid.Turn.Select(ModelGrid.Fraction).Sample(static (turn, t) => {
-            CameraLens.TwoPoint near = new(Math.PI / 4d, turn.Axis / turn.Axis.Length);
-            CameraLens.TwoPoint shown = Assert.IsType<CameraLens.TwoPoint>(near.Toward(near with { Up = -near.Up })(t));
+        => ModelGrid.Direction.Select(ModelGrid.Fraction).Sample(static (up, t) => {
+            CameraLens.TwoPoint near = new(double.Pi / 4d, up);
+            CameraLens.TwoPoint shown = Assert.IsType<CameraLens.TwoPoint>(near.Toward(near with { Up = -up })(t));
+            double traveled = double.Atan2(Vector3d.CrossProduct(up, shown.Up).Length, up * shown.Up);
+
             Assert.Equal(1d, shown.Up.Length, s_close.Angle);
-            Assert.Equal((1d - t) * Math.PI, Vector3d.VectorAngle(shown.Up, -near.Up), s_close.Angle);
+            Assert.Equal(t * double.Pi, traveled, s_close.Angle);
         });
 
     private static CameraPose Shift(CameraPose pose, Vector3d offset) => pose with { Frame = pose.Frame with { Origin = pose.Frame.Origin + offset }, Target = pose.Target + offset };

@@ -22,7 +22,7 @@ internal sealed partial class RuiReason : IFaultReason {
     public static readonly RuiReason Ambiguous = new("RUI0009", "declares more than one plug-in definition");
     public static readonly RuiReason Refused = new("RUI0010", "assigns an option its command lacks, or a value the option refuses");
     public static readonly RuiReason Ignored = new("RUI0011", "ends in mac, win, or linux, which Rhino reads as a file of that system alone");
-    public static readonly RuiReason Linked = new("RUI0012", "holds a link to a toolbar of another file, which a menu cannot show");
+    public static readonly RuiReason Linked = new("RUI0012", "links to a toolbar from a menu, which cannot show a toolbar flyout");
 
     public string Message { get; }
 }

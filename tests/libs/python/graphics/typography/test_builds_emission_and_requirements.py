@@ -1,5 +1,6 @@
 """Shaping binaries, corpora, expectations, end-to-end font construction/WOFF2, feature emission chunking, remaining requirements, and `verified`."""
 
+from functools import partial
 from io import BytesIO
 
 from expression import NOTHING, Some
@@ -10,6 +11,7 @@ import pytest
 
 from rasm.records import Reason
 from rasm.testing import refused, settled
+from rasm.testing.bench import fixture_cache_filter
 from rasm.testing.fonts import draw_ttf, probe_font
 from rasm.typography.builds import compressed, constructed, metered
 from rasm.typography.faces.coverage import Coverage
@@ -44,6 +46,11 @@ type _Rect = tuple[int, int, int, int]
 
 NASKH = Face(family="Probe", style="Regular", genre=TextNaskh())
 BEH = {"uni0628": (600, ((0, 0, 600, 150), (265, -200, 335, -130)))}
+_BOUNDED = (
+    pytest.param(50, id="peak", marks=pytest.mark.limit_memory("16 MB")),
+    pytest.param(50, id="leaks", marks=pytest.mark.limit_leaks("0 B", filter_fn=fixture_cache_filter())),
+    pytest.param(50, id="objects", marks=pytest.mark.limit_leaked_objects()),
+)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -341,3 +348,22 @@ def test_identity_pairs_a_piece_across_the_fragment_floor_and_finds_a_lost_dot(c
     original = Binary(data=draw_ttf(BEH | {"uni062A": (600, teh), "uni0671": (300, (stem, head, (100, 850, 161, 870)))}))
     built = Binary(data=draw_ttf(BEH | {"uni062A": (600, teh[: 1 + dots]), "uni0671": (300, (stem, head, tail))}))
     assert tuple(subject for subject, _, _ in Identity().measured(built, original=original, corpus=msgspec.structs.replace(corpus, letters=tuple(cmap)))) == found
+
+
+# --- [MEMORY]
+
+
+@pytest.fixture(scope="module")
+def spelled() -> tuple[bytes, tuple[str, ...]]:
+    """Returns a probe font and a run of every five consecutive letters it draws, built outside the budgets that read them."""
+    data, _, codes = probe_font(22, with_features=True)
+    return data, tuple("".join(map(chr, codes[start : start + 5])) for start in range(len(codes)))
+
+
+@pytest.mark.parametrize("repeats", _BOUNDED)
+def test_shaped_through_a_warm_binary_stay_bounded_and_keep_nothing(spelled: tuple[bytes, tuple[str, ...]], repeats: int) -> None:
+    """Runs shaped again and again through one warm binary peak under 16 MB, each pass equal to the first, and keep no native or Python allocation and no object past each result."""
+    data, texts = spelled
+    shaped = partial(Binary(data=data).shaped, language="fa")
+    expected = tuple(map(shaped, texts))
+    assert all(tuple(map(shaped, texts)) == expected for _ in range(repeats))

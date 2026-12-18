@@ -1,14 +1,11 @@
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { availableParallelism } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { arch, platform, versions } from 'node:process';
 import { Suite } from '@rasm/benchmark/suite';
 import plugin from '@rasm/nx-vitest';
 import { bench } from '@rasm/nx-vitest/executors/bench/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Schema } from 'effect';
-import { expect, vi } from 'vitest';
-import { version } from 'vitest/node';
+import { expect } from 'vitest';
 import { test } from '#/vitest-workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -19,8 +16,7 @@ const RUN = '{ iterations: 2, time: 0, warmupIterations: 0, warmupTime: 0 }';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const written = (root: string, project: string) => Schema.decodeSync(Schema.fromJsonString(Suite))(readFileSync(join(root, '.artifacts/vitest', project, 'bench', `${project}.json`), 'utf-8'));
-const metered = (metric: string) => `import { pid } from 'node:process';\nimport { it } from 'vitest';\n\nit('metered', ({ bench, task }) => {\n    Object.assign(task.meta, { benchmarks: { kernel: { digest: 'ok', metrics: { ${metric} } } } });\n    return bench('kernel', () => 1 + 1).run(${RUN});\n});\n`;
+const written = (root: string, project: string) => Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ head: Suite })))(readFileSync(join(root, '.artifacts/vitest', project, 'bench', `${project}.json`), 'utf-8')).head;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -48,37 +44,5 @@ test('fails with the error a benchmark throws', async ({ workspace }) => {
         .write({ ...ROOT, 'libs/a/package.json': '{ "name": "a", "type": "module" }', 'libs/a/vitest.config.ts': 'export default {};\n', 'libs/a/broken.bench.ts': `import { it } from 'vitest';\n\nit('throws', ({ bench }) => bench('boom', () => { throw new Error('boom'); }).run(${RUN}));\n` })
         .graph(plugin);
 
-    await expect(workspace.execute(bench, { graph, project: 'a', target: 'bench' })).rejects.toSatisfy(matchError(/boom/v));
-});
-
-test('merges the samples of every fresh-process round into the suite it writes', async ({ workspace }) => {
-    const graph = await workspace.write({ ...ROOT, 'libs/a/package.json': '{ "name": "a", "type": "module" }', 'libs/a/vitest.config.ts': 'export default {};\n', 'libs/a/process.bench.ts': metered('process_id: { samples: [pid] }') }).graph(plugin, OUTPUT);
-
-    await expect(workspace.execute(bench, { graph, project: 'a', target: 'bench', configuration: 'update' }, { rounds: 3 })).resolves.toMatchObject({ success: true });
-    expect(written(workspace.root, 'a').benchmarks.map(({ metrics }) => new Set(metrics['process_id']?.samples).size)).toStrictEqual([3]);
-});
-
-test('stores the baseline of a host benchmark under its ecosystem, host, and the Node, V8, and Vitest releases, and gates later runs on it', async ({ workspace }) => {
-    const graph = await workspace
-        .write({
-            ...ROOT,
-            'benchmarks/suite/package.json': '{ "name": "suite", "type": "module", "nx": { "metadata": { "host": "adobe" } } }',
-            'benchmarks/suite/vitest.config.ts': 'export default {};\n',
-            'benchmarks/suite/kernel.bench.ts': metered("leaked_handles: { samples: [Number(process.env['LEAKED'] ?? 0)], budget: 'zero-tolerance' }"),
-        })
-        .graph(plugin, OUTPUT);
-    const task = { graph, project: 'suite', target: 'bench' };
-    const host = join(workspace.root, 'benchmarks/baselines/adobe', [platform, arch, availableParallelism()].join('-'));
-
-    await expect(workspace.execute(bench, task, { rounds: 1 })).rejects.toSatisfy(matchError(/--updateBaseline/v));
-
-    const unstored = existsSync(host);
-    await workspace.execute(bench, { ...task, configuration: 'update' }, { rounds: 1 });
-    workspace.committed();
-    const toolchains = readdirSync(host);
-    const held = await workspace.execute(bench, task, { rounds: 1 });
-    vi.stubEnv('LEAKED', '1');
-
-    await expect(workspace.execute(bench, task, { rounds: 1 })).rejects.toSatisfy(matchError(/zero-tolerance/v));
-    expect([unstored, toolchains.map(decodeURIComponent), readdirSync(join(host, ...toolchains)), held]).toMatchObject([false, [['node', versions.node, 'v8', versions.v8, 'vitest', version].join('-')], ['suite.json'], { success: true }]);
+    await expect(workspace.execute(bench, { graph, project: 'a', target: 'bench', configuration: 'smoke' })).rejects.toSatisfy(matchError(/boom/v));
 });

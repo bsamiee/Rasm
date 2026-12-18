@@ -42,11 +42,12 @@ constexpr metal::sampler linear_zero(metal::coord::pixel, metal::filter::linear,
     metal::texture2d<float, metal::access::sample> coarse [[texture(2)]],
     constant Bloom_merge& parameters [[buffer(0)]],
     const uint2 position [[thread_position_in_grid]]) {
-    const float2 scale = float2(texture_extent(coarse)) / float2(texture_extent(output));
-    const float2 center = (float2(position) + 0.5F) * scale;
-    const auto tap = [&](const float2 at, const float weight) __attribute__((always_inline)) { return metal::float2x4(float4(coarse.sample(linear_clamp, at).rgb, 1.0F) * weight, float4(weight)); };
-    const float3 glow = blur_kawase<true>(tap, center, scale).rgb;
-    output.write(float4(metal::mix(fine.read(position).rgb, float3(parameters.tint) * glow, parameters.weight), 0.0F), position);
+    const auto expanded = [&] {
+        const float2 uv = (float2(position) + 0.5F) / float2(texture_extent(output));
+        const float3 glow = float3(parameters.tint) * cubic_bspline(coarse, uv).rgb;
+        return parameters.weight == 1.0F ? glow : metal::mix(fine.read(position).rgb, glow, parameters.weight);
+    };
+    output.write(float4(parameters.weight == 0.0F ? fine.read(position).rgb : expanded(), 0.0F), position);
 }
 
 [[kernel]] void ghost_copies(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -63,12 +64,14 @@ constexpr metal::sampler linear_zero(metal::coord::pixel, metal::filter::linear,
         const float2 delta = scale == 0.0F ? float2(0.0F) : offset / scale;
         const auto source = [&](const float shift) __attribute__((always_inline)) {
             const float2 at = metal::fma(delta, float2(1.0F + shift), center);
-            return metal::mix(narrow.sample(linear_zero, at).rgb, wide.sample(linear_zero, at).rgb, place);
+            return place == 0.0F   ? narrow.sample(linear_zero, at).rgb
+                   : place == 1.0F ? wide.sample(linear_zero, at).rgb
+                                   : metal::mix(narrow.sample(linear_zero, at).rgb, wide.sample(linear_zero, at).rgb, place);
         };
-        const float3 color = parameters.shift == 0.0F ? source(0.0F) : float3(source(-parameters.shift).r, source(0.0F).g, source(parameters.shift).b);
         const float3 tint = metal::select(float3(1.0F - parameters.modulation), float3(1.0F), copy % 3 == int3(0, 1, 2));
         const float fade = scale == 0.0F ? 0.0F : metal::saturate(1.0F - metal::length_squared(delta / center));
-        return tint * color * fade;
+        const auto dispersed = [&] { return parameters.shift == 0.0F ? source(0.0F) : float3(source(-parameters.shift).r, source(0.0F).g, source(parameters.shift).b); };
+        return fade > 0.0F ? tint * dispersed() * fade : float3(0.0F);
     };
     const auto sum = [&](const auto& self, const int copy, const float3 held) -> float3 {
         return copy < parameters.count ? self(self, copy + 1, held + copied(copy)) : held / float(metal::max(parameters.count, 1));

@@ -168,38 +168,40 @@ private struct SocketReply<Result: Decodable>: Decodable {
     @Test(.socketDirectory) func controlServerRejectsPeersOutsideConfiguredUID() async throws {
         let socketPath = FilePath(try #require(TemporaryDirectory.current).appending(component: "denied.sock").path(percentEncoded: false))
         let controller = WindowController(effects: { _ in })
-        let (failures, drop) = AsyncStream<WindowControlError>.makeStream()
-        defer { drop.finish() }
-        try await UnixSocket.withClient(at: socketPath, receiveTimeout: .seconds(2)) { ready in
-            try await controller.serve(at: socketPath, requestTimeout: .seconds(2), allowedUser: UserID(rawValue: Darwin.geteuid() &+ 1), onReady: ready, onDrop: { error in drop.yield(error) })
+        let dropped = Mutex<[WindowControlError]>([])
+        try await UnixSocket.withClient(at: socketPath, timeout: .seconds(2)) { ready in
+            try await controller.serve(
+                at: socketPath, requestTimeout: .seconds(2), allowedUser: UserID(rawValue: Darwin.geteuid() &+ 1), onReady: ready,
+                onDrop: { error in dropped.withLock { $0.append(error) } })
         } client: { peer in
-            let failure = try #require(await failures.first { _ in true })
-            expectNoDifference(failure.reason[case: \.rpc]?.reason[case: \.peer], UserID(rawValue: Darwin.geteuid()))
-            expectNoDifference(try peer.readLine(), Data())
+            #expect(try await peer.readLine() == nil)
         }
+        let failures = dropped.withLock { $0 }
+        #expect(failures.count == 1)
+        expectNoDifference(try #require(failures.first).reason[case: \.rpc]?.reason[case: \.peer], UserID(rawValue: Darwin.geteuid()))
     }
 
     @Test(.socketDirectory) func controlServerPreservesExecuteAndQuerySocketMethods() async throws {
         let socketPath = FilePath(try #require(TemporaryDirectory.current).appending(component: "allowed.sock").path(percentEncoded: false))
         let controller = WindowController(effects: { _ in })
-        try await UnixSocket.withClient(at: socketPath, receiveTimeout: .seconds(2)) { ready in
+        try await UnixSocket.withClient(at: socketPath, timeout: .seconds(2)) { ready in
             try await controller.serve(at: socketPath, requestTimeout: .zero, onReady: ready, onDrop: { Issue.record($0) })
         } client: { peer in
-            _ = try peer.writeAll(Data((#"{"jsonrpc":"2.0","id":1,"method":"execute","params":{"command":{"_tag":"tileBalance"}}}"# + "\n").utf8))
-            let executed = try JSONDecoder().decode(SocketReply<WindowControlReply>.self, from: peer.readLine())
+            let decoder = JSONDecoder()
+            try await peer.write(Data((#"{"jsonrpc":"2.0","id":1,"method":"execute","params":{"command":{"_tag":"tileBalance"}}}"# + "\n").utf8))
+            let executed = try decoder.decode(SocketReply<WindowControlReply>.self, from: #require(try await peer.readLine()))
             expectNoDifference(executed.id, 1)
             expectNoDifference(
                 executed.result,
                 .executed(summary: CommandExecutionSummary(command: .tileBalance, target: .focused, modifiers: [], resolvedWindowID: nil, frames: [], spaceSwitch: nil, focusedWindowID: nil)))
-            _ = try peer.writeAll(Data((#"{"jsonrpc":"2.0","id":2,"method":"query"}"# + "\n").utf8))
-            let queried = try JSONDecoder().decode(SocketReply<WindowControlReply>.self, from: peer.readLine())
+            let queries = [#"{"jsonrpc":"2.0","id":2,"method":"query"}"#, #"{"jsonrpc":"2.0","id":3,"method":"query","params":{"kind":"windows"}}"#]
+            try await peer.write(Data(queries.lazy.flatMap { ($0 + "\n").utf8 }))
+            var replies: [SocketReply<WindowControlReply>] = []
+            for _ in queries { replies.append(try decoder.decode(SocketReply<WindowControlReply>.self, from: #require(try await peer.readLine()))) }
+            let ordered = replies.sorted { $0.id < $1.id }
             let snapshot = await controller.snapshot
-            expectNoDifference(queried.id, 2)
-            expectNoDifference(queried.result, .desktop(snapshot: snapshot))
-            _ = try peer.writeAll(Data((#"{"jsonrpc":"2.0","id":3,"method":"query","params":{"kind":"windows"}}"# + "\n").utf8))
-            let selected = try JSONDecoder().decode(SocketReply<WindowControlReply>.self, from: peer.readLine())
-            expectNoDifference(selected.id, 3)
-            expectNoDifference(selected.result, .windows(items: snapshot.windows, projected: snapshot.projectedWindowIDs))
+            expectNoDifference(ordered.map(\.id), [2, 3])
+            expectNoDifference(ordered.map(\.result), [.desktop(snapshot: snapshot), .windows(items: snapshot.windows, projected: snapshot.projectedWindowIDs)])
         }
     }
 

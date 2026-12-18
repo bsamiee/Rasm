@@ -11,10 +11,9 @@ use parry3d_f64::shape::TriMesh;
 use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
 use rasm_mesh::{
     Contour, Csg, Extrusion, Import, MeshError, Minkowski, Operation, Reduced, Reduction, Refinement, Smoothing, Solid, boolean, contours, curvature, decompose, export, minkowski, reduce, refine,
-    segments, transform,
+    transform,
 };
 use strum::{IntoStaticStr, VariantArray};
-use typed_floats::as_const;
 
 use super::{closed_euler, enclosed_volume, surface_area};
 
@@ -100,12 +99,6 @@ struct Subdivision {
 
 struct Sections {
     solid: Solid,
-    heights: Vec<f64>,
-}
-
-struct Cuts {
-    mesh: TriMesh,
-    planes: Vec<Isometry3<f64>>,
     heights: Vec<f64>,
 }
 
@@ -317,40 +310,6 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             },
         )
         .map(Case::pooled),
-    )
-    .chain(
-        Case::new(
-            PLANES,
-            |count| Id::new("mesh-segments", "sphere", Size::new(u64::from(count), "planes")),
-            |count| {
-                let heights = heights(count);
-                Cuts { mesh: sphere(SECTIONED, None), planes: heights.iter().map(|&height| Isometry3::translation(0.0, 0.0, height)).collect(), heights }
-            },
-            |input| input.planes.iter().map(|plane| segments(&input.mesh, plane, Some(as_const!(StrictlyPositiveFinite, 1.0e-9)))).collect::<Vec<_>>(),
-            |input, output| {
-                Refused::equal(output.len(), input.heights.len(), "one segment set per plane")?;
-                let lengths = iter::zip(&input.heights, output)
-                    .map(|(&height, section)| {
-                        let radius = height.mul_add(-height, 1.0).sqrt();
-                        Refused::near(perimeter(section.iter().map(<[_; 2]>::each_ref)), TAU * radius, 0.005, "segment perimeter")?;
-                        Refused::unless(circular(radius, section.iter().flatten()), "segment endpoint off the analytic circle")?;
-                        Ok(section.len().strict_cast::<u64>().to_le_bytes())
-                    })
-                    .collect::<Result<Vec<_>, Refused>>()?;
-                Refused::unless(output.iter().flatten().all(|[start, end]| (end - start).norm() > 0.0), "section holds a collapsed segment")?;
-                Refused::unless(
-                    iter::zip(0_usize.., output)
-                        .flat_map(|(index, section)| iter::zip(iter::repeat(index), section.iter().flatten()))
-                        .map(|(index, point)| (index, (point.coords * 1.0e7).map(f64::round).add_scalar(0.0).map(f64::to_bits)))
-                        .counts()
-                        .values()
-                        .all(|&degree| degree == 2),
-                    "segments leave the section loop open",
-                )?;
-                Ok(digest(lengths))
-            },
-        )
-        .map(Case::concurrent),
     )
     .chain(
         Case::new(

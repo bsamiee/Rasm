@@ -22,7 +22,7 @@ struct Input: Hashable, Sendable {
             case .button(.left): "left button"
             case .button(.right): "right button"
             case .button(.center): "middle button"
-            case .button(let button): "button \(button.rawValue + 1)"
+            case .button(let button): "button \(button.rawValue)"
             case .hover: "hover"
             case .wheel(let by, let unit): "scroll \(by.coordinates) \(unit == .line ? "lines" : "pixels")"
             case .key(.special(let special)): "key \(special.rawValue)"
@@ -87,6 +87,11 @@ struct Input: Hashable, Sendable {
         let source: CGEventSource
         let events: [TimedEvent]
         let partials: [(index: Int, edge: ActionStep.Edge, clickState: Int64)]
+        let dwellAfterLastEvent: Duration
+
+        init(source: CGEventSource, events: [TimedEvent], partials: [(index: Int, edge: ActionStep.Edge, clickState: Int64)], dwellAfterLastEvent: Duration = .zero) {
+            (self.source, self.events, self.partials, self.dwellAfterLastEvent) = (source, events, partials, dwellAfterLastEvent)
+        }
     }
 
     let contact: Contact
@@ -95,6 +100,8 @@ struct Input: Hashable, Sendable {
     let modifiers: Set<Modifier>
     let schedule: Schedule
     let edges: Set<ActionStep.Edge>
+
+    var stationaryHover: Bool { contact == .hover && path.count == 1 }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -135,16 +142,16 @@ extension Input {
     ) throws(AutomationError) -> [TimedEvent] {
         let walked: [Double] = path.adjacentPairs().map { from, to in simd_distance(from.at, to.at) }.reductions(+)
         let (travelled, traced, pacing) = (walked.last ?? 0, walked.isEmpty ? [] : path.map(\.at), min(interval / 4, timing.maximumCadence))
+        let dragSteps =
+            switch (hold, travelled, timing.dragStepPoints) {
+            case (.zero, let distance, let step) where distance > 0 && step > 0:
+                Int(exactly: min(max((distance / step).rounded(.up), Double(timing.dragStepRange.lowerBound)), Double(timing.dragStepRange.upperBound)))
+                    ?? timing.dragStepRange.upperBound
+            default: 0
+            }
         let (travel, framed, least, cadence, strokes, spacing): (Double, [SIMD2<Double>], Int, Duration, [Stroke], Duration) =
             switch contact {
-            case .button:
-                (
-                    travelled, traced,
-                    max(
-                        walked.count,
-                        hold == .zero && travelled > 0 ? min(max(Int((travelled / timing.dragStepPixels).rounded(.up)), timing.dragStepRange.lowerBound), timing.dragStepRange.upperBound) : 0), pacing,
-                    [], .zero
-                )
+            case .button: (travelled, traced, max(walked.count, dragSteps), pacing, [], .zero)
             case .hover: (travelled, traced, walked.count, pacing, [], .zero)
             case .wheel(let by, _): (max(by.x.magnitude, by.y.magnitude), path.map(\.at), 1, pacing, [], .zero)
             case .key(let key):
@@ -237,6 +244,7 @@ extension Input {
                 }
             case .wheel(let by, let unit):
                 presses.flatMap { press -> [(offset: Duration, share: SIMD2<Double>, phase: CGScrollPhase)] in
+                    if unit == .pixel, press.edges == [.up] { return [(press.start, .zero, .ended)] }
                     let shares: [SIMD2<Double>] = (0...paced).map { index in (by * Double(index) / Double(paced)).rounded(.toNearestOrAwayFromZero) }.adjacentPairs().map { from, to in to - from }
                     let ended: [(offset: Duration, share: SIMD2<Double>, phase: CGScrollPhase)] = unit == .pixel && press.edges.contains(.up) ? [(press.start + span, .zero, .ended)] : []
                     return shares.indexed().map { index, share in (press.start + step * index, share, index == 0 && press.edges.contains(.down) ? .began : .changed) } + ended
@@ -277,7 +285,7 @@ extension Input {
             }
         }
         return try bracket(
-            Modifier.allCases.filter(modifiers.contains), holding: [],
+            Modifier.allCases.filter(modifiers.contains), holding: [], releasingAfter: stationaryHover ? (starts.last ?? .zero) + hold : .zero,
             around: proximity(.down, 1, path.first?.at, .zero) + generated + proximity(.up, 0, path.last?.at, generated.last?.offset ?? .zero), edges: edges, source: source
         ).map { offset, event throws(AutomationError) -> TimedEvent in
             switch event {
@@ -326,7 +334,8 @@ extension Input {
     }
 
     private func bracket(
-        _ added: [Modifier], holding base: CGEventFlags, around inner: [(offset: Duration, event: CGEvent?)], edges: Set<ActionStep.Edge>, source: CGEventSource?
+        _ added: [Modifier], holding base: CGEventFlags, releasingAfter minimum: Duration = .zero, around inner: [(offset: Duration, event: CGEvent?)], edges: Set<ActionStep.Edge>,
+        source: CGEventSource?
     ) -> [(offset: Duration, event: CGEvent?)] {
         let pressed: [(offset: Duration, event: CGEvent?)] =
             edges.contains(.down)
@@ -336,7 +345,7 @@ extension Input {
         let released: [(offset: Duration, event: CGEvent?)] =
             edges.contains(.up)
             ? zip(added.reversed(), added.reversed().reductions(base.union(CGEventFlags(added.map(\.key.flag)))) { held, modifier in held.subtracting(modifier.key.flag) }.dropFirst()).map {
-                modifier, held in (inner.last?.offset ?? hold, keyboard(modifier.key.code, .up, flags: held, source: source))
+                modifier, held in (max(minimum, inner.last?.offset ?? hold), keyboard(modifier.key.code, .up, flags: held, source: source))
             } : []
         return pressed + inner + released
     }

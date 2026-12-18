@@ -1,0 +1,102 @@
+{
+  "configurations": [
+    {
+      "id": "0663AD79-FCBD-4543-A5DD-C5A5DE8CDF29",
+      "name": "Test Scheme Action",
+      "options": {}
+    }
+  ],
+  "defaultOptions": {
+    "environmentVariableEntries": [
+      {
+        "key": "MTL_DEBUG_LAYER",
+        "value": "1"
+      },
+      {
+        "key": "MTL_SHADER_VALIDATION",
+        "value": "1"
+      },
+      {
+        "key": "MTL_SHADER_VALIDATION_DEFAULT_STATE",
+        "value": "none"
+      },
+      {
+        "key": "MTL_SHADER_VALIDATION_REPORT_TO_STDERR",
+        "value": "1"
+      },
+      {
+        "key": "MTL_SHADER_VALIDATION_ABORT_ON_FAULT",
+        "value": "1"
+      },
+      {
+        "key": "SWIFT_BACKTRACE",
+        "value": "enable=yes"
+      }
+    ],
+    "testInteropMode": "strict",
+    "testTimeoutsEnabled": true
+  },
+  "testTargets": [
+    {
+      "selectedTags": {
+        "tags": [
+          "metal"
+        ]
+      },
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "RenderingTests",
+        "name": "RenderingTests"
+      }
+    },
+    {
+      "selectedTags": {
+        "tags": [
+          "metal"
+        ]
+      },
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "WindowServerTests",
+        "name": "WindowServerTests"
+      }
+    },
+    {
+      "selectedTags": {
+        "tags": [
+          "metal"
+        ]
+      },
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "WindowControlTests",
+        "name": "WindowControlTests"
+      }
+    },
+    {
+      "selectedTags": {
+        "tags": [
+          "metal"
+        ]
+      },
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "EffectsTests",
+        "name": "EffectsTests"
+      }
+    },
+    {
+      "selectedTags": {
+        "tags": [
+          "metal"
+        ]
+      },
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "CanvasTests",
+        "name": "CanvasTests"
+      }
+    }
+  ],
+  "version": 1
+}

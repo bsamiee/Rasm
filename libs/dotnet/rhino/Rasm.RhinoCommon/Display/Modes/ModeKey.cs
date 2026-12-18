@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
 using System.Numerics;
@@ -49,8 +50,14 @@ public sealed record TechnicalStyle(TechnicalLine Line, Option<Color> Fixed, int
         HashMap<TechnicalLine, TechnicalStyle> selected = HashMap<TechnicalLine, TechnicalStyle>().AddOrUpdateRange(styles.Map(static style => (style.Line, style)));
         Seq<TechnicalStyle> lines = toSeq(selected.Values);
         int mask = lines.Filter(static style => style.Fixed.IsSome).Fold(0, static (bits, style) => bits | style.Line.Bit);
-        return (toSeq(TechnicalLine.Items).Map(line => Step.Set<DisplayModeDescription, bool>(
-                mode => line.Shown(mode.DisplayAttributes), (mode, shown) => line.Show(mode.DisplayAttributes, shown), selected.ContainsKey(line))),
+        Seq<(TechnicalLine Line, bool Visible)> visibility = toSeq(TechnicalLine.Items).Map(line => (line, selected.ContainsKey(line))).Strict();
+        Step<DisplayModeDescription> visible = DisplayModes.Attributes(attributes => visibility.Iter(held => held.Line.Show(attributes, held.Visible))) with {
+            Holds = Some<Func<DisplayModeDescription, bool>>(mode => {
+                DisplayPipelineAttributes attributes = mode.DisplayAttributes;
+                return visibility.ForAll(held => held.Line.Shown(attributes) == held.Visible);
+            }),
+        };
+        return ([visible],
             HashMap<ModeKey, ModeValue>((new(Section, "TechnicalUsageMask"), new ModeValue.Whole(mask)))
                 .AddOrUpdateRange(lines.Bind(static style => style.Fixed
                     .Map(color => (new ModeKey(Section, $"{style.Line.Prefix}Color"), (ModeValue)new ModeValue.Colour(color)))
@@ -79,6 +86,8 @@ public sealed record ModeKey(Option<string> Section, string Entry) {
     internal static ModeKey DerivedFrom { get; } = new(None, nameof(DerivedFrom));
     internal static ModeKey AddToMenu { get; } = new(None, nameof(AddToMenu));
     internal static ModeKey PipelineId { get; } = new(None, nameof(PipelineId));
+
+    internal bool IsRegistration => this == Name || this == Order || this == DerivedFrom || this == AddToMenu;
 }
 
 public closed record ModeValue {
@@ -199,11 +208,8 @@ public sealed partial record ModeTable(HashMap<ModeKey, string> Rows) {
             .ThenBy(static row => row.Key.Entry, StringComparer.Ordinal)
             .Select(static row => new ModeRow(row.Key.Section.ValueUnsafe(), row.Key.Entry, row.Value))];
 
-    internal string Serialized => JsonSerializer.Serialize(Ordered, DictionaryCodec.Options);
-
-    internal static Fin<ModeTable> Read(string stored)
-        => DictionaryCodec.Decoded(nameof(ModeTable), () => JsonSerializer.Deserialize<ModeRow[]>(stored, DictionaryCodec.Options))
-            .Map(static rows => new ModeTable(toHashMap(toSeq(rows).Map(static row => (new ModeKey(Optional(row.Section), row.Name), row.Value)))));
+    internal static ModeTable Of(IEnumerable<ModeRow> rows)
+        => new(toHashMap(rows.Select(static row => (new ModeKey(Optional(row.Section), row.Name), row.Value))));
 
     // --- [MERGES]
 
@@ -217,10 +223,27 @@ public sealed partial record ModeTable(HashMap<ModeKey, string> Rows) {
 
     internal ModeTable Owned => new(Rows.Filter(static (key, _) => key != ModeKey.Order && key != ModeKey.DerivedFrom));
 
-    internal ModeTable Since(ModeTable before) => new(Owned.Rows.Filter((key, text) => key != ModeKey.Name && before.Rows.Find(key) != Some(text)));
+    internal ModeTable Rebasing(ModeTable previous, ModeTable next)
+        => new ModeTable(next.Rows.Filter((key, _) => Rows.ContainsKey(key) || !previous.Rows.ContainsKey(key)))
+            .With(new ModeTable(Rows.Filter((key, value) => previous.Rows.Find(key) != Some(value))));
+}
 
-    internal bool Covers(ModeTable recorded) => !recorded.Rows.IsEmpty && recorded.Rows.ForAll((key, text) => Rows.Find(key) == Some(text));
+internal closed record ModeRecord {
+    internal sealed record Baseline(ModeTable Table) : ModeRecord;
+    internal sealed record Legacy(ModeTable Table) : ModeRecord;
 
+    public static string Encode(ModeTable baseline) => JsonSerializer.Serialize(new Profile { Rows = baseline.Ordered }, DictionaryCodec.Options);
+
+    public static Fin<ModeRecord> Decode(string stored)
+        => stored.AsSpan().TrimStart().StartsWith("[", StringComparison.Ordinal)
+            ? DictionaryCodec.Decoded(nameof(ModeRecord), () => JsonSerializer.Deserialize<ModeRow[]>(stored, DictionaryCodec.Options))
+                .Map<ModeRecord>(static rows => new Legacy(ModeTable.Of(rows)))
+            : DictionaryCodec.Decoded(nameof(ModeRecord), () => JsonSerializer.Deserialize<Profile>(stored, DictionaryCodec.Options))
+                .Map<ModeRecord>(static profile => new Baseline(ModeTable.Of(profile.Rows)));
+
+    private sealed record Profile {
+        public required ModeRow[] Rows { get; init; }
+    }
 }
 
 internal sealed record ModePatch(ModeTable Table, HashMap<ModeKey, ModeValue> Keys) {
@@ -233,7 +256,11 @@ internal sealed record ModePatch(ModeTable Table, HashMap<ModeKey, ModeValue> Ke
             Some: value => value.Holds(held, text),
             None: () => string.Equals(held, text, StringComparison.Ordinal)));
 
-    public bool Matches(ModeTable live, ModeTable owned) => owned.Rows.ForAll((key, text) => Matches(live, key, text));
+    public ModePatch Applying(ModeTable current, ModeTable target)
+        => new(target, Keys.Filter((key, _) => target.Rows.Find(key) != current.Rows.Find(key))
+            .AddOrUpdateRange(Seq(ModeKey.PipelineId, ModeKey.DerivedFrom).Choose(key =>
+                Conversions.Present(target.Rows.Find(key) != current.Rows.Find(key), key)
+                    .Bind(held => target.Rows.Find(held).Bind(parseGuid).Map(id => (held, (ModeValue)new ModeValue.Id(id)))))));
 
     public Fin<Unit> Verify(Guid id, ModeTable live)
         => toSeq(Keys.Keys)
@@ -245,10 +272,13 @@ internal sealed record ModePatch(ModeTable Table, HashMap<ModeKey, ModeValue> Ke
 }
 
 internal readonly record struct ModeRow(string? Section, string Name, string Value) {
-    internal int Length => (Section?.Length ?? 0) + Name.Length + Value.Length;
+    internal int Length => checked((Section?.Length ?? 0) + Name.Length + Value.Length);
 
-    internal unsafe rhino_mode_row Encoded(ushort* units) {
+    internal unsafe rhino_mode_row Encode(ushort* units) {
         int section = Section?.Length ?? 0;
+        Section.AsSpan().CopyTo(new Span<char>(units, section));
+        Name.AsSpan().CopyTo(new Span<char>(units + section, Name.Length));
+        Value.AsSpan().CopyTo(new Span<char>(units + section + Name.Length, Value.Length));
         return new() {
             section = new() { units = units, count = (nuint)section },
             key = new() { units = units + section, count = (nuint)Name.Length },

@@ -55,7 +55,7 @@ struct ThrottledLogHandlerTests {
         expectNoDifference(store.entries.last?.metadata["occurrences"]?.description, nil)
     }
 
-    @Test func evictsLeastRecentlyUsedEntryRatherThanOldestInserted() {
+    @Test func suppressedOccurrenceRefreshesRecencyBeforeEviction() {
         let store = InMemoryLogHandler()
         let logger = Logger(label: String(reflecting: Self.self)) { _ in ThrottledLogHandler(store, capacity: 2) }
         let alpha = NSError(domain: "LRU", code: 1)
@@ -65,13 +65,14 @@ struct ThrottledLogHandlerTests {
         logger.error("alpha 1", error: alpha)
         logger.error("beta 1", error: beta)
         logger.error("alpha 2", error: alpha)
-        logger.error("gamma 1", error: gamma)
-        logger.error("alpha 3", error: alpha)
-        logger.error("alpha 4", error: alpha)
         logger.error("beta 2", error: beta)
+        logger.error("alpha 3", error: alpha)
+        logger.error("gamma 1", error: gamma)
+        logger.error("alpha 4", error: alpha)
+        logger.error("beta after eviction", error: beta)
 
-        let summary = store.entries.map { entry in "\(entry.message):\(entry.metadata["occurrences"]?.description ?? "1")" }
-        expectNoDifference(summary, ["alpha 1:1", "beta 1:1", "alpha 2:2", "gamma 1:1", "alpha 4:4", "beta 2:1"])
+        expectNoDifference(store.entries.map { entry in entry.message.description }, ["alpha 1", "beta 1", "alpha 2", "beta 2", "gamma 1", "alpha 4", "beta after eviction"])
+        expectNoDifference(store.entries.map { entry in entry.metadata["occurrences"]?.description }, [nil, nil, "2", "2", nil, "4", nil])
     }
 
     @Test func recordsConcurrentLogsWithoutDroppingPowerOfTwoEmissions() async {

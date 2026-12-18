@@ -153,7 +153,7 @@ def main() -> None:
                 "no:randomly",
                 "-p",
                 "no:timeout",
-                *(("-p", "no:memray", "-p", "pytest_memray.plugin") if sys.platform != "win32" else ()),
+                *(("-p", "no:memray") if sys.platform != "win32" else ()),
             )
             if measured
             else ()

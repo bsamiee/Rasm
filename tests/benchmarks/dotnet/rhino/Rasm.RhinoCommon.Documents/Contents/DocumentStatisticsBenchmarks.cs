@@ -1,7 +1,6 @@
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 using Rasm.RhinoCommon.Documents.Contents;
-using Rhino;
 
 namespace Rasm.RhinoCommon.Documents.Benchmarks.Contents;
 
@@ -9,7 +8,7 @@ namespace Rasm.RhinoCommon.Documents.Benchmarks.Contents;
 
 [BenchmarkCategory("Contents")]
 public class DocumentStatisticsBenchmarks {
-    private RhinoDoc? _document;
+    private EnvIO? _scope;
     private IO<DocumentStatistics>? _read;
     private int _objects;
     private int _placements;
@@ -22,33 +21,23 @@ public class DocumentStatisticsBenchmarks {
     public int InstancesPerBlock { get; init; }
 
     [GlobalSetup]
-    public void Prepare() {
-        RhinoDoc document = RhinoBenchHost.OpenHeadlessDocument();
-        _document = document;
-        SceneSpec scene = new(CurveCount: Curves, InstancesPerBlock: InstancesPerBlock);
-        try {
-            _objects = RhinoBenchHost.OnMainThread(() => DeterministicFixtures.PopulateScene(document, scene).ObjectCount
-                + document.InstanceDefinitions.GetList(ignoreDeleted: true).Sum(static definition => definition.ObjectCount));
+    public void Prepare()
+        => _scope = RhinoBenchHost.OpenSession(RhinoBenchHost.HeadlessDocument, (document, _) => {
+            SceneSpec scene = new(CurveCount: Curves, InstancesPerBlock: InstancesPerBlock);
             _placements = scene.BlockDefinitionCount * scene.InstancesPerBlock;
+            int visible = scene.CurveCount + scene.SurfaceCount + scene.BrepCount + (scene.MeshResolution > 0 ? 1 : 0) + _placements;
+            _objects = visible + scene.BlockDefinitionCount * scene.ObjectsPerBlock;
+            SceneSummary populated = RhinoBenchHost.OnMainThread(() => DeterministicFixtures.PopulateScene(document, scene));
+            DigestValidator.Require(nameof(Prepare), populated.ObjectCount == visible);
             _read = DocumentStatistics.Read(document);
             _expected = Digest();
-        } catch {
-            _ = Optional(Interlocked.Exchange(ref _document, value: null)).Map(RhinoBenchHost.CloseDocument);
-            throw;
-        }
-    }
+        }).Scope;
 
     [Benchmark]
     public DocumentStatistics Read() => RhinoBenchHost.Run(DigestValidator.Required(_read));
 
     [GlobalCleanup]
-    public void Verify() {
-        try {
-            DigestValidator.RequireEqual(nameof(Read), _expected, Digest());
-        } finally {
-            _ = Optional(Interlocked.Exchange(ref _document, value: null)).Map(RhinoBenchHost.CloseDocument);
-        }
-    }
+    public void Verify() => RhinoBenchHost.CloseSession(ref _scope, IO.lift(() => DigestValidator.RequireEqual(nameof(Read), _expected, Digest())));
 
     private ulong Digest() {
         DocumentStatistics statistics = Read();

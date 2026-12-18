@@ -186,8 +186,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Refused::unless(iproduct!(&input.inside, 0..3).all(|(point, axis)| (start[axis] - SLACK..=last[axis] + SLACK).contains(&point[axis])), "bounds exclude an inside sample")?;
                 Ok(digest(iter::chain(start.iter(), last.iter()).map(|bound| bound.to_bits().to_le_bytes())))
             },
-        )
-        .map(Case::concurrent),
+        ),
     )
     .chain(
         Case::new(

@@ -111,7 +111,8 @@ internal sealed record PaintContext(SKMatrix Device) {
 
     private static RoleStyle Toned(LayoutNode layout, StyleState tone) => layout.Cascade.Resolve(layout.Style.Role, layout.Style.Phase.Marks.TryAdd(tone));
 
-    private Option<SKColorF> Painted(LayoutNode layout, RoleStyle style, ColorValue value) => style.Color(Seried(value, layout, style));
+    private Option<SKColorF> Painted(LayoutNode layout, RoleStyle style, ColorValue value)
+        => style.Color(layout.View.Style.Series.IsSome ? Seried(value, layout, style) : value);
 
     private ColorValue Seried(ColorValue value, LayoutNode layout, RoleStyle style)
         => value switch {
@@ -133,8 +134,9 @@ internal sealed record PaintContext(SKMatrix Device) {
 }
 
 internal sealed record PaintPass(PaintCache Cache, Painting Painting) {
-    internal float Clock => (float)Painting.Now.TotalSeconds;
     internal Option<(Option<SKImage> Image, SKRect Frame, SKMatrix Device)> Backdrop { get; init; }
+
+    internal NodaTime.Duration Time(LayoutNode layout) => layout.Style.Motion == MotionLevel.Full ? Painting.Now : NodaTime.Duration.Zero;
 
     internal PaintContext Context(SKMatrix device) => new(device) { Series = Cache.Series };
 
@@ -155,15 +157,15 @@ internal sealed record FillContext(PaintPass Pass, LayoutNode Layout, PaintConte
             inputs.Timed || inputs.Arts.Exists(icon => icon switch {
                 Icon.Art art => Pass.Cache.Art(Layout, art).Exists(static media => media.Animated),
                 Icon.Outlined => false,
-            }) ? Pass.Clock : 0f,
+            }) ? (float)Pass.Time(Layout).TotalSeconds : 0f,
             inputs.Pointing ? Pass.PointerAt(Layout) : None);
 
     internal PaintTarget Target
         => new(Frame, Color, length => Layout.Style[length], icon => icon switch {
-            Icon.Art art => Pass.Cache.ArtFrame(Layout, art, Pass.Painting.Now),
+            Icon.Art art => Pass.Cache.ArtFrame(Layout, art, Pass.Time(Layout)),
             Icon.Outlined { Shape: var shape } => Color(Layout.Style.Text).Bind(color => Pass.Cache.Glyph(OutlineKey.Glyph(shape, Layout, shape.Set.Box), color)),
         }) {
-            Corners = Layout.Corners, Clock = Pass.Clock, Pointer = Pass.PointerAt(Layout),
+            Corners = Layout.Corners, Clock = (float)Pass.Time(Layout).TotalSeconds, Pointer = Pass.PointerAt(Layout),
         };
 }
 
@@ -181,8 +183,11 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
 
     public IO<Unit> Draw(SKCanvas canvas, Painting painting, Seq<SKRect> damage) => Draw(canvas, painting, damage, None);
 
-    public IO<Unit> Draw(SKCanvas canvas, Painting painting, Seq<SKRect> damage, Option<(SKImage Image, SKRect Frame)> backdrop)
-        => IO.lift(() => Damaged(canvas, painting, damage, backdrop.Map(static held => (Some(held.Image), held.Frame))));
+    public IO<Unit> Draw(SKCanvas canvas, Painting painting, Seq<SKRect> damage, Option<(SKImage Image, SKRect Frame)> backdrop, bool nativeBackdrop = false)
+        => IO.lift(() => Damaged(canvas, painting, damage,
+            backdrop.Match(
+                Some: static held => Some((Image: Some(held.Image), held.Frame)),
+                None: () => nativeBackdrop ? None : Some((Image: Option<SKImage>.None, Frame: painting.Bounds)))));
 
     public IO<Unit> Composite(SKCanvas canvas, Painting painting, float opacity, bool nativeBackdrop)
         => IO.lift(() => {
@@ -209,7 +214,7 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
     }
 
     private static Unit Drawn(SKCanvas canvas, PaintPass pass) {
-        pass.Cache.Framed(pass);
+        pass.Cache.Framed();
         Grounded(canvas, pass, pass.Painting.Root);
         DrawNode(canvas, pass, pass.Painting.Root, pass.Context(canvas.TotalMatrix), SKPoint.Empty);
         pass.Painting.Overlays.Values.ToSeq().Iter(held => Overlaid(canvas, pass, held.Plot, held.Overlay));
@@ -268,8 +273,11 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
         SKRect local = SKRect.Create(layout.Frame.Size);
         RoleStyle style = layout.Style;
         Option<SKImageFilter> filter = layout.View.Style.Role.Filter(_ => !style.Filters.IsEmpty).Map(_ => new FillContext(pass, layout, context, local, 0))
-            .Bind(fill => pass.Cache.Filters.GetOrAdd(fill.Key(style.Inputs), () => Filter.Chained(style.Filters, fill.Target, layout.LocalSubtreeBounds)));
-        pass.Cache.Opacity(alpha, filter).Iter(paint => canvas.SaveLayer(new SKCanvasSaveLayerRec { Paint = paint, Flags = pass.Cache.Layer(style.Cascaded.Blend) }));
+            .Bind(fill => pass.Cache.Filters.GetOrAdd(fill.Key(style.FilterInputs),
+                () => Filter.Chained(style.Filters, fill.Target, layout.LocalSubtreeBounds)));
+        pass.Cache.Opacity(alpha, filter).Iter(paint => canvas.SaveLayer(new SKCanvasSaveLayerRec {
+            Bounds = layout.LocalSubtreeBounds, Paint = paint, Flags = pass.Cache.Layer(style.Cascaded.Blend),
+        }));
         layout.View.Behavior.Link.Iter(link => canvas.DrawUrlAnnotation(local, link.AbsoluteUri).Dispose());
         _ = Backdrops.Drawn(canvas, pass, layout, context, local);
         bool filled = layout.HasBackground && pass.Outlined(layout, local, 0f).Exists(shape => Background(canvas, pass, layout, context, local, shape));
@@ -285,14 +293,14 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
                     Figure.Path or Figure.Region or Figure.Curve or Figure.Graph or Figure.Grid or Figure.Points or Figure.Bars or Figure.Box or Figure.Field => None,
                 }).Map(label => Marks.Label(canvas, pass, text, context, label, color))
                     || text.Inking.Stroked.Map(width => Outlined(canvas, pass, text, color, width)))
-                    .IfNone(() => Typesetting.Paint(canvas, text.Typeset, text.Inking, text.Origin, pass.Cache.Raster, color, pass.Cache.Blobs)))
+                    .IfNone(() => Typesetting.Paint(canvas, text.Typeset, text.Inking, text.Origin, color, pass.Cache)))
                     .IfNone(unit)),
             LayoutNode.Box => layout.View switch {
                 View.Native => fun(() => canvas.DrawRect(local, s_clearPaint))(),
                 View.Mark mark => context.Plot.Iter(plot => Marks.Mark(canvas, pass, layout, context,
                     pass.Painting.Tweens.Find(layout.Path).Bind(static held => held.Figure).IfNone(mark.Figure), plot)),
                 View.Glyph { Icon: var icon } => Glyphed(canvas, pass, layout, context, icon),
-                View.Image image => pass.Cache.Frame(layout, image, pass.Painting.Now).Iter(source => Pictured(canvas, pass, layout, context, image, source,
+                View.Image image => pass.Cache.Frame(layout, image, pass.Time(layout)).Iter(source => Pictured(canvas, pass, layout, context, image, source,
                     layout.Pictured(image))),
                 View.Flex or View.Grid or View.List or View.Scroll or View.Layers or View.Fitted or View.Overflowing or View.Opening or View.Plotted or View.Text
                     or View.Component => unit,
@@ -359,7 +367,7 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
                 && style.Solid.Bind(value => context.Color(value,
                     layout)).ForAll(solid => solid.Contrast(layout.Cascade.Background) < layout.Cascade.Theme.Theme.Palette.Contrast.Mark)))
             .Iter(held => style.Strokes.Iter(stroke => context.Color(held.Bounding ? s_mark : stroke.Color, layout)
-                .Iter(color => held.Rim.Draw(canvas, pass.Cache.Stroke(stroke, color, style[StyleLength.Stroke], 0u, pass.Clock, None)))));
+                .Iter(color => held.Rim.Draw(canvas, pass.Cache.Stroke(stroke, color, style[StyleLength.Stroke], 0u, (float)pass.Time(layout).TotalSeconds, None)))));
         return !fills.IsEmpty;
     }
 
@@ -378,18 +386,16 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
     private static Unit Glyphed(SKCanvas canvas, PaintPass pass, LayoutNode layout, PaintContext context, Icon icon)
         => icon switch {
             Icon.Art art => pass.Cache.Art(layout, art).Map(media => (Media: media, Fitted: media.Fitted(layout.ContentBox))).Iter(held => held.Media.Draw(canvas,
-                SKRect.Create(context.Pen(layout.Style).Snapped(held.Fitted.Location), held.Fitted.Size), pass.Cache.Tint(art,
+                SKRect.Create(context.Pen(layout.Style).Snapped(held.Fitted.Location), held.Fitted.Size), pass.Time(layout), pass.Cache.Tint(art,
                     () => context.Color(layout.Style.Text, layout)))),
             Icon.Outlined { Shape: var shape } => Outline.Keyed(pass.Cache.Outlines, OutlineKey.Of(shape, layout, SKRect.Create(layout.Frame.Size), 0f)).ToOption()
                 .Iter(outline => context.Color(layout.Style.Text, layout).Iter(color => outline.Draw(canvas, pass.Cache.Solid(color, layout.Style.Cascaded.Blend)))),
         };
 
     private static Unit Drafted(SKCanvas canvas, PaintPass pass, LayoutNode.Text text, PaintContext context, TextSelection draft) {
-        (Passage passage, Inking inking) = Typesetting.Composed(pass.Painting.Shaping, text.Inner, text.Written with { Spans = [draft.Text] }, Some(draft),
-            text.Cascade.Theme.Host.Format.Culture);
-        Typeset set = new Paragraph(passage).At(text.Typeset.Width);
+        (Typeset set, Inking inking) = pass.Cache.Draft(text, draft, pass.Painting.Shaping);
         return context.Color(text.Style.Text, text).IfSome(color => {
-            Typesetting.Paint(canvas, set, inking, text.Origin, pass.Cache.Raster, color, pass.Cache.Blobs);
+            Typesetting.Paint(canvas, set, inking, text.Origin, color, pass.Cache);
             draft.Caret.Map(set.Caret).Iter(caret => canvas.DrawLine(text.Origin.X + caret.Left, text.Origin.Y + caret.Top, text.Origin.X + caret.Left,
                 text.Origin.Y + caret.Bottom, pass.Cache.Solid(color, None)));
         });

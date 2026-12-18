@@ -1,6 +1,6 @@
 import { Workload } from '@rasm/bench/workload';
 import { Listbox } from '@rasm/web-ui/collection/listbox';
-import { Array, Effect, identity, Schema } from 'effect';
+import { Array, Effect, Schema } from 'effect';
 import { BrowserHost } from 'effect/ui/html';
 import { assert, describe, it } from 'vitest';
 
@@ -59,7 +59,6 @@ describe('@rasm/web-ui', () => {
                             assert.deepStrictEqual([rows, first], [count, leading(forward)]);
                             assert.isAbove(height, 0);
                         },
-                        cost: identity,
                     }),
                     workload('listbox.setProps rows', {
                         work: ({ root, node, forward, reversed }) =>
@@ -73,7 +72,6 @@ describe('@rasm/web-ui', () => {
                             assert.deepStrictEqual([flipped.rows, flipped.first, restored.rows, restored.first], [count, leading(reversed), count, leading(forward)]);
                             assert.strictEqual(flipped.height, restored.height);
                         },
-                        cost: identity,
                     }),
                 ]),
             );

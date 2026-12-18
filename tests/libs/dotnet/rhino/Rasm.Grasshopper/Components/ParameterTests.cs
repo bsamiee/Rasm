@@ -5,6 +5,7 @@ using Grasshopper2.Data.Meta;
 using Grasshopper2.Doc;
 using Grasshopper2.Parameters;
 using Grasshopper2.UI.Canvas;
+using Grasshopper2.Undo.Actions;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Objects;
 using Rasm.Grasshopper.Parameters;
@@ -16,15 +17,16 @@ using Xunit;
 namespace Rasm.Grasshopper.Tests.Components;
 
 internal sealed class Doubled : IDefined<ObjectDefinition> {
+    private enum Part { Value }
+
     internal static ConditionalWeakTable<IDocumentObject, Atom<Seq<bool>>> Lifetimes { get; } = [];
 
     public static ObjectDefinition Definition { get; } = new ParameterDefinition<double>(
         new(0xb1ca3072, 0x516f, 0x4ae4, 0xa4, 0x34, 0xa1, 0x3a, 0xeb, 0x0e, 0x56, 0xf7)) {
         Collected = static tree => IO.lift(environment => tree.ConvertItems(static value => value * 2, token: environment.Token)),
-        Grip = new Grip<double>(
-            static value => new BoundingBox(new Point3d(value, 0, 0), new Point3d(value, 0, 0)),
-            static (value, _) => Some(new Point3d(value, 0, 0)),
-            static (_, hit, motion) => hit.X + motion.X),
+        Grip = new Grip<double, Part>(
+            static value => [new GripPoint<Part>(Part.Value, new Point3d(value, 0, 0))],
+            static (_, _, point) => Fin.Succ(point.X)),
         Attached = static owner =>
             from events in IO.lift(() => Lifetimes.GetValue(owner, static _ => Atom(Seq<bool>())))
             from attached in IO.lift(() => events.Swap(static rows => rows.Add(true)))
@@ -46,21 +48,24 @@ public sealed class ParameterTests(Fixtures fixtures) {
                 IParameter<double> parameter = Definition.Create<Doubled, IParameter<double>>();
                 Assert.True(document.Objects.Add(parameter));
                 Paths paths = Paths.CreateConsecutive(3, new Grasshopper2.Data.Path(7, 4), 1);
-                parameter.PersistentData = Garden.TreeFromArrays<double>(paths, [[9, 0], [], [0, 2]],
+                parameter.PersistentData = Garden.TreeFromArrays<double>(paths, [[9, 2], [], [0, 2]],
                     [[MetaData.Empty, new(("Hidden", true))], [], [MetaData.Empty, MetaData.Empty]], [[false, false], [], [true, false]]);
                 IDragAware grip = Assert.IsType<IDragAware>(parameter, exactMatch: false);
-                DragRay ray = new(view.ActiveViewport, new Line(new Point3d(0, 0, 10), new Point3d(0, 0, -10)), DragPickingMode.Default);
+                DragRay ray = new(view.ActiveViewport, new Line(new Point3d(2, 0, 10), new Point3d(2, 0, -10)), DragPickingMode.OneObject);
                 Assert.True(grip.HitShape(ray, static meta => meta?.ContainsName("Hidden") is true, out DragHit? picked));
                 DragHit hit = Assert.IsType<DragHit>(picked);
                 Assert.Equal(new Site(paths[2], 1), hit.Site);
+                Assert.NotNull(hit.Tag);
+                parameter.AddUndoRecord(("Drag", "Shape"), new PersistentDataAction(parameter, Guid.Empty));
                 Assert.True(grip.DragShape(Vector3d.XAxis, hit));
                 Assert.True(grip.DragShape(5 * Vector3d.XAxis, hit));
-                Assert.Equal([9d, 0d, 7d], parameter.PersistentData.NonNullItems);
+                Assert.False(grip.DragShape(5 * Vector3d.XAxis, hit));
+                Assert.Equal([9d, 2d, 7d], parameter.PersistentData.NonNullItems);
                 Assert.True(parameter.PersistentData.Twigs[2].NullAt(0));
                 document.Undo.Undo();
-                Assert.Equal([9d, 0d, 2d], parameter.PersistentData.NonNullItems);
+                Assert.Equal([9d, 2d, 2d], parameter.PersistentData.NonNullItems);
                 document.Undo.Redo();
-                Assert.Equal([9d, 0d, 7d], parameter.PersistentData.NonNullItems);
+                Assert.Equal([9d, 2d, 7d], parameter.PersistentData.NonNullItems);
             })
             select unit));
     }

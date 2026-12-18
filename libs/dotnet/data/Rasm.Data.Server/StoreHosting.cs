@@ -72,7 +72,19 @@ public static class StoreHosting {
     private static readonly Marten.Services.OpenTelemetryOptions s_marten = new();
 
     extension(IServiceCollection services) {
-        public IServiceCollection AddStore(StoreAddress address, Option<string> key = default, Option<ExecutionPolicy> policy = default) {
+        public IServiceCollection AddStore(StoreAddress address, Option<string> key = default, Option<ExecutionPolicy> policy = default)
+            => services.Register(address, key, policy, cacheRegistration: null);
+
+        public IServiceCollection AddTieredCache(TieredCacheAddress address, Option<ExecutionPolicy> policy = default, Option<string> key = default) {
+            string name = key.IfNone(address.Name);
+            object registration = new();
+            return services.Register(address, name, policy, registration)
+                .AddKeyedSingleton(registration, (provider, _) => CacheTiers.Create(address with { Telemetry = Telemetry(provider) }).ThrowIfFail())
+                .AddKeyedSingleton<HybridCache>(name, (provider, _) => new FusionHybridCache(provider.GetRequiredKeyedService<CacheTiers>(registration).Cache))
+                .AddSingleton(provider => provider.GetRequiredKeyedService<HybridCache>(name));
+        }
+
+        private IServiceCollection Register(StoreAddress address, Option<string> key, Option<ExecutionPolicy> policy, object? cacheRegistration) {
             string? name = key.ValueUnsafe();
             _ = Fault.Unless(!services.Any(descriptor => descriptor.ServiceType == typeof(Store) && Equals(descriptor.ServiceKey, name)),
                 DataReason.Taken, (Service: typeof(Store), Key: key)).ThrowIfFail();
@@ -84,8 +96,7 @@ public static class StoreHosting {
                         PostgresAddress postgres => postgres with { Loggers = Optional(provider.GetService<ILoggerFactory>()) },
                         ValkeyAddress valkey => valkey with { Telemetry = Telemetry(provider) },
                         TieredCacheAddress tiered => tiered with {
-                            Shared = key.Filter(registered => string.Equals(registered, tiered.Name, StringComparison.Ordinal))
-                                .Bind(registered => Optional(provider.GetKeyedService<CacheTiers>(registered))),
+                            Shared = Optional(cacheRegistration).Map(provider.GetRequiredKeyedService<CacheTiers>),
                             Telemetry = Telemetry(provider),
                         },
                         ClickHouseAddress clickHouse => clickHouse with { Loggers = Optional(provider.GetService<ILoggerFactory>()) },
@@ -103,9 +114,9 @@ public static class StoreHosting {
                             .AddFusionCacheInstrumentation()
                             .AddRedisInstrumentation(),
                         ValkeyAddress => builder.AddRedisInstrumentation(),
-                        TieredCacheAddress { Distributed.IsNone: true, Backplane.IsNone: true } => builder.AddFusionCacheInstrumentation(),
+                        TieredCacheAddress { Distributed.IsNone: true, Invalidation.IsNone: true } => builder.AddFusionCacheInstrumentation(),
                         TieredCacheAddress tiered => builder
-                            .AddFusionCacheInstrumentation(options => options.IncludeBackplane = tiered.Backplane.IsSome)
+                            .AddFusionCacheInstrumentation(options => options.IncludeBackplane = tiered.Invalidation.IsSome)
                             .AddRedisInstrumentation(),
                         _ => builder,
                     };
@@ -115,18 +126,11 @@ public static class StoreHosting {
                         PostgresAddress => builder.AddNpgsqlInstrumentation().AddMeter(s_marten.Meter.Name),
                         ValkeyAddress { Mode: ValkeyMode.Cache } => builder.AddFusionCacheInstrumentation(static options => options.IncludeDistributedLevel = true),
                         TieredCacheAddress tiered => builder.AddFusionCacheInstrumentation(options =>
-                            (options.IncludeMemoryLevel, options.IncludeDistributedLevel, options.IncludeBackplane) = (true, tiered.Distributed.IsSome, tiered.Backplane.IsSome)),
+                            (options.IncludeMemoryLevel, options.IncludeDistributedLevel, options.IncludeBackplane) = (true, tiered.Distributed.IsSome, tiered.Invalidation.IsSome)),
                         _ => builder,
                     };
                 });
         }
-
-        public IServiceCollection AddTieredCache(TieredCacheAddress address, Option<ExecutionPolicy> policy = default)
-            => services
-                .AddStore(address, address.Name, policy)
-                .AddKeyedSingleton(address.Name, (provider, _) => CacheTiers.Create(address with { Telemetry = Telemetry(provider) }).ThrowIfFail())
-                .AddKeyedSingleton<HybridCache>(address.Name, static (provider, name) => new FusionHybridCache(provider.GetRequiredKeyedService<CacheTiers>(name).Cache))
-                .AddSingleton(provider => provider.GetRequiredKeyedService<HybridCache>(address.Name));
     }
 
     private static Option<(StackExchangeRedisInstrumentation Tracing, ILoggerFactory Loggers)> Telemetry(IServiceProvider provider)

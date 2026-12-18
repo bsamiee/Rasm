@@ -21,9 +21,10 @@ public sealed class RustFs : IAsyncLifetime {
         string access = Guid.NewGuid().ToString("N");
         string secret = Guid.NewGuid().ToString("N");
         _credentials = new BasicAWSCredentials(access, secret);
-        _server = new ContainerBuilder(ContainerImages.Pinned.RustFs)
+        _server = new ContainerBuilder(ContainerImages.Pinned("rustfs"))
             .WithPortBinding(Port, assignRandomHostPort: true)
-            .WithEnvironment("RUSTFS_VOLUMES", "/data")
+            .WithEnvironment("RUSTFS_CONSOLE_ENABLE", "false")
+            .WithEnvironment("RUSTFS_CHECK_UPDATE", "false")
             .WithEnvironment("RUSTFS_ACCESS_KEY", access)
             .WithEnvironment("RUSTFS_SECRET_KEY", secret)
             .WithWaitStrategy(Wait.ForUnixContainer().UntilHttpRequestIsSucceeded(static request => request.ForPort(Port).ForPath("/health/ready")))

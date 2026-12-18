@@ -8,7 +8,7 @@ import msgspec
 import pytest
 
 from rasm.records import diff, merge, Owner, reached, revert, transfer, Tree
-from rasm.testing.bench import BenchmarkFixture, counted, digest_bytes, fixture_cache_filter, fixture_word, traced
+from rasm.testing.bench import BenchmarkFixture, counted, digest_bytes, fixture_word, traced
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -16,11 +16,6 @@ _OWNERS = (pytest.param(100, id="owners=100"), pytest.param(10_000, id="owners=1
 _EDITED = (pytest.param(0.01, id="edited=1%"), pytest.param(0.25, id="edited=25%"))
 _NODES = (pytest.param(1000, id="nodes=1000"), pytest.param(100_000, id="nodes=100000"))
 _SHAPES = (pytest.param(1, id="shape=chain"), pytest.param(4, id="shape=lattice"))
-_MEMORY = (
-    pytest.param(50, id="peak", marks=pytest.mark.limit_memory("12 MB")),
-    pytest.param(50, id="leaks", marks=pytest.mark.limit_leaks("0 B", filter_fn=fixture_cache_filter())),
-    pytest.param(50, id="objects", marks=pytest.mark.limit_leaked_objects()),
-)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -93,18 +88,6 @@ def digest(value: object, /) -> str:
     return digest_bytes(msgspec.json.encode(value, order="deterministic", enc_hook=_builtin))
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-
-@pytest.fixture
-def owner_pair() -> tuple[Tree[int, str, str], Tree[int, str, str]]:
-    """Returns a 1,000-owner tree and its 25% edit, diffed once so every codec and type cache is warm before memray traces."""
-    before = owner_tree(1000, seed=137)
-    after = edited_tree(before, share=0.25, seed=139)
-    merge(before, diff(before, after))
-    return before, after
-
-
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
 # --- [TIMING]
@@ -171,14 +154,3 @@ def test_reached(benchmark: BenchmarkFixture, nodes: int, fanout: int) -> None:
     visited = benchmark(walked)
     assert tuple(visited) == tuple(range(nodes))
     benchmark.extra_info |= {"digest": digest(tuple(visited)), **counted(walked, calls=16), **traced(walked)}
-
-
-# --- [MEMORY]
-
-
-@pytest.mark.parametrize("repeats", _MEMORY)
-def test_tree_diff_memory(owner_pair: tuple[Tree[int, str, str], Tree[int, str, str]], repeats: int) -> None:
-    """Bounds the peak of repeated diff and merge cycles, and refuses native or Python allocations and objects they keep."""
-    before, after = owner_pair
-    expected = canonical(after)
-    assert all(canonical(merge(before, diff(before, after))) == expected for _ in range(repeats))

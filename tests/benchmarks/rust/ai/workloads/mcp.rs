@@ -253,8 +253,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 }?;
                 Ok(digest([rendered]))
             },
-        )
-        .map(Case::concurrent),
+        ),
     )
     .chain(
         Case::awaited(
@@ -285,7 +284,6 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 let texts = answers.iter().enumerate().map(|(submission, answered)| submissions.arguments.answered(submission, submissions.parameters, answered));
                 texts.process_results(|texts| digest(texts))
             },
-        )
-        .map(Case::concurrent),
+        ),
     )
 }

@@ -1,0 +1,1 @@
+{ "commandLineOptions": { "fail-skips": "on", "fail-warns": "on", "minimum-expected-tests": 1, "report-trx": true, "hangdump": true, "hangdump-type": "Mini", "hangdump-timeout": "10m", "crashdump": true, "crashdump-type": "Mini", "crash-report-if-supported": true } }

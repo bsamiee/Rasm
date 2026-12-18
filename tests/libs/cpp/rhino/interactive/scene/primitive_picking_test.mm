@@ -60,16 +60,24 @@ TEST_CASE("A ruler is picked only on the copy that draws it while a path is pick
     CHECK(hit.has_value() == expected);
 }
 
-TEST_CASE("A burst reports the world point under the pointer as its selection point", "[rhino][picking]") {
+TEST_CASE("A burst follows the top-left screen coordinates of a non-square viewport and reports the world point", "[rhino][picking]") {
     const auto origin = GENERATE(ON_3dPoint{0.5, -2.0, 3.0}, ON_3dPoint{-4.0, 1.0, 0.0});
     CAPTURE(origin.x, origin.y, origin.z);
     ON::Begin();
+    constexpr test::Top_view wide{.port = {240, 120}, .pixels_per_unit = 8.0, .eye = 20.0, .depth = {1.0, 40.0}};
+    CRhinoViewport viewport;
+    REQUIRE(wide.bind(viewport));
     rhino_burst burst{};
     burst.at.x.constant = 1.0;
     burst.at.y.constant = 2.0;
     const ON_3dPoint expected = origin + ON_3dVector{1.0, 2.0, 0.0};
-    const auto hit = picked({.primitive = {.shape = burst}, .origin = origin}, {}, expected);
+    const auto list = test::evaluated_list(viewport, pickbox_radius, std::array{test::Placed_primitive{.primitive = {.shape = burst}, .origin = origin}});
+    REQUIRE(list.has_value());
+    const ON_2dPoint pointer{wide.port[0] / 2.0 + expected.x * wide.pixels_per_unit, wide.port[1] / 2.0 - expected.y * wide.pixels_per_unit};
+    CHECK_FALSE(pick(**list, viewport, pointer + ON_2dVector{0.0, 2.0 * pickbox_radius}, {}, Clock::time_point{}));
+    const auto hit = pick(**list, viewport, pointer, {}, Clock::time_point{});
     REQUIRE(hit.has_value());
+    CHECK_THAT(hit->distance, Catch::Matchers::WithinAbs(0.0, 1.0e-8));
     CHECK_THAT(hit->selection_point.DistanceTo(expected), Catch::Matchers::WithinAbs(0.0, 1.0e-8));
 }
 

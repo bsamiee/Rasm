@@ -91,7 +91,7 @@ internal sealed class DockedPane(RhinoDoc doc, Option<HostPanel> panel, Preferen
     internal StateSource<SessionLayout> Layout
         => Preference.Of(
             stored.Read.Map(layout => layout with { Panel = presence.Value }),
-            next => stored.Write(next) >> Apply(next.Panel),
+            next => stored.Swap(next).Bind(restore => Preference.Exchange(Apply(next.Panel), restore)).Map(unit),
             Some(stored.Signal + HostEvent.Of(presence).Signal())).State;
 
     internal static IO<DockedPane> Joined(RhinoDoc doc, Option<HostPanel> panel, Preference<SessionLayout> stored)
@@ -115,7 +115,12 @@ internal sealed class DockedPane(RhinoDoc doc, Option<HostPanel> panel, Preferen
 
     internal IO<Unit> Apply(PanelState next)
         => from prior in presence.ValueIO
-           from placed in when(prior != next, presence.SwapIO(_ => next).Bind(_ => panel.Traverse(host =>
-               next == PanelState.Docked ? host.Show(doc) : host.Close(doc)).As().Map(unit))).As()
+           from placed in when(prior != next, Preference.Exchange(
+               presence.SwapIO(_ => next).Bind(_ => panel.Traverse(host => (prior == PanelState.Docked, next == PanelState.Docked) switch {
+                   (false, true) => host.Show(doc),
+                   (true, false) => host.Close(doc),
+                   _ => unitIO,
+               }).As()).Map(unit),
+               presence.SwapMaybeIO(current => Conversions.Present(current == next, prior)).Map(unit))).As()
            select unit;
 }

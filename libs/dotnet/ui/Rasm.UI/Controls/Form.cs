@@ -138,7 +138,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
         string name = field.Name.IfNone(field.Property.Name);
         View read = field.Read(new FormReader<TState>(State) {
             Layout = Layout, Relaid = Relaid, Pictures = Pictures,
-            Within = Within, Results = Results, Find = Hits(field, context) ? Search.Everything : Filter,
+            Within = Within, Results = Results, Labels = shared, Find = Hits(field, context) ? Search.Everything : Filter,
         });
         View control = read is Form<TState> nested ? nested with { Filter = Filter, Labels = shared } : read;
         Option<(Group<TState> Group, bool Open)> folded = field.Folded.Map(group => (group, Layout.Unfolded.Contains(key) || !Filter.Terms.IsEmpty));
@@ -340,6 +340,7 @@ internal sealed record FormReader<TState>(Snapshot<TState> State) : FieldReader<
     public Func<ItemPicture.Live, Option<Fin<ImageSource>>> Pictures { get; init; } = static _ => None;
     public HashSet<Type> Within { get; init; }
     internal Option<Arrangement> Results { get; init; }
+    internal Option<Key> Labels { get; init; }
     public Search Find { get; init; } = Search.Everything;
 
     // --- [FIELDS]
@@ -355,7 +356,10 @@ internal sealed record FormReader<TState>(Snapshot<TState> State) : FieldReader<
             FieldForm<T>.Stated or FieldForm<T>.Derived => Variation(field, bound).IfNone(() => Chosen(field, bound, face)),
         };
         View control = Locked(bound, drawn switch {
-            Bar<T> bar => bar with { Behind = bar.Behind + Patches(field, bar.Value.Domain, bar.Value.Value, field.Member.Written) },
+            Bar<T> bar => bar with {
+                Behind = bar.Behind + Patches(field, bar.Value.Domain, bar.Value.Value, field.Member.Written),
+                SharedColumns = Labels,
+            },
             _ => drawn,
         });
         return control with {

@@ -4,13 +4,6 @@ using Rasm.RhinoCommon.Modeling.Intersections;
 
 namespace Rasm.RhinoCommon.Modeling.Benchmarks.Intersections;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-public enum SearchVolume {
-    Box = 0,
-    Sphere = 1,
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Intersections")]
@@ -23,9 +16,6 @@ public class SearchBenchmarks {
     [Params(1_024, 4_096, 16_384, 65_536)]
     public int Elements { get; init; }
 
-    [ParamsAllValues]
-    public SearchVolume Volume { get; init; }
-
     [GlobalSetup]
     public void Prepare() {
         Seq<BoundingBox> boxes = toSeq(DeterministicFixtures.CreateBoundingBoxes(Elements));
@@ -33,10 +23,7 @@ public class SearchBenchmarks {
             Point3d center = boxes[index * Elements / Queries].Center;
             (double reach, DeterministicLcg next) = rng.NextRange(5d, 25d);
             Vector3d radius = new(reach, reach, reach);
-            return (Volume switch {
-                SearchVolume.Box => new BoundingBox(center - radius, center + radius),
-                SearchVolume.Sphere => new Sphere(center, reach),
-            }, next);
+            return (new BoundingBox(center - radius, center + radius), next);
         }).Items;
         _search = Search.Within(boxes, toSeq(regions));
         _expected = toSeq(regions.Select(region => region switch {

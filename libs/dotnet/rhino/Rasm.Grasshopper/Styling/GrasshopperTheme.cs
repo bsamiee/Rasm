@@ -1,9 +1,9 @@
-using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
-using Eto.Drawing;
 using Grasshopper2;
 using Grasshopper2.Display;
+using Grasshopper2.Doc;
 using Grasshopper2.Framework;
 using Grasshopper2.Types.Colour;
 using Grasshopper2.UI.Canvas;
@@ -14,9 +14,7 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.UI.Editing;
-using Rasm.UI.Eto.Styling;
 using Rhino;
-using Wacton.Unicolour;
 
 namespace Rasm.Grasshopper.Styling;
 
@@ -26,7 +24,8 @@ public sealed record GrasshopperTheme(string Name) {
 
     // --- [DECLARATIONS]
 
-    public Func<PropertyId, SkinDefinition, Option<Binding>> Skin { get; init; } = static (_, _) => None;
+    public Option<SkinDefinition> Basis { get; init; }
+    public Func<SkinDefinition, Seq<SkinEdit>> Skin { get; init; } = static _ => [];
     public Option<Func<Guises, Guises>> Preview { get; init; }
     public Seq<NamedColour> Swatches { get; init; }
     public Either<PaletteMergeBehaviour, NamedPalette.MergeDelegate> Collisions { get; init; } = PaletteMergeBehaviour.Throw;
@@ -35,55 +34,85 @@ public sealed record GrasshopperTheme(string Name) {
 
     // --- [DEFINITIONS]
 
+    public static Fin<GrasshopperTheme> Parse(string name, string text)
+        => SkinEdit.Parse(text).Bind(basis => {
+            GrasshopperTheme theme = new(name) { Basis = Some(basis) };
+            return theme.Definition.Map(_ => theme);
+        });
+
     public Fin<SkinDefinition> Definition => Resolved.Map(static skins => skins.Definition);
 
     private Fin<(SkinDefinition Definition, Skin Lit, Skin Dim)> Resolved
-        => from host in Try.lift(static () => SkinDefinition.Default).Run()
-           from decisions in toSeq(SkinProperties.All).Traverse(id => Try.lift(() => Skin(id, host)).Run()
-               .Map(binding => binding.Map(value => (Id: id, Binding: value)))
-               .MapFail(error => Fault.Of(RhinoReason.Invalid, SkinProperties.ToToken(id), inner: error))).As()
-           let chosen = decisions.Choose(static row => row).Strict()
-           from cleared in Try.lift(() => chosen.Iter(row => ignore(host.Unbind(row.Id)))).Run()
-           from bound in chosen.Traverse(row => Try.lift(() => host.Bind(row.Id, row.Binding)).Run()
-               .MapFail(error => Fault.Of(RhinoReason.Invalid, SkinProperties.ToToken(row.Id), inner: error))).As()
+        => from basis in Named(() => Basis.IfNone(static () => SkinDefinition.Default))
+           from changes in Named(() => Skin(basis.Duplicate()).Strict())
+           from host in SkinEdit.Apply(basis, changes)
            from lit in Rendered(host, PropertyId.Lit)
            from dim in Rendered(host, PropertyId.Dim)
            select (host, lit, dim);
 
+    private Fin<T> Named<T>(Func<T> action) => Try.lift(action).Run().MapFail(error => Fault.Of(RhinoReason.Invalid, Name, inner: error));
+
     private Fin<Skin> Rendered(SkinDefinition host, PropertyId mode) => Try.lift(() => host.ToSkin(mode)).Run().MapFail(error => Fault.Of(RhinoReason.Invalid, (Name, mode), inner: error));
 
-    internal IO<Unit> Scoped(Canvas canvas)
-        => IO.lift(() => Resolved).Bind(skins => Scopes.Changed<(Skin? Lit, Skin? Dim)>(
-            () => (ReferenceEquals(canvas.SkinLit, SkinServer.Lit) ? null : canvas.SkinLit, ReferenceEquals(canvas.SkinDim, SkinServer.Dim) ? null : canvas.SkinDim),
-            chosen => {
-                (canvas.SkinLit, canvas.SkinDim) = chosen;
-                canvas.Invalidate();
-            },
-            (skins.Lit, skins.Dim)));
+    private static readonly ConditionalWeakTable<Canvas, Preference<(Skin? Lit, Skin? Dim)>> s_canvas = new();
+    private static readonly ConditionalWeakTable<Document, Preference<Option<Guises>>> s_document = new();
+
+    public IO<Unit> Scoped(Canvas canvas)
+        => (from skins in IO.lift(() => Resolved)
+            from held in s_canvas.GetValue(canvas, static target => Preference.Of(
+                IO.lift(() => (ReferenceEquals(target.SkinLit, SkinServer.Lit) ? null : target.SkinLit, ReferenceEquals(target.SkinDim, SkinServer.Dim) ? null : target.SkinDim)),
+                chosen => IO.lift(() => {
+                    (target.SkinLit, target.SkinDim) = chosen;
+                    Optional(target.Document).Iter(static document => toSeq(document.Objects.PrimaryAndSecondary).Iter(static item => item.Attributes.InvalidateLayout()));
+                    target.ScheduleRedraw();
+                }))).Held((skins.Lit, skins.Dim))
+            from styled in Preview.Traverse(style => FollowPreview(canvas, style)).As()
+            select unit).OnMainThread;
+
+    public IO<Unit> ScopedPreview(Document document)
+        => Preview.Traverse(style => HeldPreview(document, style)).As().Map(unit).OnMainThread;
+
+    private static IO<Unit> HeldPreview(Document document, Func<Guises, Guises> style) {
+        Preference<Option<Guises>> preference = s_document.GetValue(document, static target => Preference.Of(IO.lift(() => Optional(target.Display.Guises)),
+            chosen => IO.lift(() => {
+                target.Display.Guises = chosen.ValueUnsafe();
+                target.Display.UpdateDisplay();
+            })));
+        return preference.Read.Bind(prior => preference.Held(Some(style(prior.IfNone(() => Defaults.UserDefault)))));
+    }
+
+    private static IO<Unit> FollowPreview(Canvas canvas, Func<Guises, Guises> style)
+        => from scope in IO.env
+           from slot in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
+           let attach = Scopes.Clear(slot) >> IO.lift(() => Optional(canvas.Document)).Bind(
+               document => document.Traverse(target => Scopes.Replace(slot, HeldPreview(target, style))).As().Map(unit))
+           from released in Scopes.Released(Scopes.Clear(slot))
+           from changed in Signal(handler => canvas.DocumentChanged += handler, handler => canvas.DocumentChanged -= handler)
+               .Within(_ => attach.Scoped(Some(scope)))
+           from current in attach
+           select unit;
 
     // --- [INSTALLATION]
 
     public IO<Unit> Install
-        => from valid in IO.lift(() => Fault.Unless(SkinServer.IsValidName(Name), RhinoReason.Invalid, Name))
-           from sandbox in IO.lift(static () => Settings.SandBox)
-           from installed in unless(sandbox, Installed).As()
-           let active = Active
-           let sync = IO.lift(() => SkinServer.IsCurrent(Name)).Bind(active.Write)
-           from current in sync
-           from followed in GrasshopperPreferences.Setting(Settings.CanvasSkin).Changed(_ => sync)
-           select unit;
+        => (from valid in IO.lift(() => Fault.Unless(SkinServer.IsValidName(Name), RhinoReason.Invalid, Name))
+            from skins in IO.lift(() => Resolved)
+            from sandbox in IO.lift(static () => Settings.SandBox)
+            from installed in unless(sandbox, Installed(skins.Definition, skins.Lit)).As()
+            from released in Scopes.Released(Released)
+            from followed in SkinSelectionChanged.Within(_ => Synchronised, Delivery.Posted)
+            from current in Synchronised
+            select unit).OnMainThread;
 
-    private IO<Unit> Installed
+    private IO<Unit> Installed(SkinDefinition definition, Skin lit)
         => from plugIn in IO.lift(static () => Session.PlugIn)
            from assembly in IO.lift(static () => Session.Assembly)
            from node in IO.lift(static () => SettingsNode.Current)
            let stamps = new PreferenceSource.Node(node.Child(nameof(GrasshopperTheme)), Hidden: true)
-           from skins in IO.lift(() => Resolved)
-           let definition = skins.Definition
            from palette in IO.lift(() => Try.lift(() => {
                NamedPalette bindings = new(toSeq(definition.BoundProperties).Choose(id => definition[id] switch {
                    { IsInherited: false, Kind: PropertyType.Colour } binding => Some(new NamedColour(
-                       $"{SkinProperties.Mode(id)} {SkinPropertyText.Title(id)}", binding.Value.ToEto(), source: Name)),
+                       SkinProperties.ToToken(id), binding.Value.ToEto(), source: Name)),
                    _ => None,
                }));
                NamedPalette supplied = new(Swatches);
@@ -93,41 +122,46 @@ public sealed record GrasshopperTheme(string Name) {
            }).Run().MapFail(error => Fault.Of(RhinoReason.Invalid, (Name, Collisions), inner: error)))
            let chapters = toSeq(ObjectProxies.Proxies.Where(proxy => proxy.Type.Assembly == assembly)
                .Select(static proxy => proxy.Nomen.Chapter).Distinct(StringComparer.Ordinal)).Strict()
-           let tint = skins.Lit.Shades[ShadeKind.NormalSelected].Apex.ToHex(includeAlpha: false)
+           let tint = lit.Shades[ShadeKind.NormalSelected].Apex.ToHex(includeAlpha: false)
            let rules = new NamedRules(Name + NamedRules.Extension, Rules.Empty.Add([Rule.CreateCiteRule(NamedRules.DefaultRules),
                .. chapters.Map(chapter => Rule.CreateTintRule(Selector.FromChapter(chapter), tint)), .. Tabs]))
            from described in IO.lift(() => {
-               definition.Author = plugIn.Name;
-               definition.Description = string.IsNullOrEmpty(plugIn.Description) ? plugIn.Name : plugIn.Description;
+               if (Basis.IsNone || string.IsNullOrEmpty(definition.Author)) definition.Author = plugIn.Name;
+               if (Basis.IsNone || string.IsNullOrEmpty(definition.Description))
+                   definition.Description = string.IsNullOrEmpty(plugIn.Description) ? plugIn.Name : plugIn.Description;
            })
            let skinText = Encoding.UTF8.GetBytes(definition.ToText())
-           from skin in Refreshed(stamps, SkinServer.PathOf(Name), bytes => bytes.AsSpan().SequenceEqual(skinText), IO.lift(() => SkinServer.Save(Name, definition)))
-           from styled in Preview.Traverse(preview => {
-               string path = Path.Combine(Folders.DisplayStylesFolder, Name + ".ghstyle");
-               Guises guises = preview(Defaults.GrasshopperDefault);
-               byte[] content = GrasshopperIO.IO.WriteStorableToByteArray(guises, "Value");
-               return Refreshed(stamps, path, bytes => bytes.AsSpan().SequenceEqual(content), IO.lift(() => GrasshopperIO.IO.WriteStorableToFile(guises, path)));
-           }).As()
-           let swatches = Path.Combine(Folders.ResourceFolder(ResourceFolder.Colours), Name + ".ghdic")
-           from coloured in Refreshed(stamps, swatches, bytes => Same(palette, NamedPalette.ReadFromStrings(
-               Encoding.UTF8.GetString(bytes).Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))), IO.lift(() => NamedPalette.WriteToFile(swatches, palette)))
-           from tinted in unless(chapters.IsEmpty && Tabs.IsEmpty, IO.lift(static () => new SettingsFolder("ComponentTabs")).Bind(folder => {
-               byte[] text = Encoding.UTF8.GetBytes(rules.Rules.ToString());
-               return Refreshed(stamps, Path.Combine(folder.Folder, rules.Name), bytes => bytes.AsSpan().SequenceEqual(text),
-                   IO.lift(() => Fault.Unless(rules.Store(folder), RhinoReason.Declined, rules.Name)));
+           from folder in IO.lift(static () => Grasshopper2.UI.Editor.Instance?.Tabs.SettingsFolder ?? new SettingsFolder("ComponentTabs"))
+           from citations in unless(chapters.IsEmpty && Tabs.IsEmpty, IO.lift(() => Citations(folder, rules.Name, rules.Rules, []))).As()
+           from prepared in Preview.Traverse(style => IO.lift(() => {
+               Guises guises = style(Defaults.GrasshopperDefault);
+               return (Guises: guises, Bytes: GrasshopperIO.IO.WriteStorableToByteArray(guises, "Value"));
            })).As()
+           from styled in prepared.Traverse(preview => Refreshed(stamps, PreviewPath, bytes => bytes.AsSpan().SequenceEqual(preview.Bytes),
+               IO.lift(() => GrasshopperIO.IO.WriteStorableToFile(preview.Guises, PreviewPath)))).As()
+           let swatches = Path.Combine(Folders.ResourceFolder(ResourceFolder.Colours), Name + ".ghdic")
+           let paletteRows = PaletteRows(palette)
+           from coloured in Refreshed(stamps, swatches, bytes => paletteRows.SequenceEqual(PaletteRows(NamedPalette.ReadFromStrings(
+               Encoding.UTF8.GetString(bytes).Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))), StringComparer.Ordinal),
+               IO.lift(() => NamedPalette.WriteToFile(swatches, palette)))
+           from tinted in unless(chapters.IsEmpty && Tabs.IsEmpty, Refreshed(stamps, Path.Combine(folder.Folder, rules.Name),
+               bytes => string.Equals(Encoding.UTF8.GetString(bytes), rules.ToString(), StringComparison.Ordinal),
+               IO.lift(() => Fault.Unless(rules.Store(folder), RhinoReason.Declined, rules.Name)))).As()
+           from skin in Refreshed(stamps, SkinServer.PathOf(Name), bytes => bytes.AsSpan().SequenceEqual(skinText), IO.lift(() => SkinServer.Save(Name, definition)))
            select unit;
 
-    private static bool Same(NamedPalette expected, NamedPalette saved)
-        => expected.Count == saved.Count && expected.Colours.All(colour => saved.Find(colour.Name) is { } stored
-            && colour.Importance == stored.Importance
-            && string.Equals(colour.ToNamesString(), stored.ToNamesString(), StringComparison.Ordinal)
-            && string.Equals(colour.ToAdjectivesString(), stored.ToAdjectivesString(), StringComparison.Ordinal)
-            && (colour.Colour.Rb, colour.Colour.Gb, colour.Colour.Bb) == (stored.Colour.Rb, stored.Colour.Gb, stored.Colour.Bb)
-            && SameText(colour.Source, stored.Source)
-            && SameText(colour.Footnote?.Trim(), stored.Footnote?.Trim()));
+    private static IEnumerable<string> PaletteRows(NamedPalette palette)
+        => palette.Colours.Select(static colour => colour.ToString()).Order(StringComparer.Ordinal);
 
-    private static bool SameText(string? first, string? second) => (first, second) is (null or "", null or "") || string.Equals(first, second, StringComparison.Ordinal);
+    private static Fin<Unit> Citations(SettingsFolder folder, string name, Rules rules, Seq<string> parents)
+        => parents.Exists(parent => StringComparer.OrdinalIgnoreCase.Equals(parent, name))
+            ? Fault.Of(RhinoReason.Invalid, string.Join(" → ", parents.Add(name)))
+            : toSeq(rules.All).Filter(static rule => rule.Kind == RuleKind.Cite)
+                .Filter(static rule => !StringComparer.OrdinalIgnoreCase.Equals(rule.Argument, NamedRules.DefaultRules))
+                .FoldM(unit, (_, rule) => Try.lift(() => NamedRules.Load(folder, rule.Argument).Rules).Run()
+                    .Bind(cited => Citations(folder, rule.Argument, cited, parents.Add(name)))).As();
+
+    private string PreviewPath => Path.Combine(Folders.DisplayStylesFolder, Name + ".ghstyle");
 
     private static IO<Unit> Refreshed(PreferenceSource.Node stamps, string path, Func<byte[], bool> same, IO<Unit> write) {
         Preference<Option<string>> stamp = Preference.Stored<string>(stamps, new Key.Named(Path.GetFileName(path)));
@@ -139,87 +173,71 @@ public sealed record GrasshopperTheme(string Name) {
                    static _ => IO.pure(Option<byte[]>.None))
                let digest = present.Map(Digest)
                from saved in (present, prior) switch {
-                   ( { IsSome: true }, { IsSome: true }) when digest != prior => unitIO,
-                   _ when present.Exists(same) => digest == prior ? unitIO : stamp.Write(digest),
-                   ( { IsSome: true }, { IsNone: true }) => unitIO,
-                   _ => write.Bind(_ => read).Bind(bytes => stamp.Write(Some(Digest(bytes)))),
+                   ({ IsSome: true }, _) when digest != prior || present.Exists(same) => unitIO,
+                   _ => IO.lift(() => new FileInfo(path).Directory?.Create())
+                       >> write >> read.Bind(bytes => stamp.Write(Some(Digest(bytes)))),
                }
                select unit;
     }
 
     // --- [APPLICATION]
 
-    private static readonly ConcurrentDictionary<string, IO<Unit>> s_applied = new(StringComparer.OrdinalIgnoreCase);
-
+    private static readonly Preference<string> s_selection = GrasshopperPreferences.Setting(Settings.CanvasSkin);
+    private static readonly HostEvent<Unit> SkinSelectionChanged =
+        HostEvent.Of<EventArgs>(static handler => Settings.CanvasSkin.Changed += handler, static handler => Settings.CanvasSkin.Changed -= handler).Signal();
+    private static readonly Ref<Option<(GrasshopperTheme Theme, IO<Unit> Restore)>> s_applied = Ref(Option<(GrasshopperTheme, IO<Unit>)>.None);
     private static readonly Preference<Option<Guises>> s_preview = Preference.Of(
         IO.lift(static () => Optional(Defaults.UserDefault).Filter(static guises => !ReferenceEquals(guises, Defaults.GrasshopperDefault))),
-        static held => IO.lift(() => ignore(Defaults.UserDefault = held.IfNone(Defaults.GrasshopperDefault))));
+        static held => IO.lift(() => ignore(Defaults.UserDefault = held.ValueUnsafe())));
 
     public Preference<bool> Active
         => Preference.Of(
-            IO.lift(() => s_applied.ContainsKey(Name)),
-            active => active ? Applied : Restored,
-            Some(HostEvent.Of(GrasshopperPreferences.Setting(Settings.CanvasSkin).State.Changed)));
+            IO.lift(() => SkinServer.IsValidName(Name) && SkinServer.IsCurrent(Name)).OnMainThread,
+            active => (active ? Selected : Released >> WhileCurrent(s_selection.Write(Settings.CanvasSkin.Default))).OnMainThread,
+            Some(SkinSelectionChanged));
 
-    private IO<Unit> Applied
+    private IO<Unit> Selected
         => from valid in IO.lift(() => Fault.Unless(SkinServer.IsValidName(Name), RhinoReason.Invalid, Name))
-           from installed in IO.lift(() => Fault.Unless(SkinServer.Exists(Name), RhinoReason.Missing, Name))
-           from reserved in IO.lift(() => s_applied.TryAdd(Name, unitIO))
-           from applied in when(reserved, (
-               from document in IO.lift(static () => Optional(RhinoDoc.ActiveDoc))
-               from restore in Preference.Swap([
-                   GrasshopperPreferences.Setting(Settings.CanvasSkin).Swap(Name)
-                       .Map(undo => IO.lift(() => SkinServer.IsCurrent(Name)).Bind(current => when(current, undo).As())),
-                   .. document.Bind(_ => Preview).Map(static preview => s_preview.Swap(Some(preview(Defaults.GrasshopperDefault)))).ToSeq(),
-                   .. Overrides])
-               from retained in IO.lift(() => s_applied.TryUpdate(Name, restore, unitIO))
-               from withdrawn in unless(retained, restore).As()
-               select unit).Catch(IO<Unit> (Error error) => IO.lift(() => s_applied.TryRemove(Name, out _)).Bind(_ => IO.fail<Unit>(error)))).As()
+           from stored in IO.lift(() => Fault.Unless(SkinServer.Exists(Name), RhinoReason.Missing, Name))
+           from undo in s_selection.Swap(Name)
+           from applied in Applied(WhileCurrent(undo)).Catch(error => WhileCurrent(undo) >> IO.fail<Unit>(error))
            select unit;
 
-    private IO<Unit> Restored
-        => from restore in IO.lift(() => s_applied.TryRemove(Name, out IO<Unit>? held) ? held : unitIO)
-           from restored in restore
-           from current in IO.lift(() => SkinServer.IsCurrent(Name))
-           from reset in when(current, GrasshopperPreferences.Setting(Settings.CanvasSkin).Write(Settings.CanvasSkin.Default)).As()
-           select unit;
+    private IO<Unit> Synchronised
+        => IO.lift(() => SkinServer.IsCurrent(Name)).Bind(selected => selected ? Applied(unitIO) : Released).OnMainThread;
+
+    private IO<Unit> Applied(IO<Unit> reset)
+        => s_applied.ValueIO.Bind(current => current.Exists(held => ReferenceEquals(held.Theme, this)) ? unitIO :
+            from released in s_applied.Exchange(static _ => None).Bind(static held => held.Match(static value => value.Restore, static () => unitIO))
+            from preview in IO.lift(() => RhinoDoc.ActiveDoc is null ? None : Preview.Map(style => File.Exists(PreviewPath)
+                ? GrasshopperIO.IO.ReadStorableFromFile<Guises>(PreviewPath)
+                : style(Defaults.GrasshopperDefault)))
+            from restore in Preference.Swap([
+                .. preview.Map(guises => s_preview.Swap(Some(guises)).Map(undo =>
+                    s_preview.Read.Bind(held => when(held.Exists(installed => ReferenceEquals(installed, guises)), undo).As()))).ToSeq(),
+                .. Overrides])
+            from selected in IO.lift(() => SkinServer.IsCurrent(Name))
+            from held in selected ? s_applied.Exchange(_ => Some((this, restore.Ensuring(reset)))).Map(unit) : restore
+            select unit);
+
+    private IO<Unit> WhileCurrent(IO<Unit> action) => IO.lift(() => SkinServer.IsCurrent(Name)).Bind(current => when(current, action).As());
+
+    private IO<Unit> Released
+        => s_applied.Exchange(held => held.Exists(value => ReferenceEquals(value.Theme, this)) ? None : held)
+            .Bind(held => held.Filter(value => ReferenceEquals(value.Theme, this)).Match(static value => value.Restore, static () => unitIO)).OnMainThread;
 
     // --- [SIGNALS]
 
-    public static HostEvent<Skin> Changed { get; } = new(
-        nameof(SkinServer.CurrentSkin),
-        deliver => {
-            HostEvent<Unit> changes = Signal(static handler => SkinServer.CurrentChanged += handler, static handler => SkinServer.CurrentChanged -= handler)
-                + Signal(static handler => Layout.LayoutConstantsChanged += handler, static handler => Layout.LayoutConstantsChanged -= handler)
-                + Signal(static handler => Settings.DarkModeChanged += handler, static handler => Settings.DarkModeChanged -= handler)
-                + Monoid.combine(Seq<Settings.Setting>(Settings.Animations, Settings.TypefaceSans, Settings.TypefaceSerif, Settings.TypefaceMono, Settings.TypefaceScript)
-                    .Map(static setting => HostEvent.Of<EventArgs>(handler => setting.Changed += handler, handler => setting.Changed -= handler).Signal()));
-            return IO.lift(() => deliver(SkinServer.CurrentSkin)).Bind(_ => changes.Subscribe(_ => deliver(SkinServer.CurrentSkin)));
+    internal static HostEvent<Unit> AppearanceChanged { get; } =
+        Signal(static handler => SkinServer.CurrentChanged += handler, static handler => SkinServer.CurrentChanged -= handler)
+        + Signal(static handler => Layout.LayoutConstantsChanged += handler, static handler => Layout.LayoutConstantsChanged -= handler)
+        + Signal(static handler => Settings.CanvasDarkModeChanged += handler, static handler => Settings.CanvasDarkModeChanged -= handler)
+        + Monoid.combine(Seq<Settings.Setting>(Settings.Animations, Settings.TypefaceSans, Settings.TypefaceSerif, Settings.TypefaceMono, Settings.TypefaceScript)
+            .Map(static setting => HostEvent.Of<EventArgs>(handler => setting.Changed += handler, handler => setting.Changed -= handler).Signal()));
 
-            static HostEvent<Unit> Signal(Action<EventHandler> add, Action<EventHandler> remove)
-                => HostEvent.Of<EventHandler, EventArgs>(add, remove, static react => (_, args) => react(args)).Signal();
-        });
-}
+    public static HostEvent<Skin> Changed { get; } = new(nameof(SkinServer.CurrentSkin),
+        deliver => AppearanceChanged.Subscribe(_ => deliver(SkinServer.CurrentSkin)) >> IO.lift(() => deliver(SkinServer.CurrentSkin)));
 
-public abstract record SkinRule {
-    public abstract Option<Binding> Bound(PropertyId id, SkinDefinition host);
-}
-
-public sealed record TintedSkin : SkinRule {
-    private readonly ColorModifier.Tint _tint;
-
-    public TintedSkin(Unicolour neutral, Unicolour accent) => _tint = new(neutral, accent);
-
-    public override Option<Binding> Bound(PropertyId id, SkinDefinition host)
-        => (SkinProperties.Family(id), SkinProperties.Variant(id).HasFlag(PropertyId.Tentative), host[id]) switch {
-            (PropertyId.Messaging or PropertyId.Icons, _, _) or (_, true, _) => None,
-            (_, _, { IsInherited: false, Kind: PropertyType.Colour } binding) => Some(Binding.Literal(SkinValue.From(
-                Colored(_tint.Of(EtoAppearance.Tone(binding.Value.ToEto())))))),
-            _ => None,
-        };
-
-    private static Color Colored(Unicolour color) {
-        Rgb255 rgb = color.MapToRgbGamut().Rgb.Byte255;
-        return Color.FromArgb(rgb.R, rgb.G, rgb.B, color.Alpha.A255);
-    }
+    private static HostEvent<Unit> Signal(Action<EventHandler> add, Action<EventHandler> remove)
+        => HostEvent.Of<EventHandler, EventArgs>(add, remove, static react => (_, args) => react(args)).Signal();
 }

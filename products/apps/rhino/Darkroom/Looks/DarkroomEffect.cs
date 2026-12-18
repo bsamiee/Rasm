@@ -59,7 +59,8 @@ internal sealed record DarkroomSnapshot(EffectChain Stack, Option<Guid> ActiveLo
 
 internal static class EffectStack {
     extension(EffectChain stack) {
-        public Option<Effect> Base<T>() where T : class, IEffect<T> => stack.Effects.Find(static effect => effect is Effect<T> && effect.Where == Coverage.Whole);
+        public Option<Effect> Base<T>() where T : class, IEffect<T>
+            => stack.Effects.Find(static effect => effect is Effect<T> { Plain: true });
 
         public bool IsBase(Effect effect)
             => (effect switch {

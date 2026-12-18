@@ -71,6 +71,12 @@ public closed record InputEvent {
 
     public sealed record Unfocused : InputEvent;
 
+    public sealed record FocusRequested(Key Element) : InputEvent;
+
+    public sealed record ScrollPosition(Key Element, Fraction Position) : InputEvent;
+
+    public sealed record Assign(Key Element, double Value) : InputEvent;
+
     public sealed record Drop(EditPhase Phase, SKPoint At, Transfer Transfer) : InputEvent;
 
     public sealed record Perform(Act Act, Target Target) : InputEvent;
@@ -82,6 +88,7 @@ public closed record InputEvent {
 
 public sealed record TextSession(Key Pane, Key Field, TextSelection Selection, TextRules Rules) {
     public required Func<int, int, SKRect> Bounds { get; init; }
+    internal IO<Unit> Cancelled { get; init; } = unitIO;
 }
 
 [SmartEnum]

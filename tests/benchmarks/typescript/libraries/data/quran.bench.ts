@@ -1,6 +1,6 @@
 import { Workload } from '@rasm/bench/workload';
 import { Corpus } from '@rasm/quran/corpus';
-import { Array, Effect, Function, identity, Number, Option } from 'effect';
+import { Array, Effect, Function, Number, Option } from 'effect';
 import { assert, describe, it } from 'vitest';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -40,11 +40,10 @@ describe('@rasm/quran', () => {
                     ] as const,
             ),
             (workload) => [
-                workload('Corpus.decode ayahs', { work: ({ source }) => Effect.runPromise(Corpus.decode(source)), verify: (corpus, { surahs }) => assert.deepStrictEqual(outline(corpus), outline({ surahs })), digest: outline, cost: identity }),
+                workload('Corpus.decode ayahs', { work: ({ source }) => Effect.runPromise(Corpus.decode(source)), verify: (corpus, { surahs }) => assert.deepStrictEqual(outline(corpus), outline({ surahs })), digest: outline }),
                 workload('corpus.text ayahs', {
                     work: ({ selections }) => Effect.runSync(Effect.forEach(selections, (selection) => hafs.text(selection, { separator: '\n', digits: Option.none(), covers: () => Effect.succeed(Function.constTrue) }))).join(''),
                     verify: (text, { surahs }) => assert.strictEqual(text, surahs.flatMap(({ ayahs }) => ayahs.flatMap(({ number, text: held, basmalah }) => [...Option.toArray(basmalah), `${held}\u{A0}\u{6DD}${numerals.format(number)}`].map((line) => `${line}\n`))).join('')),
-                    cost: identity,
                 }),
             ],
         );

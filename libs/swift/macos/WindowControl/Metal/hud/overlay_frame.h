@@ -45,5 +45,5 @@ static inline auto overlay_rim_light(const overlay_lighting lighting, const floa
     const float2 slope = float2(metal::dfdx(distance), metal::dfdy(distance));
     const float length = metal::length_squared(slope);
     const float2 normal = length > FLT_MIN ? slope * metal::rsqrt(length) : float2(0.0F);
-    return metal::mix(lighting.ambient, 1.0F, metal::saturate(metal::abs(metal::dot(overlay_light_direction(lighting), normal))));
+    return metal::mix(lighting.ambient, 1.0F, metal::saturate(metal::dot(overlay_light_direction(lighting), normal)));
 }

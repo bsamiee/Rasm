@@ -329,7 +329,8 @@ extension ApplicationSession {
                         let windows = requested ?? Array(plans.flatMap(\.windows).uniqued())
                         let label = "\(SCStream.self) of \(windows.map { number in "window \(number)" }.formatted(.list(type: .and)))"
                         let wanted = Set(windows)
-                        let selected = content.windows.filter { window in wanted.contains(window.windowID) && window.owningApplication?.processID == pid }
+                        let owners = Dictionary(plans.flatMap { plan in plan.windows.map { number in (number, plan.ownerPID) } }) { first, _ in first }
+                        let selected = content.windows.filter { window in wanted.contains(window.windowID) && window.owningApplication?.processID == (owners[window.windowID] ?? pid) }
                         let area = (requested == nil ? plans.map(\.frame) : selected.map(\.frame)).reduce(CGRect.null) { joint, frame in joint.union(frame) }
                         let displays = content.displays.filter { display in display.frame.intersects(area) }
                         let (filter, scope, origin): (SCContentFilter, StreamedWindowFrame.Scope, CGPoint?) =

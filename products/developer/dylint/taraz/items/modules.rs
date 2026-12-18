@@ -483,7 +483,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             .collect::<Vec<_>>();
         let dispatched = staged
             .iter()
-            .filter(|&&(.., co_located, scoped, ..)| !co_located || scoped)
+            .filter(|&&(_, _, _, _, _, co_located, scoped, ..)| !co_located || scoped)
             .flat_map(|&(target, _, _, read, _, co_located, ..)| {
                 iter::once(read).chain(tcx.hir_parent_id_iter(read)).tuple_windows().map(move |(child, parent)| (target, co_located, child, parent, tcx.hir_node(parent))).take_while(
                     move |&(.., node)| !(matches!(node, Node::Item(_) | Node::ImplItem(_) | Node::TraitItem(_)) || co_located && matches!(node, Node::Expr(Expr { kind: ExprKind::Closure(_), .. }))),

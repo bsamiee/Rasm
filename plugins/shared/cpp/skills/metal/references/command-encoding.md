@@ -14,7 +14,7 @@ Create queues, command storage, and binding tables on the device that executes t
 |  [06]   | `MTLResidencySet`      | `newResidencySetWithDescriptor:error:`  |
 
 - Size each binding range to its highest used index plus one
-- Enable `initializeBindings` for initial nil entries. Clear stale bindings when reusing a table
+- Set every live binding when reusing a table. Use `initializeBindings` when unfilled slots must start nil
 
 ## [02]-[RESIDENCY]
 
@@ -79,6 +79,8 @@ auto present(id<MTL4CommandQueue> queue, id<MTL4CommandBuffer> commands, id<CAMe
 - Consecutive commits overlap on the GPU unless a queue barrier orders them, so one commit's interval includes time another commit ran
 - Encoders snapshot argument table bindings at dispatch or draw
 - Bind per-submission constant storage with `setAddress:atIndex:` and keep it intact until GPU completion
+- Reuse an allocator, staging slice or aliased resource only after its last user completes. Track the last ticket on the resource's actual queue
+- Keep admission bounded by available frame slots. In an interactive callback, keep the latest pending frame when all slots are busy
 
 Choose synchronization by dependency scope. `barrierAfterEncoderStages:beforeEncoderStages:visibilityOptions:` orders commands within one pass. `barrierAfterQueueStages:beforeStages:visibilityOptions:` delays consumer stages in the current and later passes until producer stages from earlier passes complete. `barrierAfterStages:beforeQueueStages:visibilityOptions:` delays consumer stages in later passes until producer stages in the current and earlier passes complete.
 
@@ -117,9 +119,9 @@ auto make_indirect(id<MTLComputePipelineState> pipeline, id<MTLBuffer> output, M
 - Group count uses `MTLIndirectCommandTypeConcurrentDispatch` and `concurrentDispatchThreadgroups:threadsPerThreadgroup:`
 - Synchronize the stages of the commands inside an ICB. `executeCommandsInBuffer:withRange:` has no pipeline stage of its own
 
-## [06]-[METAL_CPP_AND_COUNTERS]
+## [06]-[COUNTERS]
 
-`metal-cpp` factories (`new*`, `alloc()->init()`) return `+1` objects `NS::TransferPtr` adopts, and `NS::RetainPtr` retains autoreleased ones:
+In metal-cpp, `NS::TransferPtr` adopts a returned `+1` object and `NS::RetainPtr` keeps a borrowed or autoreleased object:
 
 ```cpp
 inline auto make_timestamp_heap(MTL::Device* device, NS::UInteger count, NS::Error** error) -> NS::SharedPtr<MTL4::CounterHeap> {
@@ -132,16 +134,15 @@ inline auto make_timestamp_heap(MTL::Device* device, NS::UInteger count, NS::Err
 
 - Write compute timestamps with `writeTimestampWithGranularity:intoHeap:atIndex:`
 - Write render timestamps with `writeTimestampWithGranularity:afterStage:intoHeap:atIndex:`
-- Write command buffer timestamps with `writeTimestampIntoHeap:atIndex:`, which ends the open encoder
+- Use `writeTimestampIntoHeap:atIndex:` between encoders when measuring across passes
 - Resolve with `resolveCounterRange:` on the CPU or `resolveCounterHeap:withRange:intoBuffer:waitFence:updateFence:` on the GPU
 - Pool counter slots, and before a CPU resolve or `invalidateCounterRange:` wait on an `MTLSharedEvent` signalled after the writing commit
 - Metal limits performance counter heaps to 32 per process
-- Request precise granularity for intervals within a pass, which splits the encoder at each dispatch and lengthens its GPU time
-- Relaxed timestamps keep the encoder whole and may be grouped at pass boundaries, later entries resolving to 0
-- Bracket each timed dispatch in one encoder. Writes with no dispatch between them share one tick, four at most per encoder, and blits count as none
+- Use relaxed granularity for pass timing. A precise timestamp can split the encoder and change scheduling
+- Treat missing or coalesced samples as unavailable. Preserve overlap when interpreting GPU intervals from concurrent passes
 - `kernelStartTime` and `kernelEndTime` of an `MTLCommandBuffer` time driver scheduling on the CPU, never kernel execution
 
-`counterSets` lists `timestamp` alone on `Apple9` GPUs, so occupancy, limiter, and cache counters come from a trace:
+Use Metal System Trace to distinguish CPU encoding, queue starvation, dependencies and GPU execution. GPU counters explain the limiting pass after the concurrent timeline locates it.
 
 ```bash
 xcrun xctrace record --template 'Metal System Trace' --instrument 'Metal GPU Counters' --output "$trace" --launch -- "$program"
@@ -150,3 +151,5 @@ xcrun xctrace record --template 'Metal System Trace' --instrument 'Metal GPU Cou
 - `gpu-performance-state-intervals` rows show clock changes, which alter timings with no change of code
 - `graphics-compiler-activity-intervals` rows inside a measured window mark a pipeline compiled too late
 - `graphics-compiler-spill-events` rows name kernels whose registers spilled to memory
+- Use isolated counters for bandwidth, occupancy and limiters. Correlate isolating a pass with its overlap in the normal schedule
+- Track input-to-present latency for interactive workloads. Bound queued frames to keep work that no longer matches input out of the GPU schedule

@@ -112,14 +112,14 @@ extension AXUIElement {
 
     func runs(of read: AccessibilityElement) throws(AutomationError) -> (runs: [Control.Run], handles: [AXUIElement]) {
         let offered: Set<NSAccessibility.ParameterizedAttribute> = try read.subrole == .secureTextField ? [] : readParameterizedAttributes()
-        let visible: CFRange? = read.values[.visibleCharacterRange]?.range.flatMap { range in
-            range.length > 0 && offered.contains(.attributedStringForRange) ? CFRange(location: range.location, length: range.length) : nil
-        }
+        let visible = read.values[.visibleCharacterRange]?.range.flatMap { range in range.length > 0 ? range.location..<(range.location + range.length) : nil }
+        let counted = read.values[.numberOfCharacters]?.integer.flatMap { count in count > 0 ? 0..<count : nil }
+        let offsets = offered.contains(.attributedStringForRange) ? visible ?? counted : nil
+        let indexed: NSAttributedString? = try offsets.flatMap { range throws(AutomationError) in try parameterized(.attributedStringForRange, range) }
         let source: (start: Int, styled: NSAttributedString?, indexed: Set<NSAccessibility.ParameterizedAttribute>) =
-            switch visible {
-            case let range?:
-                (range.location, try parameterized(AXParameterizedAttribute<Range<Int>, NSAttributedString>.attributedStringForRange, range.location..<(range.location + range.length)), offered)
-            case nil:
+            switch (offsets, indexed) {
+            case (let range?, let styled?): (range.lowerBound, styled, offered)
+            case (_, _):
                 (
                     0,
                     try (offered.isSuperset(of: [.textMarkerRangeForUIElement, .attributedStringForTextMarkerRange]) ? parameterized(.textMarkerRangeForUIElement, self) : nil).flatMap {
@@ -148,19 +148,24 @@ extension AXUIElement {
                     return (effective, attributes)
                 }
             }
-            let handles = OrderedSet(segments.flatMap { segment in segment.attributes.values.flatMap { value in AXUIElement.referenced(in: value as CFTypeRef) } })
+            let styledSegments = Array(segments)
+            let handles = OrderedSet(styledSegments.flatMap { segment in segment.attributes.values.flatMap { value in AXUIElement.referenced(in: value as CFTypeRef) } })
             let intern = { (element: AXUIElement) in handles.firstIndex(of: element).map(AccessibilityElement.ID.init(rawValue:)) }
-            let pieces: [(range: NSRange, attributes: [String: AttributeValue])] = segments.flatMap { segment in
+            let pieces: [(range: NSRange, attributes: [String: AttributeValue])] = styledSegments.flatMap { segment in
                 let attributes: [String: AttributeValue] = Dictionary(
                     uniqueKeysWithValues: segment.attributes.compactMap { key, value in AttributeValue.decode(value as CFTypeRef, interning: intern).map { decoded in (key.rawValue, decoded) } })
-                let cuts: [Int] = [segment.range.location] + breaks.filter { cut in segment.range.location < cut && cut < NSMaxRange(segment.range) } + [NSMaxRange(segment.range)]
+                let end = NSMaxRange(segment.range)
+                let first = breaks.partitioningIndex { $0 > segment.range.location }
+                let last = breaks.partitioningIndex { $0 >= end }
+                let cuts = chain(chain([segment.range.location], breaks[first..<last]), [end])
                 return cuts.adjacentPairs().map { lower, upper in (range: NSRange(location: lower, length: upper - lower), attributes: attributes) }
             }
+            let text = styled.string as NSString
             let runs = try pieces.map { piece throws(AutomationError) -> Control.Run in
                 let bounds = (source.start + piece.range.location)..<(source.start + NSMaxRange(piece.range))
                 let frame = try source.indexed.contains(.boundsForRange) ? parameterized(AXParameterizedAttribute<Range<Int>, CGRect>.boundsForRange, bounds) : nil
                 return Control.Run(
-                    range: Control.TextRange(location: bounds.lowerBound, length: bounds.count), text: styled.attributedSubstring(from: piece.range).string, attributes: piece.attributes,
+                    range: Control.TextRange(location: bounds.lowerBound, length: bounds.count), text: text.substring(with: piece.range), attributes: piece.attributes,
                     frame: frame.flatMap { rect in rect.isEmpty ? nil : rect })
             }
             return (runs, handles.elements)

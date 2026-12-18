@@ -118,8 +118,10 @@ public sealed record Macro(string Command, Seq<MacroStep> Steps) {
     public IO<Unit> Run(RhinoDoc doc, Option<string> display = default)
         => IO.lift(() => Text).Bind(text => FromMenu
             ? IO.lift(() =>
-                from open in Calls.Scripted(doc)
-                from active in Fault.Unless(open.RuntimeSerialNumber == RhinoDoc.ActiveDoc?.RuntimeSerialNumber, RhinoReason.Mismatched, open.RuntimeSerialNumber)
+                from open in Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(doc.RuntimeSerialNumber), subject: doc.RuntimeSerialNumber)
+                let serial = open.RuntimeSerialNumber
+                from live in Fault.Unless(!open.IsClosing && !open.IsHeadless, RhinoReason.Unavailable, serial)
+                from active in Fault.Unless(serial == RhinoDoc.ActiveDoc?.RuntimeSerialNumber, RhinoReason.Mismatched, serial)
                 from accepted in Fault.Unless(RhinoApp.RunMenuScript(text), RhinoReason.Declined, Command)
                 select unit).OnMainThread
             : Calls.Script(doc, text, display: display));

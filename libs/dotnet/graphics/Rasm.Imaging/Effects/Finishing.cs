@@ -61,7 +61,7 @@ public sealed record EdgeAntialias(
            from protection in Protection.Traverse(coverage => coverage.Plane(input, context)).As()
            select Protection == Some(Coverage.Whole)
                ? Option<EffectResult>.None
-               : Some(context.Layer(new Finishing.Antialiasing(input, protection.Flatten(), context.Working.Luminance, context.Formed, Threshold, Search)));
+               : Some(context.Layer(new Finishing.Antialiasing(input, protection.Flatten(), context.Working.Luminance, context.Signal is not Transfer.Linear, Threshold, Search)));
 }
 
 [SmartEnum]

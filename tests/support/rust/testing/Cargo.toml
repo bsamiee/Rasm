@@ -3,7 +3,7 @@
 [package]
 name              = "rasm-testing"
 edition.workspace = true
-description       = "Test support: folders kept after a failed test, isolated commands, and a 1x1 PNG"
+description       = "Test support: folders kept after a failed test, isolated commands, counted allocations, and a 1x1 PNG"
 
 # --- [TARGETS] --------------------------------------------------------------------------
 

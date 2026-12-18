@@ -37,17 +37,18 @@ internal static class DarkroomModel {
 
     public static Widget Of(WidgetState<DarkroomState> room)
         => room.Session.Filter(session => !room.Value.View.PlacingCamera && (room.Value.View.CornerHeld || (session.Panel != PanelState.Closed &&
-                (session.Hidden || (session.Tool != DarkroomInterface.Files && !room.Value.Walled)))))
+                (session.Hidden || ((session.Tool != DarkroomInterface.Files || !FileRows.HasProof(room.Value, session)) && !room.Value.Walled)))))
             .Map(session => room.Value.View.ViewportComparison.Filter(_ => !session.Hidden && !room.Value.View.CornerHeld)
                 .Match(
                     Some: styles => DarkroomStrip.Banded(room, styles).IfNone(Widget.Empty),
                     None: () => {
                         Widget active = room.Value.Picture.Frame
-                            .Filter(_ => session.Tool != DarkroomInterface.Views || !room.Value.View.ShowViewport || room.Value.View.CornerHeld)
+                            .Filter(_ => room.Value.View.CornerHeld || room.Value.View.CameraPlayback.IsNone &&
+                                (session.Tool != DarkroomInterface.Views || !room.Value.View.ShowViewport))
                             .Map(frame => Picture(room, session, frame)).IfNone(Widget.Empty);
                         return session.Hidden || room.Value.View.CornerHeld
                             ? active
-                            : active + SunPath(room) + (session.Tool == DarkroomInterface.Views ? Assets(room.Value) : Widget.Empty);
+                            : active + SunPath(room) + (session.Tool == DarkroomInterface.Views ? Assets(room.Value) + CameraPath(room.Value) : Widget.Empty);
                     })).IfNone(Widget.Empty);
 
     private static Widget Picture(WidgetState<DarkroomState> room, SessionView session, GradedFrame frame) {
@@ -58,23 +59,46 @@ internal static class DarkroomModel {
         Option<PictureTool> tool = view.Tool.Filter(_ => editing);
         (Widget handles, Option<PictureKind> preview) = tool.Exists(static active => active is PictureTool.Part or PictureTool.Vary)
             ? PicturePart.Of(room, frame) : (Widget.Empty, None);
-        PictureKind kind = view.Proof.Filter(_ => editing).Map(held => held switch {
-            PicturePreview.Chain chain => chain.Difference.Map<PictureKind>(effect => new PictureKind.Film(chain.Stack, effect,
-                DarkroomWords.FilmGain(hovered: true), room.Theme.Exists(static theme => !theme.Dark))).IfNone(() => new PictureKind.Graded(chain.Stack)),
-            PicturePreview.Look => new PictureKind.Graded(state.EffectiveStack),
-        }).IfNone(() => preview.IfNone(() => state.Shown(session)));
+        PictureKind kind = view.Proof.Filter(_ => editing).Map<PictureKind>(held => held is PicturePreview.Layer { Id: var effect, Mode: LayerProof.Difference }
+            && state.EffectiveStack.Find(effect).IsSome
+            ? new PictureKind.Film(state.EffectiveStack, effect, DarkroomWords.FilmGain(hovered: true), room.Theme.Exists(static theme => !theme.Dark))
+            : new PictureKind.Graded(state.EffectiveStack)).IfNone(() => preview.IfNone(() => state.Shown(session)));
         PictureCache cache = PictureCache.Of(room.Document);
         Option<PictureProjection> screen = session.Stage.Regions.Head.Filter(_ => view.CornerHeld).Bind(static region =>
             region.Key is Key.Ordinal seat ? Some<PictureProjection>(new PictureProjection.Screen(seat.Index)) : None);
         CameraPicture active = new(frame.Camera, typeof(DarkroomModel), (state.Picture.SourceId, state.Picture.Revision, kind, state.Picture.Previous),
             RenderPicture.Shown(cache, state, frame, kind)) {
-            PreviewGroup = Some<object>((state.Picture.SourceId, frame.Camera)),
             Projection = screen.IfNone(() => walking
                 ? s_projections.GetValue(frame, static held => new PictureProjection.Worn(IO.lift(() => held.GuideTexture(GuideRole.Depth)), 0.35f, 128, 96, 0.08f))
                 : new PictureProjection.Matched()),
             Opacity = view.CornerHeld ? 0.9f : 1f,
         };
-        Widget picture = new WidgetPart(active);
+        Widget picture = kind switch {
+            PictureKind.Keyed { Key: FrameKey.Line line } keyed when editing => Compared(keyed, Some(line.Across)),
+            PictureKind.Keyed { Against: CompareSide.Model } keyed when editing => Compared(keyed, None),
+            _ => new WidgetPart(active),
+        };
+
+        Widget Compared(PictureKind.Keyed keyed, Option<UnitLine> seam) {
+            object group = (typeof(CompareSide), state.Picture.SourceId, frame.Camera);
+            object reference = keyed.Against switch {
+                CompareSide.Model => (keyed.Against, state.Picture.SceneStamp),
+                CompareSide.Prior => (keyed.Against, state.Picture.RegisteredPrevious),
+                _ => (keyed.Against, state.Picture.Revision),
+            };
+            CameraPicture backdrop = new(frame.Camera, typeof(CompareSide), reference, RenderPicture.Compared(cache, state, frame, keyed.Against)) {
+                Projection = active.Projection,
+                FrameGroup = Some(group),
+                Side = seam.Map(static edge => new UnitLine(edge.To, edge.From)),
+            };
+            return new WidgetPart(backdrop) + new WidgetPart(active with {
+                FrameGroup = Some(group),
+                Side = seam,
+                Content = seam.IsSome ? (state.Picture.SourceId, state.Picture.Revision, new PictureKind.Graded(keyed.Stack)) : active.Content,
+                Render = seam.IsSome ? RenderPicture.Shown(cache, state, frame, new PictureKind.Graded(keyed.Stack)) : active.Render,
+            });
+        }
+
         Widget composed = session.Hidden || view.CornerHeld ? picture
             : walking ? picture + Prints(state, cache)
             : !editing || view.Proof.IsSome ? picture
@@ -83,7 +107,7 @@ internal static class DarkroomModel {
                 PictureTool.Light => LightPoint.Of(room, frame, view.Spot),
                 PictureTool.Part or PictureTool.Vary => handles,
                 PictureTool.HuePick pick => Hue(room, frame.Camera.Sheet, pick.Effect),
-                PictureTool.Compare compare => Compare(room, frame.Camera.Sheet, compare),
+                PictureTool.Compare compare => kind is PictureKind.Keyed ? Compare(room, frame.Camera.Sheet, compare) : Widget.Empty,
                 PictureTool.Frame framing => Frame(room, frame.Camera, framing),
                 PictureTool.Stops => Levels(room, frame.Camera.Sheet),
                 PictureTool.Changes => Monoid.combine(toSeq(state.Picture.Changes.Objects.Keys).Map(id => Leader(state.Document, id,
@@ -167,29 +191,35 @@ internal static class DarkroomModel {
                 CompareSide.Channel channel => DarkroomPanes.ChannelName(channel.Source, culture).IfNone(() => DarkroomWords.Write(culture, "Pill.Model")),
             };
             Bound<UnitLine> across = Keyed<FrameKey.Line>().Of(static key => key.Across);
-            float offset = ((float)line.Across.To.X - (float)line.Across.From.X) / 2f;
+            bool vertical = PictureTool.Compare.IsVertical(line);
+            float Along(UnitPoint point) => (float)(vertical ? point.X : point.Y);
+            UnitPoint Moved(UnitPoint point, float at) => vertical ? point with { X = Fraction.Clamped(at) } : point with { Y = Fraction.Clamped(at) };
+            float offset = (Along(line.Across.To) - Along(line.Across.From)) / 2f;
             float limit = float.Abs(offset);
-            Bound<double> middle = across.Focused(static ends => Some(((double)(float)ends.From.X + (float)ends.To.X) / 2d), static (ends, point) => {
-                float slope = ((float)ends.To.X - (float)ends.From.X) / 2f;
+            Bound<double> middle = across.Focused(ends => Some(((double)Along(ends.From) + Along(ends.To)) / 2d), (ends, point) => {
+                float slope = (Along(ends.To) - Along(ends.From)) / 2f;
                 float at = float.Clamp((float)point, float.Abs(slope), 1f - float.Abs(slope));
-                return new UnitLine(ends.From with { X = Fraction.Clamped(at - slope) }, ends.To with { X = Fraction.Clamped(at + slope) });
+                return new UnitLine(Moved(ends.From, at - slope), Moved(ends.To, at + slope));
             }).Within(limit, 1d - limit);
-            Scalar x = sheet.X.T0 + middle.Number() * sheet.Width;
-            ScalarPoint center = ScalarPoint.On(sheet.Plane, x, sheet.Y.Mid);
+            Scalar PointX(Scalar u) => sheet.X.T0 + u * sheet.Width;
+            Scalar PointY(Scalar v) => sheet.Y.T1 - v * sheet.Height;
+            ScalarPoint Place(Scalar along, Scalar across) => ScalarPoint.On(sheet.Plane,
+                PointX(vertical ? along : across), PointY(vertical ? across : along));
+            ScalarPoint center = Place(middle.Number(), 0.5d);
             double control = room.Theme.Map(static theme => theme.Control).IfNone(28f);
             double radius = control / 2d;
             double inset = room.Theme.Map(static theme => theme.Points(Gap.Cell)).IfNone(5f);
             double text = room.Theme.Map(static theme => theme.Typed(TypeRole.Label).Size).IfNone(12f);
-            LineCurve track = new(sheet.PointAt(limit, 0.5d), sheet.PointAt(1d - limit, 0.5d));
+            double Across(UnitPoint point) => (float)(vertical ? point.Y : point.X);
+            LineCurve track = vertical ? new LineCurve(sheet.PointAt(limit, 0.5d), sheet.PointAt(1d - limit, 0.5d))
+                : new LineCurve(sheet.PointAt(0.5d, 1d - limit), sheet.PointAt(0.5d, limit));
             PartInput input = Handles.Along(middle, track).Grip.Input;
             WidgetStyle strokes = new() {
                 Stroke = Some(s_white), Halo = Some(s_comparisonShade), HaloWidth = 1.5d,
                 Width = Some<Scalar>(1.25d), OccludedOpacity = 1d, Reveal = WidgetReveal.Always,
             };
-            Scalar edgeOffset = offset * sheet.Width;
-            WidgetPart seam = new(new Primitive.Path(
-                ScalarPoint.On(sheet.Plane, x - edgeOffset, sheet.Y.T1 - (float)line.Across.From.Y * sheet.Height),
-                ScalarPoint.On(sheet.Plane, x + edgeOffset, sheet.Y.T1 - (float)line.Across.To.Y * sheet.Height))) {
+            WidgetPart seam = new(new Primitive.Path(Place(middle.Number() - offset, Across(line.Across.From)),
+                Place(middle.Number() + offset, Across(line.Across.To)))) {
                 Input = input, Style = strokes with { PickboxRadius = radius / 2d },
             };
             WidgetPart grip = new(new Primitive.Grip(ScalarPoint.Origin)) {
@@ -204,26 +234,30 @@ internal static class DarkroomModel {
                         (WidgetStyleState.Pressed, new WidgetStyle { Extent = Some<Scalar>(control), Stroke = Some(s_white), Fill = Some(s_comparisonShade) })),
                 },
             };
-            Primitive.Path Arrow(double direction) => new(new ScalarPoint(direction * inset, inset, 0d),
-                new ScalarPoint(direction * (inset * 2d), 0d, 0d), new ScalarPoint(direction * inset, -inset, 0d));
+            ScalarPoint ArrowPoint(double along, double across) => new(vertical ? along : across, vertical ? across : along, 0d);
+            Primitive.Path Arrow(double direction) => new(ArrowPoint(direction * inset, inset),
+                ArrowPoint(direction * inset * 2d, 0d), ArrowPoint(direction * inset, -inset));
             WidgetPart arrows = new(Arrow(-1d), Arrow(1d)) { Frame = grip.Frame, Style = strokes with { HaloWidth = 0d } };
             Scalar point = new Scalar.PointAt(grip);
             Scalar drop = (control + inset) * point;
-            Scalar split = x + edgeOffset * (1d - 2d * drop / sheet.Height);
             WidgetPart Label(string label, bool leading) {
                 WidgetStyle style = new() {
                     Fill = Some(s_clear), Ink = Some(s_white), Halo = Some(s_comparisonShade), HaloWidth = 1.5d,
                     FontSize = Some<Scalar>(text), Weight = Font.FontWeight.Semibold, OccludedOpacity = 1d,
                 };
                 Scalar width = room.Width(label, text, style) * point;
-                Scalar edge = split + (leading ? -inset : inset) * point;
-                return new WidgetPart(new Primitive.Label(label, ScalarPoint.On(sheet.Plane, edge, sheet.Y.T1 - drop)) {
+                Scalar range = vertical ? sheet.Height : sheet.Width;
+                Scalar along = middle.Number() - offset + 2d * offset * drop / range;
+                Scalar pad = (vertical ? inset : inset + text) * point / (vertical ? sheet.Width : sheet.Height);
+                Scalar edge = along + (leading ? -pad : pad);
+                return new WidgetPart(new Primitive.Label(label, Place(edge, drop / range)) {
                     Places = [new LabelPlace(Vector2d.Zero) {
-                        Horizontal = leading ? TextHorizontalAlignment.Right : TextHorizontalAlignment.Left,
+                        Horizontal = vertical && leading ? TextHorizontalAlignment.Right : TextHorizontalAlignment.Left,
                     }],
                 }) {
                     Role = WidgetRole.Label, Style = style,
-                    Shown = Some(leading ? edge - width > sheet.X.T0 : edge + width < sheet.X.T1),
+                    Shown = Some(vertical ? (leading ? PointX(edge) - width > sheet.X.T0 : PointX(edge) + width < sheet.X.T1)
+                        : (leading ? edge > 0d : edge < 1d)),
                 };
             }
 
@@ -257,7 +291,7 @@ internal static class DarkroomModel {
     private static Widget Frame(WidgetState<DarkroomState> room, CameraView camera, PictureTool.Frame tool) {
         Rectangle3d sheet = camera.Sheet;
         UnitRect bounds = tool.Ratio.Area(camera.Pixels).IfNone(new UnitRect(UnitPoint.Start, UnitPoint.BottomTrailing));
-        UnitRect area = room.Value.View.Region.IfNone(bounds);
+        UnitRect area = tool.Ratio is FrameRatio.Whole ? bounds : room.Value.View.Region.IfNone(bounds);
         Vector2 low = area.Low.Vector;
         Vector2 high = area.High.Vector;
         Point3d Point(double x, double y) => sheet.PointAt(x, 1d - y);
@@ -289,14 +323,15 @@ internal static class DarkroomModel {
             Style = new WidgetStyle { Fill = Some(s_clear), Stroke = Some(s_clear) },
             Input = sheet.Point(position).Grip.Input,
         };
-        Bound<UnitRect> corners = crop.Focused(static rect => Some(rect), (prior, moved) => tool.Ratio.Resized(prior, moved, camera.Pixels));
+        Widget grips = new(sheet.Corners(crop, (prior, anchor, moved) => tool.Ratio.Resized(prior, anchor, moved, camera.Pixels))
+            .Map(static hand => hand.Grip with { Style = hand.Grip.Style with { PickboxRadius = 10d, Reveal = WidgetReveal.Always } }));
         Widget mask = new(new WidgetPart(
             Box(0d, 0d, 1d, low.Y), Box(0d, high.Y, 1d, 1d), Box(0d, low.Y, low.X, high.Y), Box(high.X, low.Y, 1d, high.Y)) {
             Style = new WidgetStyle { Fill = Some<WidgetPaint>(new WidgetPaint.Hsv(0d, 0d, 0d, 0.58d)), Stroke = Some(s_clear) },
         });
         return tool.Ratio is FrameRatio.Whole
             ? grid + guides
-            : mask + grid + guides + pan + Corners(sheet, area, 24d) + sheet.Area(corners);
+            : mask + grid + guides + pan + Corners(sheet, area, 24d) + grips;
     }
 
     private static Widget Corners(Rectangle3d sheet, UnitRect area, double length)
@@ -334,8 +369,8 @@ internal static class DarkroomModel {
             WidgetStyle color = new() { Stroke = Some(ink), Ink = Some(ink) };
             WidgetPart locate = new(new Primitive.Label(DarkroomWords.Write(LocalText.Culture, "Check.Locate"), new ScalarPoint(44d, 20d, 0d))) {
                 Frame = frame, Role = WidgetRole.Tile,
-                Input = new PartInput.Press(new StateEdit((_, _) => CameraPose.Move(doc, new ViewportSet.One(new ViewportTarget.Active()),
-                    _ => new CameraFit.Extents(box).Pose(doc, new ViewportTarget.Active()), new Redraw.AllViews()).Map(static _ => unit))),
+                Input = new PartInput.Press(new StateEdit((_, _) => new CameraFit.Extents(box)
+                    .Apply(doc, new ViewportSet.One(new ViewportTarget.Active()), new Redraw.AllViews()).Map(static _ => unit))),
             };
             return new Widget([
                 new WidgetPart(new Primitive.Object(id)) { Role = WidgetRole.Modified, Style = color, Tooltip = label },
@@ -347,6 +382,15 @@ internal static class DarkroomModel {
                 }).ToSeq(),
             ]);
         }).IfNone(Widget.Empty);
+
+    private static Widget CameraPath(DarkroomState room)
+        => KeyPlanSnapshot.Held(room).Filter(snapshot => room.View.ShowViewport
+                && room.View.CameraPlayback.IsNone && snapshot.Motion.Count > 1)
+            .Map(snapshot => new Widget(new WidgetPart(new Primitive.Path(snapshot.Motion.Map(static point => (ScalarPoint)point).Strict())) {
+                Role = WidgetRole.Guide,
+                Style = new WidgetStyle { Width = Some<Scalar>(1d), Opacity = Some<Scalar>(0.62d) },
+            }) + snapshot.Cameras.Find(camera => camera.Entry == room.View.Entry)
+                .Map(static camera => CameraRows.Frustum(camera.Camera)).IfNone(Widget.Empty)).IfNone(Widget.Empty);
 
     private static Widget SunPath(WidgetState<DarkroomState> room)
         => room.Value.Sun.Bind(window => {

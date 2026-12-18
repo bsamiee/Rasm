@@ -78,6 +78,7 @@ public sealed record TextFace : Monoid<TextFace> {
     private TextFace(Unit _) { }
 
     public required Option<string> Family { get; init; }
+    public Seq<string> FallbackFamilies { get; init; }
     public required Option<float> Size { get; init; }
     public required Option<SKFontStyleWeight> Weight { get; init; }
     public required Option<SKFontStyleWidth> Width { get; init; }
@@ -99,6 +100,8 @@ public sealed record TextFace : Monoid<TextFace> {
     public TextFace Combine(TextFace rhs)
         => new(unit) {
             Family = rhs.Family | Family,
+            FallbackFamilies = rhs.FallbackFamilies.IsEmpty ? FallbackFamilies : FallbackFamilies.IsEmpty ? rhs.FallbackFamilies
+                : toSeq((rhs.FallbackFamilies + FallbackFamilies).AsEnumerable().Distinct(StringComparer.OrdinalIgnoreCase)).Strict(),
             Size = rhs.Size | Size,
             Weight = rhs.Weight | Weight,
             Width = rhs.Width | Width,

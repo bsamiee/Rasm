@@ -30,6 +30,7 @@ from ..ui._elements.menus import Append
 from ..ui._layout.members import Member
 from ..ui._layout.rows import Layout, Opens, Property
 from ..ui._layout.sections import Section
+from ..ui._screens.projection import viewport_camera
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -176,21 +177,28 @@ def framed(item: bpy.types.Object, coordinates: NDArray[numpy.float32], depsgrap
     )
 
 
-def camera_frame(scene: bpy.types.Scene, region: bpy.types.Region, view: bpy.types.RegionView3D, bounds: Rect, /) -> Option[Rect]:
+def camera_frame(
+    scene: bpy.types.Scene, region: bpy.types.Region, view: bpy.types.RegionView3D, bounds: Rect, /, *, space: bpy.types.SpaceView3D | None = None, depsgraph: bpy.types.Depsgraph | None = None
+) -> Option[Rect]:
     """Returns the region pixels the scene camera's frame covers inside `bounds`, `Nothing` without a scene camera, for a corner behind the view, or for a frame outside the bounds."""
-    corners = tuple(
-        option.of_optional(location_3d_to_region_2d(region, view, camera.matrix_world @ corner))
-        for camera in option.of_optional(scene.camera).to_list()
-        for lens in option.of_optional(try_downcast(bpy.types.Camera, camera.data)).to_list()
-        for corner in lens.view_frame(scene=scene)
-    )
-    return (
-        Some(numpy.asarray(tuple(point.to_tuple() for corner in corners for point in corner.to_list()), numpy.float64).reshape(-1, 2))
-        .filter(lambda points: 0 < len(points) == len(corners))
-        .map(lambda points: (numpy.maximum(points.min(axis=0), (bounds.x, bounds.y)), numpy.minimum(points.max(axis=0), (bounds.x + bounds.width, bounds.y + bounds.height))))
-        .map(lambda ends: Rect(x=float(ends[0][0]), y=float(ends[0][1]), width=float(ends[1][0] - ends[0][0]), height=float(ends[1][1] - ends[0][1])))
-        .filter(lambda rect: rect.width > 0.0 and rect.height > 0.0)
-    )
+    camera = viewport_camera(scene, space) if space is not None else option.of_optional(scene.camera)
+
+    def projected(item: bpy.types.Object) -> Option[Rect]:
+        evaluated = item.evaluated_get(depsgraph) if depsgraph is not None else item
+        match evaluated.data:
+            case bpy.types.Camera() as lens:
+                pose = evaluated.matrix_world.normalized()
+                corners = tuple(location_3d_to_region_2d(region, view, pose @ corner) for corner in lens.view_frame(scene=scene))
+                points = tuple(corner for corner in corners if corner is not None)
+                if not points or len(points) != len(corners):
+                    return NOTHING
+                x, y = min(point.x for point in points), min(point.y for point in points)
+                rect = Rect(x=x, y=y, width=max(point.x for point in points) - x, height=max(point.y for point in points) - y).intersection(bounds)
+                return Some(rect).filter(lambda held: held.width > 0.0 and held.height > 0.0)
+            case _:
+                return NOTHING
+
+    return camera.bind(projected)
 
 
 # --- [REQUIREMENTS]

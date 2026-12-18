@@ -1,6 +1,4 @@
-import { basename, dirname, join } from 'node:path';
-import { arch, platform } from 'node:process';
-import { Array, Effect, FileSystem, Formatter, Number, Option, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, Effect, Formatter, Number, Option, Record, Result, Schema, String, Struct } from 'effect';
 import { BenchmarkError } from '#/errors';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -42,9 +40,6 @@ class Suite extends Schema.Class<Suite, { readonly brand: unique symbol }>('Suit
     host: Schema.optionalKey(Host),
     benchmarks: Schema.Array(Entry).check(Schema.makeFilter((entries) => Array.match(Record.keys(Record.filter(Array.groupBy(entries, Struct.get('name')), ({ length }) => length > 1)), { onEmpty: () => true, onNonEmpty: (repeated) => `Benchmark names repeat: ${repeated.join(', ')}` }))),
 }) {
-    static readonly resolvePath = (o: { readonly directory: string; readonly ecosystem?: string; readonly suite: string; readonly platform?: string; readonly arch?: string; readonly gpu?: string; readonly cpuCores?: number; readonly toolchain?: string }): string =>
-        join(o.directory, ...Array.fromNullishOr(o.ecosystem), [o.platform ?? platform, o.arch ?? arch, ...Array.fromNullishOr(o.cpuCores).map(globalThis.String), ...Array.fromNullishOr(o.gpu).map(segment)].join('-'), ...Array.fromNullishOr(o.toolchain).map(segment), `${o.suite}.json`);
-
     static readonly inferPolarity = (metric: string): typeof MetricPolarity.Type => {
         const tokens = String.noCase(metric).split(' ');
         return !tokens.some((token) => FAULT_TOKENS.has(token)) && (tokens.some((token) => HIGHER_TOKENS.has(token)) || Array.window(tokens, 2).some(([left, right]) => HIGHER_TOKENS.has(`${left}${right}`) || (left === 'per' && (right === 'second' || right === 'sec')))) ? 'higher' : 'lower';
@@ -52,12 +47,14 @@ class Suite extends Schema.Class<Suite, { readonly brand: unique symbol }>('Suit
 
     static readonly isTiming = (metric: string, series: Pick<Suite['benchmarks'][number]['metrics'][string], 'unit'>): boolean => Option.isSome(scaleOf(series)) || /(?:^|_)(?:cycles|energy_nj|ns)$/v.test(metric);
     static readonly Json = Schema.fromJsonString(Suite);
-    static readonly read = (file: string) => BenchmarkError.readOptional(Suite.Json, file);
 
     static readonly merge = (rounds: Array.NonEmptyReadonlyArray<Suite>): Effect.Effect<Suite, BenchmarkError> => {
         const first = Array.headNonEmpty(rounds);
         const placement = rounds.flatMap(({ host }) => Array.fromNullishOr(host?.pCoreRatio));
         const [merged, divergent] = Array.partition(Record.toEntries(Array.groupBy(rounds.flatMap(Struct.get('benchmarks')), Struct.get('name'))), ([name, entries]) => {
+            const failed = entries.find(isErrored);
+            if (failed !== undefined) return Result.succeed(failed);
+
             const head = Array.headNonEmpty(entries);
             const required = Record.toEntries(head.metrics);
             const ok =
@@ -79,20 +76,20 @@ class Suite extends Schema.Class<Suite, { readonly brand: unique symbol }>('Suit
         return this.benchmarks.filter(isErrored).map(({ name, error, skipped, skipReason }) => ({ benchmark: name, message: error ?? skipReason ?? (skipped === true ? 'benchmark was skipped' : 'benchmark recorded no metrics') }));
     }
 
-    forGate(mode: 'stored' | 'paired'): Suite {
+    comparable(): Suite {
         return new Suite({
             ...this,
             benchmarks: this.benchmarks.flatMap((entry) => {
-                const metrics = Record.filter(entry.metrics, (series, metric) => series.sampling !== 'context' && Suite.isTiming(metric, series) === (mode === 'paired') && !/(?:^|_)(?:(?:per_)?second|per_sec|ratio|throughput)$/v.test(metric) && !/\/(?:s|sec|second)$/v.test(series.unit ?? ''));
+                const metrics = Record.filter(entry.metrics, (series, metric) => series.sampling !== 'context' && !/(?:^|_)(?:(?:per_)?second|per_sec|ratio|throughput)$/v.test(metric) && !/\/(?:s|sec|second)$/v.test(series.unit ?? ''));
                 return Record.isEmptyReadonlyRecord(metrics) ? [] : [{ ...entry, metrics }];
             }),
         });
     }
 
-    align(candidate: Suite, mode?: 'stored' | 'paired') {
-        const baseMap = validEntries(this);
+    align(candidate: Suite) {
         const candMap = validEntries(candidate);
-        const [baseSel, candSel] = mode === undefined ? [baseMap, candMap] : [validEntries(this.forGate(mode)), validEntries(candidate.forGate(mode))];
+        const baseSel = validEntries(this.comparable());
+        const candSel = validEntries(candidate.comparable());
         const [present, missingMetrics] = Array.partition(
             Record.toEntries(baseSel).flatMap(([benchmark, baseEntry]) =>
                 Option.match(Record.get(candMap, benchmark), { onNone: () => [], onSome: (entry) => Record.toEntries(baseEntry.metrics).map(([metric, baseline]) => ({ benchmark, metric, baseline, candidate: entry.metrics[metric], sameWorkload: baseEntry.digest === entry.digest })) }),
@@ -131,16 +128,6 @@ class Suite extends Schema.Class<Suite, { readonly brand: unique symbol }>('Suit
         return `${Formatter.formatJson(Schema.encodeSync(Suite)(this), { space: 4 })}\n`;
     }
 
-    writeAtomic(filePath: string) {
-        return Effect.gen({ self: this }, function* () {
-            const fs = yield* FileSystem.FileSystem;
-            const folder = dirname(filePath);
-            yield* fs.makeDirectory(folder, { recursive: true });
-            const staged = join(yield* fs.makeTempDirectoryScoped({ directory: folder, prefix: `.${basename(filePath)}-` }), basename(filePath));
-            yield* fs.writeFileString(staged, this.encode());
-            yield* fs.rename(staged, filePath);
-        }).pipe(Effect.scoped);
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -152,7 +139,6 @@ const validEntries = (suite: Suite) =>
         (entry) => [entry.name, entry] as const,
     );
 const scaleOf = (series: { readonly unit?: string }) => Option.fromUndefinedOr(series.unit).pipe(Option.flatMap((unit) => Record.get(TIME_UNIT_NS, unit)));
-const segment = (text: string): string => encodeURIComponent(text).replaceAll('.', '%2E');
 const sameSeries = (left: Suite['benchmarks'][number]['metrics'][string], right: Suite['benchmarks'][number]['metrics'][string]): boolean =>
     left.polarity === right.polarity && left.budget === right.budget && (left.sampling ?? 'sampled') === (right.sampling ?? 'sampled') && (left.unit === right.unit || (Option.isSome(scaleOf(left)) && Option.isSome(scaleOf(right))));
 const sameSuite = (left: Suite, right: Suite): boolean =>

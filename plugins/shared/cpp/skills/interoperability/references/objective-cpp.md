@@ -37,20 +37,20 @@ extern "C" auto document_create(const char* path, document** out, CFErrorRef* er
 Copying a block copies C++ value captures. Reference captures and raw `this` pointers borrow their objects. Transfer move-only work to `dispatch_async_f`.
 
 ```cpp
-template <std::invocable Work>
+template <typename Work>
+    requires std::is_nothrow_invocable_v<Work&&> && std::is_nothrow_destructible_v<Work>
 auto run_on(dispatch_queue_t queue, Work work) -> void {
-    dispatch_async_f(queue, std::make_unique<Work>(std::move(work)).release(), [](void* context) {
-        contain([&] {
+    dispatch_async_f(queue, std::make_unique<Work>(std::move(work)).release(), [](void* context) noexcept {
+        @autoreleasepool {
             auto held = std::unique_ptr<Work>{static_cast<Work*>(context)};
             std::invoke(std::move(*held));
-        });
+        }
     });
 }
 ```
 
-- Reclaim submitted storage at callback entry in the worker. Objective-C work in the callback needs a pool when the queue supplies none
-- `contain` applies the owning library's exception policy at the dispatch callback
-- `__block` and `std::shared_ptr` captures can retain owners on either thread, so they do not guarantee destruction on the worker
+- Reclaim submitted storage at callback entry in the worker. Apply the library's failure policy inside the submitted work before returning through the dispatch trampoline
+- Keep thread-affine teardown with its owning context. The last reference to a captured owner can drop on any thread that holds the block
 
 ## [03]-[EXCEPTIONS]
 
@@ -118,5 +118,5 @@ Swift can implement a class an Objective-C header declares, and classes holding 
 - `@objc @implementation extension <Class>` in Swift implements a header's `@interface` or category, so Objective-C++ callers keep the header
 - Objective-C++ runs `-dealloc` body code first and invokes `.cxx_destruct` afterward to destroy C++ ivars and release strong ObjC ivars
 - Keep each ivar's destructor independent of other ivars, since ARC gives no ordering guarantee among them
-- Stop and join observer work before ivar destruction. The runtime invokes C++ ivar destructors automatically
+- Close observer delivery while its ivars are still live. Keep a separate owner for the drain when final release can occur from one of its own callbacks
 - Give Objective-C classes unique runtime names across plug-ins sharing a process, including classes created with `objc_allocateClassPair`

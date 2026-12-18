@@ -1,42 +1,76 @@
 # [BENCHMARK_GATE]
 
-Package `@rasm/benchmark` (`libs/typescript/developer/benchmark/`) compares every `bench` target with a stored baseline or a second build. Use `code:benchmark` for designing, judging, and comparing benchmarks.
+Package `@rasm/benchmark` (`libs/typescript/developer/benchmark/`) compares every `bench` target's working tree with the merge base of `HEAD` over interleaved rounds on one host. Use `code:benchmark` for designing, judging, and comparing benchmarks.
 
-## [01]-[CONFIGURATIONS]
+## [01]-[COMMANDS]
 
-Nx plugins infer `bench` without caching or parallelism and tag its project `bench:host` or `bench:headless`, and CI runs none of them:
+Nx plugins infer `bench` without caching or parallelism, and CI runs none of them:
 
-| [INDEX] | [CONFIGURATION] | [RUNS]                                          | [WRITES]    |
-| :-----: | :-------------- | :---------------------------------------------- | :---------- |
-|  [01]   | Default         | Counts against the stored baseline              | Ledger rows |
-|  [02]   | `update`        | Counts, refused where looser than `HEAD`        | Baseline    |
-|  [03]   | `update-force`  | Counts, with `--forceBaselineReset`             | Baseline    |
-|  [04]   | `paired`        | Time against the merge base, builds alternating | Ledger rows |
-|  [05]   | `smoke`         | Each case once with its checks                  | Nothing     |
+| [INDEX] | [COMMAND]                         | [RUNS]                                                                    |
+| :-----: | :-------------------------------- | :------------------------------------------------------------------------ |
+|  [01]   | `nx bench <project>`              | Working tree against the merge base of `HEAD` and `nx.json` `defaultBase` |
+|  [02]   | `nx bench <project> --base=<ref>` | Working tree against the merge base of `HEAD` and `<ref>`                 |
+|  [03]   | `nx bench <project> -c smoke`     | Each case once with its checks, compared with nothing                     |
 
-- `nx bench <project> -c smoke -- <flags>` passes runner flags, which runs compared with a baseline refuse as partial
-- `paired` checks out the merge base of `HEAD` and `baseRef` (`origin/main` by default) into a temporary directory shared by every round. The run removes the checkout when its scope closes.
-- Executor schemas state thresholds (`alpha`, `minDeltaRatio`, `allocTolerance`) as options with defaults per language
-- Gate computes rounds and pairs from `alpha` and the number of series in the first round
-- Runs fail on errored, skipped, or empty cases, and on a digest, case list, unit, or sampling differing from the baseline
+- Runner arguments after `--` reach both builds alike, so a filtered run compares the cases it selects
+- Configurations other than `smoke` hold a runner's profiles (traces, stacks, analysis), which run without a verdict
+- Base side is one checkout of the merge base in scoped temporary storage, removed when the run ends or Nx cancels it
+- `NxWorkspace.restore` installs workspace packages offline in that checkout and runs every dependency task of the `bench` task through Nx
+- Dependency tasks read the workspace's own Nx cache and database, so a build the graph owns restores from cache in place of rebuilding
+- Executors launch the built output of each tree, and runners generating their own harness compile it inside each tree
+- Pairs alternate which build runs first, starting with the base, and the first pair's metrics with `alpha` decide the pair count
+- Executors with a round floor option raise the pair count to that floor, and a case erroring in the first pair ends the run there
 
-## [02]-[BASELINES]
+## [02]-[REPORT]
 
-Gate keeps baselines and ledger in the last folder named `benchmarks` on a project's path, `tests/benchmarks/` here, and measures projects outside one ungated:
-- `baselines/<ecosystem>/<platform>-<arch>-<cores>[-<gpu>]/[<toolchain>/]<suite>.json` holds count samples of one suite
-- Folder `baselines/` appears with the first `-c update`, and its files are committed
-- Counts without a baseline fail the run, naming the command that records one, except in C++
-- Updates keep earlier samples within tolerance
-- Time, `cycles`, and `energy_nj` stay out of baselines and compare under `paired` alone
+Each run writes one current report to the path its `bench` target declares as output, replacing the previous report atomically:
+- `head` holds the working tree's suite, with every round and the host it ran on
+- `base` holds the merge base's suite, its `host.commit` naming the merge-base commit
+- `comparisons` holds one row per case, metric, and statistic: medians, relative change, interval, `p`, `q`, status, and reason
+- Smoke runs write `head` alone
+- Round outputs stay in scoped temporary storage until decoded, and no run folder or history survives a run
+- Logs print every comparison row, and cases the head adds print as unjudged
 
-## [03]-[LEDGER]
+Runs fail on any finding, all of them reported together:
+- Case errored, skipped, or measuring no metric, a run with no case, or a suite other than the target's
+- Case or metric the base measures and the head drops
+- Workload digest, unit, polarity, budget, sampling, host, toolchain, or instruction-set features differing between builds
+- Comparison with too few valid observations (`invalid-observations`) or too few pairs to reach `alpha` (`insufficient-resolution`)
+- Regression (`median-regression`, `tail-regression`, `zero-tolerance`)
+- No metric measured in both builds
 
-Each comparison appends one row per test to `ledger/decision.tsv` beside `baselines/`, creating the file on its first row:
-- `decision` holds `revert`, `keep`, `unchanged`, or `insufficient`
-- `reason` holds `zero-tolerance`, `median-regression`, `tail-regression`, `invalid-observations`, or `insufficient-resolution`
-- Exact counts leave `p_value` and `q_value` empty
+## [03]-[REGIMES]
 
-## [04]-[METRICS]
+Each metric is judged by its own regime, tolerance scaling the base value, and one Benjamini-Hochberg correction at `alpha` covers every `p` of a run:
+
+| [INDEX] | [METRIC]                | [TEST]                                          | [TOLERANCE]                                      |
+| :-----: | :---------------------- | :---------------------------------------------- | :----------------------------------------------- |
+|  [01]   | Time                    | Signed rank over per-pair log ratio of medians  | `minDeltaRatio`, `noiseFloorNs` floor            |
+|  [02]   | Time P90                | Same pairs at P90, rounds of 10 samples or more | `tailRatio`                                      |
+|  [03]   | Sampled count           | Rank sum over per-round medians                 | `allocTolerance`, `allocToleranceBytes` on bytes |
+|  [04]   | Exact count             | One value per build                             | Any rise                                         |
+|  [05]   | `instructions` budget   | Test of its sampling                            | `instructionMinDeltaRatio`, else `minDeltaRatio` |
+|  [06]   | `zero-tolerance` budget | Worst observation per build                     | Any rise                                         |
+|  [07]   | Context, rate           | None                                            | Reported alone                                   |
+
+- Time metrics carry a time unit or a name ending `_ns`, `cycles`, or `energy_nj`, and need 6 pairs at least
+- Rates carry a unit per second or a name ending `second`, `per_sec`, `ratio`, or `throughput`, and `context` sampling marks other context rows
+- Counts a toolchain or machine decides (retired instructions, cycles, runtime-sampled bytes, binary sizes) compare here on one toolchain and host
+- Executor schemas state each threshold as an option with its language's default
+
+## [04]-[COUNTS]
+
+Exact counts a code path promises are assertions in the cached `test` suite of their subject, at its `tests/libs` or `tests/products` path:
+- Allocations on a path, calls, passes, growth bounds, and zero leaks state their number from the algorithm, in place of a number one run printed
+- Benchmarks keep a count only where a toolchain, runtime, or machine decides it
+
+## [05]-[BREAKS]
+
+Every benchmark names the production change that turns it red, in one table of its language guide (`docs/benchmarks/<lang>.md`):
+- Rows hold a suite or case group, the change turning it red, and the metric that change moves
+- Benchmark with no named change is deleted with its fixtures and manifest rows
+
+## [06]-[METRICS]
 
 Decoders write one name per quantity in every language, `snake_case` with a unit suffix (`_ns`, `_bytes`, `_nj`), counts plural or `_count`:
 
@@ -53,5 +87,3 @@ Decoders write one name per quantity in every language, `snake_case` with a unit
 |  [09]   | `resident_peak_bytes`                 | Resident peak of the process                       |
 |  [10]   | `gpu_bytes`, `gpu_passes`             | Bytes processed and passes of one GPU submission   |
 |  [11]   | `gpu_allocated_bytes`                 | Growth of device allocations across measured calls |
-
-Rates (`*_per_second`, `throughput`, ratios) are context rows no comparison reads.

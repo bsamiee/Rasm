@@ -92,7 +92,8 @@ internal sealed partial class ViewportArea : IDisposable {
 
     private static ToneField Beneath(Held held, HashMap<uint, CameraSample> pictures, StageRegion region) {
         (float Darkest, float Lightest) shades = held.Beneath.Find(region.Key).IfNone((0f, 1f));
-        return held.Views.Find(region.Key).Bind(seat => pictures.Find(seat.View.RuntimeSerialNumber)).Bind(static sample => sample.Tones)
+        return held.Views.Find(region.Key).Bind(seat => pictures.Find(seat.View.RuntimeSerialNumber)
+                .Filter(sample => sample.Viewport == seat.View.ActiveViewportID)).Bind(static sample => sample.Tones)
             .Match<ToneField>(
                 Some: grid => grid with { Bounds = SKRect.Create(grid.Bounds.Location + region.Frame.Location, grid.Bounds.Size), Outside = Some(shades) },
                 None: () => new ToneField.Uniform(shades.Darkest, shades.Lightest));
@@ -103,6 +104,7 @@ internal sealed partial class ViewportArea : IDisposable {
         => from seat in _held.Value.Views.Find(region)
            from view in Region(region)
            from sample in _pictures.Value.Find(seat.View.RuntimeSerialNumber)
+           where sample.Viewport == seat.View.ActiveViewportID
            from surface in sample.Surface
            let frame = SKRect.Create(view.Frame.Left + surface.Frame.Left * view.Frame.Width, view.Frame.Top + surface.Frame.Top * view.Frame.Height,
                surface.Frame.Width * view.Frame.Width, surface.Frame.Height * view.Frame.Height)

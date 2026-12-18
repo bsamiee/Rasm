@@ -3,7 +3,7 @@
 [package]
 name              = "rasm-bench-documents"
 edition.workspace = true
-description       = "PDF authoring, proofing, editing, and archiving, Typst compilation and export, and workbook benchmarks"
+description       = "PDF authoring, proofing, and editing, Typst compilation and export, and workbook benchmarks"
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -13,18 +13,13 @@ path    = "timing.rs"
 harness = false
 
 [[bench]]
-name    = "alloc"
-path    = "alloc.rs"
+name    = "smoke"
+path    = "smoke.rs"
 harness = false
 
 [[bench]]
 name    = "counters"
 path    = "counters.rs"
-harness = false
-
-[[bench]]
-name    = "paired"
-path    = "paired.rs"
 harness = false
 
 [[bench]]
@@ -42,7 +37,6 @@ criterion                  = { workspace = true }
 fontdb                     = { workspace = true }
 gungraun                   = { workspace = true }
 image                      = { workspace = true }
-image-compare              = { workspace = true }
 indexmap                   = { workspace = true }
 itertools                  = { workspace = true }
 jiff                       = { workspace = true }
@@ -65,7 +59,6 @@ rust_xlsxwriter            = { workspace = true }
 serde                      = { workspace = true }
 skrifa                     = { workspace = true }
 strum                      = { workspace = true }
-tango-bench                = { workspace = true }
 typed_floats               = { workspace = true }
 typst                      = { workspace = true }
 typst-bundle               = { workspace = true }

@@ -1,7 +1,7 @@
 import { Workload } from '@rasm/bench/workload';
 import { Renderer } from '@rasm/web-hosting/html/renderer';
 import { Listbox } from '@rasm/web-ui/collection/listbox';
-import { Array, Effect, identity, Layer, Schema } from 'effect';
+import { Array, Effect, Layer, Schema } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { HttpServerResponse } from 'effect/http';
 import { assert, describe, it } from 'vitest';
@@ -28,7 +28,6 @@ describe('@rasm/web-hosting', () => {
                                 assert.isTrue(items.every((_, index) => html.includes(`Sheet &lt;${index}&gt;`)));
                                 assert.notInclude(html, '<!--app-html-->');
                             },
-                            cost: identity,
                         }),
                     ],
                 ),

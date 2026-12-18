@@ -150,7 +150,7 @@ public sealed class RemoteCatalog {
                 .Map<Reply>(static manifest => new Reply.Manifests([manifest])),
             Command.DiscardStage discard => Operation.Write(Replay.Idempotent, target => target.DiscardStage(discard.StageId, discard.Prefix))
                 .Map<Reply>(static _ => new Reply.Void()),
-            Command.RecoverStages recover => StagedSet.Recover(recover.Prefix, recover.StaleAfter, recover.When)
+            Command.RecoverStages recover => StagedSet.Recover(recover.Prefix, recover.StaleAfter, recover.When, recover.Stage)
                 .Map<Reply>(static manifests => new Reply.Manifests(manifests)),
             Command.QueryIndex query => Typed(command, query.Type, entry => entry.Plan(query)),
             Command.RebuildIndex rebuild => Typed(command, rebuild.Type, entry => entry.Plan(rebuild)),

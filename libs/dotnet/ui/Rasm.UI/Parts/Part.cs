@@ -35,6 +35,8 @@ public closed partial record Part {
 
     public sealed record Press(Func<SKRect, IO<Unit>> Run) : Part {
         public Option<NodaTime.Duration> Repeats { get; init; }
+        public Option<Func<SKRect, IO<Unit>>> RepeatAction { get; init; }
+        public Option<IO<Unit>> Cancelled { get; init; }
         public Option<Func<SKRect, IO<Unit>>> Secondary { get; init; }
         public Option<IO<Unit>> Reset { get; init; }
         public Option<IO<Unit>> Delete { get; init; }
@@ -42,10 +44,10 @@ public closed partial record Part {
         public Option<Func<SKRect, IO<Unit>>> Activated { get; init; }
         public Option<Func<bool, IO<Unit>>> Held { get; init; }
 
-        internal Reply Holding(SKRect bounds)
-            => new([], Some(new Track(_ => Holding(bounds),
-                gesture => gesture is Gesture.Press press && bounds.Contains(press.Pointer) ? [Run(bounds)] : [],
-                static () => [])));
+        internal Reply Holding(SKRect bounds, Func<SKPoint, bool>? hit = null)
+            => new([], Some(new Track(_ => Holding(bounds, hit),
+                gesture => gesture is Gesture.Press press && (hit ?? bounds.Contains)(press.Pointer) ? [Run(bounds)] : Cancelled.ToSeq(),
+                Cancelled.ToSeq)));
 
         internal Option<IO<Unit>> Acted(Act act, SKRect bounds)
             => act.SwitchPartially(

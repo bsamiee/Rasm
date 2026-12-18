@@ -1,5 +1,7 @@
 #pragma once
 
+#include <catch2/catch_test_macros.hpp>
+
 #include <array>
 #include <cstddef>
 #include <span>
@@ -35,6 +37,8 @@ struct Image {
     MTLSize extent{};
 
     auto plane(std::span<const std::array<float, 4>> samples, NSUInteger width) const -> id<MTLTexture> {
+        CAPTURE(width, samples.size());
+        REQUIRE((width != 0 && !samples.empty() && samples.size() % width == 0));
         const auto size = MTLSizeMake(width, samples.size() / width, 1);
         return checked(gpu.texture(size, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead, std::as_bytes(samples)));
     }

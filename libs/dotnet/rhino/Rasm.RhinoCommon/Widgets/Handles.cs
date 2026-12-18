@@ -11,14 +11,12 @@ using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
-using Rasm.UI.Mounting;
 using Rasm.UI.Styling;
 using Rasm.UI.Typography;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.UI.Gumball;
-using SkiaSharp;
 using SuperLinq;
 
 namespace Rasm.RhinoCommon.Widgets;
@@ -110,8 +108,10 @@ public sealed record StripRow(double Height, double Gap, Seq<StripTile> Tiles) {
 public sealed record StripTile(double Width, Readout Label) {
     public PartInput Input { get; init; } = new PartInput.Passive();
     public Option<Readout> Help { get; init; }
+    public Option<Readout> Caption { get; init; }
     public WidgetStyle Style { get; init; } = WidgetStyle.Empty;
-    public Widget Preview { get; init; } = Widget.Empty;
+    public Option<Key> Key { get; init; }
+    public Func<Scalar, Widget> Preview { get; init; } = static _ => Widget.Empty;
     public Option<StripArtwork> Artwork { get; init; }
     public Option<double> UnderlineInset { get; init; }
     public Option<WidgetPaint> Highlight { get; init; }
@@ -387,7 +387,6 @@ internal sealed record Track(WidgetPart Grip, Motion Motion, ComponentRow Row, S
 
 public static class Handles {
     private static readonly Primitive s_origin = new Primitive.Path(ScalarPoint.Origin);
-    private static readonly StyleRole s_spaced = new();
 
     internal static WidgetStyle Engaged { get; } = new() { Reveal = WidgetReveal.Engaged };
 
@@ -471,102 +470,142 @@ public static class Handles {
 
     // --- [STRIPS]
 
-    public static Fin<Widget> Strip(RhinoViewport viewport, SolvedTheme theme, Point3d at, (Readout Text, WidgetStyle Style) caption, Vector2d extent, Vector2d padding, double clearance,
+    public static Fin<Widget> Strip(RhinoViewport viewport, SolvedTheme theme, Point3d at, (Readout Text, WidgetStyle Style) caption, Vector2d extent, Vector2d padding, Vector2d clearance,
         WidgetStyle style, StateEdit dismiss, Bound<int> scroll, params Seq<StripRow> rows)
         => Optional(viewport.ParentView).ToFin(Fault.Of(RhinoReason.Missing, viewport.Id))
             .Bind(view => Laid(viewport, view.DisplayPipeline.DpiScale, theme, at, caption, extent, padding, clearance, style, dismiss, scroll, rows))
             .Map(widget => widget.In(viewport));
 
     private static Fin<Widget> Laid(RhinoViewport viewport, double dpi, SolvedTheme theme, Point3d at, (Readout Text, WidgetStyle Style) resting, Vector2d extent, Vector2d padding,
-        double clearance, WidgetStyle style, StateEdit dismiss, Bound<int> scroll, Seq<StripRow> rows) {
-        (double room, double tall) = (viewport.Size.Width / dpi, viewport.Size.Height / dpi);
-        double width = double.Min(extent.X, room - 2d * padding.X);
+        Vector2d clearance, WidgetStyle style, StateEdit dismiss, Bound<int> scroll, Seq<StripRow> rows) {
+        (double Width, double Height) room = (viewport.Size.Width / dpi, viewport.Size.Height / dpi);
+        double width = double.Min(extent.X, room.Width - 2d * padding.X);
         double inside = width - 2d * padding.X;
-        Seq<int> starts = rows.Scan(0, static (start, row) => start + row.Tiles.Count).Strict();
-        Key strip = new Key.Named(nameof(Strip));
-        Key caption = new Key.Named(nameof(Caption));
-        Fin<View> content = from lines in rows.Zip(starts).Traverse(pair => Line(pair.First, pair.Second, inside)).As()
-                            from across in Metric.Points.Validated((float)inside)
-                            from below in Metric.Points.Validated((float)extent.Y)
-                            select (View)new View.Flex(PhysicalAxis.Vertical, lines.Flatten().Add(Cell(caption, across, below))) {
-                                BoxSizing = new BoxSizing(new Sizing.Fixed(across), Sizing.Content), Style = Spaced(new Metric.Points(0f)),
-                            };
-        return inside <= 0d || tall <= extent.Y + 4d * padding.Y
+        Point2d origin = viewport.WorldToClient(at);
+        return rows.IsEmpty || !origin.IsValid || !double.IsFinite(dpi) || dpi <= 0d || inside <= 0d || room.Height <= extent.Y + 4d * padding.Y
             ? Widget.Empty
-            : content.Bind(view => Mount.Over(new Stage(SKRect.Create((float)inside, float.PositiveInfinity), 1f), theme, theme.Host.Shaping)
-                .Painted(strip, view, NodaTime.Duration.Zero)
-                .Placed(strip.Cons(toSeq(Range(0, starts[^1])).Map(static index => (Key)new Key.Ordinal((uint)index))).Add(caption))
-                .ToFin(Fault.Of(RhinoReason.OutOfRange, (inside, rows.Count)))
-                .Map(frames => {
-                    SKRect whole = frames[0];
-                    double height = double.Min(whole.Height + 2d * padding.Y, tall - 2d * padding.Y);
-                    double body = height - 2d * padding.Y - extent.Y;
-                    double excess = double.Max(0d, whole.Height - body - extent.Y);
-                    Seq<(StripTile Choice, SKRect Frame)> cells = rows.Bind(static row => row.Tiles).Zip(frames.Tail)
-                        .Map(static cell => (cell.First, cell.Second)).Strict();
-                    Seq<double> startsAt = cells.Map(cell => double.Clamp(cell.Frame.Top - whole.Top, 0d, excess)).Add(excess).Distinct().Strict();
-                    int last = startsAt.Count - 1;
-                    double skip = startsAt[int.Clamp(scroll.Value.IfNone(0), 0, last)];
-                    Option<Bound> wheel = last is 0 ? None : Some<Bound>(scroll.Focused(row => Some(last - row), (_, offset) => last - offset) with {
-                        Domain = new Domain<int>.Measured(Scale.Count.Within(0d, last)),
-                    });
-                    Point2d origin = viewport.WorldToClient(at);
-                    (double x, double y) = (origin.X / dpi, origin.Y / dpi);
-                    double above = y - clearance - height;
-                    double beside = x < room / 2d ? x + clearance : x - clearance - width;
-                    double left = double.Clamp(above < 0d && double.Max(x, room - x) > width + clearance ? beside : x - width / 2d, padding.X, room - width - padding.X);
-                    double top = double.Clamp(above, padding.Y, double.Max(padding.Y, tall - height - padding.Y));
-                    Vector2d center = new(left - x + width / 2d, y - top);
-                    Func<SKRect, Vector2d> placed = frame => new(center.X - inside / 2d + frame.MidX - whole.Left, center.Y - padding.Y - (frame.MidY - whole.Top - skip));
-                    Seq<(StripTile Choice, Handle Placed)> tiles = cells.Filter(cell => cell.Frame.Top - whole.Top >= skip && cell.Frame.Bottom - whole.Top <= skip + body)
-                        .Map(cell => (cell.Choice, Tile(at, placed(cell.Frame), new Vector2d(cell.Frame.Width, cell.Frame.Height), cell.Choice, theme.Host.Format, wheel))).Strict();
-                    Scalar hovered = tiles.Fold((Scalar)0d, static (held, tile) => held.Max(tile.Placed.Grip.In(WidgetStyleState.Hover)));
-                    Seq<(StripTile Choice, Handle Placed, Scalar Active)> choices = tiles.Map(tile =>
-                        (tile.Choice, tile.Placed, tile.Placed.Grip.In(WidgetStyleState.Hover).Max((1d - hovered) * tile.Placed.Grip.In(WidgetStyleState.Focused)))).Strict();
-                    Seq<WidgetPart> dividers = rows.Zip(starts).Choose(row =>
-                        from ink in row.First.Divider.Filter(_ => !row.First.Tiles.IsEmpty)
-                        from first in frames.At(row.Second + 1).Filter(first => first.Top - whole.Top >= skip && first.Top - whole.Top < skip + body)
-                        let edge = placed(first).Y + first.Height / 2d
-                        select new WidgetPart(new Primitive.Path(new Point3d(center.X - width / 2d, edge, 0d), new Point3d(center.X + width / 2d, edge, 0d))) {
-                            Role = WidgetRole.Line, Frame = new PartFrame.Facing(at), Style = ink with { Reveal = WidgetReveal.Always, OccludedOpacity = 1d },
-                        });
-                    WidgetPart background = Plate(at, new Vector2d(center.X, center.Y - height / 2d), new Vector2d(width, height));
-                    return new Widget((background with { Style = background.Style.Combine(style) }).Cons(dividers)) {
-                        Menus = [(viewport.Id, new System.Drawing.RectangleF((float)(left * dpi), (float)(top * dpi), (float)(width * dpi), (float)(height * dpi)), dismiss)],
-                    } + Monoid.combine(choices.Map(static tile => (Widget)tile.Placed + tile.Choice.Preview.While(tile.Active)))
-                        + Caption(choices, resting, theme, inside, at, new Vector2d(center.X, center.Y - height + padding.Y + extent.Y / 2d));
-                }));
+            : Fault.Unless(rows.ForAll(static row => double.IsFinite(row.Height) && row.Height > 0d && double.IsFinite(row.Gap) && row.Gap >= 0d
+                    && row.Tiles.ForAll(static tile => double.IsFinite(tile.Width) && tile.Width > 0d)),
+                RhinoReason.OutOfRange, rows)
+                .Map(_ => Placed((origin.X / dpi, origin.Y / dpi)));
+
+        Widget Placed((double X, double Y) anchor) {
+            Seq<StripLine> lines =
+                rows.Bind(row => Wrapped(row, inside).Map((line, index) =>
+                    new StripLine(row.Height, row.Gap, index == 0 ? row.Divider : None, line))).Strict();
+            return lines.IsEmpty ? Widget.Empty : Drawn(lines, anchor);
+        }
+
+        Widget Drawn(Seq<StripLine> lines, (double X, double Y) anchor) {
+            Seq<double> offsets = lines.Scan(0d, static (top, line) => top + line.Height + line.Gap).Strict();
+            double full = offsets[^1] - lines[^1].Gap;
+            double frame = extent.Y + 2d * padding.Y;
+            double highest = room.Height - 2d * padding.Y;
+            double desired = double.Min(full + frame, highest);
+            double minimum = frame + lines.Max(static line => line.Height);
+            double above = double.Clamp(anchor.Y - clearance.Y - padding.Y, 0d, highest);
+            double below = double.Clamp(room.Height - anchor.Y - clearance.X - padding.Y, 0d, highest);
+            double right = anchor.X + clearance.X;
+            double left = anchor.X - clearance.X - width;
+            bool fitsRight = room.Width >= right + width + padding.X;
+            bool beside = fitsRight || left >= padding.X;
+            (double start, double top, double height) = (above >= desired, beside, below >= desired, above >= below) switch {
+                (true, _, _, _) => (anchor.X - width / 2d, anchor.Y - clearance.Y - desired, desired),
+                (false, true, _, _) => (fitsRight ? right : left, anchor.Y - desired / 2d, desired),
+                (false, false, true, _) => (anchor.X - width / 2d, anchor.Y + clearance.X, desired),
+                (false, false, false, true) when above >= minimum => (anchor.X - width / 2d, padding.Y, above),
+                (false, false, false, false) when below >= minimum => (anchor.X - width / 2d, anchor.Y + clearance.X, below),
+                _ => (anchor.X - width / 2d, padding.Y, desired),
+            };
+            double clippedLeft = double.Clamp(start, padding.X, room.Width - width - padding.X);
+            double clippedTop = double.Clamp(top, padding.Y, room.Height - height - padding.Y);
+            double body = height - frame;
+            double excess = double.Max(0d, full - body);
+            Seq<double> pages = offsets.Map(offset => double.Min(offset, excess)).Distinct().Strict();
+            int last = pages.Count - 1;
+            double skip = pages[int.Clamp(scroll.Value.IfNone(0), 0, last)];
+            Option<Bound> wheel = last is 0 ? None : Some<Bound>(scroll.Focused(row => Some(last - row), (_, offset) => last - offset) with {
+                Domain = new Domain<int>.Measured(Scale.Count.Within(0d, last)),
+            });
+            Vector2d corner = new(clippedLeft - anchor.X, anchor.Y - clippedTop);
+            Vector2d center = new(corner.X + width / 2d, corner.Y - height / 2d);
+            Seq<(StripLine Line, double Y)> shown =
+                lines.Zip(offsets).Map(static pair => (Line: pair.First, Y: pair.Second)).Filter(row => row.Y >= skip && row.Y + row.Line.Height <= skip + body).Strict();
+            Seq<(StripTile Choice, Handle Placed)> tiles = shown.Bind(row => {
+                double y = corner.Y - padding.Y + skip - row.Y - row.Line.Height / 2d;
+                return row.Line.Tiles.Map(cell => (cell.Tile, Tile(at,
+                    new Vector2d(corner.X + padding.X + cell.Left + cell.Width / 2d, y), new Vector2d(cell.Width, row.Line.Height), cell.Tile, theme.Host.Format, wheel)));
+            }).Strict();
+            Scalar hovered = tiles.Fold((Scalar)0d, static (held, tile) => held.Max(tile.Placed.Grip.In(WidgetStyleState.Hover)));
+            Seq<(StripTile Choice, Handle Placed, Scalar Active)> choices = tiles.Map(tile =>
+                (tile.Choice, tile.Placed, tile.Placed.Grip.In(WidgetStyleState.Hover).Max((1d - hovered) * tile.Placed.Grip.In(WidgetStyleState.Focused)))).Strict();
+            Seq<WidgetPart> dividers = shown.Choose(row => row.Line.Divider.Map(ink => {
+                double y = corner.Y - padding.Y + skip - row.Y;
+                return new WidgetPart(new Primitive.Path(new Point3d(corner.X, y, 0d), new Point3d(corner.X + width, y, 0d))) {
+                    Role = WidgetRole.Line, Frame = new PartFrame.Facing(at), Style = ink with { Reveal = WidgetReveal.Always, OccludedOpacity = 1d },
+                };
+            })).Strict();
+            WidgetPart background = Plate(at, center, new Vector2d(width, height));
+            double footer = corner.Y - height + padding.Y + extent.Y / 2d;
+            double toggle = last is 0 ? 0d : double.Min(extent.Y, inside / 4d);
+            Widget pagesWidget = last is 0 ? Widget.Empty :
+                Page(-1, "↑", "Previous rows", corner.X + padding.X + toggle / 2d)
+                + Page(1, "↓", "Next rows", corner.X + width - padding.X - toggle / 2d);
+            return shown.IsEmpty ? Widget.Empty : new Widget((background with { Style = background.Style.Combine(style), Scroll = wheel, Rank = int.MaxValue }).Cons(dividers)) {
+                Menus = [(viewport.Id, new System.Drawing.RectangleF((float)(clippedLeft * dpi), (float)(clippedTop * dpi), (float)(width * dpi), (float)(height * dpi)), dismiss)],
+            } + Monoid.combine(choices.Map(static tile => (Widget)tile.Placed + tile.Choice.Preview(
+                new Scalar.StateWeight(tile.Placed.Grip, WidgetStyleState.Hover, WidgetStyleState.Focused, WidgetStyleState.Pressed)).While(tile.Active)))
+                + pagesWidget + Caption(choices, resting, theme, inside - 2d * toggle, at, new Vector2d(center.X, footer));
+
+            Widget Page(int direction, string label, string help, double x) {
+                int current = int.Clamp(scroll.Value.IfNone(0), 0, last);
+                int next = current + direction;
+                bool enabled = next >= 0 && next <= last;
+                StripTile button = new(toggle, label) {
+                    Key = new Key.Ordinal(direction < 0 ? 0u : 1u).Under(scroll.Key),
+                    Input = enabled ? new PartInput.Press(new StateEdit((_, _) => scroll.Write(EditPhase.Commit, next))) : new PartInput.Passive(),
+                    Help = Readout.Of(help),
+                    Style = enabled ? resting.Style : resting.Style with { Opacity = Some<Scalar>(0.45d) },
+                };
+                return Tile(at, new Vector2d(x, footer), new Vector2d(toggle, extent.Y), button, theme.Host.Format, wheel);
+            }
+        }
     }
 
-    private static Fin<Seq<View>> Line(StripRow row, int start, double inside)
-        => row.Tiles.IsEmpty
-            ? Seq<View>()
-            : from height in Metric.Points.Validated((float)row.Height)
-              from gap in Metric.Points.Validated((float)row.Gap)
-              let widest = row.Uniform ? row.Tiles.Max(static item => item.Width) : 0d
-              from widths in row.Tiles.Traverse(item => Metric.Points.Validated((float)double.Min(inside, row.Uniform ? widest : item.Width))).As()
-              select Seq<View>(
-                  new View.Flex(PhysicalAxis.Horizontal, widths.Map(View (width, column) => Cell(new Key.Ordinal((uint)(start + column)), width, height))) {
-                      Wraps = true, Align = UnitPoint.Center, BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content), Style = Spaced(gap),
-                  },
-                  Cell(None, new Metric.Points(0f), gap));
+    private readonly record struct StripLine(double Height, double Gap, Option<WidgetStyle> Divider, Seq<StripCell> Tiles);
 
-    private static View.Layers Cell(Option<Key> key, Metric width, Metric height) => new() { Key = key, BoxSizing = new BoxSizing(new Sizing.Fixed(width), new Sizing.Fixed(height)) };
+    private readonly record struct StripCell(StripTile Tile, double Left, double Width) {
+        public double Right => Left + Width;
+    }
 
-    private static Look Spaced(Metric gap)
-        => new(s_spaced) {
-            Rules = new([(s_spaced, ViewStyle.Unpainted with { Lengths = [(StyleLength.Gap, gap), (StyleLength.Inset, new Metric.Points(0f))] })]),
+    private static Seq<Seq<StripCell>> Wrapped(StripRow row, double room) {
+        double uniform = row.Uniform && !row.Tiles.IsEmpty ? row.Tiles.Max(static tile => tile.Width) : 0d;
+        return row.Tiles.Fold((Lines: Seq<Seq<StripCell>>(), Line: Seq<StripCell>(), Edge: 0d), (held, tile) => {
+            double width = double.Min(room, row.Uniform ? uniform : tile.Width);
+            double left = held.Line.IsEmpty ? 0d : held.Edge + row.Gap;
+            StripCell cell = new(tile, left, width);
+            return cell.Right <= room
+                ? (held.Lines, held.Line.Add(cell), cell.Right)
+                : (held.Lines.Add(held.Line), Seq(cell with { Left = 0d }), width);
+        }) switch {
+            (_, { IsEmpty: true }, _) => [],
+            (var lines, var last, _) => lines.Add(last).Map(line => {
+                double margin = (room - line[^1].Right) / 2d;
+                return line.Map(cell => cell with { Left = cell.Left + margin });
+            }),
         };
+    }
 
     private static Handle Tile(Point3d at, Vector2d center, Vector2d size, StripTile member, QuantityFormat format, Option<Bound> scroll) {
         WidgetPart plate = Plate(at, center, size);
         WidgetStyle style = member.Style;
         Option<WidgetPaint> clear = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0d);
-        WidgetStyle surface = member.Highlight.IsSome ? style with { Fill = clear, States = style.States.Map(ink => ink with { Fill = clear }) } : style;
+        WidgetStyle surface = member.Highlight.IsSome ? style with { States = style.States.Map(ink => ink with { Fill = clear }) } : style;
         WidgetStyle focus = surface.States.Find(WidgetStyleState.Focused).IfNone(WidgetStyle.Empty) with { Width = Some<Scalar>(0d) };
         WidgetPart tile = plate with {
             Input = member.Input,
             Role = WidgetRole.Tile,
+            HoverInstance = member.Key,
             Scroll = scroll,
             Style = plate.Style.Combine(surface with { States = surface.States.AddOrUpdate(WidgetStyleState.Focused, focus) }) with { Width = plate.Style.Width },
             Tooltip = member.Help.Map(help => help.Written(format, ScalarScope.Still)).Filter(static help => help.Length > 0),
@@ -617,7 +656,7 @@ public static class Handles {
         TextFace face = resting.Style.Typeface(WidgetStyle.DefaultFace(Some(theme)));
         QuantityFormat format = theme.Host.Format;
         bool Fits(Readout text) => theme.Host.Shaping.Width(text.Written(format, ScalarScope.Still), face, size, format.Culture) <= width;
-        Seq<(Readout Name, Scalar When)> named = tiles.Choose(tile => tile.Choice.Help.Bind(help =>
+        Seq<(Readout Name, Scalar When)> named = tiles.Choose(tile => (tile.Choice.Caption | tile.Choice.Help).Bind(help =>
             (Some(help).Filter(Fits) || Some(tile.Choice.Label).Filter(Fits)).Map(name => (name, tile.Active)))).Strict();
         return new WidgetPart(new Primitive.Label(
             named.Fold(resting.Text.Shown(named.Fold((Scalar)1d, static (rest, row) => rest - row.When)), static (said, row) => said + row.Name.Shown(row.When)),
@@ -634,7 +673,7 @@ public static class Handles {
             Input = new PartInput.Press(new StateEdit((_, _) =>
                 from plane in IO.lift(frame.Value.ToFin(Fault.Of(RhinoReason.Missing, frame.Key)))
                 from moved in Prompt.Of(frame.Name, new GumballRequest(new GumballFrame { Plane = plane }, []) { Directions = Some(directions) }).Ask(doc)
-                from written in frame.Write(EditPhase.Commit, new Plane(moved.Moved * plane.Origin, moved.Moved * plane.XAxis, moved.Moved * plane.YAxis))
+                from written in frame.Write(EditPhase.Commit, moved.Frame.Plane)
                 select written)),
         });
 

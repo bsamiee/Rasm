@@ -3,6 +3,7 @@
 
     <ItemGroup Label="Grasshopper Icons">
         <EmbeddedResource Include="icons/*.ghicon" LogicalName="%(Filename)%(Extension)" />
+        <EmbeddedResource Include="@(GrasshopperIcon)" LogicalName="grasshopper/%(Filename)%(Extension)" WithCulture="false" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->

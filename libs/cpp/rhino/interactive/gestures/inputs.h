@@ -88,6 +88,7 @@ typedef struct rhino_number_option {
 
 typedef struct rhino_snap {
     rhino_point point;
+    rhino_point resolved;
     rhino_point near_point;
     rhino_object_component on;
     rhino_object_component across;
@@ -98,6 +99,10 @@ typedef struct rhino_snap {
     double parameter;
     double near_parameter;
     double edge_parameter;
+    double depth;
+    double distance;
+    double near_depth;
+    double near_distance;
     uint32_t mode;
     uint32_t secondary;
     int32_t trim;
@@ -137,7 +142,9 @@ typedef struct rhino_edge_slider rhino_edge_slider;
 
 [[gnu::nothrow]] rhino_status rhino_number_option_add(void* getter, const rhino_number_option* option, int32_t* index);
 
-[[gnu::nothrow]] rhino_status rhino_snap_read(void* getter, rhino_snap* snap);
+[[gnu::nothrow]] rhino_status rhino_snap_read(void* getter, rhino_point resolved, rhino_snap* snap);
+
+[[gnu::nothrow]] rhino_status rhino_snap_find(uint32_t view, rhino_point near, rhino_snap* snap);
 
 [[gnu::nothrow]] rhino_status rhino_held_keys_read(rhino_key_flags* keys);
 

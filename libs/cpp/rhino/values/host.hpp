@@ -215,20 +215,22 @@ inline auto argb_of(const ON_Color& color) -> std::uint32_t { return std::bytesw
 
 // --- [PIXELS]
 
-inline auto pixels_of(CRhinoDib& dib [[clang::lifetimebound]]) -> std::expected<rhino_pixels, Rhino_error> {
-    return require(dib.IncreaseColorDepth(32) && dib.IsAllocated(), Rhino_error::declined).transform([&dib] {
-        const std::size_t stride{dib.ScanWidth()};
-        return rhino_pixels{
-            .data = dib.FindDIBBits(),
-            .length = stride * static_cast<std::size_t>(dib.Height()),
-            .stride = stride,
-            .region = {.x = 0, .y = 0, .width = static_cast<std::int32_t>(dib.Width()), .height = static_cast<std::int32_t>(dib.Height())},
-            .format = std::to_underlying(CRhinoDisplayEngine::PixelFormat::BGRA8),
-            .pixel_size = sizeof(std::uint32_t),
-            .bottom_up = true,
-            .reserved = {}
-        };
-    });
+static_assert(std::to_underlying(CRhinoDisplayEngine::PixelFormat::RGBA32F) == rhino_pixel_format_rgba32f);
+static_assert(std::to_underlying(CRhinoDisplayEngine::PixelFormat::RGBA16F) == rhino_pixel_format_rgba16f);
+static_assert(std::to_underlying(CRhinoDisplayEngine::PixelFormat::RGBA8) == rhino_pixel_format_rgba8);
+static_assert(std::to_underlying(CRhinoDisplayEngine::PixelFormat::BGRA8) == rhino_pixel_format_bgra8);
+
+auto writable_dib_pixels(CRhinoDib& dib [[clang::lifetimebound]]) -> std::expected<rhino_pixels, Rhino_error>;
+
+struct Dib_pixels {
+    rhino_pixels pixels;
+    std::unique_ptr<std::byte[]> converted;
+};
+
+auto dib_pixels_of(CRhinoDib& dib [[clang::lifetimebound]], std::optional<rhino_pixel_format> layout) -> std::expected<Dib_pixels, Rhino_error>;
+
+auto read_dib_pixels(CRhinoDib& dib, std::invocable<const rhino_pixels&> auto read, std::optional<rhino_pixel_format> layout = std::nullopt) -> std::expected<void, Rhino_error> {
+    return dib_pixels_of(dib, layout).and_then([&read](const Dib_pixels& view) { return std::invoke(read, view.pixels); });
 }
 
 inline auto rows_of(const rhino_pixels& pixels) {

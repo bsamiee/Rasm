@@ -67,9 +67,10 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
 
     private sealed record Held(Mount Mount, SessionState State, Snapshot<TState> Snapshot) {
         internal Seq<(Key Key, Toast Toast, NodaTime.Duration Lifetime)> Toasts { get; init; }
-        internal Seq<(Task Asked, PaneContent Pane, IO<Unit> Dismissed)> Questions { get; init; }
+        internal Seq<(object Asked, PaneContent Pane, IO<Unit> Dismissed)> Questions { get; init; }
         internal Option<(string Query, Seq<Row<TState>> Rows)> Search { get; init; }
         internal Option<UnitPoint> DockEdge { get; init; }
+        internal Option<Key> SceneHover { get; init; }
         internal SessionView View => new(Mount.Stage, State.Layout.Panel, State.Layout.Tool, State.Hidden) {
             Spot = State.Spot,
             Hover = from key in State.Hovered
@@ -116,16 +117,19 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
     private readonly Messages _messages;
     private readonly TimeProvider _clock;
     private readonly long _epoch;
+    private readonly NodaTime.Duration _origin;
     private readonly Option<(SynchronizationContext Context, int Thread)> _context;
     private readonly ITimer _timer;
     private readonly Conduit<SessionState, SessionState> _changes = Conduit.make(Buffer<SessionState>.Newest(1));
     private readonly Atom<Seq<ForkIO<Unit>>> _following = Atom(Seq<ForkIO<Unit>>());
     private readonly Lock _gate = new();
+    private Option<NodaTime.Duration> _deadline;
     private Held _held;
 
     private InterfaceSession(IPaneHost host, IO<Snapshot<TState>> snapshot, StateSource<SessionLayout> layout, Interface<TState> declared,
         TimeProvider clock, Option<(SynchronizationContext Context, int Thread)> context, Held held) {
         (_host, _layout, _declared, _clock, _context, _held, _epoch) = (host, layout, declared, clock, context, held, clock.GetTimestamp());
+        _origin = clock.GetElapsedTime(0L, _epoch).ToDuration();
         _refresh = snapshot.Bind(next => Stepped(current => {
             Snapshot<TState> shown = next with { Hovered = current.State.Hovered };
             return shown == current.Snapshot ? Unchanged(current) : Reshown(current with { Snapshot = shown }, current.State);
@@ -198,6 +202,9 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
 
     public IO<Unit> Show(Func<SessionState, SessionState> change) => Stepped(held => Reshown(held, change(held.State))).Map(static _ => unit);
 
+    public IO<Unit> PointScene(Option<Key> key)
+        => Stepped(held => Unchanged(held with { SceneHover = key })).Map(static _ => unit);
+
     public IO<Option<TAnswer>> Ask<TAnswer>(Question<TAnswer> question) where TAnswer : notnull
         => (from mount in Mounted
             from store in use(Store.Open(StateSource.Held(question.Initial), mount.Theme.Host.Format)).Uninterrupted
@@ -206,10 +213,10 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
             from dialog in use(Stepped(held => Reshown(held with {
                 Questions = held.Questions.Add(Questioned(question, first, answered, held)),
             }, held.State)).Map(_ => answered), asked => Posted(Stepped(held => Reshown(held with {
-                Questions = held.Questions.Filter(open => !ReferenceEquals(open.Asked, asked.Task)),
+                Questions = held.Questions.Filter(open => !ReferenceEquals(open.Asked, asked)),
             }, held.State)))).Uninterrupted
             from following in use(store.Changed.ReduceIO(unit, (_, next) => Posted(Stepped(held => Reshown(held with {
-                Questions = held.Questions.Map(open => ReferenceEquals(open.Asked, dialog.Task) ? Questioned(question, next, dialog, held) : open),
+                Questions = held.Questions.Map(open => ReferenceEquals(open.Asked, dialog) ? Questioned(question, next, dialog, held) : open),
             }, held.State))).Map(static _ => Reduced.Continue(unit))).Fork(), static fork => fork.Cancel).Uninterrupted
             from answer in IO.liftAsync(env => dialog.Task.WaitAsync(env.Token))
             select answer).Bracket();
@@ -224,13 +231,11 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
            let still = mount.Measured(mount.Stage, theme, Now).Next
            let window = still.Stage.Detached(region)
            let area = region.Bind(key => still.Stage.Regions.Find(held => held.Key == key)).Map(static held => held.Frame).IfNone(still.Stage.Bounds)
-           from picture in new Composition(area.Size, still.Panes
-                   .Filter(pane => still.Stage.Detached(pane.Region) == window && pane.Frame.IntersectsWith(area))
-                   .Map(pane => (pane.Painting, SKRect.Create(pane.Frame.Location - area.Location, pane.Frame.Size),
-                       pane.Opacity))) { Behind = behind }.Image(new SKImageInfo(0, 0), scale)
+           let panes = still.Panes.Filter(pane => still.Stage.Detached(pane.Region) == window && pane.Clip.IntersectsWith(area))
+           from picture in (Composition.Mounted(area.Size, panes, area.Location) with { Behind = behind }).Image(new SKImageInfo(0, 0), scale)
            select picture;
 
-    private (Task Asked, PaneContent Pane, IO<Unit> Dismissed) Questioned<TAnswer>(Question<TAnswer> question,
+    private (object Asked, PaneContent Pane, IO<Unit> Dismissed) Questioned<TAnswer>(Question<TAnswer> question,
         Snapshot<TAnswer> snapshot, TaskCompletionSource<Option<TAnswer>> answered, Held held) where TAnswer : notnull {
         IO<Unit> dismissed = IO.lift(() => ignore(answered.TrySetResult(None)));
         CultureInfo culture = held.Mount.Theme.Host.Format.Culture;
@@ -239,7 +244,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
             state => snapshot.Refused.Keys.ToSeq().Head.Match(
                 Some: refused => Show(shown => shown with { Focused = Some(refused) }),
                 None: () => IO.lift(() => ignore(answered.TrySetResult(Some(state)))))) with { Emphasis = question.Emphasis };
-        return (answered.Task, new PaneContent(Key.Slot.Question, new Place.Modal(), Tier.Modal, new View.Flex(PhysicalAxis.Vertical,
+        return (answered, new PaneContent(Key.Slot.Question, new Place.Modal(), Tier.Modal, new View.Flex(PhysicalAxis.Vertical,
             [
                 new View.Text(question.Title) { Role = TypeRole.Title },
                 .. question.Groups.IsEmpty ? [] : Seq(new View.Scroll(PhysicalAxis.Vertical,
@@ -261,7 +266,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
 
     private IO<bool> Answered(HostSignal signal)
         => signal switch {
-            HostSignal.Received received => Stepped(held => Untaken(held, received.Event, held.Mount.Receive(received.Pane, received.Event, Now))),
+            HostSignal.Received received => Responded(held => Untaken(held, received.Event, held.Mount.Receive(received.Pane, received.Event, Now))),
             HostSignal.Staged staged => Stepped(held =>
                 from settled in Settled(held, held.Mount.Measured(staged.Stage, held.Mount.Theme, Now))
                 let released = Unheld(staged.Stage.Activity == Activity.Active ? settled.Next
@@ -271,12 +276,8 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
                 _declared.Theme(Theme.Of(appeared.Appearance)).Solved(appeared.Appearance)
                     .Bind(theme => Settled(held, held.Mount.Measured(held.Mount.Stage, theme, Now)))).Map(static _ => false),
             HostSignal.Pointed pointed => Show(state => state with { Spot = pointed.Spot }).Map(static _ => false),
-            HostSignal.Ticked ticked => Stepped(held => Settled(held with {
-                Starts = 0,
-                Slow = held.Snapshot.Held.IsSome && held.LastFrame.Exists(prior => (ticked.Target - prior).TotalSeconds > 1d / 30d),
-                LastFrame = held.Snapshot.Held.IsSome ? Some(ticked.Target) : None,
-            }, held.Mount.Advance(ticked.Target))).Map(static _ => false),
-            HostSignal.Closed closed => Stepped(held => (closed.Pane == Key.Slot.Tools, closed.Pane == Key.Slot.Question, closed.Pane == Key.Slot.Search) switch {
+            HostSignal.Ticked ticked => Stepped(held => Presented(held, ticked.Target - _origin)).Map(static _ => false),
+            HostSignal.Closed closed => Responded(held => (closed.Pane == Key.Slot.Tools, closed.Pane == Key.Slot.Question, closed.Pane == Key.Slot.Search) switch {
                 (true, _, _) when _declared.Collapses => Ran(held, Relaid(static layout => layout with { Panel = PanelState.Closed })),
                 (true, _, _) => Ran(held, Relaid(identity)),
                 (false, true, _) => held.Questions.Last.Map(question => Ran(held, question.Dismissed)).IfNone(() => Unchanged(held)),
@@ -285,6 +286,13 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
             }).Map(static _ => false),
             HostSignal.Animating animating => Stepped(held => Settled(held, held.Mount.Animating(animating.Pane, animating.Nodes, Now))).Map(static _ => false),
         };
+
+    private static Fin<(Held Next, Dispatch Dispatch)> Presented(Held held, NodaTime.Duration at)
+        => at < held.Mount.Laid.LastTick ? Unchanged(held) : Settled(held with {
+            Starts = 0,
+            Slow = held.Snapshot.Held.IsSome && held.LastFrame.Exists(prior => (at - prior).TotalSeconds > 1d / 30d),
+            LastFrame = held.Snapshot.Held.IsSome ? Some(at) : None,
+        }, held.Mount.Advance(at));
 
     // --- [KEYS]
 
@@ -299,7 +307,8 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
                (InputEvent.Pressed, true) => Unchanged(released.Next with { Pending = None }),
                (InputEvent.Released, true)
                    or (InputEvent.Pointer or InputEvent.Hover or InputEvent.Scroll or InputEvent.Magnify or InputEvent.Rotate or InputEvent.Composed or InputEvent.Inserted
-                       or InputEvent.Unfocused or InputEvent.Drop or InputEvent.Perform or InputEvent.Pasted or InputEvent.Picked, _) => Unchanged(released.Next),
+                       or InputEvent.Unfocused or InputEvent.FocusRequested or InputEvent.ScrollPosition or InputEvent.Assign
+                       or InputEvent.Drop or InputEvent.Perform or InputEvent.Pasted or InputEvent.Picked, _) => Unchanged(released.Next),
            }
            select (answered.Next, settled.Dispatch.Combine(released.Dispatch).Combine(answered.Dispatch));
 
@@ -523,9 +532,9 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
 
     // --- [RUN]
 
-    private static Fin<(Held Next, Dispatch Dispatch)> Settled(Held held, (Mount Next, Dispatch Dispatch) stepped) {
-        Mount mount = stepped.Next;
-        Option<Key> hover = mount.Pointers.Hover.Head == held.Mount.Pointers.Hover.Head ? held.State.Hovered : mount.Pointers.Hover.Head.Bind(path => {
+    private static Option<Key> Hovered(Held held) {
+        Mount mount = held.Mount;
+        return mount.Pointers.Hover.Head.Match(Some: path => {
             Seq<Key> segments = new Key.Path(path).Segments;
             return mount.Laid.Map.Owners(path).Choose(owner => owner.Part is Part.Choose choose
                 ? choose.Tiles(owner.Layout).Find(tile => path.StartsWith(tile.Layout.Path)).Map(static tile => tile.Key)
@@ -533,14 +542,23 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
                 || mount.Laid.Map.Node(path).Bind(static layout => layout.View.Case<View.Mark>()).Bind(static mark => mark.Key)
                 || s_properties.Find(property => segments.Window(property.Segments.Count).Any(run => run.SequenceEqual(property.Segments))).Map(static property => property.Key)
                 || path.Rev().Find(static key => key is Key.Named or Key.Path);
-        });
-        return (held with {
-            Mount = mount,
-            DockEdge = mount.Stage.Panel.Map(static panel => panel.Edge) || held.DockEdge,
-            State = hover == held.State.Hovered ? held.State : held.State with { Hovered = hover },
-            Snapshot = hover == held.Snapshot.Hovered ? held.Snapshot : held.Snapshot with { Hovered = hover },
-        }, stepped.Dispatch);
+        }, None: () => mount.Pointers.Capture.IsSome || held.State.Hidden || mount.Stage.Activity != Activity.Active ? None : held.SceneHover);
     }
+
+    private static Fin<(Held Next, Dispatch Dispatch)> Settled(Held held, (Mount Next, Dispatch Dispatch) stepped)
+        => (held with {
+            Mount = stepped.Next,
+            DockEdge = stepped.Next.Stage.Panel.Map(static panel => panel.Edge) || held.DockEdge,
+        }, stepped.Dispatch);
+
+    private IO<bool> Responded(Func<Held, Fin<(Held Next, Dispatch Dispatch)>> step)
+        => Stepped(held => step(held).Map(next => {
+            Seq<IO<Unit>> actions = next.Dispatch.Effects;
+            object owner = held.Questions.Last.Map(static question => question.Asked).IfNone(this);
+            return actions.IsEmpty ? next : (next.Next, next.Dispatch with {
+                Effects = [_host.Dispatch(owner, actions.IterM(identity))],
+            });
+        }));
 
     private IO<bool> Stepped(Func<Held, Fin<(Held Next, Dispatch Dispatch)>> step)
         => IO.lift(() => Locked(held => step(held).Bind(next => _disposed ? Unchanged(held) : Refreshed(held, next))))
@@ -549,17 +567,14 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
                 from lifted in stepped.Dispatch.Lifted.MapM(static lift => lift)
                 from carried in _host.Apply(lifted)
                 from framed in _host.Run(stepped.Next.Schedule is FrameSchedule.Frame)
-                let due = stepped.Next.Schedule switch {
-                    FrameSchedule.At at => NodaTime.Duration.Max(at.Due - Now, NodaTime.Duration.Zero).ToTimeSpan(),
-                    FrameSchedule.Frame or FrameSchedule.Event => Timeout.InfiniteTimeSpan,
-                }
-                from armed in IO.lift(() => _timer.Change(due, Timeout.InfiniteTimeSpan))
+                from armed in IO.lift(Armed)
                 from posted in stepped.Prior == stepped.Next.State ? unitIO : _changes.Post(stepped.Next.State)
-                from ran in stepped.Dispatch.Effects.MapM(static effect => effect)
+                from ran in stepped.Dispatch.Effects.IterM(identity)
                 select stepped.Dispatch.Taken);
 
     private Fin<(Held Next, Dispatch Dispatch)> Refreshed(Held prior, (Held Next, Dispatch Dispatch) stepped) {
-        Held next = stepped.Next;
+        Option<Key> hover = Hovered(stepped.Next);
+        Held next = stepped.Next.State.Hovered == hover ? stepped.Next : stepped.Next with { State = stepped.Next.State with { Hovered = hover } };
         bool changed = next.Mount.Unfit != prior.Mount.Unfit;
         Held notified = changed ? _declared.Panes.Choose(pane =>
             from reason in next.Mount.Unfit.Find(pane.Key)
@@ -694,12 +709,31 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
     }
 
     private IO<Unit> Posted(IO<bool> step)
-        => IO.lift(env => _context.Filter(static seat => !ReferenceEquals(seat.Context, SynchronizationContext.Current) && seat.Thread != Environment.CurrentManagedThreadId).Match(
-            Some: seat => {
-                using EnvIO environment = EnvIO.New(env.Resources, env.Token, syncContext: seat.Context);
-                return ignore(step.Map(static _ => unit).Post().RunSafe(environment));
-            },
-            None: () => ignore(step.RunSafe(env))));
+        => IO.liftVAsync(env => _context.Filter(static seat => !ReferenceEquals(seat.Context, SynchronizationContext.Current) && seat.Thread != Environment.CurrentManagedThreadId).Match(
+            Some: seat => OnContextAsync(seat.Context, env, step),
+            None: () => step.RunSafeAsync(env))).Map(unit);
 
-    private void Elapsed() => ignore(Posted(Stepped(held => Settled(held, held.Mount.Advance(Now)))).RunSafe());
+    private static async ValueTask<Fin<bool>> OnContextAsync(SynchronizationContext context, EnvIO env, IO<bool> step) {
+        using EnvIO environment = EnvIO.New(env.Resources, env.Token, syncContext: context);
+        ValueTask<Fin<bool>> started = await IO.lift(() => step.RunSafeAsync(environment)).Post().RunAsync(environment).ConfigureAwait(false);
+        return await started.ConfigureAwait(false);
+    }
+
+    private Unit Armed() {
+        lock (_gate) {
+            Option<NodaTime.Duration> next = _held.Schedule is FrameSchedule.At at ? Some(at.Due) : None;
+            if (!_disposed && next != _deadline) {
+                TimeSpan due = next.Map(at => TimeSpan.FromMilliseconds(double.Ceiling(double.Max(0d, (at - Now).TotalMilliseconds))))
+                    .IfNone(Timeout.InfiniteTimeSpan);
+                if (_timer.Change(due, Timeout.InfiniteTimeSpan)) _deadline = next;
+            }
+        }
+
+        return unit;
+    }
+
+    private void Elapsed() {
+        lock (_gate) _deadline = None;
+        ignore(Posted(Stepped(held => Settled(held, held.Mount.Advance(Now)))).RunSafe());
+    }
 }

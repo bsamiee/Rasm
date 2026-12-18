@@ -147,6 +147,7 @@ struct Solid {
     std::unique_ptr<ON_Annotation, std::default_delete<ON_Object>> annotation{};
     std::shared_ptr<const ON_Brep> form{};
     std::vector<ON_NurbsCurve> edges{};
+    std::unique_ptr<CRhinoObject> silhouette{};
     CRhinoSubDDisplay subd{};
     CRhinoCacheHandle wires{};
     std::optional<CDisplayPipelineMaterial> material{};
@@ -378,15 +379,18 @@ struct Evaluation {
     double dpi{};
     double point_size{};
     unsigned int viewport{};
-    std::optional<unsigned int> redraw_frame{};
     std::optional<unsigned int> sighted{};
     bool dark{};
     bool complete{};
     bool fading{};
 
     auto remember() -> void {
-        std::ranges::for_each(
-            candidates, [this](const Candidate& held) { std::ranges::for_each(held.chosen, [&](std::uint32_t option) { chosen.insert_or_assign(candidate_key_of(held), option); }); });
+        const auto previous = [&] {
+            chosen.clear();
+            std::ranges::for_each(candidates,
+                [this](const Candidate& held) { std::ranges::for_each(held.chosen, [&](std::uint32_t option) { chosen.insert_or_assign(candidate_key_of(held), option); }); });
+        };
+        candidates.empty() ? static_cast<void>(0) : previous();
         candidates.clear();
     }
 
@@ -472,6 +476,7 @@ struct Hit {
     double selection_depth{};
     ON_3dPoint selection_point{};
     ON_COMPONENT_INDEX component{};
+    bool background{};
 };
 
 struct Copy_pick {
@@ -487,6 +492,7 @@ struct Pick_sample {
     double selection_depth{};
     std::optional<ON_3dPoint> point{};
     ON_COMPONENT_INDEX component{};
+    bool background{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -498,7 +504,7 @@ auto current(std::optional<Built>& held [[clang::lifetimebound]], const Key& key
 
 inline auto mixed(std::uint64_t digest, std::uint64_t word) noexcept -> std::uint64_t { return ankerl::unordered_dense::hash<std::tuple<std::uint64_t, std::uint64_t>>{}({digest, word}); }
 
-inline constexpr auto pick_rank = [](const auto& pick) static noexcept { return std::pair{pick.distance, -pick.selection_depth}; };
+inline constexpr auto pick_rank = [](const auto& pick) static noexcept { return std::tuple{pick.background, pick.distance, -pick.selection_depth}; };
 
 inline constexpr auto nearer = [](const auto& left, const auto& right) static noexcept { return right && (!left || pick_rank(*right) < pick_rank(*left)) ? right : left; };
 
@@ -547,7 +553,7 @@ auto change_of(const List_snapshot& list, std::uint32_t part, rhino_style_state 
 
 auto record(List& list, std::uint32_t part, const Change& change) -> void;
 
-auto progress(const rhino_transition& transition, Clock::time_point since, Clock::time_point now) -> std::optional<double>;
+auto progress(const rhino_transition& transition, double duration, Clock::time_point since, Clock::time_point now) -> std::optional<double>;
 
 auto span_of(const rhino_transition& transition) -> double;
 

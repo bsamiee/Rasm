@@ -36,8 +36,11 @@ auto encode(const CRhinoOnChangeObjectSelectState::CParameters& parameters) -> E
     auto selected = objects(parameters.m_object_selected_list, parameters.m_object_selected_count) | nonnull;
     auto deselected = objects(parameters.m_object_deselected_list, parameters.m_object_deselected_count) | nonnull;
     const auto serials = std::views::transform([](const CRhinoObject* object) static { return object->RuntimeSerialNumber(); });
+    const auto ids = std::views::transform([](const CRhinoObject* object) static { return std::bit_cast<rhino_uuid>(object->ModelObjectId()); });
     const auto* const first = !selected.empty() ? selected.front() : !deselected.empty() ? deselected.front() : nullptr;
-    return Event{.document = first == nullptr ? 0U : first->DocumentRuntimeSerialNumber()}.with_groups(&Event::numbers, selected | serials, deselected | serials);
+    return Event{.document = first == nullptr ? 0U : first->DocumentRuntimeSerialNumber()}
+        .with_groups(&Event::numbers, selected | serials, deselected | serials)
+        .with_groups(&Event::ids, selected | ids, deselected | ids);
 }
 
 auto encode(const CRhinoDisplayModeSettingsChanged::CParameters& parameters) -> Event { return {.id = std::bit_cast<rhino_uuid>(parameters.m_changed_display_mode_id)}; }

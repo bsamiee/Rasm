@@ -32,12 +32,6 @@ public class NamingStandardBenchmarks {
                 : string.Create(CultureInfo.InvariantCulture, $"{discipline.Key}-{sheetType}{ordinal:D2}")),
             new(NamingStandard.Iso19650, "CAMPUS-DES-ZZ-01-DR-A-10A",
                 static (discipline, sheetType, ordinal) => string.Create(CultureInfo.InvariantCulture, $"CAMPUS-DES-ZZ-{sheetType:D2}-DR-{discipline.Key}-{ordinal:D4}")),
-            new(NamingStandard.Iso13567, "A-WALL01P-N!bad", static (discipline, sheetType, ordinal) => int.IsEvenInteger(ordinal)
-                ? string.Create(CultureInfo.InvariantCulture, $"{discipline.Key}-WALL{sheetType:D2}P-N{ordinal:D2}--A1101DETAIL{ordinal:D2}")
-                : string.Create(CultureInfo.InvariantCulture, $"{discipline.Key}-WALL{sheetType:D2}P-N{ordinal:D2}--")),
-            new(NamingStandard.Ncs, "A-WALL-FULL-Q", static (discipline, _, ordinal) => int.IsEvenInteger(ordinal)
-                ? string.Create(CultureInfo.InvariantCulture, $"{discipline.Key}-WALL-FULL-P{ordinal:D3}-N")
-                : $"{discipline.Key}-WALL-FULL-N"),
         ];
 
     [GlobalSetup]

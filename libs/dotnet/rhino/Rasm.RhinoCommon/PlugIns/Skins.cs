@@ -67,6 +67,7 @@ public sealed record SkinDefinition {
     public required TimeProvider Clock { get; init; }
     public Seq<PlugInReference> PlugIns { get; init; }
     public Option<string> ApplicationName { get; init; }
+    public bool ReplaceBootSplash { get; init; }
     public Func<SkinLoad, View> Splash { get; init; }
         = static load => new View.Flex(PhysicalAxis.Vertical, new View.Text(new Span(load.Status)), new ProgressIndicator(load.Progress));
     public Option<View> About { get; init; }
@@ -139,14 +140,19 @@ public sealed class SkinBody {
     public void OnEndLoadAtStartPlugIns() => ignore(Session.Run(Advanced(static _ => new SkinLoad.Ready()).Ensuring(IO.lift(_members.DismissBootSplash))));
 
     private IO<Unit> Advanced(Func<SkinLoad, SkinLoad> transition)
-        => from written in _load.Write(new Commit<SkinLoad>(nameof(SkinLoad), current => transition(current)))
-           from rows in _load.Read
-           from next in IO.lift(Conversions.Required(rows.Head, subject: typeof(SkinLoad)))
-           from loading in _definition.Loading(next)
-           from progress in when(_members.HasBootSplash(), IO.lift(() => next.Percent.Iter(_members.SetBootSplashProgress))).As()
-           from placed in _splash.Value.Traverse(static owned => Placed(owned.Value.Window, owned.Value.Content)).As()
-           from iterated in when(_splash.Value.IsSome, IO.lift(static () => Application.Instance.RunIteration()).Map(unit)).As()
-           select unit;
+        => (from rows in _load.Read
+            from current in IO.lift(Conversions.Required(rows.Head, subject: typeof(SkinLoad)))
+            let next = transition(current)
+            from advanced in when(current != next,
+                from written in _load.Write(new Commit<SkinLoad>(nameof(SkinLoad), _ => next))
+                from loading in _definition.Loading(next)
+                from progress in when(_members.HasBootSplash(),
+                    IO.lift(() => next.Percent.Filter(percent => current.Percent != Some(percent)).Iter(_members.SetBootSplashProgress))).As()
+                from placed in _splash.Value.Traverse(static owned =>
+                    Placed(owned.Value.Window, owned.Value.Content)
+                        >> IO.lift(static () => Application.Instance.RunIteration()).Map(unit)).As()
+                select unit).As()
+            select unit).OnMainThread;
 
     // --- [HOOKS]
 
@@ -159,11 +165,13 @@ public sealed class SkinBody {
     // --- [SPLASH]
 
     public void ShowSplash()
-        => ignore(Session.Run(unless(
-            _members.HasBootSplash(),
-            Scopes.Replace(_splash, Splashed).Scoped().Bind(static _ => IO.lift(static () => Application.Instance.RunIteration()))).As()));
+        => ignore(Session.Run(IO.lift(() => _splash.Value.IsNone && (_definition.ReplaceBootSplash || !_members.HasBootSplash()))
+            .Bind(needed => when(needed,
+                Scopes.Replace(_splash, Splashed).Scoped()
+                >> IO.lift(static () => Application.Instance.RunIteration())
+                >> IO.lift(_members.DismissBootSplash)).As()).OnMainThread));
 
-    public void HideSplash() => ignore(Session.Run(Scopes.Clear(_splash).Scoped()));
+    public void HideSplash() => ignore(Session.Run(Scopes.Clear(_splash).Scoped().OnMainThread));
 
     private IO<(Eto.Forms.Form Window, InterfaceControl Content)> Splashed
         => from content in Shown(load => Framed(_definition.Splash(load)))
@@ -194,11 +202,10 @@ public sealed class SkinBody {
     public void ShowChooseTemplate()
         => ignore(Session.Run(Chosen(_definition.ChooseTemplate.IfNone(() =>
             from folder in _definition.TemplateFolder.Match(Some: static held => IO.pure(Some(held)), None: static () => AppSettings.TemplateFolder.Read)
-            from path in new ValueDialog<FilePath>(
-                LocalText.Of("New from Template"),
-                ValueKind.File(new FileRules(FileChoice.Open) { Kinds = [(LocalText.Of("Rhino Templates").Local, Seq(".3dm"))] })) {
-                Initial = folder.Bind(static held => FilePath.From(held.To()).ToOption()),
-            }.Ask()
+            from path in new ValueDialog<FilePath>(LocalText.Of("New from Template"), new ValueKind<FilePath>.File(
+                new FileRules(FileChoice.Open) { Kinds = [(LocalText.Of("Rhino Templates").Local, Seq(".3dm"))] },
+                static path => Some(path), static paths => paths.Head.ToFin(Errors.Cancelled)) { InitialFolder = folder }).Ask()
+            from available in IO.lift(() => Fault.Unless(File.Exists(path.To()), RhinoReason.Missing, path))
             from opened in IO.lift(() => Conversions.Required(_members.OpenNewDocument(path.To()), subject: path))
             select unit))));
 
@@ -235,9 +242,13 @@ public sealed class SkinBody {
            select control;
 
     private static IO<Unit> Placed(Window window, Control content)
-        => IO.lift(() => window.ClientSize = Size.Max(window.ClientSize, Size.Ceiling(content.GetPreferredSize())))
-            .Bind(_ => IO.lift(() => window.Location = Eto.Drawing.Point.Round(Screen.PrimaryScreen.WorkingArea.Center - (SizeF)window.Size / 2f)))
-            .Map(static _ => unit);
+        => IO.lift(() => {
+            Size size = Size.Max(window.ClientSize, Size.Ceiling(content.GetPreferredSize()));
+            if (window.ClientSize != size || !window.Visible) {
+                window.ClientSize = size;
+                window.Location = Eto.Drawing.Point.Round((window.Screen ?? Screen.PrimaryScreen).WorkingArea.Center - (SizeF)window.Size / 2f);
+            }
+        });
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

@@ -26,7 +26,8 @@ public enum MetalSurfaceScheduling<State: Equatable & Sendable>: Sendable {
         stackSize: Int = MetalSurfaceRenderThread.defaultStackSize, state: State,
         encoder: @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, State, EffectContext, EffectBudget) throws(RenderingError) -> Void)
     case dedicatedPasses(
-        stackSize: Int = MetalSurfaceRenderThread.defaultStackSize, state: State, bundle: Bundle?, passes: @Sendable (Frame, State, EffectContext, EffectBudget) throws(RenderingError) -> [Pass])
+        stackSize: Int = MetalSurfaceRenderThread.defaultStackSize, state: State, bundle: Bundle?, cadence: EffectPass.Cadence = .display, revision: UInt64? = nil,
+        passes: @Sendable (Frame, State, EffectContext, EffectBudget) throws(RenderingError) -> [Pass])
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -169,6 +170,8 @@ public struct MetalSurfaceConfiguration: Equatable, Sendable {
 
     fileprivate var attachmentColorSpace: PixelColorSpace { pixels.drawableColorSpace.stored(in: pixels.drawablePixelFormat) }
 
+    fileprivate var drawablePresentation: DrawablePresentation { presentsWithTransaction ? .manual : .immediate }
+
     func resolvedFrameRateRange(renderActivity: RenderActivity, budget: EffectBudget) -> CAFrameRateRange {
         let range = frameRateRange
         let limit = renderActivity.merged(with: budget.activity).effectiveHz.flatMap { $0 > 0 ? Float($0) : nil }
@@ -234,10 +237,20 @@ private struct SurfaceTick: Sendable {
         }
     }
 
-    func clear(on ring: FrameRing, validate: () throws(RenderingError) -> Void, observePresentation: () -> Void) throws(RenderingError) -> GPUSubmission? {
+    func present(_ ticket: GPUSubmission?, transactionally: Bool) {
+        switch (ticket, transactionally) {
+        case (.some, true):
+            CATransaction.begin()
+            drawable.present()
+            CATransaction.commit()
+        default: ()
+        }
+    }
+
+    func clear(on ring: FrameRing, presentation: DrawablePresentation, validate: () throws(RenderingError) -> Void, observePresentation: () -> Void) throws(RenderingError) -> GPUSubmission? {
         let label = "Clear drawable"
         let nextDrawable = { drawable }
-        return try ring.trySubmit(drawable: nextDrawable, label: label) { graph throws(RenderingError) in
+        return try ring.trySubmit(drawable: nextDrawable, presentation: presentation, label: label) { graph throws(RenderingError) in
             try validate()
             try graph.renderPass(descriptor: .color(drawable.texture, load: .clear), label: label) { _ in }
             try validate()
@@ -303,17 +316,20 @@ private struct BackgroundRenderSnapshot<State: Equatable & Sendable>: Sendable {
     var configuration: MetalSurfaceConfiguration
     var visibleExtent: CGSize?
     var preparedLibrary: PipelineLibrary?
+    var cadence: EffectPass.Cadence
     var program: Program
     var observePresentation: (@Sendable (State, any CAMetalDrawable) -> Void)?
 
     var isActive: Bool { visibleExtent != nil && !renderActivity.isPaused && budget.permitsShaders && configuration.presentation != .onRequest(nil) }
+
+    var isDemandDriven: Bool { cadence == .demand || budget.isPaused || configuration.presentation.isOnRequest }
 }
 
 private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObject, CAMetalDisplayLinkDelegate, Sendable {
     let frameRing: FrameRing
     private let requests: SurfacePresentationRequests
     private struct Lifecycle: Sendable {
-        enum Completion: Sendable {
+        enum Completion: Equatable, Sendable {
             case pending
             case finished
         }
@@ -351,15 +367,17 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
     var currentCircuitBreaker: GPUCircuitBreaker { circuitBreaker.withLock { $0 } }
     var lastError: RenderingError? { failures.withLock { $0.error } }
 
-    func update(_ snapshot: BackgroundRenderSnapshot<State>) -> Bool {
+    func update(_ snapshot: BackgroundRenderSnapshot<State>, invalidatingFrame: Bool) -> Bool {
         let (outdated, needsFrame) = lifecycle.withLock { current in
             let previous = current.snapshot
-            current.revision &+= 1
             current.snapshot = snapshot
             let requestChanged = previous.configuration.presentation != snapshot.configuration.presentation && snapshot.configuration.presentation.isOnRequest
             let pausesClock = previous.visibleExtent != snapshot.visibleExtent || (snapshot.budget.isPaused && !previous.budget.isPaused) || !snapshot.isActive
+            let redraw = invalidatingFrame || pausesClock || requestChanged
+            current.revision &+= redraw ? 1 : 0
             let outdated = (pausesClock || requestChanged) ? current.invalidate(pausingClock: pausesClock) : nil
-            return (outdated, snapshot.isActive && requests.needsFrame(for: snapshot.configuration.presentation))
+            let alreadyRendered = snapshot.isDemandDriven && current.staticFrame?.revision == current.revision && current.staticFrame?.completion == .finished
+            return (outdated, snapshot.isActive && !alreadyRendered && requests.needsFrame(for: snapshot.configuration.presentation))
         }
         outdated?.cancel()
         return needsFrame
@@ -376,17 +394,17 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
     func metalDisplayLink(_ link: CAMetalDisplayLink, needsUpdate update: CAMetalDisplayLink.Update) {
         let tick = SurfaceTick(update)
         let (active, generation, revision, clock, staticFrame) = lifecycle.withLock { current in
-            let isDemandDriven = current.snapshot.budget.isPaused || current.snapshot.configuration.presentation.isOnRequest
-            let completion = isDemandDriven && current.staticFrame?.revision == current.revision ? current.staticFrame?.completion : nil
+            let completion = current.snapshot.isDemandDriven && current.staticFrame?.revision == current.revision ? current.staticFrame?.completion : nil
             return (current.snapshot, current.generation, current.revision, current.clock, completion)
         }
         let room = frameRing.inFlightCount < active.configuration.ringDepth.rawValue
         switch (active.visibleExtent, staticFrame) {
+        case (_, .pending): ()
         case (_, _) where !requests.needsFrame(for: active.configuration.presentation): link.isPaused = true
         case (_, .finished): link.isPaused = true
         case (let size?, nil)
         where active.isActive && size == tick.extent && room && clock.admits(tick, configuration: active.configuration) && !failures.withLock(\.recovering)
-            && reservePreparation(generation, paused: active.budget.isPaused):
+            && reservePreparation(generation, onDemand: active.isDemandDriven):
             let (nextClock, context) = clock.advancing(to: tick, context: active.context, configuration: active.configuration, budget: active.budget)
             do throws(RenderingError) {
                 try tick.validate()
@@ -394,7 +412,8 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
                 case .direct(let encode):
                     defer { finishPreparation(generation) }
                     let nextDrawable = { tick.drawable }
-                    let ticket = try frameRing.trySubmit(drawable: nextDrawable, label: "Effects.MetalSurface.Dedicated") { graph throws(RenderingError) in
+                    let ticket = try frameRing.trySubmit(drawable: nextDrawable, presentation: active.configuration.drawablePresentation, label: "Effects.MetalSurface.Dedicated") {
+                        graph throws(RenderingError) in
                         try validate(tick, generation: generation)
                         let encoding = EffectLibrary.$prepared.withValue(active.preparedLibrary) {
                             Result { () throws(RenderingError) in try encode(&graph, tick.drawable, tick.extent, tick.presentation, active.state, context, active.budget) }
@@ -403,6 +422,7 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
                         try validate(tick, generation: generation)
                         active.observePresentation?(active.state, tick.drawable)
                     }
+                    tick.present(ticket, transactionally: active.configuration.presentsWithTransaction)
                     commit(ticket, clock: nextClock, generation: generation, revision: revision, tick: tick)
                 case .passes(let renderer, let bundle, let make):
                     let target = renderer.frame(for: tick.drawable.texture, at: context.time, on: frameRing)
@@ -417,11 +437,11 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
         }
     }
 
-    private func reservePreparation(_ generation: UInt64, paused: Bool) -> Bool {
+    private func reservePreparation(_ generation: UInt64, onDemand: Bool) -> Bool {
         lifecycle.withLock { current in
             switch (current.generation, current.isPreparing) {
             case (generation, false):
-                let attempt = paused || circuitBreaker.withLock { $0.shouldAttemptFrame() }
+                let attempt = onDemand || circuitBreaker.withLock { $0.shouldAttemptFrame() }
                 current.isPreparing = attempt
                 return attempt
             default: return false
@@ -444,7 +464,9 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
             }
         case (nil, .clear):
             let ticket = try tick.clear(
-                on: frameRing, validate: { () throws(RenderingError) in try validate(tick, generation: generation) }, observePresentation: { active.observePresentation?(active.state, tick.drawable) })
+                on: frameRing, presentation: active.configuration.drawablePresentation, validate: { () throws(RenderingError) in try validate(tick, generation: generation) },
+                observePresentation: { active.observePresentation?(active.state, tick.drawable) })
+            tick.present(ticket, transactionally: active.configuration.presentsWithTransaction)
             commit(ticket, clock: clock, generation: generation, revision: revision, tick: tick)
             finishPreparation(generation)
         case (.some, _):
@@ -455,27 +477,17 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
                         defer { self?.finishPreparation(generation) }
                         do throws(RenderingError) {
                             active.observePresentation?(active.state, tick.drawable)
-                            let usesTransaction = active.configuration.presentsWithTransaction
                             let ticket = try await renderer.submit(
-                                passes, on: frameRing, bundle: bundle, drawable: tick.drawable, presentation: usesTransaction ? .manual : .immediate, label: "Effects.MetalSurface.Dedicated",
+                                passes, on: frameRing, bundle: bundle, drawable: tick.drawable, presentation: active.configuration.drawablePresentation, label: "Effects.MetalSurface.Dedicated",
                                 validate: { [weak self] () throws(RenderingError) in
                                     switch self {
                                     case let owner?: try owner.validate(tick, generation: generation)
                                     case nil: throw .init(.cancelled)
                                     }
                                 })
-                            let scheduled: Bool =
-                                switch (usesTransaction, !Task.isCancelled && CACurrentMediaTime() < tick.deadline) {
-                                case (true, true):
-                                    {
-                                        CATransaction.begin()
-                                        tick.drawable.present()
-                                        CATransaction.commit()
-                                        return true
-                                    }()
-                                case (true, false): false
-                                case (false, _): true
-                                }
+                            let transactional = active.configuration.presentsWithTransaction
+                            let scheduled = !transactional || !Task.isCancelled
+                            tick.present(ticket, transactionally: transactional && scheduled)
                             self?.commit(ticket, clock: clock, generation: generation, revision: revision, tick: tick, scheduled: scheduled)
                         } catch { self?.recordFailure(error, budget: active.configuration.frameBudgetSeconds) }
                     }
@@ -508,28 +520,35 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
         let available = tick.gpuTime
         switch ticket {
         case let ticket?:
-            lifecycle.withLock { current in
+            let drawableID = tick.drawable.drawableID
+            let presentation = lifecycle.withLock { current -> MetalSurfaceConfiguration.Presentation? in
                 switch (current.generation, scheduled) {
                 case (generation, true):
-                    requests.record(true, drawableID: tick.drawable.drawableID, for: current.snapshot.configuration.presentation)
+                    let presentation = current.snapshot.configuration.presentation
+                    requests.record(true, drawableID: drawableID, for: presentation)
                     current.clock = clock
                     current.staticFrame = (revision, .pending)
-                default: ()
+                    return presentation
+                default: return nil
                 }
             }
             Task { [weak self] in
                 let result = await Result { () async throws(RenderingError) in try await ticket.completion() }
-                self?.finish(result, generation: generation, revision: revision, available: available)
+                self?.finish(result, generation: generation, revision: revision, available: available, presentation: presentation, drawableID: drawableID)
             }
         case nil: ()
         }
     }
 
-    private func finish(_ result: Result<GPUCommitMetrics, RenderingError>, generation: UInt64, revision: UInt64, available: TimeInterval) {
+    private func finish(
+        _ result: Result<GPUCommitMetrics, RenderingError>, generation: UInt64, revision: UInt64, available: TimeInterval, presentation: MetalSurfaceConfiguration.Presentation?, drawableID: Int
+    ) {
         let activeGeneration = lifecycle.withLock { current in
             switch (current.generation, current.staticFrame?.revision, result) {
             case (generation, .some(revision), .success): current.staticFrame = (revision, .finished)
-            case (generation, .some(revision), .failure): current.staticFrame = nil
+            case (generation, .some(revision), .failure):
+                current.staticFrame = nil
+                if let presentation { requests.record(false, drawableID: drawableID, for: presentation) }
             default: ()
             }
             return current.generation
@@ -723,9 +742,10 @@ private final class DedicatedDisplayLinkRunner: Thread {
     ) {
         let requestChanged = self.configuration.presentation.isOnRequest && configuration.presentation.isOnRequest && self.configuration.presentation != configuration.presentation
         let needsLayerUpdate = requestChanged ? self.configuration.with({ $0.presentation = configuration.presentation }) != configuration : self.configuration != configuration
+        let previousPixels = self.configuration.pixels
         let drawableChanged =
-            self.configuration.pixels != configuration.pixels || self.configuration.ringDepth != configuration.ringDepth || self.configuration.drawableAccess != configuration.drawableAccess
-            || self.configuration.contentsGravity != configuration.contentsGravity
+            previousPixels.drawablePixelFormat != configuration.pixels.drawablePixelFormat || previousPixels.drawableColorSpace != configuration.pixels.drawableColorSpace
+            || self.configuration.ringDepth != configuration.ringDepth || self.configuration.drawableAccess != configuration.drawableAccess || self.configuration.contentsGravity != configuration.contentsGravity
         let previousBudgetSeconds = self.configuration.frameBudgetSeconds
         let preparationChanged = self.pipelines != pipelines
         let schedulingChanged =
@@ -739,6 +759,8 @@ private final class DedicatedDisplayLinkRunner: Thread {
             switch (self.scheduling, scheduling) {
             case (.onDemandPasses(let previous, let previousBundle, let previousRevision?, _), .onDemandPasses(let state, let bundle, let revision?, _)):
                 previousRevision != revision || previousBundle != bundle || previous != state
+            case (.dedicatedPasses(_, let previous, let previousBundle, let previousCadence, let previousRevision?, _), .dedicatedPasses(_, let state, let bundle, let cadence, let revision?, _)):
+                previousRevision != revision || previousBundle != bundle || previous != state || previousCadence != cadence
             default: true
             }
         let invalidatesDemand = contentChanged || preparationChanged || self.configuration != configuration || self.context != context || self.budget != budget || self.renderActivity != renderActivity
@@ -782,6 +804,7 @@ private final class DedicatedDisplayLinkRunner: Thread {
                 syncScheduling()
             default: armDemandFrame()
             }
+        case .dedicatedPasses(_, _, _, .demand, _, _): syncScheduling(invalidatingDemand: true)
         case .mainDisplayLink, .reflected, .dedicatedThread, .dedicatedPasses: ()
         }
     }
@@ -909,7 +932,7 @@ private final class DedicatedDisplayLinkRunner: Thread {
                 switch (scheduling, prepared?.renderer) {
                 case (.mainDisplayLink(let encoder), _), (.onDemand(let encoder), _):
                     let nextDrawable = { tick.drawable }
-                    let ticket = try ring.trySubmit(drawable: nextDrawable, label: "Effects.MetalSurface") { graph throws(RenderingError) in
+                    let ticket = try ring.trySubmit(drawable: nextDrawable, presentation: configuration.drawablePresentation, label: "Effects.MetalSurface") { graph throws(RenderingError) in
                         let encoding = EffectLibrary.$prepared.withValue(prepared?.library) {
                             Result { () throws(RenderingError) in try encoder(&graph, tick.drawable, tick.extent, tick.presentation, context, budget) }
                         }
@@ -917,6 +940,7 @@ private final class DedicatedDisplayLinkRunner: Thread {
                         try tick.validate()
                         presentationObserver()?(nil, tick.drawable)
                     }
+                    tick.present(ticket, transactionally: configuration.presentsWithTransaction)
                     finishSubmission(ticket, clock: nextClock, on: ring, tick: tick, presentation: configuration.presentation)
                 case (.reflected(let bundle, let passes), let renderer?):
                     let frame = renderer.frame(for: tick.drawable.texture, at: context.time, on: ring)
@@ -937,7 +961,9 @@ private final class DedicatedDisplayLinkRunner: Thread {
             layer.device = layer.device ?? MTLCreateSystemDefaultDevice()
             layer.pixelFormat = configuration.pixels.drawablePixelFormat
             layer.colorspace = configuration.pixels.drawableColorSpace.cgColorSpace
-            layer.wantsExtendedDynamicRangeContent = configuration.pixels.dynamicRange.isExtended
+            layer.preferredDynamicRange = configuration.pixels.dynamicRange.isExtended ? .high : .standard
+            layer.contentsHeadroom = CGFloat(configuration.pixels.dynamicRange.effectiveHeadroom)
+            layer.toneMapMode = configuration.pixels.dynamicRange.isExtended ? .ifSupported : .automatic
             layer.presentsWithTransaction = configuration.presentsWithTransaction
             layer.framebufferOnly = configuration.drawableAccess == .renderAttachment
             layer.maximumDrawableCount = configuration.ringDepth.rawValue
@@ -1038,11 +1064,12 @@ private final class DedicatedDisplayLinkRunner: Thread {
             }
         case .dedicatedThread(let stackSize, let state, let encoder):
             stopMainDisplayLink()
-            syncDedicatedRunner(stackSize: stackSize, state: state, program: .direct(encoder), frameRateRange: range)
-        case .dedicatedPasses(let stackSize, let state, let bundle, let passes):
+            syncDedicatedRunner(stackSize: stackSize, state: state, program: .direct(encoder), frameRateRange: range, cadence: .display, invalidatingFrame: invalidatingDemand)
+        case .dedicatedPasses(let stackSize, let state, let bundle, let cadence, _, let passes):
             stopMainDisplayLink()
             switch prepared?.renderer {
-            case let renderer?: syncDedicatedRunner(stackSize: stackSize, state: state, program: .passes(renderer, bundle, passes), frameRateRange: range)
+            case let renderer?:
+                syncDedicatedRunner(stackSize: stackSize, state: state, program: .passes(renderer, bundle, passes), frameRateRange: range, cadence: cadence, invalidatingFrame: invalidatingDemand)
             case nil: stopDedicatedRunner()
             }
         }
@@ -1100,7 +1127,9 @@ private final class DedicatedDisplayLinkRunner: Thread {
         }
     }
 
-    private func syncDedicatedRunner(stackSize: Int, state: State, program: BackgroundRenderSnapshot<State>.Program, frameRateRange: CAFrameRateRange) {
+    private func syncDedicatedRunner(
+        stackSize: Int, state: State, program: BackgroundRenderSnapshot<State>.Program, frameRateRange: CAFrameRateRange, cadence: EffectPass.Cadence, invalidatingFrame: Bool
+    ) {
         let stackSize = max(MetalSurfaceRenderThread.minimumStackSize, stackSize)
         switch dedicated {
         case let active? where active.stackSize != stackSize: stopDedicatedRunner()
@@ -1108,11 +1137,11 @@ private final class DedicatedDisplayLinkRunner: Thread {
         }
         let snapshot = BackgroundRenderSnapshot(
             state: state, context: drawableContext, budget: budget, renderActivity: renderActivity, configuration: configuration, visibleExtent: canSubmit ? lastSubmittedSize : nil,
-            preparedLibrary: prepared?.library, program: program, observePresentation: presentationObserver())
+            preparedLibrary: prepared?.library, cadence: cadence, program: program, observePresentation: presentationObserver())
         let playback: DedicatedDisplayLinkRunner.Playback = snapshot.isActive ? .playing(frameRateRange) : .paused
         switch (dedicated, metalLayer, frameRing, playback) {
         case (let active?, _, _, _):
-            let needsFrame = active.delegate.update(snapshot)
+            let needsFrame = active.delegate.update(snapshot, invalidatingFrame: invalidatingFrame)
             active.runner.update(needsFrame ? playback : .paused)
         case (nil, let layer?, let ring?, .playing):
             let handler = BackgroundRenderDelegate(snapshot: snapshot, frameRing: ring, requests: requests)
@@ -1158,8 +1187,8 @@ private final class DedicatedDisplayLinkRunner: Thread {
     private func presentationObserver() -> (@Sendable (State?, any CAMetalDrawable) -> Void)? {
         let origin = presentationGeneration
         let presentation = configuration.presentation
-        switch (scheduling, onPresentation) {
-        case (.onDemand, _), (.onDemandPasses, _), (_, .some):
+        switch (scheduling, onPresentation, presentation) {
+        case (.onDemand, _, _), (.onDemandPasses, _, _), (.dedicatedPasses(_, _, _, .demand, _, _), _, _), (_, .some, _), (_, _, .onRequest):
             return { @Sendable [weak self] state, drawable in
                 drawable.addPresentedHandler { [weak self] presented in
                     let timestamp = presented.presentedTime
@@ -1170,7 +1199,7 @@ private final class DedicatedDisplayLinkRunner: Thread {
                             switch surface.configuration.presentation {
                             case .immediate, .afterMinimumDuration:
                                 switch (surface.dedicated, surface.budget.isPaused, surface.configuration.emptyFrame) {
-                                case (.some, true, .clear): surface.syncScheduling()
+                                case (.some, true, .clear): surface.syncScheduling(invalidatingDemand: true)
                                 default: surface.requestRedraw()
                                 }
                             case .onRequest where surface.configuration.presentation == presentation:
@@ -1199,29 +1228,30 @@ private final class DedicatedDisplayLinkRunner: Thread {
 
     private func submit(_ passes: [Pass], using renderer: Renderer, bundle: Bundle?, tick: SurfaceTick, on ring: FrameRing, clock: SurfaceRenderClock, state: State? = nil) throws(RenderingError) {
         let presentation = configuration.presentation
-        let observe: () -> Void = { [self] in
-            switch state {
-            case let state?: presentationObserver()?(state, tick.drawable)
-            case nil: ()
-            }
-        }
+        let drawablePresentation = configuration.drawablePresentation
+        let transactionally = configuration.presentsWithTransaction
+        let observe: () -> Void = { [self] in presentationObserver()?(state, tick.drawable) }
         switch (passes.first, configuration.emptyFrame) {
         case (nil, .skip): ()
         case (nil, .clear):
-            let ticket = try tick.clear(on: ring, validate: tick.validate, observePresentation: observe)
+            let ticket = try tick.clear(on: ring, presentation: drawablePresentation, validate: tick.validate, observePresentation: observe)
+            tick.present(ticket, transactionally: transactionally)
             finishSubmission(ticket, clock: clock, on: ring, tick: tick, presentation: presentation)
         case (.some, _):
             let generation = generation
             observe()
             reflectedSubmission = Task { @MainActor [weak self] in
                 let result = await Result { () async throws(RenderingError) in
-                    try await renderer.submit(passes, on: ring, bundle: bundle, drawable: tick.drawable, label: "Effects.MetalSurface", validate: tick.validate)
+                    try await renderer.submit(passes, on: ring, bundle: bundle, drawable: tick.drawable, presentation: drawablePresentation, label: "Effects.MetalSurface", validate: tick.validate)
                 }
                 switch self {
                 case let surface? where surface.generation == generation:
                     surface.reflectedSubmission = nil
                     switch result {
-                    case .success(let ticket): surface.finishSubmission(ticket, clock: clock, on: ring, tick: tick, presentation: presentation)
+                    case .success(let ticket) where !transactionally || !Task.isCancelled:
+                        tick.present(ticket, transactionally: transactionally)
+                        surface.finishSubmission(ticket, clock: clock, on: ring, tick: tick, presentation: presentation)
+                    case .success: surface.recordSubmissionFailure(.init(.cancelled), on: ring)
                     case .failure(let error): surface.recordSubmissionFailure(error, on: ring)
                     }
                     surface.armDemandFrame()

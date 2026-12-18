@@ -55,7 +55,7 @@ public sealed partial class ViewportLook {
 
     public static readonly ViewportLook ConstructionZAxis = new(
         static viewport => use(() => new ViewInfo(viewport)).Map(static view => view.ShowConstructionZAxis).Bracket(),
-        static (viewport, value) => use(() => new ViewInfo(viewport)).Bind(view => IO.lift(() => { view.ShowConstructionZAxis = value; })).Bracket());
+        ConstructionPlanes.ShowZAxis);
 
     public static readonly ViewportLook WorldAxes = new(
         static viewport => IO.lift(() => viewport.WorldAxesVisible),
@@ -154,6 +154,12 @@ public sealed class ViewportRef : IDisposable {
 
     internal Option<DetailViewObject> Pending { get; }
 
+    internal bool ProjectionLocked => Pending.Match(
+        Some: static detail => detail.DetailGeometry?.IsProjectionLocked == true,
+        None: () => Viewport.LockedProjection
+            || (View is RhinoPageView page && Viewport.ViewportType is ViewportType.DetailViewport
+                && page.Document.Objects.FindId(page.ActiveDetailId) is DetailViewObject { DetailGeometry.IsProjectionLocked: true }));
+
     internal IO<Unit> Commit => Pending.Traverse(static detail => Calls.Accepted(detail.CommitViewportChanges)).As().Map(static _ => unit);
 
     public void Dispose() => Viewport.Dispose();
@@ -181,7 +187,7 @@ public static class Viewports {
             .Documented(static args => Conversions.Serial(args.View.Document)).In(doc).Choose(static args => Some(args.View.ActiveViewportID))
             + ProjectionChanged.In(doc).Choose(static args => Some(args.Viewport.Id))
             + DisplayModes.Switches.In(doc).Choose(static args => Optional(args.Viewport).Map(static viewport => viewport.Id))
-            + DetailChanged.In(doc).Choose(static args => Conversions.Present(args.NewActiveDetailId) || Optional(args.PageView).Map(static page => page.MainViewport.Id))
+            + DetailChanged.In(doc).Choose(static args => Optional(args.PageView).Map(static page => page.ActiveViewportID))
             + HostEvent.Of<PageViewPropertiesChangeEventArgs>(static h => RhinoPageView.PageViewPropertiesChange += h, static h => RhinoPageView.PageViewPropertiesChange -= h)
                 .Documented(static args => Conversions.Present(args.DocumentSerialNumber)).In(doc)
                     .Choose(static args => Optional(args.PageView).Map(static page => page.MainViewport.Id));
@@ -194,16 +200,17 @@ public static class Viewports {
 
     // --- [RESOLUTION]
 
-    public static IO<ViewportRef> Resolve(RhinoDoc doc, ViewportTarget target) => Scopes.Acquired(IO.lift(() => Found(doc, target).ToFin(Fault.Of(RhinoReason.Missing, target))));
+    public static IO<ViewportRef> Resolve(RhinoDoc doc, ViewportTarget target)
+        => Scopes.Acquired(IO.lift(() => Found(doc, target).ToFin(Fault.Of(RhinoReason.Missing, target))).OnMainThread);
 
     public static IO<Seq<ViewportRef>> Resolve(RhinoDoc doc, ViewportSet set)
-        => set switch {
+        => (set switch {
             ViewportSet.One { Target: var target } => Resolve(doc, target).Map(static row => Seq(row)),
             ViewportSet.Every { Filter: var filter, Details: var details } => Scopes.Acquired(IO.lift(() => Conversions.Rows(doc.Views.GetViewList(filter)))
                 .Map(views => (views.Filter(static view => view is not RhinoPageView).Map(Main) + Members(Pages(views.OfType<RhinoPageView>()), details)).Strict())),
             ViewportSet.Group { Address: var address, Details: var details } =>
                 PageViewGroups.Members(doc, address).Bind(pages => Scopes.Acquired(IO.lift(() => Members(pages, details)))),
-        };
+        }).OnMainThread;
 
     public static IO<T> With<T>(RhinoDoc doc, ViewportTarget target, Func<ViewportRef, IO<T>> body) => Resolve(doc, target).Bind(body).Bracket();
 
@@ -228,23 +235,34 @@ public static class Viewports {
         => target switch {
             ViewportTarget.Active => Optional(doc.Views.ActiveView).Map(static view => new ViewportRef(view, view.ActiveViewport, None)),
             ViewportTarget.Named { Name: var name } => Optional(doc.Views.Find(name, compareCase: false)).Map(Main),
-            ViewportTarget.Id { ViewportId: var id } => doc.Objects.FindId(id) is DetailViewObject detail
-                ? Optional(detail.ParentPageView).Map(page => Detailed(page, detail))
-                : Optional(doc.Views.Find(id)).Map(Main),
+            ViewportTarget.Id { ViewportId: var id } => Found(doc, id),
             ViewportTarget.Serial { ViewSerial: var serial } => Optional(RhinoView.FromRuntimeSerialNumber(serial))
                 .Filter(view => Conversions.Serial(view.Document) == Some(doc.RuntimeSerialNumber))
                 .Map(Main),
         };
 
+    private static Option<ViewportRef> Found(RhinoDoc doc, Guid id) {
+        return id == Guid.Empty ? None : Optional(doc.Views.Find(id)).Map(Main)
+            || (doc.Objects.FindId(id) is DetailViewObject detail ? Optional(detail.ParentPageView).Map(page => Detailed(page, detail)) : None)
+            || (doc.Views.GetPageViews().Select(page => (Page: page, Detail: page.GetDetailViews()?.FirstOrDefault(candidate => candidate.DetailGeometry?.Viewport.Id == id)))
+                .FirstOrDefault(static row => row.Detail is not null) switch {
+                { Detail: { } candidate, Page: { } page } => Some(Detailed(page, candidate)),
+                _ => Option<ViewportRef>.None,
+            });
+    }
+
     // --- [EDITS]
 
     public static IO<Seq<Guid>> Edit(RhinoDoc doc, ViewportSet set, Func<RhinoViewport, IO<Unit>> edit, Redraw redraw)
-        => Commits.Drawn(doc, redraw, Resolve(doc, set).Bind(rows => Edited(rows, edit)).Bracket());
+        => EditResolved(doc, set, row => edit(row.Viewport), redraw);
 
-    private static IO<Seq<Guid>> Edited(Seq<ViewportRef> rows, Func<RhinoViewport, IO<Unit>> edit)
+    internal static IO<Seq<Guid>> EditResolved(RhinoDoc doc, ViewportSet set, Func<ViewportRef, IO<Unit>> edit, Redraw redraw)
+        => Commits.Drawn(doc, redraw, Resolve(doc, set).Bind(rows => Edited(rows, edit)).Bracket()).OnMainThread;
+
+    private static IO<Seq<Guid>> Edited(Seq<ViewportRef> rows, Func<ViewportRef, IO<Unit>> edit)
         => Calls.Each(rows.Map(row =>
             from before in IO.lift(() => (row.Viewport.Id, row.Viewport.ChangeCounter))
-            from edited in edit(row.Viewport)
+            from edited in edit(row)
             let moved = row.Viewport.ChangeCounter != before.ChangeCounter
             from committed in when(moved, row.Commit).As()
             select Conversions.Present(moved, before.Id))).Map(static moved => moved.Somes().Strict());
@@ -263,7 +281,7 @@ public static class Viewports {
                select (Rows: rows, States: states))
            let restore = held.Value.States.Map(item => With(doc, new ViewportTarget.Id(item.Id), row => write(row.Viewport, item.State) >> row.Commit))
            let saved = new NamedWrite(Commits.Drawn(doc, new Redraw.AllViews(Deferred: true), Calls.Each(restore).Map(unit)), held.Release)
-           from applied in apply.Traverse(edit => saved.OrUndo(Edited(held.Value.Rows, edit))).As()
+           from applied in apply.Traverse(edit => saved.OrUndo(Edited(held.Value.Rows, row => edit(row.Viewport)))).As()
            select saved;
 
     // --- [STORES]
@@ -273,7 +291,8 @@ public static class Viewports {
             With(doc, target, row => read(row.Viewport)),
             value => Commits.Drawn(doc, new Redraw.AllViews(Deferred: true), With(doc, target, row => write(row.Viewport, value) >> row.Commit)),
             Some(Changed(doc).Choose(id => target switch {
-                ViewportTarget.Id { ViewportId: var wanted } => Conversions.Present(wanted == id, unit),
+                ViewportTarget.Id { ViewportId: var wanted } => Conversions.Present(wanted == id
+                    || doc.Objects.FindId(wanted) is DetailViewObject { DetailGeometry.Viewport.Id: var detail } && detail == id, unit),
                 ViewportTarget.Active or ViewportTarget.Named or ViewportTarget.Serial => Found(doc, target).Bind(row => {
                     using (row)
                         return Conversions.Present(row.Viewport.Id == id, unit);
@@ -316,6 +335,17 @@ public static class Viewports {
         => With(doc, target, row => IO.lift(() => Native.Value<uint>(target, rate => HostNative.rhino_viewport_frame_rate_read(row.Viewport.Id, rate)))).OnMainThread;
 
     // --- [VISIBILITY]
+
+    public static IO<Seq<RhinoObject>> InFrustum(RhinoDoc doc, ViewportTarget target, ObjectType types = ObjectType.AnyObject)
+        => With(doc, target, row => IO.lift(() => {
+            RhinoViewport viewport = row.Viewport;
+            ObjectEnumeratorSettings settings = new() {
+                SpaceFilter = SpaceIn(Some(viewport)) == Space.Page ? ActiveSpace.PageSpace : ActiveSpace.ModelSpace,
+                ViewportFilter = viewport, LockedObjects = true, ReferenceObjects = true, ObjectTypeFilter = types,
+            };
+            return Conversions.Rows(doc.Objects.GetObjectList(settings))
+                .Filter(found => found.Geometry.GetBoundingBox(accurate: false) is { IsValid: true } box && viewport.IsVisible(box)).Strict();
+        }).OnMainThread);
 
     public static unsafe IO<Seq<Guid>> Visible(RhinoView view, Option<System.Drawing.Rectangle> region = default)
         => IO.lift(() => Native.Rows<Guid, Guid>(view.RuntimeSerialNumber, static id => id, ids =>
