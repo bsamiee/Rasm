@@ -48,14 +48,14 @@ class RunMode(StrEnum):
 
     @property
     def window(self) -> tuple[str, ...]:
-        """Blender windowing arguments of this mode."""
+        """Blender startup arguments for this mode's window and audio."""
         match self:
             case RunMode.HEADLESS | RunMode.BENCH:
                 return ("--background",)
             case RunMode.UI:
-                return ("--enable-event-simulate", "--no-window-focus")
+                return ("--enable-event-simulate", "--no-window-focus", "-noaudio")
             case RunMode.VIEWPORT:
-                return ("--no-window-focus",)
+                return ("--no-window-focus", "-noaudio")
 
     @property
     def deadline(self) -> int:
@@ -75,7 +75,7 @@ class GpuBackend(StrEnum):
 
 _BOOTSTRAP = Path(__file__).with_name("bootstrap.py")
 _INSTALL_FAILURE = re.compile(r"^(?:(?:[0-9:.]+ +[\w.-]+ +\| +)?(?:ERROR|FATAL)\b|\w*Error:|Traceback \(most recent call last\):|Exception in )", re.MULTILINE)
-_STRIPPED_ENV_KEYS = frozenset({"VIRTUAL_ENV", "__PYVENV_LAUNCHER__"})
+_STRIPPED_ENV_KEYS = frozenset({"VIRTUAL_ENV", "__PYVENV_LAUNCHER__", "XDG_CACHE_HOME"})
 _BENCH_PINNED_ENV: Mapping[str, str] = MappingProxyType({
     "PYTHONHASHSEED": "0",
     "PYTHONNOUSERSITE": "1",
@@ -142,12 +142,12 @@ class SessionResult(msgspec.Struct, frozen=True, kw_only=True):
 
 
 def isolated_profile(root: Path, /) -> tuple[Path, Mapping[str, str]]:
-    """Creates Blender's isolated user resources and system extensions and returns the user path and child environment, whose home holds the thumbnails Blender writes under it."""
+    """Returns temporary Blender resources and the child environment, including its home and cache fallback."""
     root = root.resolve()
     resources, system = root / "user", root / "system-extensions"
     seq.iter(partial(Path.mkdir, parents=True, exist_ok=True))((resources / "config", resources / "extensions" / "user_default", system))
     return resources, {
-        **{key: value for key, value in os.environ.items() if not key.startswith(("BLENDER_", "PYTHON")) and key not in _STRIPPED_ENV_KEYS},
+        **{key: value for key, value in os.environ.items() if not key.startswith(("BLENDER_", "PYTHON", "PYTEST_")) and key not in _STRIPPED_ENV_KEYS},
         "BLENDER_USER_RESOURCES": str(resources),
         "BLENDER_SYSTEM_EXTENSIONS": str(system),
         **dict.fromkeys(("HOME", "TMPDIR", "TMP", "TEMP"), str(root)),
@@ -234,7 +234,7 @@ def run_blender_pytest(options: SessionOptions, /, *, echo: bool = True) -> Sess
         case found:
             binary = Path(found).resolve()
     expected_build = options.expected_build if options.expected_build is not None else (os.environ.get("BLENDER_BUILD_HASH") or None)
-    startup = ("--offline-mode", "--factory-startup", "-noaudio")
+    startup = ("--offline-mode", "--factory-startup")
     gpu = ("--gpu-backend", options.gpu_backend.value, "--debug-gpu-backend-no-fallback") if options.gpu_backend is not None else ()
     cycles = ("--debug-cycles", "--verbose", "2") if options.debug_cycles else ()
     site_candidates = (*(location for name in ("purelib", "platlib") if (location := sysconfig.get_path(name))), *site.getsitepackages())

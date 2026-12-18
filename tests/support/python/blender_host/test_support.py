@@ -154,6 +154,9 @@ def test_one_probe_session_isolates_cases_detects_leaks_and_keeps_evidence(tmp_p
     monkeypatch.setenv("BLENDER_USER_SCRIPTS", str(tmp_path / "unused-scripts"))
     monkeypatch.setenv("PYTHONPATH", str(tmp_path / "unused-python"))
     monkeypatch.setenv("VIRTUAL_ENV", str(tmp_path / "unused-venv"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "unused-cache"))
+    monkeypatch.setenv("PYTEST_ADDOPTS", "--collect-only")
+    monkeypatch.setenv("PYTEST_PLUGINS", "unavailable_host_plugin")
     archive = _write_probe_zip(tmp_path / "rasm_extension_probe-0.1.0.zip")
     (tmp_path / "test_probe_smoke.py").write_text(
         """
@@ -173,7 +176,7 @@ class _ProbeProps(bpy.types.PropertyGroup):
 def test_addon_and_identity_loaded(addon, identity, pytestconfig):
     assert vars(addon).get("__addon_enabled__") is True
     assert identity.manifest.id == "rasm_extension_probe"
-    assert not {"BLENDER_USER_SCRIPTS", "PYTHONPATH", "VIRTUAL_ENV"} & os.environ.keys()
+    assert not {"BLENDER_USER_SCRIPTS", "PYTHONPATH", "VIRTUAL_ENV", "XDG_CACHE_HOME"} & os.environ.keys()
     assert bpy.app.background
     assert not bpy.app.online_access
     assert pytestconfig.getini("strict") is True
