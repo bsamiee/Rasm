@@ -88,7 +88,7 @@ class Press(msgspec.Struct, frozen=True, kw_only=True):
             y=event.mouse_region_y,
             dx=dx,
             dy=dy,
-            dragged=max(abs(dx), abs(dy)) > self.threshold,
+            dragged=event.value == "CLICK_DRAG" or max(abs(dx), abs(dy)) > self.threshold,
             precise=precise,
             snapped=snapped,
             pressure=event.pressure,
@@ -234,7 +234,6 @@ class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
                         released(run, lambda held: held.workspace.status_text_set(None)),
                         *(released(run, lambda held: held.manager.event_timer_remove(timer)) for _, timer in run.ticking.to_list()),
                         *(released(run, lambda held: held.manager.progress_end()) for tick, _ in run.ticking.to_list() for _ in tick.progress.to_list()),
-                        *(released(run, lambda held: held.window.cursor_warp(held.press.x, held.press.y)) for _ in self.gesture.grab.to_list()),
                     )).map(lambda _: None)
 
         def handled(operator: bpy.types.Operator, context: bpy.types.Context, event: bpy.types.Event) -> Outcome["rna_enums.OperatorReturnItems"]:
