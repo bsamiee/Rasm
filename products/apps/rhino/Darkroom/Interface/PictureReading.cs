@@ -235,11 +235,11 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                        Scope.Histogram or Scope.Chromaticity => linear,
                        Scope.Waveform or Scope.Vectorscope => picture,
                    }, new Measurement.Scope(kind)))
-                   let requests = Seq(display) + scope.ToSeq().Bind(_ => Seq(scene, clipping, bars) + field.ToSeq())
+                   let requests = Seq(display, clipping, bars) + scope.Map(_ => scene).ToSeq() + field.ToSeq()
                    select (graph.Root, requests, new Func<HashMap<PixelPass.Measured, MeasuredValue>, PictureReading>(readings => this with {
                        LutOmitted = graph.Omitted.Strict(),
                        Tones = readings.Find(display).Bind(static result => result is MeasuredValue.Tones tones ? Some(tones.Grid) : Option<ToneField.Grid>.None),
-                       Levels = scope.Map(_ => new LevelsReading(Histogram(readings, bars), PlainHistogram,
+                       Levels = Some(new LevelsReading(Histogram(readings, bars), PlainHistogram,
                            readings.Find(clipping).Map(result => result is MeasuredValue.Clipped clipped
                                ? Fraction.Clamped(clipped.AboveAny / ((float)proxy.Extent.Width * proxy.Extent.Height)) : Fraction.MinValue).IfNone(Fraction.MinValue),
                            readings.Find(scene).ToSeq().Bind(static result => result is MeasuredValue.Tones tones ? Labels(tones.Grid) : Seq<(UnitPoint, int)>()),
