@@ -88,8 +88,14 @@ public sealed record ViewportPlot(PartFrame Frame, params Seq<PlotPoint> Points)
     public Option<(Readout Idle, Func<Readout, WidgetPart> Draw)> Caption { get; init; }
 
     public Widget Draw(Func<PlotPoint, int, Scalar, Seq<WidgetPart>> marks) {
+        WidgetPart origin = new() { Frame = Frame };
         Seq<(WidgetPart Target, Readout Caption)> links = toSeq(Points.Bind(static point => point.Links).DistinctBy(static link => link.Target.Identity)).Strict();
-        Seq<Scalar> distances = links.Map<Scalar>(static link => new Scalar.Proximity(link.Target)).Strict();
+        ILookup<object, Scalar> sites = Points.Bind(point => {
+            Scalar distance = new Scalar.Proximity(origin) { At = point.At };
+            return point.Links.Map(link => (link.Target.Identity, Distance: distance));
+        }).ToLookup(static row => row.Identity, static row => row.Distance);
+        Seq<Scalar> distances = links.Map(link => sites[link.Target.Identity].Aggregate((Scalar)new Scalar.Proximity(link.Target),
+            static (nearest, distance) => nearest.Min(distance))).Strict();
         Seq<Scalar> nearer = distances.Scan((Scalar)HoverRadius, static (best, distance) => best.Min(distance)).Strict();
         Scalar nearest = nearer[^1];
         Seq<Scalar> focus = links.Map(static link => link.Target.In(WidgetStyleState.Focused)).Strict();
@@ -110,7 +116,7 @@ public sealed record ViewportPlot(PartFrame Frame, params Seq<PlotPoint> Points)
                 .Fold(caption.Idle.Shown(idle), static (line, context) => line + context);
             return caption.Draw(text) with { Frame = Frame };
         }).ToSeq();
-        return new Widget(drawing + markers + captions);
+        return new Widget(Seq(origin) + drawing + markers + captions);
     }
 }
 
@@ -209,6 +215,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
            from retired in atomIO(Seq<GeometryBase>())
            from released in Scopes.Released(() => (toSeq(made.Value.Values).Bind(static product => product.Shapes) + retired.Value).Iter(static geometry => geometry.Dispose()))
            from refresh in atomIO(unitIO)
+           from pointing in atomIO(PointerObservation.None)
            from pictures in atomIO(Seq<CameraPicture>())
            from menus in atomIO(Widget.Empty.Menus)
            from history in IO.lift(static () => new WidgetHistory())
@@ -233,6 +240,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                                          from draw in Transforming
                                          where !held.State.Targets.IsEmpty
                                          select draw(held.State, frame.Motion, frame.View)
+                         from followed in pointing.SwapIO(_ => held.State.PointerObserved)
                          select (Widget: displayed.IfNone(() => held.Widget + transient.Value), held.State)
            from first in defined
            let needs = source.Host.Needs(first.Widget, source.Responses.GripsDeleted.IsSome)
@@ -253,6 +261,11 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                    + (TracksViewport ? Viewports.Changed(document).Signal() : HostEvent.Empty<Unit>())
                    + RhinoAppearance.Changed
                    + HostEvent.Of(source.Hovered).Distinct(static _ => unit, static hovered => hovered).Signal()
+                   + HostEvent.Of(source.Pointer).Choose(at => pointing.Value switch {
+                       PointerObservation.None => None,
+                       PointerObservation.Viewport => Some(at.Map(static point => (point.Viewport, Client: Point2d.Unset))),
+                       PointerObservation.Position => Some(at),
+                   }).Distinct(static _ => unit, static at => at).Signal()
                    + HostEvent.Of(source.Inspecting).Signal()
                    + HostEvent.Of(source.Theme).Signal()
                    + HostEvent.Of(hosting).Signal()

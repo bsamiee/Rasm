@@ -33,7 +33,9 @@ public closed record Scalar {
 
     public sealed record PointAt(WidgetPart Of) : Scalar;
 
-    public sealed record Proximity(WidgetPart Of) : Scalar;
+    public sealed record Proximity(WidgetPart Of) : Scalar {
+        public Option<ScalarPoint> At { get; init; }
+    }
 
     public sealed record State(WidgetPart Of) : Scalar {
         internal Option<WidgetStyleState> Test { get; init; }
@@ -176,7 +178,9 @@ public closed record Scalar {
             ViewportPoint point => scope.Viewport(point.At)[point.Axis],
             Placed { Of: var part, Axis: var axis } => scope.Placed(part, axis),
             Projected { Of: var part, Axis: var axis } => scope.Projected(part, axis),
-            Proximity { Of: var part } => scope.Proximity(part),
+            Proximity { Of: var part, At: var at } => at.Match(
+                Some: point => scope.ProximityAt(part, point.Value(scope)),
+                None: () => scope.Proximity(part)),
             PointAt { Of: var part } => scope.PointAt(part),
             State { Of: var part, Test: var test } => test.Map(state => scope.In(part, state) ? 1d : 0d)
                 .IfNone(() => toSeq(WidgetStyleState.Items).Filter(state => scope.In(part, state)).Map(static state => (double)state.Lowered).Max(0d)),
@@ -234,6 +238,8 @@ public sealed record ScalarScope(Func<Bound, int, double> Component, Func<Widget
     public Func<Key, Key, UnitPoint, Point3d> Control { get; init; } = static (_, _, _) => Point3d.Unset;
     public Func<UnitPoint, Point2d> Viewport { get; init; } = static _ => Point2d.Unset;
     public Func<WidgetPart, double> Proximity { get; init; } = static _ => double.MaxValue;
+
+    public Func<WidgetPart, Point3d, double> ProximityAt { get; init; } = static (_, _) => double.MaxValue;
 
     public Func<WidgetPart, double> PointAt { get; init; } = static _ => 0d;
 

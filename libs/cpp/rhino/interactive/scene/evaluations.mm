@@ -130,11 +130,21 @@ auto fold(const Reader&, std::span<double> stack, std::size_t top, const rhino_o
 
 auto point_at(const Reader& reader, const rhino_operation& operation) noexcept [[clang::nonallocating]] -> double { return reader.evaluation().placements[operation.component].frame.point; }
 
-auto proximity(const Reader& reader, const rhino_operation& operation) noexcept [[clang::nonallocating]] -> double {
+auto proximity(const Reader& reader, std::span<double> stack, std::size_t top, const rhino_operation& operation) noexcept [[clang::nonallocating]] -> std::size_t {
     const auto& evaluation = reader.evaluation();
     const auto& pointer = reader.list().interaction.pointer;
-    const auto at = std::bit_cast<std::array<double, coordinates>>(evaluation.placements[operation.component].frame.origin);
-    return pointer ? std::hypot(along(evaluation.screen, at, 0U) - pointer->x / evaluation.dpi, along(evaluation.screen, at, 1U) - pointer->y / evaluation.dpi) : std::numeric_limits<double>::max();
+    const auto& frame = evaluation.placements[operation.component].frame;
+    const std::size_t first = top - operation.second;
+    const auto distance = [&] noexcept {
+        const auto placed = [&] noexcept {
+            const std::array offset{stack[first], stack[first + 1U], stack[first + 2U]};
+            return std::array{along(frame.sized, offset, 0U), along(frame.sized, offset, 1U), along(frame.sized, offset, 2U)};
+        };
+        const auto at = operation.second == 0U ? std::bit_cast<std::array<double, coordinates>>(frame.origin) : placed();
+        return std::hypot(along(evaluation.screen, at, 0U) - pointer->x / evaluation.dpi, along(evaluation.screen, at, 1U) - pointer->y / evaluation.dpi);
+    };
+    stack[first] = pointer ? distance() : std::numeric_limits<double>::max();
+    return first + 1U;
 }
 
 auto in_group(const Rows& rows, std::uint32_t group, std::optional<std::uint32_t> part) noexcept [[clang::nonallocating]] -> bool {
@@ -218,7 +228,7 @@ constexpr std::array steps{
     Step{.kind = rhino_operation_kind_sine, .operand = Operand::binary, .run = &fold<[](double left, double right) static noexcept { return left * std::sin(right); }>},
     Step{.kind = rhino_operation_kind_arctangent, .operand = Operand::binary, .run = &fold<[](double left, double right) static noexcept { return std::atan2(left, right); }>},
     Step{.kind = rhino_operation_kind_screen, .operand = Operand::leaf, .run = &push<screen_axis>},
-    Step{.kind = rhino_operation_kind_proximity, .operand = Operand::placed, .run = &push<proximity>},
+    Step{.kind = rhino_operation_kind_proximity, .operand = Operand::placed, .run = &proximity},
     Step{
         .kind = rhino_operation_kind_taken,
         .operand = Operand::part,

@@ -261,7 +261,10 @@ internal sealed unsafe class DisplayList {
                 _operations.Add(new rhino_operation { kind = rhino_operation_kind.placed, component = Index(part), axis = (uint)axis }),
             Scalar.Projected { Of: var part, Axis: var axis } =>
                 _operations.Add(new rhino_operation { kind = rhino_operation_kind.projected, component = Index(part), axis = (uint)axis }),
-            Scalar.Proximity { Of: var part } => _operations.Add(new rhino_operation { kind = rhino_operation_kind.proximity, component = Index(part) }),
+            Scalar.Proximity { Of: var part, At: var at } => _operations.Add(new rhino_operation {
+                second = at.Map(point => (uint)Seq(point.X, point.Y, point.Z).Map(Emit).Strict().Count).IfNone(0u),
+                kind = rhino_operation_kind.proximity, component = Index(part),
+            }),
             Scalar.PointAt { Of: var part } => _operations.Add(new rhino_operation { kind = rhino_operation_kind.point_at, component = Index(part) }),
             Scalar.State { Of: var part, Test: var test } => _operations.Add(new rhino_operation {
                 kind = rhino_operation_kind.state, component = Index(part), second = test.Map(static state => 1u + (uint)state.Lowered).IfNone(0u),

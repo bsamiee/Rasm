@@ -15,6 +15,10 @@ using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Widgets;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+internal enum PointerObservation { None, Viewport, Position }
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record StateEdit(Func<Seq<ObjRef>, Point3d, IO<Unit>> Ran);
@@ -52,24 +56,30 @@ public sealed record WidgetState<TState> where TState : notnull {
     // --- [STATE]
 
     private readonly Scope _scope;
-    private readonly Atom<bool> _seen;
+    private readonly Atom<(bool State, PointerObservation Pointer)> _seen;
 
     private readonly WidgetHistory _history;
     private readonly Shaping _shaping;
 
     private WidgetState(Scope scope, RhinoDoc document, DocumentUnits units, Option<SolvedTheme> theme, Option<Key> hovered,
-        Option<SessionView> session, WidgetHistory history, Shaping shaping, Atom<bool> seen)
+        Option<SessionView> session, WidgetHistory history, Shaping shaping, Atom<(bool State, PointerObservation Pointer)> seen)
         => (_scope, Document, Units, Theme, Hovered, Session, _history, _shaping, _seen) = (scope, document, units, theme, hovered, session, history, shaping, seen);
 
     internal WidgetState(Snapshot<TState> snapshot, Func<Commit<TState>, IO<Unit>> write, RhinoDoc document, DocumentUnits units, Option<SolvedTheme> theme,
         Option<Key> hovered, Option<SessionView> session, WidgetHistory history, Shaping shaping)
-        : this(new Rooted(snapshot, write), document, units, theme, hovered, session, history, shaping, Atom(value: false)) { }
+        : this(new Rooted(snapshot, write), document, units, theme, hovered, session, history, shaping, Atom((State: false, Pointer: PointerObservation.None))) { }
 
     public Option<Key> Hovered { get; }
 
     internal Option<(Guid Viewport, Point2d Client)> Pointer { get; init; }
 
-    public Option<Point2d> PointerIn(Guid viewport) => Pointer.Filter(point => point.Viewport == viewport).Map(static point => point.Client);
+    public Option<Guid> PointerViewport
+        => ignore(_seen.Swap(static held => held.Pointer == PointerObservation.None ? (held.State, PointerObservation.Viewport) : held))
+            .Return(Pointer.Map(static point => point.Viewport));
+
+    public Option<Point2d> PointerIn(Guid viewport)
+        => ignore(_seen.Swap(static held => (held.State, PointerObservation.Position)))
+            .Return(Pointer.Filter(point => point.Viewport == viewport).Map(static point => point.Client));
 
     public bool Inspecting { get; internal init; }
 
@@ -104,7 +114,9 @@ public sealed record WidgetState<TState> where TState : notnull {
 
     public Option<Error> Refused => Observing(_scope.Refused);
 
-    internal bool Observed => _seen.Value;
+    internal bool Observed => _seen.Value.State;
+
+    internal PointerObservation PointerObserved => _seen.Value.Pointer;
 
     public bool Holds(Property<TState> property) => Observing(_scope.Held.Exists(held => held.Within(_scope.Keyed(property.Key))));
 
@@ -117,7 +129,7 @@ public sealed record WidgetState<TState> where TState : notnull {
             _ => new Readout(),
         };
 
-    private T Observing<T>(T value) => ignore(_seen.Swap(static _ => true)).Return(value);
+    private T Observing<T>(T value) => ignore(_seen.Swap(static held => (true, held.Pointer))).Return(value);
 
     // --- [PROPERTIES]
 

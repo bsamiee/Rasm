@@ -65,23 +65,28 @@ auto operand_in(const Rows& rows, const rhino_operation& operation) -> std::expe
     return values::require(std::to_underlying(operation.kind) < magic_enum::enum_count<rhino_operation_kind>(), values::Rhino_error::invalid).and_then([&] {
         const Operand operand = operand_of(operation.kind);
         const bool parted = operand == Operand::placed || operand == Operand::part;
-        const bool second = operation.kind != rhino_operation_kind_taken || operation.second < rows.parts.size();
-        const bool named = parted ? operation.component < rows.parts.size() && second : operand != Operand::component || operation.component < rows.components.size();
+        const bool paired = operation.kind != rhino_operation_kind_taken || operation.second < rows.parts.size();
+        const bool named = parted ? operation.component < rows.parts.size() && paired : operand != Operand::component || operation.component < rows.components.size();
         const bool valid =
             operation.kind == rhino_operation_kind_viewport_point ? operation.axis < 2U && operation.constant >= 0.0 && operation.constant <= 1.0 : !framed(operation) || operation.axis < coordinates;
-        return values::require(valid, values::Rhino_error::invalid).and_then([named] { return values::require(named, values::Rhino_error::out_of_range); }).transform([operand] { return operand; });
+        const bool offset = operation.kind != rhino_operation_kind_proximity || operation.second == 0U || operation.second == coordinates;
+        return values::require(valid && offset, values::Rhino_error::invalid).and_then([named] { return values::require(named, values::Rhino_error::out_of_range); }).transform([operand] {
+            return operand;
+        });
     });
 }
 
-auto advance(Stack stack, Operand operand) -> std::expected<Stack, values::Rhino_error> {
-    return operand != Operand::binary ? std::expected<Stack, values::Rhino_error>{Stack{.current = stack.current + 1U, .deepest = std::max(stack.deepest, stack.current + 1U)}}
-           : stack.current < pair     ? std::unexpected{values::Rhino_error::invalid}
-                                      : std::expected<Stack, values::Rhino_error>{Stack{.current = stack.current - 1U, .deepest = stack.deepest}};
+auto advance(Stack stack, const rhino_operation& operation, Operand operand) -> std::expected<Stack, values::Rhino_error> {
+    const std::size_t inputs = operation.kind == rhino_operation_kind_proximity ? operation.second : operand == Operand::binary ? pair : 0U;
+    return values::require(stack.current >= inputs, values::Rhino_error::invalid).transform([=] {
+        const std::size_t current = stack.current - inputs + 1U;
+        return Stack{.current = current, .deepest = std::max(stack.deepest, current)};
+    });
 }
 
 auto depth_of(const Rows& rows, rhino_range program) -> std::expected<std::size_t, values::Rhino_error> {
     const auto step = [&rows](std::expected<Stack, values::Rhino_error> stack, const rhino_operation& operation) {
-        return stack.and_then([&rows, &operation](Stack held) { return operand_in(rows, operation).and_then(std::bind_front(advance, held)); });
+        return stack.and_then([&rows, &operation](Stack held) { return operand_in(rows, operation).and_then(std::bind_front(advance, held, std::cref(operation))); });
     };
     return values::require(holds(rows.operations.size(), program), values::Rhino_error::out_of_range)
         .and_then([&] { return std::ranges::fold_left(slice(rows.operations, program), std::expected<Stack, values::Rhino_error>{Stack{}}, step); })

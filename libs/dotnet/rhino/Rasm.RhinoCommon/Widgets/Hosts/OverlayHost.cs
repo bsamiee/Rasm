@@ -212,9 +212,8 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                 PointSize = pipeline.DisplayPipelineAttributes.PointRadius,
                 Viewport = at => new Point2d((float)at.X * pipeline.Viewport.Size.Width / pipeline.DpiScale, (float)at.Y * pipeline.Viewport.Size.Height / pipeline.DpiScale),
                 Projected = (part, axis) => Origin(part).Map(place => pipeline.Viewport.WorldToClient(place)[axis] / pipeline.DpiScale).IfFail(double.NaN),
-                Proximity = part => (from place in Origin(part).ToOption()
-                                     from pointer in _source.Pointer.Value.Filter(point => point.Viewport == pipeline.Viewport.Id)
-                                     select pipeline.Viewport.WorldToClient(place).DistanceTo(pointer.Client) / pipeline.DpiScale).IfNone(double.MaxValue),
+                Proximity = part => Distance(pipeline, part, Point3d.Origin),
+                ProximityAt = (part, at) => Distance(pipeline, part, at),
                 PointAt = part => Origin(part).Map(place => (pipeline.Viewport.GetWorldToScreenScale(place, out double pixels), pixels) switch {
                     (true, > 0d) => pipeline.DpiScale / pixels,
                     _ => 0d,
@@ -222,6 +221,11 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                 Seen = part => Origin(part).Map(place => Sighted(pipeline, place) ? 1d : 0d).IfFail(1d),
                 Taken = (first, second) => Fits(pipeline, first) || !Fits(pipeline, second) ? 0d : 1d,
             });
+
+    private double Distance(DisplayPipeline pipeline, WidgetPart part, Point3d at)
+        => (from moved in part.Placed(Scope).ToOption()
+            from pointer in _source.Pointer.Value.Filter(point => point.Viewport == pipeline.Viewport.Id)
+            select pipeline.Viewport.WorldToClient(moved * at).DistanceTo(pointer.Client) / pipeline.DpiScale).IfNone(double.MaxValue);
 
     private Fin<Point3d> Origin(WidgetPart part) => part.Placed(Scope).Map(static moved => moved * Point3d.Origin);
 
