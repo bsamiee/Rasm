@@ -62,6 +62,31 @@ internal static class Typesetting {
 
     private static readonly Style s_plain = new();
 
+    internal static TextStyle Face(Shaping shaping, TextFace face, float size, float tracking) {
+        float points = face.Size.IfNone(size);
+        TextStyle resolved = new() {
+            FontFamily = face.Family.IfNone(s_plain.FontFamily),
+            FontSize = points,
+            FontWeight = face.Weight.Map(static weight => (int)weight).IfNone(s_plain.FontWeight),
+            FontWidth = face.Width.IfNone(s_plain.FontWidth),
+            FontItalic = face.Italic.IfNone(s_plain.FontItalic),
+            LineHeight = face.LineHeight.IfNone(s_plain.LineHeight),
+            LetterSpacing = face.LetterSpacing.IfNone(s_plain.LetterSpacing) + tracking * points,
+            TextDirection = face.Direction.IfNone(s_plain.TextDirection),
+            ReplacementCharacter = face.Replacement.IfNone(s_plain.ReplacementCharacter),
+            Features = toSeq(face.Features.AsIterable().Select(static feature => new Feature(feature.Key, feature.Value))),
+            Variant = face.Variant.Filter(static variant => Varied(variant).IsSome),
+            Variations = face.Variations,
+        };
+        return resolved with {
+            Cell = (from primary in Some(shaping.Instance(shaping.Mapper.TypefaceFromStyle(resolved, ignoreFontVariants: false), resolved))
+                .Filter(static primary => primary.IsFixedPitch)
+                    let font = shaping.HarfBuzzFont(primary)
+                    from zero in font.TryGetGlyph('0', out uint glyph) ? Some(glyph) : None
+                    select font.GetHorizontalGlyphAdvance(zero) * PerUnit(primary, resolved.FontSize)).Filter(static width => width > 0f),
+        };
+    }
+
     internal static (Passage Passage, Inking Inking) Composed(Shaping shaping, Cascade cascade, View.Text text, Option<TextSelection> selection, CultureInfo culture) {
         RoleStyle style = cascade.Enclosing;
         (TextStyle Face, GlyphInk Ink, TextCase Case) plain = Resolved(shaping, style);
@@ -103,31 +128,12 @@ internal static class Typesetting {
 
     private static (TextStyle Face, GlyphInk Ink, TextCase Case) Resolved(Shaping shaping, RoleStyle style) {
         TextFace face = (style.Type.Tabular ? TextFace.Tabular : TextFace.Empty).Combine(style.Type.Face).Combine(style.Face);
-        float size = face.Size.IfNone(style.Type.Size);
-        TextStyle resolved = new() {
-            FontFamily = face.Family.IfNone(s_plain.FontFamily),
-            FontSize = size,
-            FontWeight = face.Weight.Map(static weight => (int)weight).IfNone(s_plain.FontWeight),
-            FontWidth = face.Width.IfNone(s_plain.FontWidth),
-            FontItalic = face.Italic.IfNone(s_plain.FontItalic),
-            LineHeight = face.LineHeight.IfNone(s_plain.LineHeight),
-            LetterSpacing = face.LetterSpacing.IfNone(s_plain.LetterSpacing) + style.Type.Tracking * size,
-            TextDirection = face.Direction.IfNone(s_plain.TextDirection),
-            ReplacementCharacter = face.Replacement.IfNone(s_plain.ReplacementCharacter),
-            Features = toSeq(face.Features.AsIterable().Select(static feature => new Feature(feature.Key, feature.Value))),
-            Variant = face.Variant.Filter(static variant => Varied(variant).IsSome),
-            Variations = face.Variations,
+        TextStyle resolved = Face(shaping, face, style.Type.Size, style.Type.Tracking) with {
             Palette = toSeq(face.Palette.AsIterable()).Choose(entry => style.Color(entry.Value)
                 .Map(color => new SKFontPaletteOverride { Index = entry.Key, Color = (uint)(SKColor)color })),
             Dark = style.Phase.Has(StyleState.Dark),
         };
-        return (resolved with {
-            Cell = (from primary in Some(shaping.Instance(shaping.Mapper.TypefaceFromStyle(resolved, ignoreFontVariants: false), resolved))
-                .Filter(static primary => primary.IsFixedPitch)
-                    let font = shaping.HarfBuzzFont(primary)
-                    from zero in font.TryGetGlyph('0', out uint glyph) ? Some(glyph) : None
-                    select font.GetHorizontalGlyphAdvance(zero) * PerUnit(primary, resolved.FontSize)).Filter(static width => width > 0f),
-        }, new GlyphInk(Colored(style), face.Underline.IfNone(s_plain.Underline), face.StrikeThrough.IfNone(s_plain.StrikeThrough),
+        return (resolved, new GlyphInk(Colored(style), face.Underline.IfNone(s_plain.Underline), face.StrikeThrough.IfNone(s_plain.StrikeThrough),
             face.Background.Bind(style.Color),
             face.Halo.Bind(halo => style.Color(halo.Color).Map(color => (color, halo.Width, halo.Blur)))), style.Type.Case);
     }
@@ -233,10 +239,10 @@ internal static class Typesetting {
             && text[clusters[index] - text.Start] is 0x2029 ? style.FontSize * 2f / 3f : place.XAdvance * scale * em)];
         int[] edges = [.. Enumerable.Range(0, clusters.Length).Where(index => index is 0 || clusters[index] != clusters[index - 1]), clusters.Length];
         float[] advances = [.. Enumerable.Range(0, edges.Length - 1)
-            .Select(group => TensorPrimitives.Sum<float>(natural.AsSpan(edges[group]..edges[group + 1])) + style.LetterSpacing)];
+            .Select(group => TensorPrimitives.Sum<float>(natural.AsSpan(edges[group]..edges[group + 1])))];
         float[] snapped = style.Cell.Filter(_ => !masked).Map(cell => System.Array.ConvertAll(advances, advance => advance > 0f
             ? float.Max(1f, MathF.Round(advance / cell, MidpointRounding.ToEven)) * cell : advance)).IfNone(advances);
-        float[] pens = [.. SuperEnumerable.Scan(snapped, 0f, static (pen, advance) => pen + advance)];
+        float[] pens = [.. SuperEnumerable.Scan(snapped, 0f, (pen, advance) => pen + advance + style.LetterSpacing)];
         using SKFont sized = new(typeface, style.FontSize * em);
         return new Typeset.Run(text, style, typeface, direction, visual,
             System.Array.ConvertAll(infos, static info => (ushort)info.Codepoint),

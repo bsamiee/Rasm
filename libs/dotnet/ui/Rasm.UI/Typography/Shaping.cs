@@ -58,8 +58,12 @@ public sealed class Shaping : IDisposable {
         return toSeq(SuperEnumerable.Generate(iterator.First(), _ => iterator.Next()).TakeWhile(static next => next != BreakIterator.Done)).Strict();
     }
 
-    public float Width(string text, string family, float size, SKFontStyleWeight weight, CultureInfo culture) {
-        TextStyle style = new() { FontFamily = family, FontSize = size, FontWeight = (int)weight };
+    public float Width(string text, string family, float size, SKFontStyleWeight weight, CultureInfo culture)
+        => Width(text, new TextFace { Family = family, Weight = weight }, size, culture);
+
+    /// <summary>Measures the widest natural line using the same font settings as view text.</summary>
+    public float Width(string text, TextFace face, float size, CultureInfo culture) {
+        TextStyle style = Typesetting.Face(this, face, size, 0f);
         return new Paragraph(new Passage(this, culture, style, [(text, style)], TextAlignment.Auto, None, None, Fraction.MaxValue)).Natural.Lines
             .Map(static line => line.Width).Max(0f);
     }
@@ -143,7 +147,7 @@ public sealed class Shaping : IDisposable {
                 return face;
             }));
             Font = new(() => {
-                Font font = origin.Map(static held => new Font(held.Font.Value)).IfNone(() => new Font(_face.Value));
+                Font font = new(_face.Value);
                 font.SetVariations([.. Position.Map(static at => new Variation { Tag = (uint)at.Axis, Value = at.Value })]);
                 return font;
             });

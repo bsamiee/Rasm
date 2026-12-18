@@ -211,7 +211,7 @@ public sealed record TypeScale(TextFace Face, float Size, double Ratio = 1.125d)
 
     internal SolvedType Solved(TypeStyle style)
         => new(
-            Face.Combine(new TextFace { Weight = (SKFontStyleWeight)style.Weight }).Combine(style.Face),
+            Face.Combine(new TextFace { Weight = style.Weight.Map(static weight => (SKFontStyleWeight)weight) }).Combine(style.Face),
             (float)(double.Round(Size * double.Pow(Ratio, style.Step) * 2d, MidpointRounding.ToEven) / 2d),
             style.Ink,
             style.Tracking,
@@ -219,7 +219,7 @@ public sealed record TypeScale(TextFace Face, float Size, double Ratio = 1.125d)
             style.Tabular);
 }
 
-public sealed record TypeStyle(int Step, int Weight, Ink Ink) {
+public sealed record TypeStyle(int Step, Option<int> Weight, Ink Ink) {
     public float Tracking { get; init; }
     public TextCase Case { get; init; } = TextCase.Written;
     public bool Tabular { get; init; }
@@ -230,14 +230,14 @@ public sealed record TypeStyle(int Step, int Weight, Ink Ink) {
 public sealed partial class TypeRole {
     public static readonly TypeRole Title = new(new TypeStyle(0, (int)SKFontStyleWeight.SemiBold, Ink.Strong));
     public static readonly TypeRole Heading = new(new TypeStyle(1, (int)SKFontStyleWeight.SemiBold, Ink.Strong));
-    public static readonly TypeRole Label = new(new TypeStyle(0, (int)SKFontStyleWeight.Normal, Ink.Soft));
-    public static readonly TypeRole Prose = new(new TypeStyle(1, (int)SKFontStyleWeight.Normal, Ink.Strong));
-    public static readonly TypeRole Body = new(new TypeStyle(0, (int)SKFontStyleWeight.Normal, Ink.Strong));
-    public static readonly TypeRole Value = new(new TypeStyle(0, (int)SKFontStyleWeight.Normal, Ink.Strong) { Tabular = true });
-    public static readonly TypeRole Note = new(new TypeStyle(-1, (int)SKFontStyleWeight.Normal, Ink.Soft) { Tabular = true });
+    public static readonly TypeRole Label = new(new TypeStyle(0, None, Ink.Soft));
+    public static readonly TypeRole Prose = new(new TypeStyle(1, None, Ink.Strong));
+    public static readonly TypeRole Body = new(new TypeStyle(0, None, Ink.Strong));
+    public static readonly TypeRole Value = new(new TypeStyle(0, None, Ink.Strong) { Tabular = true });
+    public static readonly TypeRole Note = new(new TypeStyle(-1, None, Ink.Soft) { Tabular = true });
     public static readonly TypeRole Reading = new(new TypeStyle(1, (int)SKFontStyleWeight.SemiBold, Ink.Strong) { Tabular = true });
-    public static readonly TypeRole Figure = new(new TypeStyle(5, (int)SKFontStyleWeight.Normal, Ink.Strong) { Tabular = true });
-    public static readonly TypeRole Code = new(new TypeStyle(0, (int)SKFontStyleWeight.Normal, Ink.Strong) { Face = TextFace.Tabular });
+    public static readonly TypeRole Figure = new(new TypeStyle(5, None, Ink.Strong) { Tabular = true });
+    public static readonly TypeRole Code = new(new TypeStyle(0, None, Ink.Strong) { Face = TextFace.Tabular });
 
     public TypeStyle Default { get; }
 }
