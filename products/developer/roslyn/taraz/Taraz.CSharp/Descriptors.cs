@@ -760,6 +760,12 @@ internal static partial class Descriptors {
             "Remove a release automatically only when every reaching resource is shared and the edit preserves acquisition.",
         [Fixable]);
 
+    public static readonly DiagnosticDescriptor DesktopAfterSta = Create(
+        "TRZ3144", nameof(CSharp),
+        "Desktop selected after COM creates a window",
+        "Attach `{0}` to the new desktop before entering the single-threaded apartment",
+        "Starting a thread in a single-threaded apartment gives it a hidden COM window. SetThreadDesktop cannot move a thread that owns a window to a different desktop.");
+
     // --- [SUPPRESSIONS]
 
     public static readonly SuppressionDescriptor NestedUnionCase = new(
