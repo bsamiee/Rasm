@@ -331,7 +331,8 @@ internal static class GuideDrawing {
             .IfNone((Widget.Empty, (Scalar)0d));
         Widget line = Monoid.combine(bays.Map(bay => ThrustOf(standing, bay)));
         Widget pulse = state.Value.Thrust && standing.Stands
-            ? state.Sampled(s_thrustPulse, s_pulse).Map(phase => Monoid.combine(bays.Map(bay => Pulse(standing, bay, (float)phase)))).IfNone(Widget.Empty)
+            ? state.Sampled(s_thrustPulse, s_pulse, NodaTime.Duration.FromTimeSpan(ArchesPlugIn.Clock.GetElapsedTime(0L)))
+                .Map(phase => Monoid.combine(bays.Map(bay => Pulse(standing, bay, (float)phase)))).IfNone(Widget.Empty)
             : Widget.Empty;
         return (line + bearings + plot + pulse).While(shown.Max(near));
     }

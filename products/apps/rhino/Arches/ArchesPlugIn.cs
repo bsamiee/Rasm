@@ -26,6 +26,7 @@ namespace Arches;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
+    internal static TimeProvider Clock { get; } = TimeProvider.System;
 
     // --- [WIDGET]
 
