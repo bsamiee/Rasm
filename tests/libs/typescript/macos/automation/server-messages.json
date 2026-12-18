@@ -120,7 +120,7 @@
                 "state": {
                     "_tag": "running",
                     "active": true,
-                    "status": { "_tag": "unresponsive", "thread": "sleeping" },
+                    "status": { "_tag": "unresponsive", "thread": "sleeping", "source": "windowServer" },
                     "windows": [
                         {
                             "number": 101,

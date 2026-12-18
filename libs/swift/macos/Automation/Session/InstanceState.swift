@@ -31,9 +31,16 @@ public struct SpaceSnapshot: Encodable, Hashable, Sendable {
 
     public struct Activity: Equatable, Sendable {
         @CasePathable @TaggedEncodable public enum Status: Equatable, Sendable {
+            public enum StallSource: String, Encodable, Sendable {
+                case windowServer
+                case accessibility
+            }
+
             case launching
             case responding
-            case unresponsive(thread: MainThread.Status)
+            case unresponsive(thread: MainThread.Status, source: StallSource)
+
+            init(ready: Bool) { self = ready ? .responding : .launching }
         }
 
         public let status: Status

@@ -17,10 +17,6 @@ internal import Synchronization
 internal import System
 internal import WindowServer
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-extension InstanceState.Activity.Status { init(unresponsive thread: MainThread.Status?, ready: Bool) { self = thread.map(Self.unresponsive(thread:)) ?? (ready ? .responding : .launching) } }
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 extension ApplicationSession {
@@ -347,10 +343,13 @@ extension ApplicationSession {
 
     // --- [STATE]
 
+    private var reportedInputStall: Bool { state.running?.status[case: \.unresponsive]?.source == .windowServer }
+
     func recordAccessibilityReply(_ answered: Bool, asked: ContinuousClock.Instant) {
         let stalled = reconciliation.accessibilityStalled(after: policy.messagingTimeout)
         reconciliation.recordAccessibilityReply(answered, asked: asked, checked: .now)
-        _ = stalled != reconciliation.accessibilityStalled(after: policy.messagingTimeout) ? updates.continuation.yield() : nil
+        let changed = stalled != reconciliation.accessibilityStalled(after: policy.messagingTimeout)
+        _ = changed || (answered && reportedInputStall) ? updates.continuation.yield() : nil
     }
 
     func update(reconciling: Bool = true) async -> InstanceState {
@@ -405,19 +404,16 @@ extension ApplicationSession {
                     case nil: ()
                     }
                     let thread = try AutomationError.catching(as: AutomationError.Reason.system) { () throws(Errno) in try MainThread(of: instance.process) }
-                    let currentSerial = serial ?? ProcessSerial.of(instance.process.pid)
-                    let pending = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try currentSerial?.pendingEventAge() }
-                    let asked = [reconciliation.accessibility?.silence?.since, sampling?.began].compactMap(\.self).min().map { began in began.duration(to: .now) }
+                    let pending = try pendingInputAge()
                     let paused = [.stopped, .traced].contains(thread.state)
                     let held = paused || pending != nil
-                    let pendingInput = pending.map { age in asked.map { elapsed in elapsed < age } ?? true || state.running?.status.is(\.unresponsive) == true } ?? false
                     switch held {
                     case true:
                         switch reconciling {
                         case true: reconciliation.deferredNotifications = marked
                         case false: ()
                         }
-                        return activity(thread.state, pendingInput: pendingInput)
+                        return try activity(pending: pending, thread: thread.state)
                     case false: await register()
                     }
                     let (deferred, again): ([AXUIElement: (names: Set<NSAccessibility.Notification>, since: ContinuousClock.Instant)], Bool) =
@@ -451,7 +447,7 @@ extension ApplicationSession {
                         _ = again ? updates.continuation.yield() : nil
                     case false: ()
                     }
-                    return activity(thread.state, pendingInput: pendingInput)
+                    return try activity(pending: pendingInputAge())
                 }
             let next: InstanceState? =
                 switch (state, read) {
@@ -509,11 +505,31 @@ extension ApplicationSession {
         send(.state(next))
     }
 
-    private func activity(_ thread: MainThread.Status, pendingInput: Bool) -> InstanceState.Activity {
-        let stalled = pendingInput || reconciliation.accessibilityStalled(after: policy.messagingTimeout)
-        let status = InstanceState.Activity.Status(unresponsive: stalled ? thread : nil, ready: instance.isFinishedLaunching || open.values.contains(where: \.prompting))
+    private func pendingInputAge() throws(AutomationError) -> Duration? {
+        try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in
+            try (serial ?? ProcessSerial.of(instance.process.pid))?.pendingEventAge()
+        }
+    }
+
+    private func activity(pending: Duration?, thread: MainThread.Status? = nil) throws(AutomationError) -> InstanceState.Activity {
+        let asked = [reconciliation.accessibility?.silence?.since, sampling?.began].compactMap(\.self).min().map { began in began.duration(to: .now) }
+        let pendingInput = pending.map { age in reportedInputStall || (asked.map { elapsed in elapsed < age } ?? true) } ?? false
+        let source: InstanceState.Activity.Status.StallSource? =
+            switch (pendingInput, reconciliation.accessibilityStalled(after: policy.messagingTimeout)) {
+            case (true, _): .windowServer
+            case (false, true): .accessibility
+            case (false, false): nil
+            }
+        let status: InstanceState.Activity.Status =
+            switch source {
+            case let source?:
+                .unresponsive(
+                    thread: try thread ?? AutomationError.catching(as: AutomationError.Reason.system) { () throws(Errno) in try MainThread(of: instance.process).state },
+                    source: source)
+            case nil: .init(ready: instance.isFinishedLaunching || open.values.contains(where: \.prompting))
+            }
         let usage =
-            stalled
+            source != nil
             ? (state.running?.usage?[case: \.success]?.start.map(Result.success) ?? Result { () throws(Errno) in try ResourceUsage(of: instance.process) }).flatMap { start in
                 Result { () throws(Errno) in try ResourceUsage.Interval(since: start) }
             } : nil

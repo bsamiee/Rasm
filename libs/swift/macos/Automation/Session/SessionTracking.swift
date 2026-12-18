@@ -611,7 +611,6 @@ extension ApplicationSession {
         switch (element.process == instance.process.pid, outcome) {
         case (true, .success(.success)): recordAccessibilityReply(true, asked: asked)
         case (true, .success(.cannotComplete)): recordAccessibilityReply(false, asked: asked)
-        case (true, .failure(let error)) where error.reason.isUnanswered: recordAccessibilityReply(false, asked: asked)
         case (_, _): ()
         }
         return try outcome.mapError(AutomationError.init).get()

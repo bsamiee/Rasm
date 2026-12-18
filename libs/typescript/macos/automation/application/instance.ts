@@ -80,7 +80,14 @@ const Window = Schema.Struct({
 });
 const ended = { detail: Schema.Literals(['memory', 'codeSigning', 'decryption']).pipe(Schema.Array, Schema.optionalKey), reportPending: Schema.optionalKey(Schema.Boolean), report: Schema.optionalKey(AutomationError.Result(Report)) };
 const Termination = Schema.TaggedUnion({ status: { status: Schema.Int, ...ended }, signal: { signal: Schema.Int, ...ended }, unread: { failure: AutomationError.Stated, ...ended } });
-const Status = Schema.TaggedUnion({ launching: {}, responding: {}, unresponsive: { thread: Schema.Literals(['running', 'runnable', 'throttled', 'uninterruptible', 'sleeping', 'stopped', 'traced']) } });
+const Status = Schema.TaggedUnion({
+    launching: {},
+    responding: {},
+    unresponsive: {
+        thread: Schema.Literals(['running', 'runnable', 'throttled', 'uninterruptible', 'sleeping', 'stopped', 'traced']),
+        source: Schema.optionalKey(Schema.Literals(['windowServer', 'accessibility'])),
+    },
+});
 const State = Object.assign(
     Schema.TaggedUnion({
         running: { active: Schema.Boolean, status: Status, usage: Schema.optionalKey(AutomationError.Result(UsageInterval)), windows: Schema.Array(Window), statusItems: Schema.optionalKey(AutomationError.Result(Schema.Natural)) },

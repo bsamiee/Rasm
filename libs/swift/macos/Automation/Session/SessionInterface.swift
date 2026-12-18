@@ -99,7 +99,7 @@ extension ApplicationSession {
         let mapped = zip(ids, outcomes).map { id, outcome in outcome.map { observation in remap(observation.element, source: observation.handles, to: id) } }
         let owned = zip(requests, mapped).compactMap { request, outcome in request.element.process == instance.process.pid ? outcome : nil }
         let answered = owned.contains { read in read[case: \.success] != nil }
-        switch answered || owned.contains(where: { read in read[case: \.failure]?.reason.isUnanswered == true }) {
+        switch answered || owned.contains(where: { read in read[case: \.failure]?.reason == .unanswered }) {
         case true: recordAccessibilityReply(answered, asked: asked)
         case false: ()
         }
