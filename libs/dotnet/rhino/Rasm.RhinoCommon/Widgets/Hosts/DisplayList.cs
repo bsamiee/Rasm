@@ -691,6 +691,7 @@ internal sealed unsafe class DisplayList {
     private rhino_inset Framed(Primitive.Inset inset, Func<DisplayImage, rhino_handle> image) {
         rhino_inset frame = new() {
             center = Lowered(inset.Center), zoom = Lowered(inset.Zoom), radius = Lowered(inset.Radius), places = Lowered(inset.Places),
+            clip = inset.Clip.Map(outline => 1u + Crossed(outline)).IfNone(0u),
         };
         return inset switch {
             Primitive.Inset.Model model when model.Viewport.Exists(static id => id == Guid.Empty) || model.Mode.Exists(static id => id == Guid.Empty)

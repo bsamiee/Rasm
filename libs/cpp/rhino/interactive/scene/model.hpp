@@ -418,6 +418,10 @@ inline auto places_of(Reader reader, rhino_range places) {
            | std::views::transform([reader, points](std::size_t at) { return place_of(reader, rhino_place{.x = points[at, 0], .y = points[at, 1], .z = points[at, 2]}); });
 }
 
+inline auto inset_clip(const Rows& rows [[clang::lifetimebound]], const rhino_inset& inset) -> std::optional<const ON_Curve&> {
+    return inset.clip == 0U ? std::nullopt : as<ON_Curve>(rows.geometries[inset.clip - 1U]);
+}
+
 inline auto drag_of(const Rows& rows [[clang::lifetimebound]], std::optional<std::uint32_t> part) -> std::optional<const rhino_drag&> {
     return part.and_then([&rows](std::uint32_t index) {
         const rhino_input& input = rows.parts[index].input;

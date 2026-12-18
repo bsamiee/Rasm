@@ -314,10 +314,20 @@ auto check(const Rows& rows, const Primitive& primitive) -> std::expected<void, 
                     const bool readable = surface == nil || (surface.textureType == MTLTextureType2D && (surface.usage == MTLTextureUsageUnknown || (surface.usage & MTLTextureUsageShaderRead) != 0U));
                     const bool model = inset.objects.count != 0U || inset.section.count != 0U || inset.edge.count != 0U || !ON_UuidIsNil(std::bit_cast<ON_UUID>(inset.mode))
                                        || !ON_UuidIsNil(std::bit_cast<ON_UUID>(inset.viewport));
+                    const auto outline = [&] {
+                        return within(rows.geometries.size(), inset.clip - 1U).and_then([&] {
+                            const auto curve = inset_clip(rows, inset);
+                            ON_BoundingBox bounds;
+                            return values::require(curve && curve->IsClosed() && curve->IsInPlane(ON_xy_plane) && curve->GetTightBoundingBox(bounds) && bounds.m_min.x >= 0.0 && bounds.m_min.y >= 0.0
+                                                       && bounds.m_max.x <= 1.0 && bounds.m_max.y <= 1.0,
+                                values::Rhino_error::invalid);
+                        });
+                    };
                     return values::all(within(rows.label_places.size(), inset.places),
                         within(rows.objects.size(), inset.objects),
                         either(rows.scalars.size(), inset.edge, coordinates),
                         either(rows.scalars.size(), inset.section, pair * coordinates),
+                        inset.clip == 0U ? std::expected<void, values::Rhino_error>{} : outline(),
                         values::require(readable && (surface == nil || inset.image == rhino_handle{}) && !(picture && model), values::Rhino_error::mismatched),
                         values::require(ON_Interval::ZeroToOne.Includes(inset.sample.x) && ON_Interval::ZeroToOne.Includes(inset.sample.y), values::Rhino_error::out_of_range));
                 },

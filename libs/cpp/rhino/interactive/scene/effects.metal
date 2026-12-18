@@ -5,6 +5,7 @@
 #include "graphics/shading/hash.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
+#include "graphics/vector/vector.h"
 #include "rhino/interactive/scene/effects.hpp"
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -79,7 +80,9 @@ static inline auto sample_stops(const device Gradient_stop* const stops, const u
     return color * (1.0F - metal::smoothstep(0.15F, 0.5F, metal::distance(point, float2(0.5F))));
 }
 
-[[fragment]] auto magnified(const Sample sample [[stage_in]], const metal::texture2d<float> image [[texture(0)]], constant Inset_uniforms& uniforms [[buffer(0)]]) -> float4 {
+[[fragment]] auto magnified(
+    const Sample sample [[stage_in]], const metal::texture2d<float> image [[texture(0)]], constant Inset_uniforms& uniforms [[buffer(0)]], const device uint32_t* const outline [[buffer(1)]])
+    -> float4 {
     constexpr metal::sampler linear(metal::filter::linear, metal::address::clamp_to_zero);
     constexpr metal::sampler nearest(metal::filter::nearest, metal::address::clamp_to_zero);
     const float2 uv = uniforms.center + sample.plane * uniforms.texel;
@@ -91,7 +94,18 @@ static inline auto sample_stops(const device Gradient_stop* const stops, const u
     const float rule = metal::min(metal::max(end, delta.y - uniforms.weight), metal::max(metal::abs(end) - uniforms.weight, delta.y - 3.0F * uniforms.weight));
     const float4 scale = blend_normal_premul(uniforms.halo * sdf_aa_fill(rule - uniforms.spread, 1.0F), uniforms.ink * sdf_aa_fill(rule, 1.0F));
     const float4 shown = uniforms.ruler > 0.0F ? blend_normal_premul(tinted, scale) : tinted;
-    const float edge = metal::length(sample.plane) - uniforms.radius + uniforms.spread + 0.5F * uniforms.width;
+    const auto inset_distance = [&] {
+        const vector_clip clip = {
+            .bounds = float4(float2(-uniforms.radius), float2(2.0F * uniforms.radius)),
+            .molecule_offset = 0U,
+            .quad_count = uniforms.clip_count,
+            .opacity = 1.0F,
+            .fill_rule = vector_fill_rule_non_zero
+        };
+        return vector_signed_distance(vector_field(clip, outline, sample.plane, uniforms.width + 2.0F * uniforms.spread + 1.0F), clip.fill_rule);
+    };
+    const float distance = uniforms.clip_count != 0U ? inset_distance() : metal::length(sample.plane) - uniforms.radius;
+    const float edge = distance + uniforms.spread + 0.5F * uniforms.width;
     const float4 frame = blend_normal_premul(uniforms.halo * sdf_aa_stroke(edge, uniforms.width + 2.0F * uniforms.spread, 1.0F), uniforms.rim * sdf_aa_stroke(edge, uniforms.width, 1.0F));
     return uniforms.opacity * blend_normal_premul(shown * sdf_aa_fill(edge, 1.0F), frame);
 }

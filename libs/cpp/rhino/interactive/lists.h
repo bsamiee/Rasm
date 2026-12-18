@@ -712,7 +712,7 @@ typedef struct rhino_inset {
     rhino_vector2d sample;
     const void* _Nullable texture;
     rhino_handle image;
-    uint32_t reserved;
+    uint32_t clip; // One-based geometry index, or zero for a circle.
 } rhino_inset;
 
 typedef union rhino_primitive_data {

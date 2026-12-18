@@ -67,6 +67,7 @@ struct Inset_uniforms {
     float ruler;
     float baseline;
     float weight;
+    uint32_t clip_count;
 };
 
 static_assert(sizeof(Gradient_mode) == 4U && alignof(Gradient_mode) == 4U);
@@ -94,7 +95,7 @@ static_assert(__builtin_offsetof(Burst_uniforms, extent) == 8U);
 static_assert(__builtin_offsetof(Burst_uniforms, seed) == 16U);
 static_assert(__builtin_offsetof(Burst_uniforms, progress) == 20U);
 static_assert(__builtin_offsetof(Burst_uniforms, weight) == 24U);
-static_assert(sizeof(Inset_uniforms) == 112U && alignof(Inset_uniforms) == 16U);
+static_assert(sizeof(Inset_uniforms) == 128U && alignof(Inset_uniforms) == 16U);
 static_assert(__builtin_offsetof(Inset_uniforms, ink) == 0U);
 static_assert(__builtin_offsetof(Inset_uniforms, rim) == 16U);
 static_assert(__builtin_offsetof(Inset_uniforms, halo) == 32U);
@@ -109,6 +110,7 @@ static_assert(__builtin_offsetof(Inset_uniforms, zoom) == 96U);
 static_assert(__builtin_offsetof(Inset_uniforms, ruler) == 100U);
 static_assert(__builtin_offsetof(Inset_uniforms, baseline) == 104U);
 static_assert(__builtin_offsetof(Inset_uniforms, weight) == 108U);
+static_assert(__builtin_offsetof(Inset_uniforms, clip_count) == 112U);
 
 #ifndef __METAL_VERSION__
 }

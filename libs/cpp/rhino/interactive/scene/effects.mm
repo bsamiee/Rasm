@@ -846,6 +846,25 @@ auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, c
     const bool active = device != nil && pipeline.GetMetalRenderCommandEncoder() != nil && !pipeline.IsCloned() && look.opacity > 0.0;
     const ON_2dPoint at = candidate.anchor.at;
     const double radius = 0.5 * candidate.anchor.box.Diagonal().x;
+    const double diameter = 2.0 * radius;
+    const auto clip = inset_clip(reader.rows(), inset);
+    const auto in_clip = [=](ON_2dPoint point) {
+        const ON_2dVector delta = (point - at) / diameter;
+        return ON_3dPoint{0.5 + delta.x, 0.5 + delta.y, 0.0};
+    };
+    const auto packed = [diameter](const ON_Curve& curve) {
+        ON_PolylineCurve polyline;
+        const bool converted = curve.IsPolyline(&polyline.m_pline) > 1 || RhinoConvertCurveToPolyline(curve, 0, 0, ON_DEFAULT_ANGLE_TOLERANCE, 0.0, 0.0, 0.25 / diameter, 0.0, 0.0, polyline);
+        const auto point = [](double x, double y) static {
+            const auto word = [](double value) static { return static_cast<std::uint32_t>(std::lround(std::clamp(value, 0.0, 1.0) * 32767.0)); };
+            return word(x) | (word(y) << 16U);
+        };
+        return converted && polyline.IsClosed() ? polyline.m_pline | std::views::pairwise_transform([point](const ON_3dPoint& a, const ON_3dPoint& b) {
+            return std::array{point(a.x, a.y), point(std::midpoint(a.x, b.x), std::midpoint(a.y, b.y)), point(b.x, b.y)};
+        }) | std::views::join | std::ranges::to<std::vector>()
+                                                : std::vector<std::uint32_t>{};
+    };
+    const auto outline = active ? clip.transform(packed).value_or(std::vector<std::uint32_t>{}) : std::vector<std::uint32_t>{};
     const bool model = inset.texture == nullptr && inset.image == rhino_handle{};
     const auto picture = inset.image == rhino_handle{} ? std::nullopt
                                                        : state.viewport->drawings.find(inset.image)
@@ -864,11 +883,11 @@ auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, c
     double pixels{};
     const bool measured = model && view.viewport && view.viewport->GetWorldToScreenScale(center, &pixels);
     const double scale = measured ? pixels * candidate.zoom : 0.0;
-    const id<MTLTexture> image = !active                           ? nil
-                                 : inset.texture != nullptr        ? (__bridge id<MTLTexture>)inset.texture
-                                 : picture                         ? captured().pixels(pipeline, *picture, inset.image, candidate.run, reader.placement().copies)
-                                 : ON_IsValidPositiveNumber(scale) ? captured().model(reader, inset, pipeline, center, scale, ON_Round(2.0 * radius), candidate.run, reader.placement().copies)
-                                                                   : nil;
+    const id<MTLTexture> image = !active || (clip && outline.empty()) ? nil
+                                 : inset.texture != nullptr           ? (__bridge id<MTLTexture>)inset.texture
+                                 : picture                            ? captured().pixels(pipeline, *picture, inset.image, candidate.run, reader.placement().copies)
+                                 : ON_IsValidPositiveNumber(scale)    ? captured().model(reader, inset, pipeline, center, scale, ON_Round(diameter), candidate.run, reader.placement().copies)
+                                                                      : nil;
     const auto show = [&](id<MTLTexture> surface) {
         const bool flipped = model || (picture && picture->bottom_up);
         const double zoom = model ? 1.0 : candidate.zoom;
@@ -893,28 +912,49 @@ auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, c
             .zoom = static_cast<float>(zoom),
             .ruler = static_cast<float>(0.5 * length * scale),
             .baseline = static_cast<float>(baseline),
-            .weight = static_cast<float>(look.dpi)
+            .weight = static_cast<float>(look.dpi),
+            .clip_count = static_cast<std::uint32_t>(outline.size() / 3U)
         };
         const auto corner = [&](double across, double down) {
             const simd_float2 xy = screen_of(view, at + ON_2dVector{across, down});
             return Surface_vertex{.clip = {xy.x, xy.y, 0.0F, 1.0F}, .world = {}, .plane = {static_cast<float>(across), static_cast<float>(down)}};
         };
         const std::array corners{corner(-radius, -radius), corner(radius, -radius), corner(-radius, radius), corner(radius, radius)};
-        const auto leader = candidate.origin.and_then([&](ON_2dPoint origin) { return origin.DistanceTo(at) > radius && width > 0.0 ? std::optional{origin} : std::nullopt; });
-        std::ranges::for_each(leader, [&](ON_2dPoint origin) {
+        const auto rim_at = [&](ON_2dPoint origin) -> std::optional<ON_2dPoint> {
             const ON_2dVector delta = origin - at;
+            const auto on_clip = [&](const ON_Curve& curve) -> std::optional<ON_2dPoint> {
+                const ON_3dPoint local = in_clip(origin);
+                double parameter{};
+                const auto located = [&] {
+                    const ON_3dPoint point = curve.PointAt(parameter);
+                    return at + diameter * ON_2dVector{point.x - 0.5, point.y - 0.5};
+                };
+                return RhinoPointInPlanarClosedCurve(local, curve, ON_xy_plane, ON_ZERO_TOLERANCE) == 0 && curve.GetClosestPoint(local, &parameter) ? std::optional{located()} : std::nullopt;
+            };
+            return clip ? on_clip(*clip) : delta.Length() > radius ? std::optional{at + radius * delta.UnitVector()} : std::nullopt;
+        };
+        const auto leader =
+            candidate.origin.and_then([&](ON_2dPoint origin) { return width > 0.0 ? rim_at(origin).transform([origin](ON_2dPoint tip) { return std::pair{origin, tip}; }) : std::nullopt; });
+        std::ranges::for_each(leader, [&](const auto& ends) {
+            const auto& [origin, tip] = ends;
             const ON_2fPoint from{origin};
-            const ON_2fPoint to{at + radius * delta.UnitVector()};
+            const ON_2fPoint to{tip};
             const auto lead = [&](ON_Color color, double thickness) {
                 pipeline.Draw2dLine(from.x, from.y, to.x, to.y, with_opacity(color, look.opacity), static_cast<float>(thickness), RhinoDashStyle::Solid, false);
             };
             std::ranges::for_each(painted(look.halo, spread > 0.0 ? 1.0 : 0.0), [&](ON_Color color) { lead(color, width + 2.0 * spread); });
             lead(rim, width);
         });
-        const auto ready = render_pass_of(state, pipeline).and_then([](const Render_pass& pass) {
-            const Shaders& shaders = pass.shaders.get();
-            return pass.bound(shaders.project, shaders.magnified, MTLBlendFactorOneMinusSourceAlpha, shaders.depth_always);
-        });
+        const auto ready = render_pass_of(state, pipeline)
+                               .and_then([](const Render_pass& pass) {
+                                   const Shaders& shaders = pass.shaders.get();
+                                   return pass.bound(shaders.project, shaders.magnified, MTLBlendFactorOneMinusSourceAlpha, shaders.depth_always);
+                               })
+                               .and_then([&](id<MTLRenderCommandEncoder> encoder) -> std::optional<id<MTLRenderCommandEncoder>> {
+                                   const std::uint32_t empty{};
+                                   const std::span<const std::uint32_t> words = outline.empty() ? std::span<const std::uint32_t>{&empty, 1U} : std::span<const std::uint32_t>{outline};
+                                   return bind_bytes(encoder, Stage::fragment, std::as_bytes(words), 1U) ? std::optional{encoder} : std::nullopt;
+                               });
         std::ranges::for_each(ready, [&](id<MTLRenderCommandEncoder> encoder) {
             [encoder setVertexBytes:corners.data() length:sizeof(corners) atIndex:0U];
             [encoder setFragmentTexture:surface atIndex:0U];
@@ -930,7 +970,16 @@ auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, c
             const Run run = measure(std::array{Word{.text = text, .font = style.font}}, reader.rows(), style, look.font_size, look.dpi);
             const ON_2dPoint origin = at + ON_2dVector{-0.5 * (run.max.x + run.min.x), baseline - (3.0 * look.dpi) - run.max.y};
             const Anchor anchor = anchor_of(run, origin, 0.0, style, look.dpi);
-            const bool fits = anchor.box.MaximumDistanceTo(ON_3dPoint{at}) < radius - spread - width;
+            const auto on_clip = [&](const ON_Curve& curve) {
+                const ON_3dPoint low = in_clip(ON_2dPoint{anchor.box.m_min});
+                const ON_3dPoint high = in_clip(ON_2dPoint{anchor.box.m_max});
+                const std::array boundary{low, ON_3dPoint{high.x, low.y, 0.0}, high, ON_3dPoint{low.x, high.y, 0.0}, low};
+                ON_3dPointArray points;
+                points.Append(static_cast<int>(boundary.size()), boundary.data());
+                const ON_PolylineCurve region{points};
+                return RhinoPlanarClosedCurveContainmentTest(region, curve, ON_xy_plane, ON_ZERO_TOLERANCE) == 2;
+            };
+            const bool fits = clip ? on_clip(*clip) : anchor.box.MaximumDistanceTo(ON_3dPoint{at}) < radius - spread - width;
             const auto place = [&] {
                 Look caption = look;
                 caption.ink = ink;

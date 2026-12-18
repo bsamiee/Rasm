@@ -302,7 +302,13 @@ auto pick_sample(const Reader& reader, std::uint32_t primitive, Copy_pick& copy,
                                      [&](const Candidate& candidate) {
                                          const double radius = 0.5 * candidate.anchor.box.Diagonal().x;
                                          const ON_Xform transform = reader.placement().frame.sized * copy_of(reader.placement(), candidate.run);
-                                         return placed == transform && candidate.anchor.at.DistanceTo(*pointer) <= radius ? std::optional{Pick_sample{}} : std::nullopt;
+                                         const ON_2dVector delta = *pointer - candidate.anchor.at;
+                                         const auto clip = inset_clip(reader.rows(), inset);
+                                         const auto inside = [&](const ON_Curve& outline) {
+                                             const ON_3dPoint sample{0.5 + delta.x / (2.0 * radius), 0.5 + delta.y / (2.0 * radius), 0.0};
+                                             return RhinoPointInPlanarClosedCurve(sample, outline, ON_xy_plane, ON_ZERO_TOLERANCE) > 0;
+                                         };
+                                         return placed == transform && (clip ? inside(*clip) : delta.Length() <= radius) ? std::optional{Pick_sample{}} : std::nullopt;
                                      })
                                : point_hit(world, place_of(reader, inset.center), placed);
             },

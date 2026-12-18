@@ -176,6 +176,9 @@ public closed record Primitive {
     public closed record Inset(ScalarPoint Center, Scalar Zoom, Scalar Radius) : Primitive {
         public Seq<LabelPlace> Places { get; init; }
 
+        /// <summary>Simple closed XY outline in the unit square, with Y increasing down the inset.</summary>
+        public Option<Curve> Clip { get; init; }
+
         public sealed record Model(ScalarPoint Center, Scalar Zoom, Scalar Radius) : Inset(Center, Zoom, Radius) {
             public Option<Guid> Viewport { get; init; }
             public Option<Guid> Mode { get; init; }
