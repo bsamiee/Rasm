@@ -517,7 +517,11 @@ extension ApplicationSession {
             ? (state.running?.usage?[case: \.success]?.start.map(Result.success) ?? Result { () throws(Errno) in try ResourceUsage(of: instance.process) }).flatMap { start in
                 Result { () throws(Errno) in try ResourceUsage.Interval(since: start) }
             } : nil
-        return InstanceState.Activity(status: status, active: activation.active, windows: windows(blocking: stalled), usage: usage, statusItems: nil)
+        return activity(status, usage: usage)
+    }
+
+    private func activity(_ status: InstanceState.Activity.Status, usage: Result<ResourceUsage.Interval, Errno>?) -> InstanceState.Activity {
+        InstanceState.Activity(status: status, active: activation.active, windows: windows(blocking: status.is(\.unresponsive)), usage: usage, statusItems: nil)
     }
 
     // --- [ASSISTANCE]
