@@ -36,12 +36,11 @@ Redraws follow the notifiers each kind of write sends:
 - `bpy.props` writes run a declared `update=` callback and redraw every region of every window
 - `bpy.props` writes without `update=` and `id["<key>"]` writes redraw nothing
 - `region.tag_redraw()` redraws that region, `area.tag_redraw()` every region of the area
-- Invalidate when an event or completed task changes visible state. Scope timers to an active animation or a host task without events
+- Blender ignores tags from inside a region's own draw, and continuous redraws run from a timer or modal step
 - `tag_refresh_ui()` reruns popup `draw` (`context.region_popup`) and raises `RuntimeError` elsewhere, `tag_redraw()` repainting built layout alone
 - `ID.rename()` and `remove` on a registered `CollectionProperty` send no notifier, and code tags regions drawing that data
 - `ID.name` writes, `bpy.data.<collection>.remove`, and `batch_remove` redraw every area
-- Use `bpy.msgbus` to invalidate regions for subscribed RNA property changes. Use dependency graph updates for evaluated geometry and animation
-- Keep message bus callbacks observational. A user edit that belongs to undo runs through the initiating operator
+- Regions no built-in notifier reaches redraw through a `bpy.msgbus` subscription calling `tag_redraw()`
 - Built-in RNA and `update=` writes from a draw handler notify on each draw, equal values included, and redraw without end
 
 Callback bodies run at each redraw over state other code stored:
@@ -51,7 +50,7 @@ Callback bodies run at each redraw over state other code stored:
 - Values a `draw` shows derive from stored state at the read, `property_unset` calling no `update` callback
 - Failing operator `poll` grays its button without hiding it, and `draw` hides a button by skipping it
 
-Raises in `draw`, `draw_header`, `draw_prepare`, or a draw handler print a traceback on every redraw and leave the registration active. Prepare fallible data outside redraw. Keep the last compatible result or present its failure until the source changes.
+Raises in `draw`, `draw_header`, `draw_prepare`, or a draw handler print a traceback on every redraw and leave the class or handler running. Draw bodies read a fallible value once and draw rows from its success, and the read logs a fault once.
 
 ## [02]-[PANELS]
 

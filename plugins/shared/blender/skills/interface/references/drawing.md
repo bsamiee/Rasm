@@ -11,17 +11,14 @@ Draw handler types decide coordinates, and a region the space lacks or `args=Non
 |  [03]   | `BACKDROP`              | Node editor `WINDOW` region pixels before the backdrop         |
 
 Handlers read the current region and restore GPU state after drawing:
-- Space draw handlers run across windows. Match the live window, area, region and content at callback time
-- Scope the handle to the extension or modal tool that added it and remove it on unregistration or tool exit
-- Prepare changed batches from a geometry revision. Draw from the latest compatible result and schedule redraw on publication
+- Space draw handlers run across windows. Match the live area, region, and content before drawing
+- Prepare batches when geometry changes and read them from the handler. Timers and operators publish data changes outside drawing
 - `partial(<handler>, <keyword>=<value>)` registers keyword values, `args` passing positional values alone
 - Handlers draw while overlays are off, and overlay handlers draw under a true `space.overlay.show_overlays` alone
 - `preferences.system.use_region_overlap` lays toolbar, sidebar, asset shelf, and tool header over 3D View, Image Editor, and node `WINDOW` regions
 - Drawings in an overlapped `WINDOW` region inset by each overlapping region
 - Blending restores the mode `gpu.state.blend_get()` read on entry
-- Intersect nested clips in framebuffer pixels. Skip the draw for an empty intersection
-- Read a scissor rectangle only within a scope that established it after the most recent framebuffer bind
-- Restore queryable GPU state on exit. For state without a getter, keep changes inside a pass with known entry and exit state
+- Skip empty clip intersections, which disable scissoring on Metal. Restore the caller's scissor rectangle and test state after drawing
 - `POST_VIEW` bodies call `gpu.state.depth_test_set('LESS_EQUAL')` to hide geometry behind objects and restore the prior test after
 
 ## [02]-[COORDINATES]
@@ -181,8 +178,8 @@ Offscreen buffers draw outside a window:
 - `GPUOffScreen` clamps dimensions to at least one, its `width` and `height` sizing reads, and `GPUTexture` raises `RuntimeError` below one
 - Buffer dimensions stay within `gpu.capabilities.max_texture_size_get()`
 - `GPUOffScreen` construction binds the default framebuffer, so handlers and open framebuffer scopes draw into a `GPUFrameBuffer` over textures
-- Use `with framebuffer.bind():` to balance framebuffer binding. Establish the viewport and scissor for each target
-- Scope a `GPUOffScreen` to the GPU context that creates it and free it when that owner is retired
+- `with framebuffer.bind():` restores the prior binding, viewport, and scissor at exit, and `ExitStack.enter_context` on it crashes Blender
+- Offscreen buffers bind in any window's GPU context, outliving the window that made them, and access after `free()` raises `ReferenceError`
 - Offscreen framebuffers are no sRGB target, `srgbTarget` reading `False` and colors writing as given
 - `read_color(<x>, <y>, <width>, <height>, <channels>, <slot>, "FLOAT")` returns a `[height, width, channels]` float buffer bottom row first
 - `"FLOAT"` reads normalize integer formats and retain floating values; `texture_color.read()` returns `RGBA8` texels as bytes
@@ -219,4 +216,4 @@ def pictured(previews: bpy.utils.previews.ImagePreviewCollection, name: str, dra
     return preview.icon_id
 ```
 
-Prepare the preview on source or device scale change in an active GPU context. Panel `draw` reads its icon ID through `layout.template_icon(icon_value=<id>, scale=<n>)`. The projection maps `[0, extent]` on both axes. Both matrix stacks return to their entry values.
+Panel `draw` calls `pictured(previews, <name>, partial(stroked, batch, width=<pixels>, color=lambda ui: ui.<member>), <extent>)` once per change of drawn data or interface scale and shows the returned id through `layout.template_icon(icon_value=<id>, scale=<n>)`. Projection maps drawing coordinates over `[0, extent]` on both axes onto the buffer, and both matrix stacks return to caller values, a draw handler's included.

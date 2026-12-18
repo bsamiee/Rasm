@@ -12,11 +12,12 @@ Repetitions inside one process share layout, seeds, and compiled code, so each r
 |  [02]   | Google Benchmark    | Each invocation, repetitions share one | `--benchmark_out`, one row per repetition   |
 |  [03]   | `criterion`         | Each invocation                        | `sample.json`, `times` over `iters`         |
 |  [04]   | `gungraun`          | Each case                              | Event counts per case                       |
-|  [05]   | `package-benchmark` | Each benchmark                         | Histogram sorted by value, order lost       |
-|  [06]   | BenchmarkDotNet     | `LaunchCount`, one by default          | Actual workload measurements of full JSON   |
-|  [07]   | `pytest-benchmark`  | Each invocation                        | `stats.data` of `--benchmark-json`          |
-|  [08]   | JMH                 | Each fork                              | `primaryMetric.rawData`, one array per fork |
-|  [09]   | `hyperfine`         | Each run                               | `--export-json`, one value per run          |
+|  [05]   | `tango`             | Each invocation, one process a build   | Sample dump option                          |
+|  [06]   | `package-benchmark` | Each benchmark                         | Histogram sorted by value, order lost       |
+|  [07]   | BenchmarkDotNet     | `LaunchCount`, one by default          | Actual workload measurements of full JSON   |
+|  [08]   | `pytest-benchmark`  | Each invocation                        | `stats.data` of `--benchmark-json`          |
+|  [09]   | JMH                 | Each fork                              | `primaryMetric.rawData`, one array per fork |
+|  [10]   | `hyperfine`         | Each run                               | `--export-json`, one value per run          |
 
 Intervals a runner prints cover spread inside its processes alone, so a pair of them can part on layout with no code change.
 
@@ -110,6 +111,13 @@ gungraun:
 libtest-mimic:
 - `Trial::bench` lists itself as `: bench`, which nextest refuses to parse, so a benchmark harness run under nextest registers `Trial::test` alone
 
+tango:
+- Identical code built twice can part by more than its own threshold, so a verdict takes many process pairs
+- Each build runs in its own process, and both sample in step over shared memory, which cancels drift and fixes one layout a side for the run
+- Shared pools, files, and devices meet both builds at once, and such operations need alternating processes
+- `hw-timer` reports processor ticks as nanoseconds, and exists on x86 alone
+- Its noise threshold takes the tolerance judging the run, as a second limit decides some cases differently
+
 ## [05]-[SWIFT]
 
 - `package-benchmark` runs a case until `maxDuration` or `maxIterations`, whichever comes first, after one warmup iteration by default
@@ -135,6 +143,7 @@ XCTest `measure` serves what a package benchmark cannot start (application launc
 - `XCTApplicationLaunchMetric`, `XCTHitchMetric`, and `XCTOSSignpostMetric` read launch, dropped frames, and a named interval
 - Blocks run once more than `iterationCount`, the first run discarded, so state a block consumes is rebuilt inside it
 - `.manuallyStart` and `.manuallyStop` in `invocationOptions` keep setup outside the clock
+- Baselines belong to one machine record, so a new machine has none and passes
 - Performance classes take a target and test plan of their own, as suites running in parallel share their cores
 
 ## [06]-[BENCHMARKDOTNET]

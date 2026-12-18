@@ -23,14 +23,14 @@ struct MetalTrait: SuiteTrait, TestTrait, TestScoping {
 extension Trait where Self == MetalTrait {
     static var metal4: Self { .metal("Metal 4 family") { $0.supportsFamily(.metal4) } }
 
-    static func metal(_ need: Comment, _ isMet: (any MTLDevice) -> Bool) -> Self {
-        let device = MTLCreateSystemDefaultDevice().flatMap { isMet($0) ? $0 : nil } ?? MTLCopyAllDevices().first(where: isMet)
-        return Self(need: need, qualified: device)
-    }
+    static func metal(_ need: Comment, _ isMet: (any MTLDevice) -> Bool) -> Self { Self(need: need, qualified: MTLCopyAllDevices().first(where: isMet)) }
 }
 ```
 
-- Use the operation's capability predicate in its trait. Include the suite's requirements when a nested trait can select another device
+- Needs read families and feature queries, as virtualized devices on hosted runners report a name and lack features
+- SIMD-group permutes need `.apple6`, and SIMD-group reductions and matrix operations need `.apple7`
+- MetalFX needs call `supportsMetal4FX(_:)` of the scaler descriptor (`MTLFXSpatialScalerDescriptor`, `MTLFXTemporalScalerDescriptor`)
+- Traits on a suite and on its test each find a device, and the inner one binds, so a test's need repeats its suite's
 - Machines holding the hardware run every Metal suite enabled, so a job there counts a skipped Metal test as a failure
 
 ## [02]-[DISPATCH]
@@ -98,8 +98,9 @@ extension MTLBuffer {
 }
 ```
 
-- Read shared storage after successful completion. CPU reads during GPU writes can observe partial results
-- Shader Validation can zero invalid reads and drop invalid writes. Assert the output independently of the command buffer's error status
+- Buffers read before commit feedback arrives hold contents from before the dispatch or partial results
+- Feedback errors report a timeout, memory, or revoked access, while loads from a bad address return zero and stores vanish with no error
+- Buffers missing from the residency set can still read correctly, so shader validation alone finds them
 - `makeDefaultLibrary(bundle: .module)` loads the library a package target built, with the flags its product runs
 - Queue and library have no mutable state a test sees, so a suite's cases share them and run in parallel
 
@@ -122,9 +123,10 @@ Cases stand at each side of the thread execution width, and an output filled wit
 ```
 
 - Inputs exact in binary (multiples of 0.25) compare by `==`, which catches a wrong index or a swapped operand that a tolerance hides
-- Match reference rounding to the kernel's arithmetic. Use `addingProduct` for a fused operation and separate rounding for explicit noncontraction
-- Bound approximate math by absolute error near zero and relative error across magnitudes. Test special values separately
-- Derive boundary counts from the selected pipeline's group shape. Include a nonempty partial group when the kernel accepts one
+- Compilers fuse `a * b + c` in every math mode, `.safe` included, so a reference over inexact values calls `c.addingProduct(a, b)`
+- `#pragma METAL fp contract(off)` above a kernel keeps its multiply and add apart, and its reference writes `a * b + c`
+- `sin` and its family differ from the C library in the last bits, so their tolerance is a multiple of `reference.ulp`
+- Threadgroup kernels take counts below, at, and above one group, and a reduction takes one whose last group is partial
 
 ## [04]-[IMAGES]
 
@@ -185,7 +187,7 @@ extension ShadeTests {
 
 ## [05]-[LAYOUT]
 
-Compare an active specialized binding with the host layout. Exercise neighboring records and high lanes to expose array stride and field-offset errors.
+Structures a shader and Swift both declare are compared through pipeline reflection, as a literal size proves neither side:
 
 ```swift
 extension ShadeTests {
@@ -204,7 +206,9 @@ extension ShadeTests {
 ```
 
 - Render pipelines take the same option and list `vertexBindings` and `fragmentBindings`
-- Reflect variants that activate optional bindings. Exercise a record through actual encoding to catch a stale library or the wrong parameter slot
+- Renamed arguments fail by name, and one the kernel never reads is still listed, with `isUsed` `false`
+- `SIMD3<Float>` takes 16 bytes as `float3` does, and `packed_float3` takes 12 as a tuple of `Float` does
+- Structures from one C header imported by both sides need no test of layout
 
 ## [06]-[VALIDATION]
 
