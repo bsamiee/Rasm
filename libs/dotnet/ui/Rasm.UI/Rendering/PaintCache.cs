@@ -1,5 +1,4 @@
 using System.Runtime.CompilerServices;
-using NodaTime;
 using Rasm.UI.Layout;
 using Rasm.UI.Media;
 using Rasm.UI.Plotting;
@@ -131,7 +130,7 @@ internal sealed class PaintCache : IDisposable {
     internal Slot<(LayoutNode Layout, MarkKey Mark, Option<SKColorF> Lead), Option<SKPicture>> Fields { get; } = new(Release);
     private Slot<(OutlineKey Key, SKColorF Color), SKPicture> Glyphs { get; } = new(Release);
     private Slot<ArtKey, LoadedMedia> Arts { get; } = new(Release);
-    private Slot<(Animation Motion, Duration At), SKPicture> MotionFrames { get; } = new(Release);
+    private Slot<(Animation Motion, NodaTime.Duration At), SKPicture> MotionFrames { get; } = new(Release);
     private Slot<ImageSource.Backed, SKImage> Pictures { get; } = new(Release, Release);
     private Slot<(ImageSource.Encoded Source, SKSizeI Pixels), Decoded> Decoded { get; } = new(Release);
     private Slot<(Shadow Shadow, SKColorF Color), SKPaint> Shadows { get; } = new(Release);
@@ -283,7 +282,7 @@ internal sealed class PaintCache : IDisposable {
 
     internal Option<LoadedMedia> Art(LayoutNode layout, Icon.Art source) => _retained.Bind(held => held.Art.Find((layout, source)));
 
-    internal Option<SKPicture> ArtFrame(LayoutNode layout, Icon.Art source, Duration now)
+    internal Option<SKPicture> ArtFrame(LayoutNode layout, Icon.Art source, NodaTime.Duration now)
         => Art(layout, source).Bind(held => held switch {
             LoadedMedia.Lottie { Motion: var motion } => Some(MotionFrames.GetOrAdd((motion, now), () => {
                 SKRect bounds = SKRect.Create(motion.Size);
