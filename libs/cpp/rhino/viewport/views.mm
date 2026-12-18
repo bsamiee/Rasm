@@ -96,23 +96,22 @@ auto match_perspective(std::uint32_t serial, std::span<const rhino_point> world,
 
 // --- [CAPTURES]
 
-auto capture(CRhinoViewport& source, const ON_Viewport& camera, const CDisplayPipelineAttributes& attributes, const ON_UUID& mode, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
+auto capture(CRhinoViewport& source, const ON_Viewport& camera, const CDisplayPipelineAttributes& attributes, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
     const auto size = camera.ScreenPortSize();
     CRhinoViewport target{};
     target.CopyFrom(source, true, true);
     CRhinoDib dib{};
+    // Rhino recognizes technical display modes by the identity of these attributes.
     CDisplayPipelineAttributes style{attributes};
-    style.SetUuid(mode);
     style.m_bDisableConduits = true;
     style.m_bIgnoreHighlights = true;
     return values::require(size.cx > 0 && size.cy > 0 && target.SetVP(camera, BOOL32{1}, BOOL32{0}), values::Rhino_error::declined)
         .and_then([&] { return values::present(source.DisplayPipeline(), values::Rhino_error::missing); })
         .and_then([&](CRhinoDisplayPipeline& parent) {
             const std::unique_ptr<CRhinoDisplayPipeline> pipeline{parent.ClonePipeline(target)};
-            return values::present(pipeline.get(), values::Rhino_error::missing)
-                .and_then([&](CRhinoDisplayPipeline& cloned) {
-                    return values::require(cloned.DrawToDib(dib, size.cx, size.cy, style) && dib.Width() == size.cx && dib.Height() == size.cy, values::Rhino_error::declined);
-                });
+            return values::present(pipeline.get(), values::Rhino_error::missing).and_then([&](CRhinoDisplayPipeline& cloned) {
+                return values::require(cloned.DrawToDib(dib, size.cx, size.cy, style) && dib.Width() == size.cx && dib.Height() == size.cy, values::Rhino_error::declined);
+            });
         })
         .and_then([&] { return values::pixels_of(dib); })
         .transform([&](const rhino_pixels& block) { values::deliver(receiver, std::array{block}); });
@@ -163,7 +162,8 @@ extern "C" rhino_status rhino_perspective_match(uint32_t view, const rhino_point
         values::borrowed(static_cast<ON_Viewport*>(viewport)));
 }
 
-static auto capture_viewport(uint32_t document, rhino_uuid viewport, const void* projection, rhino_uuid mode, const DisplayAttrsMgrListDesc* _Nullable draft, rhino_rows pixels) noexcept -> rhino_status {
+static auto capture_viewport(uint32_t document, rhino_uuid viewport, const void* projection, rhino_uuid mode, const DisplayAttrsMgrListDesc* _Nullable draft, rhino_rows pixels) noexcept
+    -> rhino_status {
     return values::boundary(
         [=](const ON_Viewport& camera, const rhino_rows& receiver) {
             return values::require_main_thread()
@@ -171,12 +171,13 @@ static auto capture_viewport(uint32_t document, rhino_uuid viewport, const void*
                 .and_then([&](CRhinoViewport& source) {
                     return values::require(source.DocumentRuntimeSerialNumber() == document, values::Rhino_error::mismatched)
                         .and_then([&] {
-                            return draft == nullptr ? values::display_attributes_of(mode) : values::present(static_cast<const CDisplayPipelineAttributes*>(draft->m_pAttrs), values::Rhino_error::missing);
+                            return draft == nullptr ? values::display_attributes_of(mode)
+                                                    : values::present(static_cast<const CDisplayPipelineAttributes*>(draft->m_pAttrs), values::Rhino_error::missing);
                         })
                         .and_then([&](const CDisplayPipelineAttributes& style) {
-                            const auto id = std::bit_cast<ON_UUID>(mode);
-                            return values::require(ON_UuidIsNil(style.RealtimeDisplayId()) && id != CRhinoDisplayAttrsMgr::RaytracedModeId(), values::Rhino_error::unsupported)
-                                .and_then([&] { return capture(source, camera, style, id, receiver); });
+                            return values::require(ON_UuidIsNil(style.RealtimeDisplayId()) && style.Id() != CRhinoDisplayAttrsMgr::RaytracedModeId(), values::Rhino_error::unsupported).and_then([&] {
+                                return capture(source, camera, style, receiver);
+                            });
                         });
                 });
         },
