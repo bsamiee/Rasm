@@ -18,7 +18,7 @@ Kernels declare `constant <type> <name> [[function_constant(<index>)]]` at progr
 
 ## [02]-[COMPILATION_AND_SPECIALIZATION]
 
-`MTL4Compiler` can accelerate pipeline builds using compatible archives in `lookupArchives`. Coalesce pending builds off the frame path. Key variants by device, library identity, specialized constants and the fields that change the compiled pipeline.
+`MTL4Compiler` can accelerate pipeline builds using compatible archives in `lookupArchives`. Compile off the frame path and keep a pipeline variant for each distinct descriptor and constant set.
 
 ```objcpp
 auto build_compute_async(id<MTL4Compiler> compiler,
@@ -60,8 +60,7 @@ auto specialize_blend_state(id<MTL4Compiler> compiler,
 - Specialization updates only fields the base left unspecialized. Any such fields omitted from the specialization take their defaults
 - Use `MTL4PipelineStageDynamicLinkingDescriptor` for compute and `MTL4RenderPipelineDynamicLinkingDescriptor` for render to link callable functions
 - Functions without constants pass `MTL4LibraryFunctionDescriptor` as `computeFunctionDescriptor`
-- Include resolved attachment formats, sample count, resource binding options and indirect support where they change the variant
-- Invalidate an archive when the shader library or specialization contract changes. Fall through to compilation on an archive miss
+- Match archive lookups to the same function and pipeline descriptors, including specialized constant values
 
 ## [03]-[ARCHIVES]
 

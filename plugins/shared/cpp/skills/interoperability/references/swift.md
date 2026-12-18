@@ -9,6 +9,7 @@ Place `module.modulemap` and `<Module>.apinotes` beside a target's public header
 ```text
 module Image {
     header "image.h"
+    export *
 }
 ```
 
@@ -32,7 +33,7 @@ Functions:
   SwiftName: 'Image.unobserve(self:_:)'
 ```
 
-Keep an explicit module map in SwiftPM so the importer discovers adjacent API notes. API notes matching no declaration pass silently. Read the projected declaration with the client's SDK, target and importer flags before binding it to a public Swift signature.
+Keep an explicit module map in SwiftPM so the importer discovers adjacent API notes; CMake packages list `module.modulemap` and `<Module>.apinotes` in a non-compiled `clang_module` file set so header verification skips them. `swift-synthesize-interface` with a fresh cache and the client's target, SDK, and importer flags prints the imported Swift interface, and API notes matching no declaration pass silently.
 
 ```bash
 xcrun swift-synthesize-interface -module-name Image -I . -Xcc -std=c23 \
@@ -56,7 +57,7 @@ xcrun swift-synthesize-interface -module-name Image -I . -Xcc -std=c23 \
 - `CFClosedEnum` fits an enum closed to additional values; validate untrusted values before projecting them into Swift
 - `UnsafeMutablePointer<Image?>` outputs receive owned references. Retain a borrowed result before writing it into the slot
 - `@Sendable` holds on a parameter or a struct field, whereas a function pointer `typedef` drops it
-- Annotate the buffer's lifetime and bounds together when publishing a Swift overload. A bounds-only overload can project an `UnsafeBufferPointer`. Adding the lifetime annotation later can change the Swift signature to `Span`
+- `BoundsSafety` without `NoEscape` gives an `UnsafeBufferPointer` overload in place of `Span`
 - Use a nonisolated C callback and hop before accessing actor-isolated state. Calling an isolated closure on the wrong executor can trap
 - Aggregates with a `_Nonnull` pointer field import without a zero initializer. Initialize all required fields together
 

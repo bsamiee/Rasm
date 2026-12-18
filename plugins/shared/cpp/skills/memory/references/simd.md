@@ -62,7 +62,7 @@ When compiling for one fixed target ISA (`-mcpu` or `-march`):
 
 For write-only buffers exceeding last-level cache, write-allocate caches may fetch lines before overwriting them:
 - Align the streaming region to cache-line and vector-store boundaries, leaving partial lines to ordinary stores
-- Stream complete aligned cache lines with `hn::Stream(vec, tag, aligned_dst)`. Each call can overwrite more than the vector width, so keep the entire `HWY_STREAM_MULTIPLE` write inside owned storage and handle partial lines with ordinary stores
+- Stream whole aligned cache lines with `hn::Stream(vec, tag, aligned_dst)`, as a call can write multiples of `HWY_STREAM_MULTIPLE` bytes
 - Call `hwy::FlushStream()` from `hwy/cache_control.h` on the writer before publishing with release. Readers acquire before loading
 - Non-temporal stores reduce throughput when output fits in cache or readers touch it immediately
 

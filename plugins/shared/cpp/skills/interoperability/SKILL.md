@@ -26,9 +26,10 @@ Choose the interface by client language and deployment:
 |  [03]   | Swift C++ interoperability | Clients can enable C++ interoperability and use its types |
 |  [04]   | Swift `@c` function        | Swift implements a function callable through a C ABI      |
 
-- State nullability at each pointer level. An optional output slot and an optional value written through it have independent nullability
-- Specify callback delivery threads, overlap, reentrancy, and which event allows context disposal. Separate cancellation from completion when accepted work can still own the context
-- Use fixed-width C scalars where width is part of the ABI and opaque handles for private layout. Return the release operation with any ownership the caller acquires, including allocated error information
+- Headers state contracts in declarations bindings read: `_Nullable` per pointer level under `assume_nonnull`, a release per acquire, status returns
+- Specify callback delivery threads, possible overlap, reentrancy, and how the caller knows delivery has ended
+- Use fixed-width C scalars where width is part of the ABI and opaque handles for resources with private layout
+- Pair each ownership transfer with its release operation, including allocations returned to another runtime
 
 ## [02]-[FILES]
 
@@ -39,7 +40,7 @@ Choose the interface by client language and deployment:
 
 ## [03]-[FAILURE]
 
-Validate nullability, numeric representation and extents before forming views. A nonnull pointer still requires the caller to supply live storage covering the declared extent. Keep output publication as the final success step and map exceptions to statuses inside the exported call.
+Validate nullable pointers and extents before dereferencing or forming views. Continue through `std::expected`, converting exceptions to statuses inside the exported call.
 
 ```cpp
 template <std::invocable Work>
@@ -63,9 +64,11 @@ extern "C" auto decode_packet(const packet_header* raw, const std::uint8_t* byte
 
 Members `width` and `height` are `uint32_t`, so their product fits in `uint64_t`. `require` returns `std::expected<void, packet_status>` and `checksum` returns `std::expected<std::uint64_t, packet_status>`. The caller supplies readable input and writable output storage for the stated extents. The call writes `out` on success alone.
 
-Match the exception specification of the C++ declaration and definition. The refusal path must work with exhausted memory. Return its status even when optional diagnostics cannot be allocated.
+Use `[[gnu::nothrow]]` only on declarations that prevent exception propagation. The compiler can omit unwind handling at those call sites.
 
 ## [04]-[COST]
 
-- Pass buffers with their extent to process batches in one call. Carry capacity, initialized length, and ownership separately when their lifetimes differ
-- Keep a synchronous borrow inside its call. For asynchronous processing, transfer a lease the worker returns on completion
+- Use a native function pointer or a blittable `LibraryImport` as a benchmark baseline
+- Measure dispatch, ownership, marshalling, and batch size separately
+- Pass buffers with their extent to process batches in one call
+- Use `SuppressGCTransition` only for calls that always take under one microsecond and never block, lock, throw, or call managed code

@@ -130,8 +130,8 @@ Annotate C buffers and C++ views for `Span` or `MutableSpan` overloads. Pass `-e
 - Pair `__counted_by(count)` with `__noescape` when the callee accesses the input only during the call
 - Use `__sized_by(byte_count)` for byte extents and `__counted_by_or_null(n)` when null stands for an absent buffer regardless of count
 - Tie a returned `std::span` to its owner with `__lifetimebound`, so Swift can synthesize a borrowed `Span` result
-- Use `__lifetime_capture_by` when an argument's borrow is stored in another argument or in `this`. Expose an owning result or an owner-scoped operation when the generated Swift overload cannot express the capture
-- Apply bounds annotations to top-level pointer parameters and results with storage counts expressed in the signature. For a pointer nested inside a record or an output pointer, use a separate operation exposing the buffer and its owner
+- Use `__lifetime_capture_by` when an argument's borrow is stored in another argument or in `this`
+- Safe Swift overloads read bounds on parameters, results, and `this` alone, so record fields and output pointers need their own accessor
 - Keep storage from moving or disappearing through aliases while a borrowed span is live
 
 ```swift

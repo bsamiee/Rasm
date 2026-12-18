@@ -37,22 +37,22 @@ Files of the C++ workspace, each the one place to edit what it owns:
 
 Generated paths, which Git ignores:
 
-| [INDEX] | [PATH]                                                 | [HOLDS]                                           |
-| :-----: | :----------------------------------------------------- | :------------------------------------------------ |
-|  [01]   | `.artifacts/cmake/<preset>/bin/`                       | Executables, runtime DLLs and Metal libraries      |
-|  [02]   | `.artifacts/cmake/<preset>/lib/`                       | Libraries, archives, dSYMs and interface digests   |
-|  [03]   | `.artifacts/cmake/<preset>/prefix/`                    | Default destination of `cmake --install`           |
-|  [04]   | `.artifacts/cmake/projects/<project>/`                 | `bench/` results and `cpack/` archives             |
-|  [05]   | `.artifacts/crashes/`                                  | Crash inputs of fuzzers                           |
-|  [06]   | `.cache/.build/cmake/<preset>/`                        | Ninja files, objects, File API replies and lock    |
-|  [07]   | `.cache/.build/cmake/<preset>/<member>/fixes/`         | clang-tidy replacements for one member             |
-|  [08]   | `.cache/.build/cmake/<preset>/vcpkg_installed/`        | Installed ports for one preset                     |
-|  [09]   | `.cache/.build/cmake/llvm/vcpkg_installed/`            | Ports shared by `default` and `release`            |
-|  [10]   | `.cache/.build/vcpkg/{archives,downloads,registries}/` | Binary cache, sources, and registries of vcpkg    |
-|  [11]   | `.cache/.build/vcpkg/<preset>/{buildtrees,packages}/`  | Port staging of one preset                        |
-|  [12]   | `.cache/.build/llvm/lto/`                              | ThinLTO cache of `release` and `xcode` links      |
-|  [13]   | `.cache/.build/nx/workspace-data/cpp/`                 | Configure records of `@rasm/nx-cpp`               |
-|  [14]   | `CMakeUserPresets.json`                                | Local presets one machine adds                    |
+| [INDEX] | [PATH]                                                 | [HOLDS]                                          |
+| :-----: | :----------------------------------------------------- | :----------------------------------------------- |
+|  [01]   | `.artifacts/cmake/<preset>/bin/`                       | Executables, runtime DLLs and Metal libraries    |
+|  [02]   | `.artifacts/cmake/<preset>/lib/`                       | Libraries, archives, dSYMs and interface digests |
+|  [03]   | `.artifacts/cmake/<preset>/prefix/`                    | Default destination of `cmake --install`         |
+|  [04]   | `.artifacts/cmake/projects/<project>/`                 | `bench/` results and `cpack/` archives           |
+|  [05]   | `.artifacts/crashes/`                                  | Crash inputs of fuzzers                          |
+|  [06]   | `.cache/.build/cmake/<preset>/`                        | Ninja files, objects, File API replies and lock  |
+|  [07]   | `.cache/.build/cmake/<preset>/<member>/fixes/`         | clang-tidy replacements for one member           |
+|  [08]   | `.cache/.build/cmake/<preset>/vcpkg_installed/`        | Installed ports for one preset                   |
+|  [09]   | `.cache/.build/cmake/llvm/vcpkg_installed/`            | Ports shared by `default` and `release`          |
+|  [10]   | `.cache/.build/vcpkg/{archives,downloads,registries}/` | Binary cache, sources, and registries of vcpkg   |
+|  [11]   | `.cache/.build/vcpkg/<preset>/{buildtrees,packages}/`  | Port staging of one preset                       |
+|  [12]   | `.cache/.build/llvm/lto/`                              | ThinLTO cache of `release` and `xcode` links     |
+|  [13]   | `.cache/.build/nx/workspace-data/cpp/`                 | Configure records of `@rasm/nx-cpp`              |
+|  [14]   | `CMakeUserPresets.json`                                | Local presets one machine adds                   |
 
 Layout rules:
 - The `unreal` preset appends the engine root to its preset name in the build tree and output paths
@@ -261,19 +261,19 @@ Executables are classified once from the link graph:
 - Hosted executables reach a `.metal` source, a Metal, MetalFX, AppKit, or UIKit link, app frameworks, a GPU API, or a `hostPackages` entry
 - Benchmark executables reach `benchmark::benchmark` or `benchmark::benchmark_main`
 
-| [INDEX] | [TARGET]     | [PROJECT]                     | [RUNS]                                                                           |
-| :-----: | :----------- | :---------------------------- | :------------------------------------------------------------------------------- |
-|  [01]   | `configure`  | `rasm`                        | Every configure preset, `-c <preset>` one                                        |
-|  [02]   | `build`      | Member, port                  | `cmake --build --preset <preset> --target <own targets>`                         |
-|  [03]   | `check`      | Member                        | Build in each lint preset holding it, `-c <preset>` one                          |
-|  [04]   | `fix`        | Member                        | Build in `fix` or `xcode-fix`, then `clang-apply-replacements --format`          |
-|  [05]   | `test`       | Member with CTest tests       | `ctest --preset <preset> --test-dir <member folder>` after builds                |
-|  [06]   | `test-host`  | Member with hosted tests      | `test` uncached, with `metadata.host` `metal`                                    |
-|  [07]   | `bench`      | Member with benchmarks        | `Release` Google Benchmark executables after `build`, against the merge base     |
-|  [08]   | `install`    | Executable with install rules | `cmake --install` of it and the members it links into a prefix                   |
-|  [09]   | `pack`       | Packaged member               | `cpack --preset xcode` to `cpack/` as `TXZ`                                      |
-|  [10]   | `upgrade`    | `rasm`                        | `vcpkg x-update-baseline`, then empties the binary cache and `git-trees`         |
-|  [11]   | `clean`      | `rasm`                        | Target outputs, `-c cache` adding build trees, installed ports, and vcpkg caches |
+| [INDEX] | [TARGET]    | [PROJECT]                     | [RUNS]                                                                           |
+| :-----: | :---------- | :---------------------------- | :------------------------------------------------------------------------------- |
+|  [01]   | `configure` | `rasm`                        | Every configure preset, `-c <preset>` one                                        |
+|  [02]   | `build`     | Member, port                  | `cmake --build --preset <preset> --target <own targets>`                         |
+|  [03]   | `check`     | Member                        | Build in each lint preset holding it, `-c <preset>` one                          |
+|  [04]   | `fix`       | Member                        | Build in `fix` or `xcode-fix`, then `clang-apply-replacements --format`          |
+|  [05]   | `test`      | Member with CTest tests       | `ctest --preset <preset> --test-dir <member folder>` after builds                |
+|  [06]   | `test-host` | Member with hosted tests      | `test` uncached, with `metadata.host` `metal`                                    |
+|  [07]   | `bench`     | Member with benchmarks        | `Release` Google Benchmark executables after `build`, against the merge base     |
+|  [08]   | `install`   | Executable with install rules | `cmake --install` of it and the members it links into a prefix                   |
+|  [09]   | `pack`      | Packaged member               | `cpack --preset xcode` to `cpack/` as `TXZ`                                      |
+|  [10]   | `upgrade`   | `rasm`                        | `vcpkg x-update-baseline`, then empties the binary cache and `git-trees`         |
+|  [11]   | `clean`     | `rasm`                        | Target outputs, `-c cache` adding build trees, installed ports, and vcpkg caches |
 
 - `test` skips the cache where a CTest file or link names a macOS application's frameworks, since the application is no task input
 - `bench` tags its project `bench:host` or `bench:headless` by the hosted classification
@@ -293,7 +293,7 @@ nx bench <project> -c smoke
 nx install <project> -- --prefix <folder>
 ```
 
-Run workspace tasks through Nx from the flake shell. The configure target owns the File API query and build-tree record that Nx uses to discover targets and dependencies.
+Run workspace tasks through Nx from the flake shell, as target `configure` writes the File API query and build-tree record Nx reads for targets and dependencies.
 
 ## [06]-[TESTING]
 
@@ -317,18 +317,22 @@ Suites sit at `tests/libs/cpp/<category>/<package>/` and return before `project(
 
 ## [07]-[PUBLISHING]
 
-`project(VERSION)` and a public `HEADERS` file set on an interface, static, or shared target make it installable. Packages with a shared ABI install Common Package Specification metadata. Interface and static packages install CMake config and target files under `<project>::`. Those configs rediscover `package_dependencies`, including link-only dependencies of exported static libraries, and use `SameMinorVersion`. Header-only configs are architecture-independent. [Package rules](../.config/cmake/package.cmake)
+`package.cmake` packages each member declaring `project(VERSION)` and exporting a `HEADERS` file set from an interface, static, or shared library:
+- Shared libraries install a CPS package through `install(PACKAGE_INFO)`, and others CMake configs through `install(EXPORT)` under `<project>::`
+- Config packages find `package_dependencies` again and take `SameMinorVersion`, architecture-independent for header-only members
+- Shared libraries export their public headers' C functions alone, read from clang's symbol graph into an export list or version script
+- Shared libraries define `<LIBRARY>_INTERFACE_DIGEST` and a `.digest` sidecar, the first 64 bits of a SHA-256 over sorted header hashes and paths
+- Shared libraries take Mach-O versions from `PROJECT_VERSION`, publish their C standard, and verify each header as C outside lint trees
+- Every packaged member installs an SBOM through `install(SBOM)` and a stripped `TXZ` through CPack
+- Version actions write `project(VERSION)` as major.minor.patch alone, and a packed member with a version is a release project
+- `artifactSuffixes` in `nx.json` lets Nx cache dSYMs and interface digests alongside the dylibs that produce them
 
-For a shared ABI, Clang reads the public C headers with the target's compile context. The package rules select external C function declarations from those headers and turn their names into a Mach-O export list or an ELF version script. On Mach-O, both version fields come from `PROJECT_VERSION`. [Package rules](../.config/cmake/package.cmake)
-
-The interface digest fingerprints the declared public headers. CMake sorts their canonical paths, hashes each file and pairs its hash with its path relative to its file-set base. It hashes that manifest and retains its first 64 bits in the target definition and the binary's `.digest` sidecar. ClangSharp uses the same base and header set. MSBuild can compare the sidecar before compiling generated bindings, and the bound native entry can compare the compiled value when loaded. This is an exact header match tied to the selected image. Loader paths and runtime dependencies are resolved separately. [Digest](../.config/cmake/digest.cmake), [managed binding](../.config/dotnet/ClangSharp.targets)
-
-The File API's `artifacts` entry locates build outputs. Its `install` entry describes the destination of install rules. The native Nx plugin caches the built dylib, dSYM and digest together. CPack installs the package file sets, export metadata and SBOM into a staged prefix and produces a stripped `TXZ` under `.artifacts/cmake/projects/<project>/cpack/`. [CMake File API](https://cmake.org/cmake/help/latest/manual/cmake-file-api.7.html#codemodel-version-2-target-object), [native Nx configuration](../nx.json)
-
-The C++ version action writes a numeric `project(VERSION)` as `major.minor.patch`. Use `nx pack <project>` for the native archive from the `xcode` package preset. The release workflow tags and delivers versioned pack projects. [Release workflow](Workflows.md#02-release)
+CMake’s File API lists binaries for dependents under `artifacts`. The separate `install` entry describes the destinations of install rules.
 
 - .NET reads `xcode` and `xcode-asan` dylibs directly from `lib/` under the preset’s output directory. The cached `build` supplies them
 - For a `NativeLibrary` with `Port`, MSBuild reads the triplet’s `lib/` under `vcpkg_installed`. Windows arm64 reads `vec0.dll` from `llvm/bin/`
+- `.config/dotnet/ClangSharp.targets` runs `digest.cmake` in script mode for the `InterfaceDigest` a C# binding compares at load
+- Bindings fail their build on a built `.digest` that differs from the headers they read
 - `Package.swift` C targets compile or import `libs/cpp/graphics` package folders through each package's `clang_module` file set
 - `.uplugin` `nx.packages` rows map a `Source/ThirdParty/` folder to a C++ project. `@rasm/nx-unreal` unsets the preset’s output directory variables with `-U` to keep each engine’s build in its temporary tree
 
