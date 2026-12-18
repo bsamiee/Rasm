@@ -91,7 +91,7 @@ class Sshd extends Context.Service<Sshd>()('@rasm/test-ssh/sshd', {
                 yield* Effect.addFinalizer(() =>
                     fs
                         .readDirectory(folder)
-                        .pipe(Effect.flatMap(Effect.forEach((name) => Effect.ignore(spawner.exitCode(ChildProcess.make('ssh', ['-O', 'exit', '-S', path.join(folder, name, 'control'), '--', name], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }))), { concurrency: 'unbounded', discard: true })), Effect.ignore),
+                        .pipe(Effect.flatMap(Effect.forEach((name) => Effect.ignore(spawner.exitCode(ChildProcess.make('ssh', ['-F', 'none', '-O', 'exit', '-S', path.join(folder, name, 'control'), '--', name], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }))), { concurrency: 'unbounded', discard: true })), Effect.ignore),
                 );
                 return { ssh: yield* SshClient.make(folder), folder };
             }),
