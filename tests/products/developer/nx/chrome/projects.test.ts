@@ -6,10 +6,6 @@ import { expect } from 'vitest';
 
 const { it } = Workspace;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const MANIFEST = '{ "manifest_version": 3, "name": "Clipper", "version": "1.2.3" }';
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.for([
@@ -25,7 +21,7 @@ it.for([
     { folder: 'named by its folder', files: {}, project: 'clipper' },
     { folder: 'beside a workspace package', files: { 'package.json': '{ "name": "repository", "private": true, "workspaces": ["clipper"] }', 'clipper/package.json': '{ "name": "@acme/clipper", "private": true }' }, project: '@acme/clipper' },
 ])('makes a released project of a Manifest V3 extension $folder, delivered to the Web Store', async ({ files, project }, { workspace }) => {
-    const graph = await workspace.write({ ...files, 'clipper/manifest.json': MANIFEST, 'clipper/store.json': '{ "draft": true }' }).graph(chrome);
+    const graph = await workspace.write({ ...files, 'clipper/manifest.json': '{ "manifest_version": 3, "name": "Clipper", "version": "1.2.3" }', 'clipper/store.json': '{ "draft": true }' }).graph(chrome);
 
     expect(Record.map(graph.nodes, ({ data }) => ({ root: data.root, tags: data.tags, targets: Record.keys(data.targets ?? {}).toSorted() }))).toStrictEqual({ [project]: { root: 'clipper', tags: ['release'], targets: ['attach', 'clean', 'deploy', 'dry-run', 'install', 'nx-release-publish', 'pack'] } });
 });

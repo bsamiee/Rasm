@@ -37,7 +37,7 @@ describe('package executor', () => {
     });
 
     test('retires earlier archives after publishing a replacement', async ({ workspace, packed }) => {
-        await expect(packed({ 'out/stale.zip': 'stale', 'out/notes.txt': 'kept' }, { source: 'missing', outputPath: 'out' })).rejects.toThrow();
+        await expect(packed({ 'out/stale.zip': 'stale', 'out/notes.txt': 'kept' }, { source: 'missing', outputPath: 'out' })).rejects.toThrow(`NotFound: FileSystem.stat (${join(workspace.root, 'missing')})`);
         expect(readdirSync(join(workspace.root, 'out')).toSorted()).toStrictEqual(['notes.txt', 'stale.zip']);
 
         await packed({ 'app/dist/index.js': '' }, { source: 'app/dist', outputPath: 'out' });

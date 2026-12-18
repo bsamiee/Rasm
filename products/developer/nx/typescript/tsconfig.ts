@@ -1,5 +1,5 @@
 import { existsSync, globSync, realpathSync } from 'node:fs';
-import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve } from 'node:path';
+import { basename, dirname, extname, join, posix, relative, resolve } from 'node:path';
 import { escapeGlob, normalizePath, type TargetConfiguration } from '@nx/devkit';
 import { createTsModuleResolver, findProjectForPath, isRelativePath, readFileIfExisting, readTsConfigWithoutFiles, tsEnums } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
