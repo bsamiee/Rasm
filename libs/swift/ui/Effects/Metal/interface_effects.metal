@@ -229,7 +229,7 @@ struct Voice_orb {
         const float dist_unit = metal::sqrt(sq);
         const float distance = (dist_unit - 1.0F) * radius;
         const float coverage = sdf_aa_fill(distance, at.pixel);
-        const float halo = sdf_analytic_shadow(metal::max(0.0F, distance), metal::max(record.rim * 1.15F, at.pixel)) * (1.0F - coverage) * (0.38F + 0.62F * record.level);
+        const float halo = record.halo_gain * sdf_analytic_shadow(metal::max(0.0F, distance), metal::max(record.rim * 1.15F, at.pixel)) * (1.0F - coverage) * (0.38F + 0.62F * record.level);
         const auto lit = [&] {
             const float facing = metal::sqrt(metal::max(0.0F, 1.0F - sq));
             const float3 normal = float3(position, facing);
@@ -247,14 +247,16 @@ struct Voice_orb {
             const float3 accent = record.color.rgb;
             const float3 deep = accent * (0.14F + 0.24F * facing);
             const float energy = (0.35F + 0.65F * record.level) * (0.55F * ribbon_a + 0.45F * ribbon_b + 0.65F * speaking_wave);
-            const float3 plasma = accent * (energy * 1.15F) + float3(0.75F, 0.90F, 1.0F) * (ribbon_a * ribbon_b * (0.45F + 0.55F * record.level));
-            const float3 key_half = safe_normalize(float3(-0.48F, -0.56F, 1.0F));
-            const float specular = metal::fast::powr(metal::saturate(metal::dot(normal, key_half)), 28.0F) * 0.85F;
+            const float ribbon = ribbon_a * ribbon_b * (0.45F + 0.55F * record.level) * record.ribbon_gain * record.ribbon.a;
+            const float3 plasma = accent * (energy * 1.15F) + record.ribbon.rgb * ribbon;
+            const float3 key_half = safe_normalize(float3(record.glint, 1.0F));
+            const float specular = metal::fast::powr(metal::saturate(metal::dot(normal, key_half)), record.gloss) * record.highlight_gain;
             const float edge_glow = fresnel * (0.55F + 0.65F * record.level + 0.35F * record.bands.z);
-            const float3 sphere_rgb = metal::max((deep + plasma) * record.emission + accent * edge_glow + float3(specular + 0.35F * edge_glow), 0.0F);
-            const float sphere_alpha = metal::saturate(metal::mix(0.68F, 0.96F, metal::saturate(fresnel + 0.45F * energy))) * record.color.a;
+            const float3 highlight = record.highlight.rgb * (record.highlight.a * (specular + 0.35F * edge_glow));
+            const float3 sphere_rgb = metal::max((deep + plasma) * record.emission + accent * edge_glow + highlight, 0.0F);
+            const float sphere_alpha = metal::saturate(metal::mix(record.opacity.x, record.opacity.y, metal::saturate(fresnel + 0.45F * energy))) * record.color.a;
             const float4 interior = premultiply(float4(sphere_rgb, sphere_alpha), coverage);
-            const float4 outer = float4(accent * (halo * (0.75F + 0.5F * record.emission)), halo * 0.55F * record.color.a);
+            const float4 outer = float4(accent * (halo * (0.75F + 0.5F * record.emission)), metal::saturate(halo * 0.55F * record.color.a));
             return composited(at, over(interior, outer));
         };
         return coverage + halo > 0.001F ? lit() : at.color;

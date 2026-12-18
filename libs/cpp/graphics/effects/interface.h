@@ -78,6 +78,10 @@ typedef struct shader_selection_ants {
 typedef struct shader_voice_orb {
     simd_float4 color;
     simd_float4 bands;
+    simd_float4 ribbon;
+    simd_float4 highlight;
+    simd_float2 glint;
+    simd_float2 opacity;
     float agitation;
     float phase;
     float level;
@@ -86,6 +90,10 @@ typedef struct shader_voice_orb {
     float turbulence;
     float emission;
     uint32_t seed;
+    float gloss;
+    float highlight_gain;
+    float ribbon_gain;
+    float halo_gain;
 } shader_voice_orb;
 
 typedef struct shader_pixel_loupe {
@@ -142,7 +150,7 @@ static_assert(sizeof(shader_spotlight) == 64U && alignof(shader_spotlight) == 16
 static_assert(sizeof(shader_pointer_light) == 64U && alignof(shader_pointer_light) == 16U);
 static_assert(sizeof(shader_contrast_veil) == 32U && alignof(shader_contrast_veil) == 4U);
 static_assert(sizeof(shader_selection_ants) == 48U && alignof(shader_selection_ants) == 16U);
-static_assert(sizeof(shader_voice_orb) == 64U && alignof(shader_voice_orb) == 16U);
+static_assert(sizeof(shader_voice_orb) == 128U && alignof(shader_voice_orb) == 16U);
 static_assert(sizeof(shader_pixel_loupe) == 96U && alignof(shader_pixel_loupe) == 16U);
 static_assert(sizeof(shader_liquid_level) == 128U && alignof(shader_liquid_level) == 16U);
 static_assert(sizeof(shader_hold_fill) == 96U && alignof(shader_hold_fill) == 16U);

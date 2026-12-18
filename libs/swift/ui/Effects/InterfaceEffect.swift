@@ -181,6 +181,31 @@ extension VoiceOrbActivity.State {
     }
 }
 
+public struct VoiceOrbAppearance: Equatable, Sendable {
+    public var ribbon: Color
+    public var highlight: Color
+    public var highlightPosition: UnitPoint
+    public var opacity: ClosedRange<Float>
+    public var gloss: Float
+    public var highlightGain: Float
+    public var ribbonGain: Float
+    public var haloGain: Float
+
+    public init(
+        ribbon: Color = Color(.sRGBLinear, red: 0.75, green: 0.90, blue: 1), highlight: Color = .white, highlightPosition: UnitPoint = UnitPoint(x: 0.26, y: 0.22),
+        opacity: ClosedRange<Float> = 0.68...0.96, gloss: Float = 28, highlightGain: Float = 0.85, ribbonGain: Float = 1, haloGain: Float = 1
+    ) {
+        self.ribbon = ribbon
+        self.highlight = highlight
+        self.highlightPosition = highlightPosition
+        self.opacity = opacity
+        self.gloss = gloss
+        self.highlightGain = highlightGain
+        self.ribbonGain = ribbonGain
+        self.haloGain = haloGain
+    }
+}
+
 public enum InterfaceEffect: DrawnEffect {
     public struct MergeRegion: Equatable, Sendable {
         public let shape: SurfaceRegion
@@ -253,7 +278,7 @@ public enum InterfaceEffect: DrawnEffect {
     case selectionAnts(distance: Image, range: CGFloat, style: SelectionAnts = SelectionAnts(), phase: CGFloat = 0)
     case voiceOrb(
         VoiceOrbActivity, listening: Color = .cyan, thinking: Color = .indigo, speaking: Color = .mint, rim: CGFloat = 8, noiseFrequency: CGFloat = 2, turbulence: CGFloat = 1, emission: CGFloat = 1,
-        seed: UInt32 = 71)
+        seed: UInt32 = 71, appearance: VoiceOrbAppearance = VoiceOrbAppearance())
     case pixelLoupe(center: CGPoint, zoom: CGFloat, region: SurfaceRegion? = nil, marked: SIMD2<Int32> = .zero, grid: Color = .black.opacity(0.5), mark: Color = .white)
     case liquidLevel(
         LiquidLevel, amplitude: CGFloat = 4, phase: Double? = nil, top: Color = .cyan, bottom: Color = .blue, rim: Color = .white.opacity(0.55), region: SurfaceRegion? = nil, meniscus: CGFloat = 2,
@@ -280,7 +305,8 @@ public enum InterfaceEffect: DrawnEffect {
         case .contrastVeil(let text, _, _, _, _, _, _, _): [text]
         case .spotlight(_, let dim, _, let rim, _, _, _, _, _): [dim, rim]
         case .selectionAnts(_, _, let style, _): [style.first, style.second]
-        case .voiceOrb(_, let first, let second, let third, _, _, _, _, _), .liquidLevel(_, _, _, let first, let second, let third, _, _, _, _, _, _): [first, second, third]
+        case .voiceOrb(_, let first, let second, let third, _, _, _, _, _, let appearance): [first, second, third, appearance.ribbon, appearance.highlight]
+        case .liquidLevel(_, _, _, let first, let second, let third, _, _, _, _, _, _): [first, second, third]
         case .pixelLoupe(_, _, _, _, let first, let second), .holdFill(_, _, _, let first, let second, _): [first, second]
         }
     }
@@ -344,12 +370,15 @@ public enum InterfaceEffect: DrawnEffect {
             return EffectDraw(function, record, payload: Data(elements: lit))
         case .selectionAnts(let distance, let range, let style, let phase):
             return EffectDraw(InterfaceFunction.selectionAnts, style.record(phase: phase, pixel: pixel, distance: .normalized(range: range), context: context), image: distance)
-        case .voiceOrb(let state, let listening, let thinking, let speaking, let rim, let frequency, let turbulence, let emission, let seed):
+        case .voiceOrb(let state, let listening, let thinking, let speaking, let rim, let frequency, let turbulence, let emission, let seed, let appearance):
             let mix = SIMD3<Float>(state.mix)
+            let origin = appearance.highlightPosition
             let record = VoiceOrbRecord(
-                color: color(listening) * mix.x + color(thinking) * mix.y + color(speaking) * mix.z, bands: SIMD4(SIMD3<Float>(state.bands), 0), agitation: mix.y,
-                phase: Float(state.phase.truncatingRemainder(dividingBy: 1)), level: Float(state.level), rim: positive(rim), frequency: positive(frequency), turbulence: positive(turbulence),
-                emission: positive(emission), seed: seed)
+                color: color(listening) * mix.x + color(thinking) * mix.y + color(speaking) * mix.z, bands: SIMD4(SIMD3<Float>(state.bands), 0), ribbon: color(appearance.ribbon),
+                highlight: color(appearance.highlight), glint: SIMD2(Float(2 * origin.x - 1), Float(2 * origin.y - 1)), opacity: SIMD2(appearance.opacity.lowerBound, appearance.opacity.upperBound),
+                agitation: mix.y, phase: Float(state.phase.truncatingRemainder(dividingBy: 1)), level: Float(state.level), rim: positive(rim), frequency: positive(frequency), turbulence: positive(turbulence),
+                emission: positive(emission), seed: seed, gloss: max(1, appearance.gloss), highlight_gain: max(0, appearance.highlightGain), ribbon_gain: max(0, appearance.ribbonGain),
+                halo_gain: max(0, appearance.haloGain))
             return EffectDraw(InterfaceFunction.voiceOrb, record)
         case .pixelLoupe(let center, let magnification, let region, let marked, let grid, let mark):
             let region = region ?? fallback
