@@ -43,7 +43,6 @@ const Contact = Data.taggedEnum<Contact>();
 const Unbatchable = { key: Schema.is(Element.KeyName.pick(['return', 'enter', 'escape'])), modifier: Schema.is(Element.Modifier.pick(['command', 'control'])), text: /[\n\r]/v };
 const isPointerOperation = Schema.is(InterfaceDescription.Operation.cases.pointer);
 const isValue = Schema.is(Element.Value);
-const isFrom = Schema.is(Action.Step.cases.press.fields.from.schema);
 const isOpening = Event.InstanceEvent.fields.change.isAnyOf(['opened', 'prompting']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -131,7 +130,7 @@ const Act = {
                                             const { node, held, ref, opening } = yield* prepareTarget(pressed.at);
                                             const implicit = pressed.action === undefined;
                                             const learned = implicit ? Option.flatMap(node, locate) : Option.none();
-                                            const passed = Option.flatMap(learned, (at) => Option.filter(held.map.route(at), isFrom));
+                                            const passed = Option.flatMap(learned, (at) => held.map.route(at));
                                             return [
                                                 ...opening,
                                                 entry(

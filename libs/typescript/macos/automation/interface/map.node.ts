@@ -4,7 +4,7 @@ import { Catalog } from '@rasm/database/catalog';
 import { SqliteNode } from '@rasm/database/dialects/sqlite/node';
 import type { Engine } from '@rasm/database/engine';
 import { Table } from '@rasm/database/schema/table';
-import { Array, Context, Data, DateTime, Duration, Effect, Equal, Filter, Function, HashMap, Layer, Number, Optic, Option, Order, Predicate, RcMap, Record, Result, Schema, SchemaGetter, SchemaIssue, Stream, String, Struct, SubscriptionRef, SynchronizedRef } from 'effect';
+import { Array, Context, Data, DateTime, Duration, Effect, Equal, Filter, Function, HashMap, Layer, Number, Optic, Option, Order, Predicate, RcMap, Record, Result, Schema, SchemaGetter, SchemaIssue, SchemaTransformation, Stream, String, Struct, SubscriptionRef, SynchronizedRef } from 'effect';
 import { SqlClient } from 'effect/sql';
 import { Action } from '#/action';
 import { Instance } from '#/application/instance';
@@ -26,6 +26,8 @@ const WORD_CHAR = /[\p{L}\p{M}\p{N}]/v;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+const Floor = Action.Route.Kind.pick(['accessibility', 'window']);
+const isFloor = Schema.is(Floor);
 const isProven = Schema.is(Action.Outcome.fields.outcomes.value.success.fields.proof.pick(['accepted', 'change', 'value', 'scrollLimit']));
 const Remembered = Element.Observation.fields.kind.pick(['window', 'dialog', 'panel', 'sheet', 'popover', 'drawer', 'prompt', 'menuBar', 'statusItem', 'menu']);
 const isRemembered = Schema.is(Remembered);
@@ -63,7 +65,7 @@ const entry = <Atoms extends Schema.Top>(atoms: Atoms) =>
                 presence: Schema.OptionFromOptionalKey(Schema.Struct({ present: atoms, absent: atoms })),
                 stats: Stats,
                 retired: Schema.OptionFromOptionalKey(Schema.String),
-                route: Schema.OptionFromOptionalKey(Schema.Struct({ build: Schema.OptionFromOptionalKey(Schema.String), passed: Schema.OptionFromOptionalKey(Action.Route.Kind), failed: Schema.Array(Action.Route.Kind) })),
+                route: Schema.OptionFromOptionalKey(Schema.Struct({ build: Schema.OptionFromOptionalKey(Schema.String), passed: Schema.optionalKey(Action.Route.Kind).pipe(Schema.decodeTo(Schema.Option(Floor), SchemaTransformation.transformOptional({ decode: (held) => Option.some(Option.filter(held, isFloor)), encode: Option.flatten }))), failed: Schema.Array(Action.Route.Kind) })),
             }),
         ),
     });
@@ -345,14 +347,14 @@ class InterfaceMap extends Data.Class<{ readonly application: ApplicationState; 
         ];
     }
 
-    prove({ at, from, outcome }: { readonly at: typeof Element.Opener.Type; readonly from: typeof Action.Route.Kind.Type; readonly outcome: (typeof Action.Outcome.Type)['outcomes'][number] }): InterfaceMap {
+    prove({ at, from, outcome }: { readonly at: typeof Element.Opener.Type; readonly from: typeof Floor.Type; readonly outcome: (typeof Action.Outcome.Type)['outcomes'][number] }): InterfaceMap {
         const build = Array.head(this.application.builds);
         const path = Optic.id<InterfaceMap['containers']>().at(at.container).key('controls').at(at.control).key('route');
         return Option.match(
             Option.all({
                 attempt: Result.match(outcome, {
-                    onSuccess: ({ proof, route, tried }) => Option.map(Option.liftPredicate(proof, isProven), () => ({ passed: Option.some<typeof Action.Route.Kind.Type>(route?._tag ?? 'accessibility'), failed: tried.map(Struct.get('route')) })),
-                    onFailure: () => Option.some({ passed: Option.none<typeof Action.Route.Kind.Type>(), failed: Array.drop(Action.Route.Kind.literals, Action.Route.Kind.literals.indexOf(from)) }),
+                    onSuccess: ({ proof, route, tried }) => Option.map(Option.liftPredicate(proof, isProven), () => ({ passed: Option.some(Option.getOrElse(Option.liftPredicate(route?._tag ?? 'accessibility', isFloor), () => from)), failed: tried.map(Struct.get('route')) })),
+                    onFailure: () => Option.some({ passed: Option.none<typeof Floor.Type>(), failed: Array.drop(Action.Route.Kind.literals, Action.Route.Kind.literals.indexOf(from)) }),
                 }),
                 held: Option.getSuccess(path.getResult(this.containers)),
             }),

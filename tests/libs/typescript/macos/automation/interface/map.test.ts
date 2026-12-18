@@ -627,6 +627,18 @@ it('starts a write at the route that last passed read-back in this build, keeps 
     assert.strictEqual(passed.prove({ at: { container: DIALOG, control: '["AXButton","Missing"]' }, from: 'accessibility', outcome: Result.fail(AutomationError.of({ _tag: 'Absent' }, 'gone')) }), passed, 'proof for a control the map never read leaves the map as it was');
 });
 
+it('remembers the route a write started from when it passed on the focused route, and reads a stored focused route as no route', () => {
+    const at = { container: DIALOG, control: UNITS };
+    const focused = observedMap(newDocument).prove({ at, from: 'accessibility', outcome: Result.succeed({ proof: 'change', route: { _tag: 'focused', number: 7 }, tried: [], popUps: [], disturbed: [] }) });
+    const stored = Record.get(focused.containers, DIALOG).pipe(
+        Option.map(Schema.encodeSync(InterfaceMap.Entry)),
+        Option.flatMap((entry) => Option.map(Record.modify(entry.controls, UNITS, (control) => ({ ...control, route: { failed: [], ...control.route, passed: 'focused' as const } })), (controls) => ({ ...entry, controls }))),
+        Option.map(Schema.decodeUnknownSync(InterfaceMap.Entry)),
+        Option.map((entry) => new InterfaceMap({ application: focused.application, containers: { ...focused.containers, [DIALOG]: entry } })),
+    );
+    assert.deepStrictEqual({ remembered: focused.route(at), stored: Option.map(stored, (map) => map.route(at)) }, { remembered: Option.some('accessibility'), stored: Option.some(Option.none()) });
+});
+
 it('learns no route from a step whose Accessibility call went unanswered, whose instance exited, or whose state was unchanged', () => {
     const read = observedMap(newDocument);
     const at = { container: DIALOG, control: UNITS };
