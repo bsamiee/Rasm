@@ -79,7 +79,7 @@ internal static class Construction {
         Widget levels = held.Type.Focus.IsNone ? Levels(held, scale, rise, factor) : Widget.Empty;
         Seq<WidgetPart> targets = levels.Parts.Filter(static part => part.Input is PartInput.Choose).Strict();
         Scalar preview = targets.Fold((Scalar)0d, static (any, part) => any.Max(part.In(WidgetStyleState.Hover)));
-        Widget drawing = datums + levels + new Widget(SettingOutOf(arch).Parts.Map(part => part with { Shown = Some((1d - preview) * part.Shown.IfNone(1d)) }));
+        Widget drawing = datums + levels + SettingOutOf(arch).While(1d - preview);
         Seq<Handle> pulls = held.Reach.IsSome && !arch.Shape.Profile.Foiled && held.Type.Focus.IsNone
             ? Centers(arch, rise, scale, unit).Map(pin => pin with { Follows = follows }) + Radii(state, scale, unit)
             : [];
@@ -90,10 +90,8 @@ internal static class Construction {
         Scalar field = width.IsSome || state.Holds(ArchGuides.Stilt) ? 1d : visible;
         Scalar settable = visible * (span >= 125d * unit) * (1d - preview);
         return [
-            placed with { Beside = placed.Beside.Add(center) + sides + grid.Parts.Map(part => part with { Shown = Some(field) }) + drawing.Parts.Map(part => part with {
-                Shown = Some(visible * part.Shown.IfNone(1d)),
-            }).Strict() },
-            .. pulls.Map(pull => pull.While(settable) with { Beside = pull.Beside.Map(part => part with { Shown = Some(settable * part.Shown.IfNone(1d)) }) }),
+            placed with { Beside = placed.Beside.Add(center) + sides + grid.While(field).Parts + drawing.While(visible).Parts },
+            .. pulls.Map(pull => pull.While(settable)),
         ];
     }
 
@@ -279,10 +277,9 @@ internal static class Construction {
         WidgetPart arrows = new(Seq(1d, -1d).Map<Primitive>(static side => new Primitive.Path(
             new Point3d(side * 7d, -2.7d, 0d), new Point3d(side * 11d, 0d, 0d), new Point3d(side * 7d, 2.7d, 0d)))) {
             Frame = new PartFrame.Sized(plane with { Origin = grip.Frame is PartFrame.Sized sized ? sized.Plane.Origin : Point3d.Origin }),
-            Motions = grip.Motions, Group = Some(grip),
             Style = s_pull with { Width = Some<Scalar>(1.3d), HaloWidth = 0.9d, Opacity = Some((1d - distance / (bar ? 100d : 120d)).Max(0.53d)) },
-            Shown = Some(grip.Shown.IfNone(1d) * (1d - grip.In(WidgetStyleState.Pressed)) * (bar ? distance < 40d : 1d)),
+            Shown = Some((1d - grip.In(WidgetStyleState.Pressed)) * (bar ? distance < 40d : 1d)),
         };
-        return handle with { Appearance = new HandlePaint.Paint(Mint), Beside = handle.Beside.Add(arrows) };
+        return handle.Adorned(arrows) with { Appearance = new HandlePaint.Paint(Mint) };
     }
 }

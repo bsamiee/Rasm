@@ -2,7 +2,6 @@ using System.Globalization;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets;
-using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Styling;
 using Rhino;
@@ -20,8 +19,6 @@ internal static class ArchMotion {
 
     private static readonly WidgetStyle s_trace = s_ink with { Dash = (4d, 4d), Opacity = Some<Scalar>(0.56d) };
     private static readonly WidgetStyle s_active = s_ink with { Stroke = Some<WidgetPaint>(GuideDrawing.Mint), Width = Some<Scalar>(1.65d) };
-
-    private static Readout Angle(double radians) => new(new ReadoutRun.Value(radians, new Notation.Angle { Places = 1 }));
 
     private static WidgetPart Line(Primitive path, WidgetStyle style) => new(path) { Role = WidgetRole.Trace, Style = style };
 
@@ -55,10 +52,10 @@ internal static class ArchMotion {
         return [
             (static (a, b) => a.Arch.Wall != b.Arch.Wall, "Opening", static state => state.Arch.Wall.IsSome ? "Cut" : "Uncut", Back),
             (static (a, b) => Apart(a.Span, b.Span), "Span", static state => Readout.Length(state.Span), state => left ? state.Arch.Span.Start : state.Arch.Span.End),
-            (static (a, b) => (a.Arch.Span.Frame.XAxis - b.Arch.Span.Frame.XAxis).Length > RhinoMath.SqrtEpsilon, "Turn", static state => Angle(state.Heading), Arm),
+            (static (a, b) => (a.Arch.Span.Frame.XAxis - b.Arch.Span.Frame.XAxis).Length > RhinoMath.SqrtEpsilon, "Turn", static state => Readout.Angle(state.Heading, places: 1), Arm),
             (static (a, b) => Apart(a.Arch.Span.Frame.Origin.DistanceTo(b.Arch.Span.Frame.Origin), 0d), "Move",
                 state => Readout.Length(origin.DistanceTo(state.Arch.Span.Frame.Origin)), static state => state.Arch.Span.Frame.Origin),
-            (static (a, b) => a.Tilt != b.Tilt, "Tilt", static state => Angle(state.Tilt), Top),
+            (static (a, b) => a.Tilt != b.Tilt, "Tilt", static state => Readout.Angle(state.Tilt, places: 1), Top),
             (static (a, b) => a.Type != b.Type, "Profile", static state => Readout.Of($"{state.Type.Title}  {Readout.Length(state.Rise)}"), Top),
             (static (a, b) => a.Lobes != b.Lobes, "Lobes", static state => state.Lobes.ToString(CultureInfo.CurrentCulture), Top),
             (static (a, b) => a.Crown != b.Crown, "Crown", static state => Item.Named(unit, state.Crown).Name, Top),
@@ -71,10 +68,10 @@ internal static class ArchMotion {
             (static (a, b) => a.Bays != b.Bays, "Bays", static state => state.Bays.ToString(CultureInfo.CurrentCulture), End),
             (static (a, b) => a.Pier != b.Pier, "Pier", static state => Readout.Length(state.Pier), End),
             (static (a, b) => a.Depth != b.Depth, "Depth", static state => Readout.Length(state.Depth), Back),
-            (static (a, b) => a.Stone.LeftJamb != b.Stone.LeftJamb, "Splay", static state => Angle(state.Stone.LeftJamb),
+            (static (a, b) => a.Stone.LeftJamb != b.Stone.LeftJamb, "Splay", static state => Readout.Angle(state.Stone.LeftJamb, places: 1),
                 static state => state.Arch.Deep(state.Depth) * state.Arch.Span.Start),
-            (static (a, b) => a.Stone.RightJamb != b.Stone.RightJamb, "Splay", static state => Angle(state.Stone.RightJamb), Back),
-            (static (a, b) => a.Stone.Slope != b.Stone.Slope, "Abutment", static state => Angle(state.Stone.Slope), Arm),
+            (static (a, b) => a.Stone.RightJamb != b.Stone.RightJamb, "Splay", static state => Readout.Angle(state.Stone.RightJamb, places: 1), Back),
+            (static (a, b) => a.Stone.Slope != b.Stone.Slope, "Abutment", static state => Readout.Angle(state.Stone.Slope, places: 1), Arm),
             (static (a, b) => a.Stone.Keystone != b.Stone.Keystone || a.Stone.KeyProjection != b.Stone.KeyProjection, "Keystone",
                 static state => state.Stone.Keystone ? Readout.Length(state.Stone.KeyProjection) : "Off", Edge),
             (static (a, b) => a.Stone.KeyWidth != b.Stone.KeyWidth, "Key width", static state => string.Create(CultureInfo.CurrentCulture, $"{state.Stone.KeyWidth:0.##} ×"), Edge),
@@ -144,7 +141,7 @@ internal static class ArchMotion {
             + Line(new Primitive.Sector(plane, radius, low, high), s_active with { Width = Some<Scalar>(2d) })
             + Line(new Primitive.Path(pivot, At(start)), s_trace)
             + Line(new Primitive.Path(pivot, At(finish)), s_active)
-            + Note(At(finish), Angle(turn).Sized(20d) + "  Turn\nFrom X   " + Angle((finish + double.Tau) % double.Tau));
+            + Note(At(finish), Readout.Angle(turn, places: 1).Sized(20d) + "  Turn\nFrom X   " + Readout.Angle((finish + double.Tau) % double.Tau, places: 1));
     }
 
     private static Widget Clearance(ArchState state, Arch moved) {

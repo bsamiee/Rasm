@@ -135,7 +135,11 @@ public sealed record Handle(WidgetPart Grip) {
 
     public Handle Gripped(Func<WidgetPart, WidgetPart> change) => this with { Grip = change(Grip) };
 
-    public Handle While(Scalar shown) => Gripped(grip => grip with { Shown = Some(grip.Shown.Map(held => held * shown).IfNone(shown)) });
+    public Handle While(Scalar shown) => this with { Grip = Grip.While(shown), Beside = Beside.Map(part => part.While(shown)).Strict() };
+
+    public Handle Adorned(WidgetPart part) => this with {
+        Beside = Beside.Add((part with { Motions = Grip.Motions + part.Motions, Group = Grip.Group || Some(Grip) }).While(Grip.Shown.IfNone(1d))),
+    };
 
     public Handle Drawn(GeometryBase shape) {
         WidgetPart drawn = Grip with {
@@ -200,7 +204,7 @@ public sealed record Handle(WidgetPart Grip) {
                     return tracks.Last.Map(track => track.Reading(readout, next)).IfNone(readout + next);
                 }),
             },
-            .. tracks.Bind(Guided),
+            .. tracks.Bind(Guided).Map(part => part.While(Grip.Shown.IfNone(1d))),
         ]);
 
     private Seq<WidgetPart> Guided(Track track)
@@ -446,7 +450,7 @@ public static class Handles {
 
     public static Seq<Handle> Together(Seq<Handle> row, Widget lit) {
         Scalar hovered = row.Fold((Scalar)0d, static (held, handle) => held.Max(handle.Grip.In(WidgetStyleState.Hover)));
-        return row + lit.Parts.Map(part => new Handle(part with { Shown = Some(part.Shown.Map(shown => shown * hovered).IfNone(hovered)) }));
+        return row + lit.While(hovered).Parts.Map(static part => new Handle(part));
     }
 
     // --- [STRIPS]

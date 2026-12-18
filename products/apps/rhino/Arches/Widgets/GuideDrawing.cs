@@ -41,10 +41,7 @@ internal static class GuideDrawing {
             Role = WidgetRole.Measure, Style = new WidgetStyle { Ink = style.Ink, Reveal = WidgetReveal.Always },
         };
 
-    private static WidgetPart Crossed(ScalarPoint center, WidgetStyle style)
-        => new(new Primitive.Path(new Point3d(-5d, 0d, 0d), new Point3d(5d, 0d, 0d)), new Primitive.Path(new Point3d(0d, -5d, 0d), new Point3d(0d, 5d, 0d))) {
-            Role = WidgetRole.Trace, Style = style with { Width = Some<Scalar>(1.6d) }, Frame = new PartFrame.Facing(center),
-        };
+    private static WidgetPart Crossed(ScalarPoint center, WidgetStyle style) => WidgetPart.Crosshair(center, 5d) with { Style = style with { Width = Some<Scalar>(1.6d) } };
 
     // --- [SETTING_OUT]
 
@@ -121,7 +118,7 @@ internal static class GuideDrawing {
             + Trace(new Primitive.Sector(plane, radius, double.Min(from, to), double.Max(from, to)),
                 style with { Width = Some<Scalar>(1.3d), Opacity = Some<Scalar>(side > 0d ? 1d : 0.5d) })
             + (side > 0d ? Label(
-                new Readout(new ReadoutRun.Value(double.Abs(to - from), new Notation.Angle { Places = 0 })),
+                Readout.Angle(double.Abs(to - from), places: 0),
                 ScalarPoint.Polar(plane, 1.75d * radius, (from + to) / 2d), style, LabelPlace.Near) : Widget.Empty);
     }
 
@@ -296,10 +293,10 @@ internal static class GuideDrawing {
     // --- [PLACEMENT]
 
     public static Widget Aimed(PointMove move, string prompt)
-        => new WidgetPart(new Primitive.Path(new Point3d(-7d, 0d, 0d), new Point3d(7d, 0d, 0d)), new Primitive.Path(new Point3d(0d, -7d, 0d), new Point3d(0d, 7d, 0d))) {
-            Role = WidgetRole.Line, Frame = new PartFrame.Facing(move.At),
+        => (WidgetPart.Crosshair(move.At, 7d) with {
+            Role = WidgetRole.Line,
             Style = new WidgetStyle { Width = Some<Scalar>(1.2d), OccludedOpacity = 1d, Reveal = WidgetReveal.Always },
-        }
+        })
             + new WidgetPart(new Primitive.Label(
                 move.Face.Filter(static hit => WallOpening.Walled(hit.Object, hit.Plane))
                     .Map(static hit => Readout.Of($"On the wall, {Readout.Length(WallOpening.Thickness(hit.Object, hit.Frame))} thick")).IfNone(prompt),

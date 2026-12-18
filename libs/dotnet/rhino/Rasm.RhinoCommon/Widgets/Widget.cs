@@ -51,6 +51,8 @@ public sealed record Widget(params Seq<WidgetPart> Parts) : Monoid<Widget> {
 
     public Widget Styled(WidgetStyle style) => this with { Parts = Parts.Map(part => part with { Style = style.Combine(part.Style) }).Strict() };
 
+    public Widget While(Scalar shown) => this with { Parts = Parts.Map(part => part.While(shown)).Strict() };
+
     public Widget Under(params Seq<Motion> motions) => this with { Parts = Parts.Map(part => part with { Motions = motions + part.Motions }).Strict() };
 
     internal Seq<WidgetStyle> Styles {

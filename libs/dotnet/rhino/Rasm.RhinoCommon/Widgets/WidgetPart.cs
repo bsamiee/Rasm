@@ -69,6 +69,12 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
 
     public static WidgetPart Anchored(Point3d at) => new() { Frame = new PartFrame.Model(new Plane(at, Vector3d.ZAxis)) };
 
+    public static WidgetPart Crosshair(ScalarPoint at, Scalar radius)
+        => new(new Primitive.Path(new ScalarPoint(-radius, 0d, 0d), new ScalarPoint(radius, 0d, 0d)),
+            new Primitive.Path(new ScalarPoint(0d, -radius, 0d), new ScalarPoint(0d, radius, 0d))) { Frame = new PartFrame.Facing(at) };
+
+    public WidgetPart While(Scalar shown) => this with { Shown = Some(Shown.Map(held => held * shown).IfNone(shown)) };
+
     public Scalar In(WidgetStyleState state) => new Scalar.State(this).Is((int)state.Lowered);
 
     public static Widget operator +(WidgetPart left, Widget right) => (Widget)left + right;
