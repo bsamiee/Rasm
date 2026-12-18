@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using Highs;
 using MathNet.Numerics;
@@ -94,6 +95,10 @@ public sealed record MasonryRing {
     public double Tolerance { get; }
 
     public Complex Resultant => _scale.Weight * _carried[^1].Force;
+
+    public bool Equals([NotNullWhen(true)] MasonryRing? other) => other is not null && Tolerance == other.Tolerance && Joints == other.Joints && Blocks == other.Blocks;
+
+    public override int GetHashCode() => HashCode.Combine(Joints, Blocks, Tolerance);
 
     // --- [CONSTRUCTION]
 
