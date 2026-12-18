@@ -158,10 +158,14 @@ class ChromeExtension {
                 (page) => Effect.promise(() => page.close()),
             );
             yield* Effect.promise(() => settings.goto('chrome://extensions'));
-            yield* Effect.promise(() => settings.evaluate(`chrome.developerPrivate.updateExtensionConfiguration(${Formatter.formatJson({ extensionId: this.id, fileAccess })})`));
-            const [reloaded] = yield* loadUnpacked(this.#context, this.#devtools, { path: this.#folder });
-            this.#worker = reloaded;
-            yield* waitActivated(reloaded);
+            const reloaded = yield* Effect.promise(() =>
+                settings.evaluate(
+                    `(async ({ extensionId, fileAccess }) => { const { developerPrivate } = chrome; const { fileAccess: { isActive } } = await developerPrivate.getExtensionInfo(extensionId); const loaded = new Promise((resolve) => { const listen = ({ event_type, item_id }) => { if (item_id === extensionId && event_type === 'LOADED') { developerPrivate.onItemStateChanged.removeListener(listen); resolve(true); } }; developerPrivate.onItemStateChanged.addListener(listen); }); return isActive === fileAccess ? false : developerPrivate.updateExtensionConfiguration({ extensionId, fileAccess }).then(() => loaded); })(${Formatter.formatJson({ extensionId: this.id, fileAccess })})`,
+                ),
+            );
+            const [worker] = yield* reloaded === true ? loadUnpacked(this.#context, this.#devtools, { path: this.#folder }) : Effect.succeed([this.#worker] as const);
+            this.#worker = worker;
+            yield* waitActivated(worker);
         }).pipe(Effect.scoped, Effect.runPromise);
     }
 
