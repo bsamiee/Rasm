@@ -13,7 +13,7 @@ describe('typescript', () => {
         const violations = await runRule(
             workspace,
             typescriptRule,
-            {},
+            undefined,
             {
                 projects: { library: {}, shorthand: {} },
                 files: {
@@ -38,7 +38,7 @@ describe('typescript', () => {
         const violations = await runRule(
             workspace,
             typescriptRule,
-            {},
+            undefined,
             { projects: { library: { targets: { build: { outputs: ['{projectRoot}/dist/**/*.js', '!{projectRoot}/dist/excluded.js'] } } } }, files: { [file]: { exports: { '.': './dist/nested/entry.js', './excluded': './dist/excluded.js', './types': './dist/client.d.ts' } } } },
         );
 
