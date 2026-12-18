@@ -104,10 +104,8 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
     public TextFace Face { get; init; } = TextFace.Empty;
     public double CaptionGap { get; init; } = 16d;
 
-    /// <summary>Viewport client positions to keep outside the detail when a clear site is available.</summary>
     public Seq<Point2d> KeepClear { get; init; }
 
-    /// <summary>Optional annotation mask in logical canvas coordinates measured from the upper-left corner.</summary>
     public Option<SKPath> Clip { get; init; }
 
     // --- [DRAWING]

@@ -87,7 +87,6 @@ public sealed record ViewportPlot(PartFrame Frame, params Seq<PlotPoint> Points)
     public Option<Func<WidgetPart, Scalar, WidgetPart>> Marker { get; init; }
     public Option<(Readout Idle, Func<Readout, WidgetPart> Draw)> Caption { get; init; }
 
-    /// <summary>Builds marks in the plot frame. Include linked targets in the containing widget.</summary>
     public Widget Draw(Func<PlotPoint, int, Scalar, Seq<WidgetPart>> marks) {
         Seq<(WidgetPart Target, Readout Caption)> links = toSeq(Points.Bind(static point => point.Links).DistinctBy(static link => link.Target.Identity)).Strict();
         Seq<Scalar> distances = links.Map<Scalar>(static link => new Scalar.Proximity(link.Target)).Strict();

@@ -77,7 +77,6 @@ public enum DynamicRangeMode: Hashable, Sendable {
 
 public enum HighlightMapping: Sendable {
     case clip(peakHeadroom: Float? = nil)
-    /// Use the source image's HDR metadata when no source headroom is supplied.
     case compress(sourceHeadroom: Float? = nil, peakHeadroom: Float? = nil)
 }
 

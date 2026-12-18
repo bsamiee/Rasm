@@ -12,7 +12,6 @@ public enum ImageField: Sendable {
         NoiseLayer, colors: ImageColorTable, sparks: (density: (any MTLTexture)?, size: (any MTLTexture)?, gain: (any MTLTexture)?)? = nil,
         leaks: (density: (any MTLTexture)?, size: (any MTLTexture)?, gain: (any MTLTexture)?)? = nil)
     case cornerColors(ImageColorTable, ease: Float = 1)
-    /// The table alternates image positions with Oklch colors whose hue is relative to the field's hue.
     case colorField(ColorFieldLayer, points: ImageColorTable)
     case grid(GridLayer, colors: ImageColorTable)
     case solid(SIMD4<Float>)

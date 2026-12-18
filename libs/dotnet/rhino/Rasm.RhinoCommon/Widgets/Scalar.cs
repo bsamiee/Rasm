@@ -192,7 +192,6 @@ public closed record Scalar {
 public sealed record ScalarPoint(Scalar X, Scalar Y, Scalar Z) {
     public static ScalarPoint AtPane(Key pane, Key control, UnitPoint at) => new(new Scalar.Pane(pane, control, at, 0), new Scalar.Pane(pane, control, at, 1), new Scalar.Pane(pane, control, at, 2));
 
-    /// <summary>Locates a fraction of the viewport in the same logical coordinates as <see cref="OnScreen"/>.</summary>
     public static ScalarPoint AtViewport(UnitPoint at) => new(new Scalar.ViewportPoint(at, 0), new Scalar.ViewportPoint(at, 1), 0d);
 
     public static ScalarPoint Origin { get; } = Point3d.Origin;

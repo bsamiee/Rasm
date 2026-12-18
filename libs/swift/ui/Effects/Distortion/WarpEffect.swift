@@ -146,7 +146,6 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
         }
     }
 
-    /// Distances are measured in short sides of the frame.
     public struct Wave: Equatable, Sendable {
         public var profile: WaveProfile
         public var count: Int32
@@ -179,7 +178,6 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
             self.seed = seed
         }
 
-        /// An expanding circular wave.
         public static var ripple: Self { Self() }
 
         fileprivate func layout(scale: Float, elapsed: Double, rate: CGFloat) -> WaveParameters {
@@ -281,7 +279,6 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
 
     case ripple(waves: [RippleWave] = [RippleWave()])
 
-    /// Width, height, amplitude, and rise use the frame's short side as their unit.
     case heatVibration(
         amplitude: Varying = 0.004, cell: CGSize = CGSize(width: 0.05, height: 0.022), vertical: CGFloat = 0.35, rise: CGFloat = 0.35, evolution: CGFloat = 0.35, noise: Noise? = nil, seed: Int32 = 0)
 
@@ -292,18 +289,15 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
     case polar(_ conversion: PolarConversion = .rectangularToPolar, center: UnitPoint = .center, feather: Angle = .degrees(12))
     case panorama(output: PanoramaProjection = .rectilinear(), input: PanoramaProjection = .rectilinear(), heading: Angle = .degrees(5), elevation: Angle = .zero, roll: Angle = .zero)
 
-    /// The affine transform maps normalized output positions into the source.
     case affine(_ transform: CGAffineTransform = CGAffineTransform(a: 0.98, b: 0, c: 0, d: 0.98, tx: 0.01, ty: 0.01))
     case cornerPin(
         topLeft: UnitPoint = UnitPoint(x: 0.03, y: 0.02), topRight: UnitPoint = UnitPoint(x: 0.97, y: 0.02), bottomRight: UnitPoint = .bottomTrailing, bottomLeft: UnitPoint = .bottomLeading,
         inverse: Bool = false)
 
-    /// Rates are in cycles per second and travel is a share of the frame's short side.
     case cameraShake(
         travel: SIMD2<Float> = SIMD2(repeating: 0.003), turn: Angle = .degrees(0.15), sway: Float = 0.8, tremor: Float = 5, tremorMix: Float = 0.25, coupling: Float = 0.5, zoom: Float = 1,
         octaves: Octaves = Octaves(), seed: Int32 = 0)
 
-    /// A missing map reads the image's own luminance.
     case parametricDisplacement(strength: CGFloat = 14, map: Coverage? = .clouds(scale: 0.15))
     case lensWarp(k1: CGFloat = -0.18, k2: CGFloat = 0.04, p1: CGFloat = 0, p2: CGFloat = 0, k3: CGFloat = 0, zoom: CGFloat = 1, fit: CGFloat = 1, direction: LensDirection = .distort)
     case projectionReproject(tiltX: CGFloat = 0, tiltY: CGFloat = 0.15, zoom: CGFloat = 1)

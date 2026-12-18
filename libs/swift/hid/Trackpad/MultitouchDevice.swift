@@ -87,9 +87,6 @@ public enum MultitouchDevice: Sendable {
         func close() { cleanup.withLock { current in current.take() }?() }
     }
 
-    /// Starts observing contact frames for a single attached trackpad device.
-    /// Close stops delivery before modifying the native callback table, and a stopped device reporting `kIOReturnNotOpen` already lacks its callback.
-    /// The native callback returns 0 for every frame so system gestures still observe the frames.
     public static func startStream(
         for attachment: Attachment, handler: @escaping @Sendable (_ contacts: [MultitouchContact], _ timestamp: Duration, _ frame: UInt64) -> Void
     ) throws(TrackpadError) -> @Sendable () -> Void {

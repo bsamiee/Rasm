@@ -39,7 +39,6 @@ public static class EtoAppearance {
             };
         });
 
-    /// <summary>Projects an Eto font's resolved family and style into the text renderer.</summary>
     public static TextFace Face(Font font)
         => new() {
             Family = font.FamilyName,

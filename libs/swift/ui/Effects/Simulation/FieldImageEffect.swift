@@ -120,7 +120,6 @@ public struct AlphaOutline: ComputeEffect, Equatable {
     public var drivers: EffectDriver { width.follows?.drivers ?? [] }
     public var authoredColors: Set<Color> { Set([color].compactMap(\.self)) }
 
-    /// Draws a distance image whose alpha goes from 0 at `-range` to 1 at `range` points, with 0.5 on the contour.
     public func frame(distance: Image, range: CGFloat) throws(RenderingError) -> some DrawnEffect {
         try validate()
         try RenderingError.require(Float(range).isFinite && Float(range) > 0, .parameters)

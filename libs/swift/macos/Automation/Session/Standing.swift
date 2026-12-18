@@ -64,9 +64,7 @@ struct Standing: Sendable {
 }
 
 extension Set<ActionStep.StepOutcome.Disturbance.Invariant> {
-    /// What a step holding foreground consent may take: the front application, key focus, and the order of the windows it brings forward.
     static var foreground: Self { [.front, .keyFocus, .windowOrder] }
-    /// What a step that opens a menu or popover of its target takes as its purpose: key focus moves to the opened container.
     static var opening: Self { [.keyFocus] }
 }
 

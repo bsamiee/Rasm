@@ -69,7 +69,6 @@ public sealed record WidgetState<TState> where TState : notnull {
 
     internal Option<(Guid Viewport, Point2d Client)> Pointer { get; init; }
 
-    /// <summary>Last pointer event in the given viewport's device pixels.</summary>
     public Option<Point2d> PointerIn(Guid viewport) => Pointer.Filter(point => point.Viewport == viewport).Map(static point => point.Client);
 
     public bool Inspecting { get; internal init; }
@@ -96,7 +95,6 @@ public sealed record WidgetState<TState> where TState : notnull {
     public double Width(string text, double size, Font.FontWeight weight)
         => Width(text, size, new WidgetStyle { Weight = weight });
 
-    /// <summary>Measures the styled text advance in logical viewport points at the resolved font size.</summary>
     public double Width(string text, double size, WidgetStyle style) {
         CultureInfo culture = Theme.Map(static theme => theme.Host.Format.Culture).IfNone(LocalText.Culture);
         return Shaping.Width(style.Uppercase.IfNone(noneValue: false) ? text.ToUpper(culture) : text, style.Typeface(WidgetStyle.DefaultFace(Theme)), (float)size, culture);

@@ -295,7 +295,6 @@ public struct Limited<Base: DrawnEffect>: InlineSurfaceEffect, ComputeEffect, Fi
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension DrawnEffect {
-    /// SwiftUI accepts one image per shader. Combine an image-driven effect and an image mask through the Metal texture encoder.
     public func limited(to coverage: Coverage = .whole, mix: Double = 1, blend: ShaderBlendMode = .normal) -> Limited<Self> {
         Limited(base: self, limit: EffectLimit(coverage: coverage, mix: mix, blend: blend))
     }

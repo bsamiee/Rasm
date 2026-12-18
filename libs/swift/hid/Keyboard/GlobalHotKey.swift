@@ -28,7 +28,6 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
     // --- [OWNERSHIP]
 
     public enum Sharing: Sendable {
-        /// Carbon can accept a shared registration while an exclusive registration in another process receives delivery.
         case shared
         case exclusive
 
@@ -51,7 +50,6 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
     }
 
     public enum Availability: Equatable, Sendable {
-        /// Carbon accepted the registration under the requested sharing policy.
         case registered
         case appLocalWhileTracking
         case suspended
@@ -123,7 +121,6 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
 
     public func cancel() { dispatcher.remove(id, from: shortcut) }
 
-    /// Replaces this token's observer. Pass `nil` to clear it. Read `availability` for the initial state or from the callback.
     public func observeAvailability(_ onChange: (@MainActor @Sendable () -> Void)?) { dispatcher.observeAvailability(of: id, for: shortcut, onChange) }
 
     public func retryRegistration() {

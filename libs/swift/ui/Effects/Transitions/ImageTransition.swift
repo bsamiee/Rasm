@@ -145,8 +145,6 @@ public enum ImageTransition: Equatable, Sendable {
         public let interval: ClosedRange<Float>
         public let taper: Float
 
-        /// Shutter opening and closing as fractions of the blur travel, relative to the current frame.
-        /// Taper ranges from a uniform exposure at zero to a triangular exposure at one.
         public init(interval: ClosedRange<Float> = -0.5...0.5, taper: Float = 0) {
             self.interval = (interval.upperBound - interval.lowerBound).isFinite ? interval : 0...0
             self.taper = taper.isFinite ? min(max(0, taper), 1) : 0

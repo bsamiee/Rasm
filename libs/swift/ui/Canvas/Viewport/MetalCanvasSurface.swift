@@ -65,7 +65,6 @@ public struct MetalCanvasSurface<Content: Equatable & Sendable, Overlay: View>: 
     private let passes: @Sendable (CanvasFrame<Content>) throws(RenderingError) -> [Pass]
     private let overlay: (CanvasPresentation<Content>) -> Overlay
 
-    /// Supply a revision for captured resources outside `content`. Change it when they require a full frame.
     public init(
         viewport: Binding<CanvasViewport>, content: Content, revision: UInt64? = nil, mode: MetalCanvasScheduling = .synchronizedWithOverlays, configuration: MetalSurfaceConfiguration? = nil,
         bundle: Bundle? = nil, contentBounds: CGRect? = nil, isNavigationEnabled: Bool = true, worldDamage: @escaping @Sendable (_ previous: Content, _ current: Content) -> CGRect? = { _, _ in nil },

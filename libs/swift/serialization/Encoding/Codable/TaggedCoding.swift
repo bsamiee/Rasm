@@ -3,7 +3,6 @@
 public enum TagCasing: Sendable {
     case declared
 
-    /// Uppercase the first character and preserve the remainder of the declared case name.
     case capitalized
 }
 
@@ -261,7 +260,6 @@ private func invalidPayload(_ value: Any, at path: [any CodingKey]) -> EncodingE
 @attached(extension, conformances: Decodable, names: named(init(from:))) public macro TaggedDecodable(tag: StringCodingKey = .tag, cases: TagCasing = .declared) =
     #externalMacro(module: "EncodingMacros", type: "TaggedCodableMacro")
 
-/// Encodes the discriminator and payload in one keyed object. Coder key strategies must preserve distinct keys in that object.
 @attached(extension, conformances: Codable, names: named(encode(to:)), named(init(from:))) public macro TaggedCodable(tag: StringCodingKey = .tag, cases: TagCasing = .declared) =
     #externalMacro(module: "EncodingMacros", type: "TaggedCodableMacro")
 

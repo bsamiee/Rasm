@@ -61,7 +61,6 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
     public WidgetStyle ReadoutStyle { get; init; } = WidgetStyle.Empty;
     public Option<string> Tooltip { get; init; }
 
-    /// <summary>Distinguishes this target from other parts that edit the same property.</summary>
     public Option<Key> HoverInstance { get; init; }
     public Option<Scalar> Shown { get; init; }
     public Option<WidgetPart> Group { get; init; }

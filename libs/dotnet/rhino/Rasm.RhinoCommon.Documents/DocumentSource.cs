@@ -83,8 +83,6 @@ public closed record DocumentSource {
         return template.IsSome ? ReadHeadless(create) : create;
     }
 
-    // RhinoCommon holds headless documents weakly until the native read returns. Keep each
-    // wrapper alive across plug-in callbacks so the caller receives its populated RuntimeData.
     internal static IO<RhinoDoc> ReadHeadless(IO<RhinoDoc> open)
         => IO.lift(static () => new ConcurrentBag<RhinoDoc>()).Bind(held =>
             DocumentEvents.Opening.WithHeadless().Choose(static args => Optional(args.Document)).Subscribe(held.Add) >> open).Bracket();

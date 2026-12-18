@@ -69,7 +69,6 @@ public enum ColorGradeEffect: DrawnEffect {
         targetHue: CGFloat = 0.6, saturationShift: CGFloat = 0, luminanceShift: CGFloat = 0, tintColor: Color? = nil, tintAmount: CGFloat = 0, transfer: Transfer = .sRGB, width: Angle = .degrees(90),
         softness: Angle = .degrees(90), chroma: ClosedRange<Float> = 0.005...0.2)
     case parametricCurves(shadowLift: CGFloat = 0, midtoneGamma: CGFloat = 1, highlightGain: CGFloat = 1, preserveHue: CGFloat = 0.35)
-    /// Each point contains the input, output, and slope. Endpoints extend by their slopes.
     case rgbCurves(red: [SIMD3<Float>] = [], green: [SIMD3<Float>] = [], blue: [SIMD3<Float>] = [], master: [SIMD3<Float>] = [], preserveHue: Float = 0)
     case toneMap(curve: ToneCurve = .aces, exposureEV: CGFloat = 0, mixAmount: CGFloat = 1, input: DynamicRange = .display, bias: Float = 0)
     case clarity(
@@ -82,7 +81,6 @@ public enum ColorGradeEffect: DrawnEffect {
 
     public static func falseColorThermal(mixAmount: CGFloat = 1) -> Self { .gradientMapping(thermal, mixAmount: mixAmount) }
 
-    /// Uses a sampled neutral to adapt scene light to D65 while retaining its luminance.
     public static func whiteBalance(neutral: PerceptualColor) -> Self {
         let bradford = simd_double3x3(rows: [SIMD3(0.8951, 0.2664, -0.1614), SIMD3(-0.7502, 1.7135, 0.0367), SIMD3(0.0389, -0.0685, 1.0296)])
         let paper = PerceptualColor.white.xyz

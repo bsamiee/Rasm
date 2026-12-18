@@ -516,7 +516,7 @@ typedef struct rhino_state_style {
     rhino_scalar inner;
     float corners[4];
     rhino_scalar font_size;
-    uint32_t font; // Font index plus one. Zero uses the containing style's font.
+    uint32_t font;
     uint32_t reserved;
     rhino_transition transition;
     double halo_width;
@@ -723,7 +723,7 @@ typedef struct rhino_inset {
     rhino_vector2d sample;
     const void* _Nullable texture;
     rhino_handle image;
-    uint32_t clip; // One-based geometry index, or zero for a circle.
+    uint32_t clip;
     rhino_inset_filter filter;
     uint32_t associated_alpha;
 } rhino_inset;

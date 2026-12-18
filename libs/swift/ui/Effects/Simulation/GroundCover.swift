@@ -12,7 +12,6 @@ public struct GroundCover: Sendable {
         public var advection: SIMD2<Float>?
         public var evolution: Float
 
-        /// Wavelength and horizontal advection use the terrain's world units. Evolution moves through the noise field per second.
         public init(wavelength: Float? = nil, advection: SIMD2<Float>? = nil, evolution: Float = 0) {
             self.wavelength = wavelength
             self.advection = advection

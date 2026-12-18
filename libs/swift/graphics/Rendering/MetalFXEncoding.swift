@@ -158,12 +158,10 @@ public final class TemporalUpscaler: Sendable {
 
     public init() {}
 
-    /// Discard the current history and permit the next frame to use a different queue.
     public func reset() { state.withLock { $0 = State() } }
 
     // --- [ENCODING]
 
-    /// Graph owns each pending submission, and abandoning one releases its claim without publishing history
     fileprivate func encode(_ frame: Frame, into graph: inout PassGraph) throws(RenderingError) {
         let identity = ObjectIdentifier(self)
         let history = graph.history
@@ -301,7 +299,6 @@ extension PassGraph {
             ])
     }
 
-    /// Match motion resolution and reactive mask usage to the creation descriptor. Leave exposure unbound for automatic exposure.
     public mutating func encode(_ scaler: any MTL4FXTemporalScaler) throws(RenderingError) {
         let input = SIMD2(scaler.inputWidth, scaler.inputHeight)
         let output = SIMD2(scaler.outputWidth, scaler.outputHeight)
@@ -324,7 +321,6 @@ extension PassGraph {
             ])
     }
 
-    /// Bind the optional inputs enabled on the denoiser descriptor. Leave exposure unbound for automatic exposure.
     public mutating func encode(_ scaler: any MTL4FXTemporalDenoisedScaler) throws(RenderingError) {
         let input = SIMD2(scaler.inputWidth, scaler.inputHeight)
         let output = SIMD2(scaler.outputWidth, scaler.outputHeight)
@@ -346,7 +342,6 @@ extension PassGraph {
             ])
     }
 
-    /// Supply the previous color unless the descriptor manages history or this frame resets it.
     public mutating func encode(_ interpolator: any MTL4FXFrameInterpolator) throws(RenderingError) {
         let input = SIMD2(interpolator.inputWidth, interpolator.inputHeight)
         let content = SIMD2(interpolator.contentWidth, interpolator.contentHeight)

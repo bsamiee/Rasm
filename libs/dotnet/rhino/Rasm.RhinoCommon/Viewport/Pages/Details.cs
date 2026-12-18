@@ -77,7 +77,6 @@ public static class Details {
     public static IO<Guid> Add(RhinoPageView page, string title, BoundingBox frame, DefinedViewportProjection projection)
         => Added(page, title, frame, projection).Map(static detail => detail.Id).OnMainThread;
 
-    /// <summary>Adds a layout detail bounded by a closed XY curve in millimeters from the lower-left page corner.</summary>
     public static IO<Guid> Add(RhinoPageView page, string title, NurbsCurve boundary, DefinedViewportProjection projection)
         => (from frame in IO.lift(() => {
             BoundingBox box = boundary.GetBoundingBox(accurate: true);

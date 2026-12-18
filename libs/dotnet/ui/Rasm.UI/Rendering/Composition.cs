@@ -25,7 +25,6 @@ public sealed record Composition(SKSize Size, params Seq<(Painting Painting, SKR
 
     // --- [OUTPUTS]
 
-    /// <summary>Renders the composition. A clip uses the same unscaled coordinates as the panes.</summary>
     public IO<SKImage> Image(SKImageInfo format, float scale, Option<SKPath> clip = default) => IO.lift(() => Imaged(Format(format, scale), scale, clip));
 
     public IO<SKPicture> Picture(SKImageInfo format, float scale)

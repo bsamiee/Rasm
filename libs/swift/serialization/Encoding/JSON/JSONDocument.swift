@@ -2,8 +2,6 @@ public import Foundation
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-/// Reads a keyed model while retaining every original JSON field. On encode, the model's writes replace its owned fields.
-/// Use `Keys` for aliases and wire spelling at the document boundary. The decoder's key strategy must leave that boundary unchanged.
 public struct JSONDocument<Known: Codable & Sendable>: Codable, DecodableWithConfiguration, EncodableWithConfiguration, Sendable {
     // --- [KEYS]
 
