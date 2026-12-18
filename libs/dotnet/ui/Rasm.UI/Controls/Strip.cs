@@ -113,22 +113,18 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
         CultureInfo culture = context.Format.Culture;
         Search found = Query.Bind(static query => query.Value).Map(Search.Of).IfNone(Search.Everything);
         Seq<(Option<Key> Stated, Option<string> Section, Row<TState> Row)> listed = toSeq(Found(found, culture, Listed(Rows, None, found))
-            .DistinctBy(static entry => entry.Stated.Map(static key => (object)key).IfNone(entry.Row)));
-        Seq<Entry> headed = listed.Map((held, index) => new Entry(held.Stated.IfNone(() => new Key.Position((uint)index)), held.Section, held.Row) {
-            Heads = held.Section.IsSome && listed.Take(index).Last.Bind(static prior => prior.Section) != held.Section,
-        }).Strict();
+            .DistinctBy(static entry => entry.Stated.Map(static key => (object)key).IfNone(entry.Row))).Strict();
+        Seq<Entry> headed = listed.Zip(Seq(Option<string>.None) + listed.Map(static entry => entry.Section),
+            static (entry, prior) => (entry.Stated, Section: entry.Section.Filter(section => prior != Some(section)), entry.Row))
+            .Map(static (entry, index) => new Entry(entry.Stated.IfNone(() => new Key.Position((uint)index)), entry.Section, entry.Row)).Strict();
         HashMap<Key, Entry> keyed = toHashMap(headed.Map(static entry => (entry.Key, entry)));
-        Seq<Key> keys = headed.Map(static entry => entry.Key);
-        Part.Choose choice = new(keys) {
+        Part.Choose choice = new(headed.Map(static entry => entry.Key)) {
             Hovered = Some<Func<Option<Key>, IO<Unit>>>(hovered => Hovering(keyed, hovered)),
         };
-        View list = new Layers(
-            Optional(headed.MaxBy(static entry => entry.Row.Name.Map(static name => name.Length).IfNone(0) + entry.Row.Keys.Map(static keys => keys.Spelled.Length).IfNone(0)))
-                .Map(widest => new Flex(PhysicalAxis.Horizontal, Labeled(widest.Row, found, culture), Keyed(widest.Row)) { Style = Look.None with { Opacity = Fraction.MinValue } })
-                .IfNone(() => new Flex(PhysicalAxis.Horizontal)),
-            new Scroll(PhysicalAxis.Vertical, new List(PhysicalAxis.Vertical, keys, key => Entered(keyed[key], found, culture)) {
-                Behavior = Behavior.None with { Part = choice },
-            }).Grown());
+        View list = new Scroll(PhysicalAxis.Vertical, new Flex(PhysicalAxis.Vertical, headed.Map(entry => (View)Entered(entry, found, culture))) {
+            Gap = Gap.Row,
+            Behavior = Behavior.None with { Part = choice },
+        }).Grown();
         return new Flex(PhysicalAxis.Vertical,
             Query.Map(static query => (View)new TextField(query) { Form = ControlForm.Search }).ToSeq()
             + Seq(headed.Head.Bind(entry => Preview(entry.Key)).Map(pane => (View)new Fitted(new Flex(PhysicalAxis.Horizontal, list, pane), list)).IfNone(list))) {
@@ -155,7 +151,7 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
 
     private Flex Entered(Entry entry, Search found, CultureInfo culture)
         => new(PhysicalAxis.Vertical,
-            entry.Section.Filter(_ => entry.Heads)
+            entry.Section
                 .Map(static section => (View)new Text(section) { Role = TypeRole.Note, Spoken = Accessible.Derived with { Role = AccessRole.Heading } }).ToSeq()
                 .Add(entry.Row switch {
                     Field<TState, bool> flag => Checked(flag, flag.Member.In(State), found, culture),
@@ -242,7 +238,5 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
         public override Option<IO<Unit>> Read<T>(Offer<TState, T> offer) => None;
     }
 
-    private sealed record Entry(Key Key, Option<string> Section, Row<TState> Row) {
-        public bool Heads { get; init; }
-    }
+    private sealed record Entry(Key Key, Option<string> Section, Row<TState> Row);
 }

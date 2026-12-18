@@ -172,11 +172,16 @@ public sealed class ControlsTests(RasterFixture ui) {
     [Fact]
     public void ACheckedMenuFlagSpeaksAsACheckedBoxWithoutAnExpansionState() {
         Property<Switched, bool> on = Property.Of(static (Switched model) => model.On);
-        Menu<Switched> menu = new([new Field<Switched, bool>(on)], new Snapshot<Switched>([new Switched(On: true)], static (_, _) => unitIO));
+        Group<Switched> section = new(new Field<Switched, bool>(on)) { Name = "Display" };
+        Menu<Switched> menu = new([section], new Snapshot<Switched>([new Switched(On: true)], static (_, _) => unitIO));
 
-        AccessibilityNode box = Assert.Single(ui.Open(menu, new SKSize(240f, 160f)).Spoken[Pane].Flattened, static node => node.Role == AccessRole.CheckBox);
+        Seq<AccessibilityNode> nodes = ui.Open(menu, new SKSize(240f, 160f)).Spoken[Pane].Flattened;
+        AccessibilityNode heading = Assert.Single(nodes, static node => node.Role == AccessRole.Heading);
+        AccessibilityNode box = Assert.Single(nodes, static node => node.Role == AccessRole.CheckBox);
         Assert.True(box.Phase.Has(StyleState.Chosen));
         Assert.True(box.Spoken.Expanded.IsNone);
+        Assert.True(box.Frame.Top >= heading.Frame.Bottom);
+        Assert.True(box.Frame.Height >= ui.Solved.Control);
     }
 
     [Fact]
