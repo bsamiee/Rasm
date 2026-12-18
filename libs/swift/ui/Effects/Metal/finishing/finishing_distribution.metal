@@ -7,8 +7,6 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr metal::sampler distribution_edge(metal::coord::pixel, metal::address::clamp_to_edge);

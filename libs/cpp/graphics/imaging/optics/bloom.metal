@@ -6,8 +6,6 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr metal::sampler linear_clamp(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_edge);

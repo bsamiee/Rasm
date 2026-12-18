@@ -11,8 +11,6 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr constant uint sort_register_limit = 64U;

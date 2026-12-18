@@ -4,8 +4,6 @@
 #include "graphics/shading/fields.h"
 #include "graphics/shading/sampling.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void field_jump_flood_seed(metal::texture2d<short, metal::access::write> labels [[texture(0)]],

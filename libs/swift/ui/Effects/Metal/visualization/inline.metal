@@ -9,8 +9,6 @@
 #include "visualization/comparison.h"
 #include "visualization/visualization.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto reveal_slot(const device float* const slots, const int columns, const int2 limits, const float axis) -> int {

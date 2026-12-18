@@ -16,8 +16,6 @@
 #include "graphics/shading/stars.h"
 #include "surface.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto veiled(const half4 base, const float3 color, const float opacity) -> half4 { return blend_normal_premul(base, premultiply(half4(metal::saturate(float4(color, opacity))))); }
@@ -484,9 +482,8 @@ template <template <bool> class Effect>
     const uint2 pixel [[thread_position_in_grid]]) {
     const uint2 extent(output.get_width(), output.get_height());
     const bool sampled = is_function_constant_defined(sampled_field) && sampled_field;
-    output.write(
-        sampled ? image_applied<Effect<true>>(pixel, extent, source, image, mask, frame, record, colors, limit, 0)
-                : image_applied<Effect<false>>(pixel, extent, source, image, mask, frame, record, colors, limit, 0),
+    output.write(sampled ? image_applied<Effect<true>>(pixel, extent, source, image, mask, frame, record, colors, limit, 0)
+                         : image_applied<Effect<false>>(pixel, extent, source, image, mask, frame, record, colors, limit, 0),
         pixel);
 }
 

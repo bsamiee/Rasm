@@ -6,8 +6,6 @@
 #include "graphics/shading/sampling.h"
 #include "graphics/shading/varying.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[stitchable]] auto edge_source_hue(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 {

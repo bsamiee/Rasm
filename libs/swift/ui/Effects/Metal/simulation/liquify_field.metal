@@ -20,7 +20,6 @@
     const device shader_liquify* const strokes [[buffer(0)]],
     constant uint& count [[buffer(1)]],
     const uint2 gid [[thread_position_in_grid]]) {
-#pragma METAL fp math_mode(relaxed)
     constexpr metal::sampler linear(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
     const float2 extent = float2(output.get_width(), output.get_height());
     const auto mirrored = [&](const float2 point) {

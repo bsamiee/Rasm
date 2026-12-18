@@ -2,8 +2,6 @@
 
 #include <metal_stdlib>
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto cell_at(const float2 point, const float cell_size, const uint2 grid) -> uint2 {

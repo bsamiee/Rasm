@@ -3,8 +3,6 @@
 #include "effect.h"
 #include "materials/material_field.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 template <typename Pattern>

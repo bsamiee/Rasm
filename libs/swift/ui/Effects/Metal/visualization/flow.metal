@@ -5,8 +5,6 @@
 #include "simulation/particle_flow.h"
 #include "visualization/visualization.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Flow_emitter {

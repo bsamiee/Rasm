@@ -3,8 +3,6 @@
 #include "graphics/shading/aperture.h"
 #include "graphics/shading/instantiation.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Pair_textures {

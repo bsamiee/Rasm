@@ -8,8 +8,6 @@
 #include "graphics/shading/fields.h"
 #include "graphics/shading/hash.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto swiftui_rect_center(const float4 bounds) -> float2 { return bounds.xy + 0.5F * bounds.zw; }

@@ -9,8 +9,6 @@
 #include "graphics/shading/scatter.h"
 #include "graphics/shading/varying.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 namespace {
 
 // --- [MODELS] --------------------------------------------------------------------------

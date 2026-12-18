@@ -7,8 +7,6 @@
 #include "graphics/shading/sampling.h"
 #include "visualization/visualization.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr constant float sqrt_three = 1.7320508075688772F;

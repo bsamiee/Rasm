@@ -2,8 +2,6 @@
 
 #include "graphics/shading/primitives.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constant bool radiance_merges [[function_constant(0)]];

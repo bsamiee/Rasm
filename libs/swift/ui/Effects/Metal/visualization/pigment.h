@@ -5,8 +5,6 @@
 #include "graphics/shading/fields.h"
 #include "graphics/shading/noise.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constant bool has_dry_substrate [[function_constant(0)]];

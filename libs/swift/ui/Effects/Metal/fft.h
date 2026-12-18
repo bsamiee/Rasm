@@ -4,8 +4,6 @@
 
 #include "simulation/packs.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr constant uint fft_sixteenth_turns = 8U;
@@ -50,17 +48,11 @@ static inline auto fft_synthesized(const Wave wave, metal::integral_constant<uin
     return collected(joined, metal::make_integer_sequence<uint, Count>{});
 }
 
-static inline auto fft_unit_mul(const float2 first, const float2 second) -> float2 {
-    return float2(first.x * second.x - first.y * second.y, first.x * second.y + first.y * second.x);
-}
+static inline auto fft_unit_mul(const float2 first, const float2 second) -> float2 { return float2(first.x * second.x - first.y * second.y, first.x * second.y + first.y * second.x); }
 
-static inline auto fft_powers(const float2, metal::integral_constant<uint, 1U>) -> metal::array<float2, 1U> {
-    return {{float2(1.0F, 0.0F)}};
-}
+static inline auto fft_powers(const float2, metal::integral_constant<uint, 1U>) -> metal::array<float2, 1U> { return {{float2(1.0F, 0.0F)}}; }
 
-static inline auto fft_powers(const float2 step, metal::integral_constant<uint, 2U>) -> metal::array<float2, 2U> {
-    return {{float2(1.0F, 0.0F), step}};
-}
+static inline auto fft_powers(const float2 step, metal::integral_constant<uint, 2U>) -> metal::array<float2, 2U> { return {{float2(1.0F, 0.0F), step}}; }
 
 template <uint Count>
 static inline auto fft_powers(const float2 step, metal::integral_constant<uint, Count>) -> metal::array<float2, Count> {
@@ -90,9 +82,7 @@ static inline auto fft_butterfly(const uint at, const Load load, metal::false_ty
 
 template <bool Inverse, uint Size, uint Span, uint Radix, typename Load, typename Keep>
 static inline auto fft_stage(const uint lane, const Load load, const Keep keep) -> void {
-    const auto butterfly = [&](const uint turn) {
-        return fft_butterfly<Inverse, Size, Span, Radix>(lane + turn * (Size / 16U), load, metal::bool_constant<Span == 1U>{});
-    };
+    const auto butterfly = [&](const uint turn) { return fft_butterfly<Inverse, Size, Span, Radix>(lane + turn * (Size / 16U), load, metal::bool_constant<Span == 1U>{}); };
     const auto waves = collected(butterfly, metal::make_integer_sequence<uint, 16U / Radix>{});
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     const auto spread = [&](const uint index) {

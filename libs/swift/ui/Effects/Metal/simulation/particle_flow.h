@@ -2,8 +2,6 @@
 
 #include "graphics/shading/noise.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Texture, typename Point>

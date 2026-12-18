@@ -6,8 +6,6 @@
 #include "graphics/shading/instantiation.h"
 #include "graphics/shading/primitives.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto depth_at(const metal::texture2d<float, metal::access::read> depth, const uint2 p) -> float { return depth.read(p).r; }

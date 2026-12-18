@@ -5,8 +5,6 @@
 #include "graphics/shading/optics.h"
 #include "materials/finish_lighting.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr constant float ocean_gravity = 9.80665F;

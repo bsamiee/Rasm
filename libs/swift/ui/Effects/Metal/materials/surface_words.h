@@ -5,8 +5,6 @@
 #include "graphics/shading/color.h"
 #include "graphics/shading/primitives.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr constant float material_sqrt_three = 1.7320508075688772F;

@@ -3,8 +3,6 @@
 #include "graphics/imaging/optics/tone.h"
 #include "graphics/shading/primitives.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr metal::sampler linear_clamp(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_edge);

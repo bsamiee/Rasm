@@ -11,8 +11,6 @@
 #include "visualization/pigment.h"
 #include "visualization/visualization.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Glyph_vertex {

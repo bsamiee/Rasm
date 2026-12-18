@@ -5,8 +5,6 @@
 #include "graphics/shading/color.h"
 #include "graphics/shading/perceptual.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto compare_vector(const float4 pixel, const metal_display_encoding encoding) -> float4 {

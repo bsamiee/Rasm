@@ -11,8 +11,6 @@
 #include "graphics/shading/hash.h"
 #include "graphics/shading/primitives.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 enum class Threshold : uint { bayer, gradient, white, blue };
@@ -48,8 +46,8 @@ struct Film_damage {
         const float2 origin = window.xy - canvas * 0.5F;
         const float4 scratched = film_damage(color, float2(pixel) + 0.5F + origin, canvas, record.marks, [&](const Spot_parameters spot, const uint index, const float2 offset) {
             const shader_scatter placement = index == 0U ? record.specks : index == 1U ? record.dirt : record.blotches;
-            const auto read = scatter_reader(placement, site.place(), [&](const float2 sample) { return at.clamped(sample); }, site.bounds.xy - origin * site.pixel,
-                metal::min(canvas.x, canvas.y) * site.pixel);
+            const auto read =
+                scatter_reader(placement, site.place(), [&](const float2 sample) { return at.clamped(sample); }, site.bounds.xy - origin * site.pixel, metal::min(canvas.x, canvas.y) * site.pixel);
             return spots(spot, placement.elements, offset, canvas, read);
         });
         return site.shown(record.flutter.depth > 0.0F ? flicker(scratched, record.flutter) : scratched);

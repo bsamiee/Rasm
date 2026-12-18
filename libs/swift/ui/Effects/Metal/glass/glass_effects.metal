@@ -3,8 +3,6 @@
 #include "graphics/shading/blend.h"
 #include "graphics/shading/fields.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto glass_edged(const Site at, const float4 through, const float4 transmission, const float3 edge) -> float4 {

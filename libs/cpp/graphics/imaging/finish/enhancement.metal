@@ -1,14 +1,11 @@
 #include <metal_stdlib>
 
+#include "graphics/effects/enhancement.h"
 #include "graphics/imaging/finish/enhancement.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/projections.h"
 #include "graphics/shading/sampling.h"
-
-#pragma METAL fp math_mode(relaxed)
-
-#include "graphics/effects/enhancement.h"
 
 // --- [GUIDED_FILTER] -------------------------------------------------------------------
 

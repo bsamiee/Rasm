@@ -6,9 +6,6 @@
 #include "graphics/shading/primitives.h"
 #include "overlay_frame.h"
 
-#pragma METAL fp math_mode(relaxed)
-#pragma METAL fp contract(on)
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constant uint zone_appearance_mode [[function_constant(0)]];

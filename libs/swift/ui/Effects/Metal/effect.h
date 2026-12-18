@@ -11,8 +11,6 @@
 #include "graphics/shading/primitives.h"
 #include "surface.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Site {
@@ -127,10 +125,12 @@ template <typename Effect, typename At>
 }
 
 template <typename Effect, typename At>
-[[gnu::always_inline]] static inline auto applied(
-    const At at, const device void* const record, const int size, const metal::texture2d<half> mask, const device void* const limit, const int limit_size) -> half4 {
+[[gnu::always_inline]] static inline auto applied(const At at, const device void* const record, const int size, const metal::texture2d<half> mask, const device void* const limit, const int limit_size)
+    -> half4 {
     const auto missing = [&] { return at.center(); };
-    const auto held = [&](const Effect effect) { return load_record<shader_limit>(limit, limit_size, missing, [&](const shader_limit found) { return limited(effect, at, share_of(at, found, mask)); }); };
+    const auto held = [&](const Effect effect) {
+        return load_record<shader_limit>(limit, limit_size, missing, [&](const shader_limit found) { return limited(effect, at, share_of(at, found, mask)); });
+    };
     return load_record<Effect>(record, size, missing, held);
 }
 
@@ -138,16 +138,7 @@ template <typename Effect, typename At>
 
 [[gnu::always_inline]] static inline auto view_site(
     const float2 position, const half4 color, const float4 bounds, const device uchar* const payload, const device half4* const palette, const metal::texture2d<half> image) -> Site {
-    return {
-        bounds,
-        position,
-        swiftui_pixel_width(position),
-        swiftui_display_encoding(palette[0], palette[1]),
-        color,
-        palette + 2,
-        payload,
-        image
-    };
+    return {bounds, position, swiftui_pixel_width(position), swiftui_display_encoding(palette[0], palette[1]), color, palette + 2, payload, image};
 }
 
 template <typename Effect, typename At>

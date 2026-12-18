@@ -2,8 +2,6 @@
 
 #include "coverage.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void trail_agents_seed(device float4* const agents [[buffer(0)]],

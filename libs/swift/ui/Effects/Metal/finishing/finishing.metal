@@ -4,8 +4,6 @@
 #include "graphics/effects/finishing.h"
 #include "graphics/effects/finishing_operations.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 enum class Gain_channels : uint { rgb, luminance };

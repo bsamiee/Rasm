@@ -12,8 +12,6 @@
 #include "graphics/shading/primitives.h"
 #include "surface.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto weighed(const half4 color, const float weight) -> metal::float2x4 { return weight * metal::float2x4(float4(color), float4(1.0F)); }
@@ -105,7 +103,8 @@ struct Directional_blur {
 
     auto operator()(const Layer_site at) const -> half4 {
         return record.radius >= 0.25F
-                   ? displayed(at, blur_streak(linear_taps(at, shader_blur_edge_clamp), at.site.position, blur_direction(record, at.site.position, at.site.bounds), at.site.pixel, record.taper, record.taps))
+                   ? displayed(
+                         at, blur_streak(linear_taps(at, shader_blur_edge_clamp), at.site.position, blur_direction(record, at.site.position, at.site.bounds), at.site.pixel, record.taper, record.taps))
                    : at.center();
     }
 };
@@ -115,8 +114,9 @@ struct Spectral_blur {
 
     auto operator()(const Layer_site at) const -> half4 {
         const auto sample = linear_taps(at, shader_blur_edge_clamp);
-        return metal::length_squared(record.axis) >= 0.01F ? displayed(at, blur_spectral([sample](const float2 point) { return sample(point, 1.0F)[0]; }, at.site.position, record.axis, at.site.pixel, record.taps))
-                                                           : at.center();
+        return metal::length_squared(record.axis) >= 0.01F
+                   ? displayed(at, blur_spectral([sample](const float2 point) { return sample(point, 1.0F)[0]; }, at.site.position, record.axis, at.site.pixel, record.taps))
+                   : at.center();
     }
 };
 
@@ -258,8 +258,9 @@ struct Chromatic_fringe {
         const float2 axis = metal::any(record.axis != 0.0F) ? record.axis : radius > 0.0F ? radial * (metal::fast::powr(radius * M_SQRT1_2_F, record.order) / radius) : float2(0.0F);
         const float2 shift = record.separation * axis;
         const auto sample = linear_taps(at, shader_blur_edge_clamp);
-        return metal::length_squared(shift) >= 0.01F ? displayed(at, blur_spectral([sample](const float2 point) { return sample(point, 1.0F)[0]; }, at.site.position, shift, at.site.pixel, record.taps))
-                                                     : at.center();
+        return metal::length_squared(shift) >= 0.01F
+                   ? displayed(at, blur_spectral([sample](const float2 point) { return sample(point, 1.0F)[0]; }, at.site.position, shift, at.site.pixel, record.taps))
+                   : at.center();
     }
 };
 

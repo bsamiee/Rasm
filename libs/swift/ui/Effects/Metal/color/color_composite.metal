@@ -14,8 +14,6 @@
 #include "graphics/shading/perceptual.h"
 #include "graphics/shading/primitives.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Grade>
@@ -223,8 +221,7 @@ struct Clarity {
             const float2 total = float2(center_log, 1.0F) + inner + outer;
             const float detail = center_log - total.x / total.y;
             const auto eased = [&](const float2 band) {
-                return band.x < band.y && metal::all(metal::isfinite(band)) ? metal::smoothstep(band.x, band.y, center_log)
-                                                                            : metal::step(metal::isfinite(band.x) ? band.x : band.y, center_log);
+                return band.x < band.y && metal::all(metal::isfinite(band)) ? metal::smoothstep(band.x, band.y, center_log) : metal::step(metal::isfinite(band.x) ? band.x : band.y, center_log);
             };
             const float midtone = eased(record.tone.xy) * (1.0F - eased(record.tone.zw));
             const float shaped = detail / (1.0F + metal::abs(detail));

@@ -3,8 +3,6 @@
 #include "coverage.h"
 #include "graphics/effects/procedural.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <int... D>

@@ -5,8 +5,6 @@
 #include "graphics/shading/noise.h"
 #include "materials/surface_words.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto leading_shares(const float3 weight) -> float3 {

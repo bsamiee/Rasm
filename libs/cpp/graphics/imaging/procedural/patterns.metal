@@ -8,8 +8,6 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 namespace {

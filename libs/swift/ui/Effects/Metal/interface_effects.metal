@@ -6,8 +6,6 @@
 #include "graphics/shading/noise.h"
 #include "graphics/shading/optics.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 enum class Veil_light : uint { sampled, mapped };

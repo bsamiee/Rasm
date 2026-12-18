@@ -4,8 +4,6 @@
 #include "graphics/shading/noise.h"
 #include "materials/finish_lighting.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 enum class Bond : uint { running, flemish, herringbone, patterned };

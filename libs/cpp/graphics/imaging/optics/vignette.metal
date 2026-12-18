@@ -5,8 +5,6 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/projections.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 namespace {

@@ -8,8 +8,6 @@
 #include "graphics/shading/filter.h"
 #include "graphics/shading/optics.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Blur_footprint {

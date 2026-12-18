@@ -124,7 +124,7 @@ ARCHS = arm64
 MACOSX_DEPLOYMENT_TARGET = 27.0
 SWIFT_OPTIMIZATION_LEVEL[config=Release] = -Osize
 MTL_ENABLE_DEBUG_INFO[config=Debug] = INCLUDE_SOURCE
-MTL_MATH_MODE[target=<Target>] = RELAXED
+MTL_MATH_FP32_FUNCTIONS[target=<Target>] = FAST
 ```
 
 - App projects set an app xcconfig as each configuration's file, which `#include`s the shared one, so a row sits in one of them alone

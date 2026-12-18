@@ -8,9 +8,6 @@
 #include "graphics/shading/sampling.h"
 #include "overlay_frame.h"
 
-#pragma METAL fp math_mode(relaxed)
-#pragma METAL fp contract(on)
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constant uint window_proxy_mode [[function_constant(0)]];

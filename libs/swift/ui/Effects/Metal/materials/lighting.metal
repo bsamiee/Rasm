@@ -16,8 +16,6 @@
 #include "graphics/shading/sampling.h"
 #include "surface.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr constant metal::float2x2 eighth_turn(float2(M_SQRT1_2_F), float2(-M_SQRT1_2_F, M_SQRT1_2_F));

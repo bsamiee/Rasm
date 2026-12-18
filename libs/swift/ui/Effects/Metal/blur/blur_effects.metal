@@ -11,8 +11,6 @@
 #include "graphics/shading/optics.h"
 #include "graphics/shading/sampling.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 namespace {
@@ -199,7 +197,8 @@ struct Spectral {
 
     auto filtered(const Blur_surface surface, const float) const -> float4 {
         const auto sample = surface.taps(shader_blur_edge_clamp);
-        return blur_spectral([&](const float2 point) __attribute__((always_inline)) { return surface.srgb(sample(point, 1.0F)[0]); }, surface.position(), record.axis, surface.frame.pixel_length, record.taps);
+        return blur_spectral(
+            [&](const float2 point) __attribute__((always_inline)) { return surface.srgb(sample(point, 1.0F)[0]); }, surface.position(), record.axis, surface.frame.pixel_length, record.taps);
     }
 };
 

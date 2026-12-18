@@ -3,8 +3,6 @@
 #include "graphics/shading/primitives.h"
 #include "obstacles.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constant bool fluid_swirls [[function_constant(0)]];

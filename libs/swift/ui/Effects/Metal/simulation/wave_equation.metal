@@ -3,8 +3,6 @@
 #include "graphics/shading/primitives.h"
 #include "obstacles.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto axial_heights(const metal::texture2d<float, metal::access::read> field, const uint2 at) -> float4 {

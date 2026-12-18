@@ -9,8 +9,6 @@
 #include "visualization/comparison.h"
 #include "visualization/visualization.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto heat_value(const metal::texture2d<float, metal::access::read> field, const float2 at, const float fallback) -> float {

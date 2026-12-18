@@ -10,8 +10,6 @@
 #include "graphics/shading/perceptual.h"
 #include "materials/surface_words.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Backdrop_site {

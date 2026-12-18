@@ -3,8 +3,6 @@
 #include "graphics/shading/color.h"
 #include "graphics/shading/primitives.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void learned_tone_predict(metal::texture3d<float, metal::access::write> gain [[texture(0)]],

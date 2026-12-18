@@ -4,8 +4,6 @@
 #include "graphics/shading/hash.h"
 #include "graphics/shading/noise.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Drop_hit {

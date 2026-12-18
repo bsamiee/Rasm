@@ -9,8 +9,6 @@
 #include "graphics/shading/primitives.h"
 #include "materials/finish_lighting.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto reflected_surface(const Site at, const half4 base, const float3 reflection) -> half4 {

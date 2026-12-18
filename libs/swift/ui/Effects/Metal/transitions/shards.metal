@@ -1,8 +1,6 @@
 #include "coverage.h"
 #include "graphics/effects/pair.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constant bool shard_manual_filtering [[function_constant(0)]];

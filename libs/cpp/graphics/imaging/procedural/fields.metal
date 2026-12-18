@@ -6,8 +6,6 @@
 #include "graphics/shading/scatter.h"
 #include "graphics/shading/varying.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void distance(metal::texture2d<float, metal::access::write> output [[texture(0)]],

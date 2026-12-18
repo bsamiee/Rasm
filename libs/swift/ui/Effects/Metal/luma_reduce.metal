@@ -2,8 +2,6 @@
 
 #include "graphics/effects/coverage.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr constant uint luma_max_simdgroups = 32U;

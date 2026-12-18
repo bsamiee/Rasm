@@ -6,8 +6,6 @@
 #include "graphics/shading/noise.h"
 #include "graphics/shading/primitives.h"
 
-#pragma METAL fp math_mode(relaxed)
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Read>
