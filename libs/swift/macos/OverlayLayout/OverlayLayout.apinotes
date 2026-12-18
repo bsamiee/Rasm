@@ -187,6 +187,18 @@ Tags:
     SwiftName: burnEmberWidth
   - Name: shadow_offset
     SwiftName: shadowOffset
+  - Name: genie_near
+    SwiftName: genieNear
+  - Name: genie_far
+    SwiftName: genieFar
+  - Name: genie_fade_start
+    SwiftName: genieFadeStart
+  - Name: grain_size
+    SwiftName: grainSize
+  - Name: burn_directional_share
+    SwiftName: burnDirectionalShare
+  - Name: pixel_block_growth
+    SwiftName: pixelBlockGrowth
 - Name: overlay_window_proxy_instance
   SwiftName: WindowProxyInstance
   Fields:

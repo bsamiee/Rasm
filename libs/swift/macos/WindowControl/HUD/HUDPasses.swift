@@ -143,6 +143,21 @@ enum HUDShaderPass: Hashable, Sendable {
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct WindowProxyStyle: Codable, Equatable, Sendable {
+    public struct GenieTiming: Codable, Equatable, Sendable {
+        public var near: ClosedRange<Float>
+        public var far: ClosedRange<Float>
+        public var fadeStart: Float
+
+        public init(near: ClosedRange<Float> = 0...0.55, far: ClosedRange<Float> = 0.35...1, fadeStart: Float = 0.85) { (self.near, self.far, self.fadeStart) = (near, far, fadeStart) }
+    }
+
+    public struct RevealPattern: Codable, Equatable, Sendable {
+        public var grainSize: Float
+        public var burnDirectionalShare: Float
+
+        public init(grainSize: Float = 0, burnDirectionalShare: Float = 0.35) { (self.grainSize, self.burnDirectionalShare) = (grainSize, burnDirectionalShare) }
+    }
+
     public static let standard = Self()
 
     public var rimColor = SIMD4<Float>(1, 1, 1, 0.35)
@@ -157,6 +172,9 @@ public struct WindowProxyStyle: Codable, Equatable, Sendable {
     public var edgePeekExtent: Float = 12
     public var feather: Float = 0.18
     public var shadowPad: Float = 12
+    public var genieTiming: GenieTiming?
+    public var revealPattern: RevealPattern?
+    public var pixelBlockGrowth: Float?
 
     public init() {}
 
@@ -255,9 +273,15 @@ struct WindowProxyPassInput: Equatable {
     var flags = WindowProxyFlags.continuousCorners
 
     func abi(in viewport: HUDOverlayViewport) -> WindowProxyUniforms {
-        WindowProxyUniforms(
+        let timing = style.genieTiming ?? .init()
+        let pattern = style.revealPattern ?? .init()
+        func limits(_ interval: ClosedRange<Float>) -> SIMD2<Float> { SIMD2(unit(interval.lowerBound), unit(interval.upperBound)) }
+        func unit(_ value: Float) -> Float { min(1, clampedHUDMetric(value)) }
+        return WindowProxyUniforms(
             viewport: viewport.abi, rimColor: style.rimColor, shadowColor: style.shadowColor, burnColor: style.burnColor, shadowFeather: style.shadowFeather, rimWidth: style.rimWidth,
-            hdrBoost: style.hdrBoost, burnEmberWidth: style.burnEmberWidth, shadowOffset: style.shadowOffset, mode: mode.shaderValue, flags: flags)
+            hdrBoost: style.hdrBoost, burnEmberWidth: style.burnEmberWidth, shadowOffset: style.shadowOffset, mode: mode.shaderValue, flags: flags, genieNear: limits(timing.near),
+            genieFar: limits(timing.far), genieFadeStart: unit(timing.fadeStart), grainSize: clampedHUDMetric(pattern.grainSize), burnDirectionalShare: unit(pattern.burnDirectionalShare),
+            pixelBlockGrowth: clampedHUDMetric(style.pixelBlockGrowth ?? 8))
     }
 }
 

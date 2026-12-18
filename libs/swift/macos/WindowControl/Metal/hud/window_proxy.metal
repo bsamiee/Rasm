@@ -5,6 +5,7 @@
 #include "graphics/shading/fields.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/projections.h"
+#include "graphics/shading/sampling.h"
 #include "overlay_frame.h"
 
 #pragma METAL fp math_mode(relaxed)
@@ -14,6 +15,19 @@
 
 constant uint window_proxy_mode [[function_constant(0)]];
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto proxy_mode(const overlay_window_proxy_uniforms uniforms, const overlay_window_proxy_flags flags) -> uint {
+    const uint requested = is_function_constant_defined(window_proxy_mode) ? window_proxy_mode : uint(uniforms.mode);
+    const bool reduced = ((uniforms.flags | flags) & overlay_window_proxy_flags_reduce_motion) != 0U;
+    return metal::select(requested, uint(overlay_window_proxy_mode_card), reduced && requested != overlay_window_proxy_mode_edge_peek);
+}
+
+static inline auto proxy_phase(const float progress, const float2 interval) -> float {
+    const float elapsed = metal::saturate(safe_div(progress - interval.x, interval.y - interval.x));
+    return interval.x < interval.y ? elapsed * elapsed * (3.0F - 2.0F * elapsed) : metal::step(interval.x, progress);
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[vertex]] auto window_control_window_proxy_vertex(const uint vertex_id [[vertex_id]],
@@ -21,8 +35,7 @@ constant uint window_proxy_mode [[function_constant(0)]];
     constant overlay_window_proxy_uniforms& uniforms [[buffer(0)]],
     const device overlay_window_proxy_instance* const instances [[buffer(1)]]) -> Overlay_vertex_out {
     const overlay_window_proxy_instance inst = instances[instance_id];
-    const uint active_mode = is_function_constant_defined(window_proxy_mode) ? window_proxy_mode : uint(uniforms.mode);
-    const bool use_union = active_mode == overlay_window_proxy_mode_genie;
+    const bool use_union = proxy_mode(uniforms, inst.flags) == overlay_window_proxy_mode_genie;
     const float2 min_pt = metal::select(inst.bounds.xy, metal::min(inst.bounds.xy, inst.target_bounds.xy), use_union);
     const float2 max_pt = metal::select(inst.bounds.xy + inst.bounds.zw, metal::max(inst.bounds.xy + inst.bounds.zw, inst.target_bounds.xy + inst.target_bounds.zw), use_union);
     const float shadow_extent = metal::select(0.0F,
@@ -41,8 +54,7 @@ constant uint window_proxy_mode [[function_constant(0)]];
     const bool reduce_transparency = ((inst.flags | uniforms.flags) & overlay_window_proxy_flags_reduce_transparency) != 0U;
     const bool continuous = ((inst.flags | uniforms.flags) & overlay_window_proxy_flags_continuous_corners) != 0U;
     const bool is_hovered_or_selected = (inst.flags & (overlay_window_proxy_flags_hovered | overlay_window_proxy_flags_selected)) != 0U;
-    const uint requested_mode = is_function_constant_defined(window_proxy_mode) ? window_proxy_mode : uint(uniforms.mode);
-    const uint active_mode = metal::select(requested_mode, uint(overlay_window_proxy_mode_card), reduce_motion && requested_mode != overlay_window_proxy_mode_edge_peek);
+    const uint active_mode = proxy_mode(uniforms, inst.flags);
 
     const float p = metal::saturate(inst.progress);
     const float2 bounds_size = metal::max(inst.bounds.zw, float2(1.0F));
@@ -58,29 +70,25 @@ constant uint window_proxy_mode [[function_constant(0)]];
     const auto mirror = [=](const float t) { return metal::select(t, 1.0F - t, mirrored); };
     const auto along = [&] { return mirror(oriented(uv).y); };
     const auto funneled = [&] {
-        const float2 phases = metal::smoothstep(float2(0.0F, 0.35F), float2(0.55F, 1.0F), float2(p));
+        const float2 phases = float2(proxy_phase(p, uniforms.genie_near), proxy_phase(p, uniforms.genie_far));
         const float4 target_uv = (float4(inst.target_bounds.xy, inst.target_bounds.xy + inst.target_bounds.zw) - inst.bounds.xyxy) * inv_size.xyxy;
         const float target_near = mirror(oriented(metal::select(target_uv.zw, target_uv.xy, mirrored)).y);
         const float2 ends = metal::mix(float2(1.0F, 0.0F), float2(target_near), phases).yx;
         const float center = oriented(0.5F * (target_uv.xy + target_uv.zw)).x;
         const float scale = oriented(metal::max(inst.target_bounds.zw, float2(1.0F)) * inv_size).x;
-        const Funnel_sample warped = funnel_source(float2(oriented(uv).x, along()), ends, center, [&](const float y) -> Funnel_section {
-            const float funnel = 0.5F - 0.5F * metal::fast::cospi(metal::saturate(y));
-            return {center, metal::mix(1.0F, scale, funnel * phases.x)};
+        const Funnel_sample warped = funnel_source(float2(oriented(uv).x, along()), ends, 0.5F, [&](const float y) -> Funnel_section {
+            const float share = phases.x * (0.5F - 0.5F * metal::fast::cospi(metal::saturate(y)));
+            return {metal::mix(0.5F, center, share), metal::mix(1.0F, scale, share)};
         });
         return oriented(float2(warped.point.x, mirror(warped.point.y)));
     };
     const auto blocked = [&] {
-        const float2 cell = metal::min(metal::max(inst.pixel_block_size * (1.0F + p * 8.0F), 1.0F) * inv_size, 1.0F);
+        const float2 cell = metal::min(metal::max(inst.pixel_block_size * (1.0F + p * uniforms.pixel_block_growth), in.inv_pixel_scale) * inv_size, 1.0F);
         return (metal::floor(uv / cell) + 0.5F) * cell;
     };
     const bool is_genie = active_mode == overlay_window_proxy_mode_genie;
-    const float2 sample_uv = is_genie ? funneled() : active_mode == overlay_window_proxy_mode_pixelate ? blocked() : uv;
-    const float2 atlas_uv = inst.uv_bounds.xy + metal::saturate(sample_uv) * inst.uv_bounds.zw;
+    const float2 sample_uv = p <= 0.0F ? uv : is_genie ? funneled() : active_mode == overlay_window_proxy_mode_pixelate ? blocked() : uv;
     const bool textured = !is_function_constant_defined(window_proxy_mode) || window_proxy_mode != overlay_window_proxy_mode_edge_peek;
-    constexpr metal::sampler linear_zero(metal::filter::linear, metal::address::clamp_to_zero);
-    const half4 sampled = textured ? proxy_texture.sample(linear_zero, atlas_uv) : half4(0.0H);
-
     const float2 proxy_local = metal::select(local, (sample_uv - 0.5F) * bounds_size, is_genie);
     const auto distance = [&](const float2 at) __attribute__((always_inline)) { return sdf_shape_distance(at, half_size, inst.corner_radii, continuous); };
     const float d = distance(proxy_local);
@@ -92,8 +100,9 @@ constant uint window_proxy_mode [[function_constant(0)]];
     const float soft = metal::max(inst.feather, 0.05F);
     const float thresh = metal::mix(-soft, 1.0F + soft, p);
     const auto reveal = [=](const float field) { return half(metal::smoothstep(thresh - soft, thresh + soft, field)); };
+    const auto grain = [&] { return ign_dither(metal::floor(offset / metal::max(uniforms.grain_size, in.inv_pixel_scale))); };
     const auto burned = [&] {
-        const float field = ign_dither(in.position.xy) * 0.65F + (1.0F - metal::saturate(along())) * 0.35F;
+        const float field = metal::mix(grain(), 1.0F - metal::saturate(along()), uniforms.burn_directional_share);
         const float ember_half_w = soft * metal::max(uniforms.burn_ember_width, 1e-3F);
         const float2 edges = metal::smoothstep(float2(thresh - ember_half_w, thresh), float2(thresh, thresh + ember_half_w), float2(field));
         return half2(reveal(field) * simple_fade, half(edges.x * (1.0F - edges.y)) * half(p > 0.0F && p < 1.0F));
@@ -116,9 +125,9 @@ constant uint window_proxy_mode [[function_constant(0)]];
         case overlay_window_proxy_mode_pixelate:
             return half2(simple_fade, 0.0H);
         case overlay_window_proxy_mode_genie:
-            return half2(half(1.0F - metal::smoothstep(0.85F, 1.0F, p)), 0.0H);
+            return half2(half(1.0F - proxy_phase(p, float2(uniforms.genie_fade_start, 1.0F))), 0.0H);
         case overlay_window_proxy_mode_dissolve:
-            return half2(reveal(ign_dither(in.position.xy)) * simple_fade, 0.0H);
+            return half2(reveal(grain()) * simple_fade, 0.0H);
         case overlay_window_proxy_mode_burn:
             return burned();
         case overlay_window_proxy_mode_wipe:
@@ -131,10 +140,21 @@ constant uint window_proxy_mode [[function_constant(0)]];
     }();
     const half opacity = overlay_effective_alpha(half(metal::saturate(inst.opacity)), reduce_transparency);
     const half active_mask = mode_mask * opacity;
-    const half4 base_proxy = sampled * clip_mask * active_mask;
+    const auto proxy_fill = [&] {
+        constexpr metal::sampler linear(metal::filter::linear, metal::address::clamp_to_edge);
+        const float2 inset = metal::min(0.5F / float2(texture_extent(proxy_texture)), 0.5F * inst.uv_bounds.zw);
+        const auto captured = [&](const float2 at) {
+            const float2 atlas_uv = inst.uv_bounds.xy + metal::clamp(at * inst.uv_bounds.zw, inset, inst.uv_bounds.zw - inset);
+            return proxy_texture.sample(linear, atlas_uv, metal::level(0.0F));
+        };
+        const half4 source = captured(sample_uv);
+        const half blend = half(p * (2.0F - p));
+        const half4 color = active_mode == overlay_window_proxy_mode_pixelate && p > 0.0F ? metal::mix(captured(uv), source, blend) : source;
+        return color * clip_mask * active_mask;
+    };
     const half hdr = metal::select(1.0H, half(1.0F + uniforms.hdr_boost), active_mode == overlay_window_proxy_mode_burn);
     const half4 accent = premultiply(half4(half3(uniforms.burn_color.rgb) * hdr, half(uniforms.burn_color.a)), accent_mask * clip_mask * opacity);
-    const half4 proxy_premul = blend_normal_premul(base_proxy, accent);
+    const half4 proxy_premul = blend_normal_premul(textured && clip_mask > 0.0H && active_mask > 0.0H ? proxy_fill() : half4(0.0H), accent);
 
     const half4 rim_premul = premultiply(half4(uniforms.rim_color), rim_mask * active_mask);
     const bool shadowed = uniforms.shadow_color.a > 0.0F && clip_mask < 1.0H && active_mask > 0.0H;

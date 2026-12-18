@@ -218,6 +218,12 @@ typedef struct overlay_window_proxy_uniforms {
     simd_float2 shadow_offset;
     overlay_window_proxy_mode mode;
     overlay_window_proxy_flags flags;
+    simd_float2 genie_near;
+    simd_float2 genie_far;
+    float genie_fade_start;
+    float grain_size;
+    float burn_directional_share;
+    float pixel_block_growth;
 } overlay_window_proxy_uniforms;
 
 typedef struct overlay_window_proxy_instance {
@@ -354,7 +360,7 @@ static_assert(__builtin_offsetof(overlay_focus_border_instance, rail_span) == 10
 static_assert(__builtin_offsetof(overlay_focus_border_instance, alignment) == 104U, "overlay_focus_border_instance.alignment offset");
 static_assert(__builtin_offsetof(overlay_focus_border_instance, flags) == 108U, "overlay_focus_border_instance.flags offset");
 
-static_assert(sizeof(overlay_window_proxy_uniforms) == 96U, "overlay_window_proxy_uniforms size");
+static_assert(sizeof(overlay_window_proxy_uniforms) == 128U, "overlay_window_proxy_uniforms size");
 static_assert(alignof(overlay_window_proxy_uniforms) == 16U, "overlay_window_proxy_uniforms alignment");
 static_assert(__builtin_offsetof(overlay_window_proxy_uniforms, viewport) == 0U, "overlay_window_proxy_uniforms.viewport offset");
 static_assert(__builtin_offsetof(overlay_window_proxy_uniforms, rim_color) == 16U, "overlay_window_proxy_uniforms.rim_color offset");
@@ -367,6 +373,12 @@ static_assert(__builtin_offsetof(overlay_window_proxy_uniforms, burn_ember_width
 static_assert(__builtin_offsetof(overlay_window_proxy_uniforms, shadow_offset) == 80U, "overlay_window_proxy_uniforms.shadow_offset offset");
 static_assert(__builtin_offsetof(overlay_window_proxy_uniforms, mode) == 88U, "overlay_window_proxy_uniforms.mode offset");
 static_assert(__builtin_offsetof(overlay_window_proxy_uniforms, flags) == 92U, "overlay_window_proxy_uniforms.flags offset");
+static_assert(__builtin_offsetof(overlay_window_proxy_uniforms, genie_near) == 96U, "overlay_window_proxy_uniforms.genie_near offset");
+static_assert(__builtin_offsetof(overlay_window_proxy_uniforms, genie_far) == 104U, "overlay_window_proxy_uniforms.genie_far offset");
+static_assert(__builtin_offsetof(overlay_window_proxy_uniforms, genie_fade_start) == 112U, "overlay_window_proxy_uniforms.genie_fade_start offset");
+static_assert(__builtin_offsetof(overlay_window_proxy_uniforms, grain_size) == 116U, "overlay_window_proxy_uniforms.grain_size offset");
+static_assert(__builtin_offsetof(overlay_window_proxy_uniforms, burn_directional_share) == 120U, "overlay_window_proxy_uniforms.burn_directional_share offset");
+static_assert(__builtin_offsetof(overlay_window_proxy_uniforms, pixel_block_growth) == 124U, "overlay_window_proxy_uniforms.pixel_block_growth offset");
 
 static_assert(sizeof(overlay_window_proxy_instance) == 96U, "overlay_window_proxy_instance size");
 static_assert(alignof(overlay_window_proxy_instance) == 16U, "overlay_window_proxy_instance alignment");

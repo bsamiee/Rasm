@@ -40,14 +40,20 @@ internal import Testing
     }
 
     @Test(arguments: WindowProxyMode.allCases) func completedProxyLeavesNoColorOrShadow(mode: WindowProxyMode) async throws {
-        let texture = try device.makeTexture(width: 8, height: 8, usage: .shaderRead) { _, _ in SIMD4<UInt8>(255, 128, 64, 255) }
+        let texture = try device.makeTexture(width: 16, height: 8, usage: .shaderRead) { x, y in (4..<12).contains(x) ? SIMD4<UInt8>(255, UInt8(32 * y), 64, 255) : SIMD4<UInt8>(0, 0, 255, 255) }
         func proxy(_ progress: Float) -> HUDPass {
-            let instance = WindowProxyInstanceInput(bounds: CGRect(x: 8, y: 8, width: 48, height: 48), targetBounds: CGRect(x: 24, y: 56, width: 16, height: 8), progress: progress, flags: [.selected])
+            let instance = WindowProxyInstanceInput(
+                bounds: CGRect(x: 8, y: 8, width: 48, height: 48), targetBounds: CGRect(x: 24, y: 56, width: 16, height: 8), progress: progress, uvBounds: CGRect(x: 0.25, y: 0, width: 0.5, height: 1),
+                flags: [.selected])
             return .windowProxies(WindowProxyPassInput(mode: mode, instances: [instance]), texture: texture)
         }
-        let start = try await render(proxy(0)).texel(32, 32)
+        let start = try await render(proxy(0))
+        let center = try start.texel(32, 32)
+        let edge = try start.texel(9, 32)
         let end = try await render(proxy(1))
-        #expect(start.x >= 245 && start.w >= 250)
+        #expect(center.x >= 245 && center.w >= 250)
+        #expect(edge.x >= 245 && edge.z < 180)
+        #expect(abs(Int(center.y) - 115) <= 3)
         let tail = try end.texels()
         #expect(tail.allSatisfy { $0 == .zero })
     }
@@ -81,6 +87,11 @@ internal import Testing
         let actual = try await render(.windowProxies(WindowProxyPassInput(mode: .genie, instances: [instance], flags: []), texture: texture)).texel(sample.x, sample.y)
         #expect(actual.w >= 240)
         expected.indices.forEach { channel in #expect(abs(Int(actual[channel]) - Int(expected[channel])) <= 75) }
+        var style = WindowProxyStyle.standard
+        style.genieTiming = .init(near: 0.7...0.9, far: 0.9...1)
+        style.shadowColor = .zero
+        let delayed = try await render(.windowProxies(WindowProxyPassInput(style: style, mode: .genie, instances: [instance], flags: []), texture: texture))
+        #expect(try delayed.texel(sample.x, sample.y) == .zero)
     }
 
     @Test(arguments: [SIMD2<Float>(0, -1), SIMD2(1, 0), SIMD2(0, 1), SIMD2(-1, 0)]) func radialSelectionOnlyHighlightsTheChosenSector(axis: SIMD2<Float>) async throws {
