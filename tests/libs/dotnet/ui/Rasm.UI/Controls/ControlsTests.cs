@@ -239,7 +239,7 @@ public sealed class ControlsTests(RasterFixture ui) {
 
         Assert.Equal(
             Seq(("root", 0, Some(value: true)), ("branch-1", 1, Some(value: true)), ("b", 2, None), ("branch-2", 1, Some(value: false))),
-            rows.Map(static row => (row.Item.Name, row.Depth, row.Open)));
+            rows.Map(static row => (row.Item.Name, row.Depth, row.Disclosure.Expanded)));
     }
 
     public static TheoryData<string, string, string[]> SearchHits

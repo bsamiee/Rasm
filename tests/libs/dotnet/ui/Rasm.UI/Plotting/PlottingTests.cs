@@ -186,8 +186,8 @@ public sealed class PlottingTests(RasterFixture ui) {
 
             AxisRange reach = Assert.Single(series.Figure.Reached(PhysicalAxis.Horizontal).Range.ToSeq());
 
-            Assert.Equal((float)low, reach.From);
-            Assert.Equal((float)(low + width), reach.To);
+            Assert.Equal(low, reach.From);
+            Assert.Equal(low + width, reach.To);
         });
 
     [Fact]

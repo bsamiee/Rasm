@@ -25,13 +25,12 @@ public sealed class KeyTests {
             Assert.Equal(left == right, string.Equals(left.Identifier, right.Identifier, StringComparison.Ordinal)), iter: 4096);
 
     [Fact]
-    public void PrintingAKeyEndsAndShowsItsIdentifier()
-        => s_key.Sample(static key => Assert.Contains(key.Identifier, key.ToString(), StringComparison.Ordinal));
+    public void PrintingAKeyEndsAndShowsItsIdentifier() => s_key.Sample(static key => Assert.Contains(key.Identifier, key.ToString(), StringComparison.Ordinal));
 
     [Fact]
     public void RereadingADeepIdentifierAllocatesNothing()
         => Gen.Int[1, 96].Sample(static depth => {
-            Key deep = toSeq(Enumerable.Range(0, depth)).Fold<Key>(Key.Slot.Handle, static (inner, index) => new Key.Ordinal((uint)index).Under(inner));
+            Key deep = toSeq(Enumerable.Range(0, depth)).Fold(Key.Slot.Handle, static (inner, index) => new Key.Ordinal((uint)index).Under(inner));
             string first = deep.Identifier;
             long before = GC.GetAllocatedBytesForCurrentThread();
             string again = deep.Identifier;

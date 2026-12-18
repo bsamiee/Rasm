@@ -97,7 +97,7 @@ public sealed class LayoutTests(RasterFixture ui) {
         Key wrapped = new Key.Ordinal(0);
         Key single = new Key.Ordinal(1);
         static View Column(Key key, bool wraps) => new View.Flex(PhysicalAxis.Vertical, Cell(key, 20f, 20f)) { Wraps = wraps, BoxSizing = new(Sizing.Fill, Sizing.Content) };
-        Mount panel = Mounted(new View.Flex(PhysicalAxis.Vertical, Column(wrapped, true), Column(single, false)), new SKSize(300f, 100f), CultureInfo.GetCultureInfo("fa-IR"));
+        Mount panel = Mounted(new View.Flex(PhysicalAxis.Vertical, Column(wrapped, wraps: true), Column(single, wraps: false)), new SKSize(300f, 100f), CultureInfo.GetCultureInfo("fa-IR"));
         Assert.True(Framed(panel, single).Left > 150f);
 
         Assert.Equal(Framed(panel, single).Left, Framed(panel, wrapped).Left);
