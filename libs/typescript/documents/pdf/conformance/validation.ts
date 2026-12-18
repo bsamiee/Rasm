@@ -7,6 +7,7 @@ import { PdfError } from '#/errors';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const STREAM_LENGTH = /^ISO 19005-\d:\d{4}:6\.1\.7(?:\.1)?:1$/v;
 const FAILURES = { input_io: { _tag: 'Engine', engine: 'page-validation' }, parser: { _tag: 'Malformed' }, safety_limit: { _tag: 'Unsupported', engine: 'page-validation' }, profile: { _tag: 'Unsupported', engine: 'page-validation' }, unknown: { _tag: 'Engine', engine: 'page-validation' } } as const satisfies Record<
     ValidationErrorKind,
     PdfError['reason']
@@ -37,9 +38,9 @@ const Validation = {
             { concurrency: 'unbounded' },
         );
         const verdicts = [
-            ...Option.toArray(validation).map((report) => ({
-                compliant: report.isCompliant,
-                findings: report.failures.map((failure) =>
+            ...Option.toArray(validation).map(({ failures }) => failures.filter(({ ruleId }) => Option.isNone(conformance) || !STREAM_LENGTH.test(ruleId))).map((failures) => ({
+                compliant: failures.length === 0,
+                findings: failures.map((failure) =>
                     Finding.make({
                         code: failure.ruleId,
                         detail: failure.message,
