@@ -263,6 +263,7 @@ package struct ServerTransport: Sendable {
     package var isExposeShieldVisible: @Sendable (Int32) -> Bool = { _ in false }
     package var authenticateEvent: @Sendable (CGEvent, pid_t, UInt32) -> Bool = { _, _, _ in false }
     package var postEvent: @Sendable (CGEvent, pid_t) -> Void = { _, _ in }
+    package var hardwareButtonHeld: @Sendable (CGMouseButton) -> Bool = { _ in false }
     package var setWindowCaptureIgnored: @Sendable (Bool, CGWindowID, Int32) -> CGError = { _, _, _ in .success }
     package var windows: @Sendable (Int32, [CGWindowID], WindowRecord.Fields) -> [WindowRecord]? = { _, _, _ in nil }
     package var managedDisplays: @Sendable (Int32) -> [ManagedDisplayRecord] = { _ in [] }
@@ -408,7 +409,8 @@ extension ServerTransport {
             try WindowServerError.check(unsafe SLSRequestNotificationsForWindows?(connection, windows, Int32(windows.count)) ?? .notImplemented)
         }, subscribeNotifications: { kinds, connection, missionControl, event throws(WindowServerError) in try SkyLightRegistry.subscribe(kinds, on: connection, (missionControl, event)) },
         processDisplayName: { pid, _ in ServerConnection.processDisplayName(of: pid) }, isExposeShieldVisible: SkyLightRegistry.exposeShieldVisible(on:),
-        authenticateEvent: authenticateSkyLightEvent(_:pid:version:), postEvent: { event, pid in event.postToPid(pid) }, setWindowCaptureIgnored: SkyLightRegistry.ignoreCapture(_:of:on:),
+        authenticateEvent: authenticateSkyLightEvent(_:pid:version:), postEvent: { event, pid in event.postToPid(pid) },
+        hardwareButtonHeld: { button in CGEventSource.buttonState(.hidSystemState, button: button) }, setWindowCaptureIgnored: SkyLightRegistry.ignoreCapture(_:of:on:),
         windows: { connection, ids, fields in SkyLightRegistry.windows(ids, reading: fields, on: connection) }, managedDisplays: SkyLightRegistry.managedDisplays(on:),
         windowAt: SkyLightRegistry.window(at:on:),
         windowSpaces: { connection, window, options in
@@ -644,6 +646,8 @@ public final class ServerConnection: Sendable {
     package func authenticateEvent(_ event: CGEvent, pid: pid_t, version: UInt32) -> Bool { transport.authenticateEvent(event, pid, version) }
 
     package func post(_ event: CGEvent, to pid: pid_t) { transport.postEvent(event, pid) }
+
+    package func holdsHardwareButton(_ button: CGMouseButton) -> Bool { transport.hardwareButtonHeld(button) }
 
     package static func setEventWindowLocation(_ event: CGEvent, _ location: CGPoint) { _ = SLEventSetWindowLocation?(event, location) }
 }

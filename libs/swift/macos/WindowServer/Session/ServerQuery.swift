@@ -271,6 +271,8 @@ extension ServerConnection {
 
     public func window(id: CGWindowID, reading fields: WindowRecord.Fields = .all) -> WindowRecord? { id == kCGNullWindowID ? nil : windows([id], reading: fields).first { record in record.id == id } }
 
+    package static var stackedWindows: [WindowRecord] { SkyLightRegistry.publicWindows([], reading: [.onscreen]) ?? [] }
+
     package static var statusItemHosts: [pid_t: Set<CGWindowID>] {
         let level = CGWindowLevelForKey(.mainMenuWindow)
         let bars = (SkyLightRegistry.publicWindows([]) ?? []).filter { record in record.level == level && NSRunningApplication(processIdentifier: record.ownerPID) != nil }
