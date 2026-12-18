@@ -461,7 +461,7 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
         }
 
         private static IEnumerable<IOperation> InEvaluationOrder(IOperation root)
-            => Iterate(new Walk(ImmutableStack.Create((Operation: root, Expanded: false)), null), static walk => walk.Next()).Select(static walk => walk.Evaluated).OfType<IOperation>();
+            => Iterate(new Walk([(root, false)], Evaluated: null), static walk => walk.Next()).Select(static walk => walk.Evaluated).OfType<IOperation>();
 
         private sealed record Walk(ImmutableStack<(IOperation Operation, bool Expanded)> Pending, IOperation? Evaluated) {
             internal Walk? Next() => Pending.IsEmpty ? null : Visit(Pending.Peek());
@@ -469,7 +469,7 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
             private Walk Visit((IOperation Operation, bool Expanded) top)
                 => top.Expanded
                     ? new(Pending.Pop(), top.Operation)
-                    : new(top.Operation.ChildOperations.Reverse().Aggregate(Pending.Pop().Push((top.Operation, true)), static (stack, child) => stack.Push((child, false))), null);
+                    : new(top.Operation.ChildOperations.Reverse().Aggregate(Pending.Pop().Push((top.Operation, true)), static (stack, child) => stack.Push((child, false))), Evaluated: null);
         }
     }
 
@@ -555,7 +555,7 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
             _entryBits = Iterate(
                     new Propagation(
                         ImmutableDictionary<Step, BigInteger>.Empty.Add(graph.Entry, rows.Where(static row => row.Write is null).Aggregate(BigInteger.One, static (bits, row) => bits | row.Bit)),
-                        ImmutableQueue.Create(graph.Entry)),
+                        [graph.Entry]),
                     state => state.Next((step, edge) => edge.IsException ? exceptions[step.Block] : _transfers[step.Block][^1], token))
                 .Last().EntryBits;
         }

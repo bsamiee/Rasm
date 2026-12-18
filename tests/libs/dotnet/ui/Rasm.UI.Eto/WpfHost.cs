@@ -50,7 +50,7 @@ public sealed partial class WpfHost : IAsyncLifetime {
     }
 
     internal void Attach() {
-        if (_desktop == 0 || SetThreadDesktop(_desktop) == 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
+        if (_desktop is 0 || SetThreadDesktop(_desktop) is 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
     }
 
     public ValueTask InitializeAsync() {
@@ -59,8 +59,8 @@ public sealed partial class WpfHost : IAsyncLifetime {
     }
 
     public async ValueTask DisposeAsync() {
-        if (_started.Task.IsCompletedSuccessfully) await Application.Instance.InvokeAsync(Application.Instance.Quit).ConfigureAwait(false);
+        await (_started.Task.IsCompletedSuccessfully ? Application.Instance.InvokeAsync(Application.Instance.Quit) : Task.CompletedTask).ConfigureAwait(false);
         _dispatcher.Join();
-        if (_desktop != 0 && CloseDesktop(_desktop) == 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
+        if (_desktop is not 0 && CloseDesktop(_desktop) is 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
     }
 }
