@@ -3,12 +3,11 @@ import process from 'node:process';
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
 import { createProjectGraphAsync, readCachedProjectGraph, type ProjectGraph, type TargetConfiguration } from '@nx/devkit';
-import { expandDependencyConfigSyntaxSugar, normalizeTargetDependencyWithStringProjects, readNxJsonFromDisk } from '@nx/devkit/internal';
+import { readNxJsonFromDisk } from '@nx/devkit/internal';
 import { run } from '@rasm/process/child/run';
 import { Array, Effect, FileSystem, Match, Option, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
 import { release, releaseChangelog, releaseVersion } from 'nx/release';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
-import { isGlobPattern } from 'nx/src/utils/globs';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -140,7 +139,7 @@ const selectJobs = (graph: ProjectGraph, notes: readonly Note[]) => {
     const { browser = [], packages = [], unreal = [] } = Object.groupBy(rows, Struct.get('job'));
     const scheduled = packages.filter(({ attach, publish }) => attach !== undefined || publish !== undefined);
     const { retained = [], regular = [] } = Object.groupBy(scheduled, ({ retain }) => (retain ? 'retained' : 'regular'));
-    const { tasks, dependencies, continuousDependencies } = createTaskGraph(graph, {}, scheduled.map(Struct.get('project')), Record.values(publishTargets), 'release', {});
+    const { tasks } = createTaskGraph(graph, {}, scheduled.map(Struct.get('project')), Record.values(publishTargets), 'release', {});
     const planned = Record.values(tasks);
     const packs = new Map(planned.filter(({ target }) => target.target === 'pack').map(({ target, outputs }) => [target.project, outputs] as const));
     const retainedOutputs = retained.flatMap(({ project, attach, publish }) => {
@@ -159,18 +158,7 @@ const selectJobs = (graph: ProjectGraph, notes: readonly Note[]) => {
                 .map(Struct.get('project'))
                 .join(','),
         );
-    const declaredPlanned = planned.map(({ target, id }) => {
-        const declared = graph.nodes[target.project]?.data.targets?.[target.target];
-        const dependsOn = declared?.dependsOn ?? [];
-        const plannedTargets = Map.groupBy([target, ...[...(dependencies[id] ?? []), ...(continuousDependencies[id] ?? [])].flatMap(({ id: dependency }) => Array.fromNullishOr(tasks[dependency]?.target))], Struct.get('target'));
-        const missing = dependsOn.flatMap((entry) => {
-            const { projects = [], target: name } = normalizeTargetDependencyWithStringProjects(expandDependencyConfigSyntaxSugar(entry, graph, target.project));
-            const available = new Set(plannedTargets.get(name)?.map(Struct.get('project')));
-            return isGlobPattern(name) || projects.some((project) => project.startsWith('!')) ? [] : projects.filter((project) => !project.includes(':') && !isGlobPattern(project) && !available.has(project)).map((project) => `${project}:${name}`);
-        });
-        assert.equal(missing.length, 0, `Missing required Nx tasks for ${id}: ${missing.join(', ')}`);
-        return declared;
-    });
+    const declaredPlanned = planned.map(({ target }) => graph.nodes[target.project]?.data.targets?.[target.target]);
     const credentials = Array.dedupe(
         planned
             .filter(({ target: { target } }) => target === publishTargets.publish || target.startsWith(`${publishTargets.publish}--`))

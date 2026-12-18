@@ -9,44 +9,17 @@ inputs:
     install:
         description: auto installs Nix, skip uses the host's daemon
         default: auto
-    strict-eval:
-        description: Apply Parametric_Forge's strict evaluation
-        default: 'false'
-    cache-access-key:
-        description: R2 access key ID for binary cache uploads, set on main pushes alone
-    cache-secret-key:
-        description: R2 secret access key paired with cache-access-key
-    cache-signing-key:
-        description: Nix key that signs uploaded store paths
     dev-shell:
         description: Flake shell loaded for later steps
-    publish:
-        description: Upload the shell when the binary cache lacks it
-        default: 'false'
-
-# --- [OUTPUTS] --------------------------------------------------------------------------
-
-outputs:
-    cache:
-        description: Binary cache URL the job reads
-        value: ${{ steps.nix.outputs.cache }}
-    publish-store:
-        description: Store URL the job uploads to, empty without write credentials
-        value: ${{ steps.nix.outputs.publish-store }}
+        required: true
 
 # --- [RUNS] -----------------------------------------------------------------------------
 
 runs:
     using: composite
     steps:
-        - id: nix
-          name: Set up Nix and development shell
+        - name: Set up Nix and development shell
           uses: bsamiee/Parametric_Forge/.github/actions/nix-env@c63d53524a7b51bf105bca2e7052a6b75718b045 # main
           with:
-              cache-access-key: ${{ inputs.cache-access-key }}
-              cache-secret-key: ${{ inputs.cache-secret-key }}
-              cache-signing-key: ${{ inputs.cache-signing-key }}
               dev-shell: ${{ inputs.dev-shell }}
               install: ${{ inputs.install }}
-              publish: ${{ inputs.publish }}
-              strict-eval: ${{ inputs.strict-eval }}

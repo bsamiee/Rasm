@@ -9,13 +9,13 @@ rules:
     continue-on-error: { steps: true }
     max-run-lines: 'off' # Size limit
     self-hosted-runner: { allow: [ubuntu-*, xcode-*, windows-*], pull-request-only: true }
-    stale-action-refs: 'off' # Forge releases from main with no tags, and rasm:upgrade pins its actions to the flake.lock revision
+    stale-action-refs: 'off' # Forge actions are pinned to the flake input revision
     timeout-too-long: { max: 120 }
 
 # --- [SELF_HOSTED_RUNNER] ---------------------------------------------------------------
 
 self-hosted-runner:
-    labels: [ubuntu-slim, windows-2025, self-hosted, unreal]
+    labels: [ubuntu-slim, self-hosted, unreal]
     strict-labels: true
 
 # --- [SHELLCHECK] -----------------------------------------------------------------------
@@ -26,12 +26,9 @@ shellcheck:
 # --- [IGNORES] --------------------------------------------------------------------------
 
 ignores:
-    - rule: secrets-outside-env
-      file: .github/workflows/ci.yml
-      reason: CI reads read-only task-cache and ci-cache tokens plus Rhino core-hour licensing on review branches, while Nix and ci-cache write credentials live inside the main-only cache environment
     - rule: self-hosted-runner
       job: unreal
-      reason: Job runs on main alone through its if condition, which the rule does not read
+      reason: Release versioning runs on main before the Unreal job can start
     - rule: unpinned-images
       job: unreal
       reason: Image tags are Unreal Engine versions from .uproject EngineAssociation and nx-unreal metadata.engines, which hold no digest

@@ -1,1 +1,0 @@
-{ "problemMatcher": [{ "owner": "pytest", "severity": "error", "pattern": [{ "regexp": "^(?:FAILED|ERROR) ([^:\\s]+\\.py)(?:::\\S.*?)? - (.+)$", "file": 1, "message": 2 }] }] }

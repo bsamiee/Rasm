@@ -7,6 +7,7 @@ run-name: ${{ case(github.event_name == 'push', 'Apply affected stacks', github.
 on:
     push:
         branches: [main]
+        paths-ignore: ['**/*.md']
     repository_dispatch:
         types: [deploy]
     workflow_dispatch:
@@ -48,7 +49,6 @@ jobs:
             DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
             INFRA: '@rasm/infra'
             NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: ${{ secrets.NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN }}
-            NX_SELF_HOSTED_REMOTE_CACHE_READ_ONLY: 'true'
             NX_SELF_HOSTED_REMOTE_CACHE_SERVER: ${{ vars.NX_SELF_HOSTED_REMOTE_CACHE_SERVER }}
         steps:
             # --- [SETUP]
@@ -62,28 +62,10 @@ jobs:
             - name: Find comparison base
               if: ${{ github.event_name == 'push' }}
               uses: $/.github/actions/compare-base
-            - id: pnpm
-              name: Restore pnpm store
-              if: ${{ vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
-              background: true
-              uses: runs-on/cache/restore@v5.0.7
-              env:
-                  AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-                  AWS_REGION: ${{ vars.AWS_REGION }}
-                  AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-                  RUNS_ON_S3_BUCKET_CACHE: ${{ vars.RUNS_ON_S3_BUCKET_CACHE }}
-                  RUNS_ON_S3_BUCKET_ENDPOINT: ${{ vars.RUNS_ON_S3_BUCKET_ENDPOINT }}
-                  RUNS_ON_S3_FORCE_PATH_STYLE: ${{ vars.RUNS_ON_S3_FORCE_PATH_STYLE }}
-              with:
-                  key: pnpm-v5-x86_64-linux-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
-                  path: .cache/.build/pnpm/store
-                  restore-keys: pnpm-v5-x86_64-linux-
             - name: Set up Nix
               uses: $/.github/actions/nix-env
               with:
                   dev-shell: ci-deploy
-            - name: Wait for the pnpm store
-              wait: [pnpm]
             - name: Install JavaScript packages
               run: dev-setup pnpm
 
@@ -97,40 +79,38 @@ jobs:
                   EXCLUDE: ${{ case(github.event_name == 'repository_dispatch', env.INFRA, '') }}
                   OPERATION: ${{ case(inputs.preview == true, 'Preview', github.event_name == 'repository_dispatch', 'Redeploy', 'Apply') }}
               run: |-
-                  disabled="$(jq -rn -L .github 'include "ci"; disable_for(["pulumi", "typescript", "vite"])')"
+                  disabled="$(jq -rn -L .github 'include "delivery"; disable_for(["pulumi", "typescript", "vite"])')"
                   printf 'NX_DISABLE_PLUGINS=%s\n' "${disabled}" >> "${GITHUB_ENV}"
                   NX_DISABLE_PLUGINS="${disabled}" nx show projects -t deploy --json --affected="${AFFECTED}" --exclude="${EXCLUDE}" > "${RUNNER_TEMP}/stacks.json"
-                  jq -r -L .github 'include "ci"; stacks($ENV.INFRA; $ENV.OPERATION)' "${RUNNER_TEMP}/stacks.json" >> "${GITHUB_OUTPUT}"
+                  jq -r -L .github 'include "delivery"; stacks($ENV.INFRA; $ENV.OPERATION)' "${RUNNER_TEMP}/stacks.json" >> "${GITHUB_OUTPUT}"
             - name: Authenticate to Google Cloud
               if: ${{ steps.cloud.outputs.projects != '' }}
               uses: google-github-actions/auth@v3.0.0
               with:
                   service_account: ${{ vars.GOOGLE_SERVICE_ACCOUNT }}
                   workload_identity_provider: ${{ vars.GOOGLE_WORKLOAD_IDENTITY_PROVIDER }}
-            - name: ${{ case(inputs.preview == true, steps.cloud.outputs.title, 'Apply infrastructure') }}
-              if: ${{ inputs.preview == true && steps.cloud.outputs.projects != '' || steps.cloud.outputs.infra == 'true' }}
-              uses: $/.github/actions/nx-run
-              env: &graph
-                  NX_FORCE_REUSE_CACHED_GRAPH: 'true'
-              with:
-                  runs: nx run-many --targets=${{ case(inputs.preview == true, 'dry-run', 'deploy') }} --projects=${{ case(inputs.preview == true, steps.cloud.outputs.projects, env.INFRA) }}
+            - name: ${{ steps.cloud.outputs.title }}
+              if: ${{ inputs.preview == true && steps.cloud.outputs.projects != '' }}
+              env:
+                  PROJECTS: ${{ steps.cloud.outputs.projects }}
+              run: nx run-many --targets=dry-run --projects="${PROJECTS}"
+            - name: Apply infrastructure
+              if: ${{ inputs.preview != true && steps.cloud.outputs.infra == 'true' }}
+              run: nx run "${INFRA}:deploy"
             # Apps read the secrets infrastructure writes, so a failed apply stops them
             - name: Deploy apps
               if: ${{ inputs.preview != true && steps.cloud.outputs.apps != '' }}
-              uses: $/.github/actions/nx-run
-              env: *graph
-              with:
-                  runs: nx run-many --targets=deploy --projects=${{ steps.cloud.outputs.apps }}
+              env:
+                  PROJECTS: ${{ steps.cloud.outputs.apps }}
+              run: nx run-many --targets=deploy --projects="${PROJECTS}"
 
             # --- [REPORTS]
 
-            - name: Write job summary
-              if: ${{ always() }}
-              uses: $/.github/actions/job-summary
-              with:
-                  idle: No affected stacks
-                  job-id: ${{ job.check_run_id }}
-                  job-status: ${{ job.status }}
-                  stacks: ${{ env.ARTIFACTS_DIR }}/pulumi
-                  steps: ${{ toJSON(steps) }}
-                  subjects: ${{ steps.cloud.outputs.projects }}
+            - name: Write stack summary
+              if: ${{ always() && steps.cloud.outcome == 'success' }}
+              env:
+                  PROJECTS: ${{ steps.cloud.outputs.projects }}
+              run: |-
+                  shopt -s nullglob
+                  reports=("${ARTIFACTS_DIR}/pulumi/"*.json)
+                  jq -sr -L .github 'include "delivery"; stack_summary($ENV.PROJECTS | split(",") - [""])' "${reports[@]}" < /dev/null >> "${GITHUB_STEP_SUMMARY}"
