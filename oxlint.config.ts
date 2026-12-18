@@ -396,6 +396,7 @@ export default defineConfig({
                 'vitest/no-large-snapshots': 'off',
                 'vitest/no-standalone-expect': ['error', { additionalTestBlockFunctions: ['it', 'it.each', 'it.for', 'it.effect', 'it.effect.each', 'it.live', 'it.live.each', 'it.prop', 'test', 'test.each', 'test.for'] }],
                 'vitest/prefer-called-times': 'off',
+                'vitest/prefer-describe-function-title': 'off',
                 'vitest/prefer-expect-assertions': ['error', { onlyFunctionsWithExpectInLoop: true, onlyFunctionsWithExpectInCallback: true }],
                 'vitest/prefer-lowercase-title': ['error', { ignore: ['describe'] }],
                 'vitest/prefer-to-be-falsy': 'off',
