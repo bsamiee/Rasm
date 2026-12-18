@@ -103,12 +103,7 @@ struct TapEventSample: Sendable {
 }
 
 extension TapEventSample {
-    init(_ kind: CGEventType, _ event: CGEvent, trigger: MouseButton?) {
-        let timestamp: Duration =
-            switch kind {
-            case .tapDisabledByTimeout, .tapDisabledByUserInput: .seconds(ProcessInfo.processInfo.systemUptime)
-            default: .nanoseconds(event.timestamp)
-            }
+    init(_ kind: CGEventType, _ event: CGEvent, trigger: MouseButton?, deliveredAt timestamp: Duration) {
         let keyCode: CGKeyCode =
             switch kind {
             case .keyDown, .keyUp, .flagsChanged: CGKeyCode(exactly: event.getIntegerValueField(.keyboardEventKeycode)) ?? Key.unmappedCode
@@ -118,8 +113,8 @@ extension TapEventSample {
         self.init(
             kind: kind, location: event.location, delta: CGVector(dx: event.getDoubleValueField(.mouseEventDeltaX), dy: event.getDoubleValueField(.mouseEventDeltaY)), keyCode: keyCode,
             character: kind == .keyDown && event.flags.contains(.maskCommand) ? NSEvent(cgEvent: event)?.charactersIgnoringModifiers?.lowercased().first : nil,
-            isAutoRepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0, buttonNumber: event.getIntegerValueField(.mouseEventButtonNumber), flags: event.flags, timestamp: timestamp,
-            dockSwipe: dockSwipe)
+            isAutoRepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0, buttonNumber: event.getIntegerValueField(.mouseEventButtonNumber), flags: event.flags,
+            timestamp: kind == .tapDisabledByTimeout || kind == .tapDisabledByUserInput ? timestamp : .nanoseconds(event.timestamp), dockSwipe: dockSwipe)
         let replayable =
             switch buttonChange {
             case .down(let button), .up(let button): trigger == button
@@ -642,6 +637,7 @@ struct EventTapClient: Sendable {
             stop: @Sendable () -> Void, reenable: @Sendable () -> Void, replay: @Sendable (Data) -> Void
         )
     var isSecureInputActive: @Sendable () -> Bool = { false }
+    var uptime: @Sendable () -> Duration
 
     static let live = Self(
         start: { location, mask, handler throws(WindowControlError) in
@@ -661,7 +657,7 @@ struct EventTapClient: Sendable {
                     }
                 }
             )
-        }, isSecureInputActive: isSecureInputEnabled)
+        }, isSecureInputActive: isSecureInputEnabled, uptime: { .seconds(ProcessInfo.processInfo.systemUptime) })
 }
 
 final class EventTapRouter: Sendable {
@@ -682,12 +678,10 @@ final class EventTapRouter: Sendable {
         case native(CGEventType, CGEvent, source: UUID)
         case wake(at: Duration, source: UUID)
 
-        func sample(in machine: TapRouterState, secureInputActive: Bool) -> TapEventSample? {
+        func sample(in machine: TapRouterState, secureInputActive: Bool, at now: Duration) -> TapEventSample? {
             switch self {
             case .native(let kind, let event, let source) where source == machine.id:
-                secureInputActive
-                    ? TapEventSample(kind: kind, location: machine.pointer, timestamp: .seconds(ProcessInfo.processInfo.systemUptime))
-                    : TapEventSample(kind, event, trigger: machine.policy.triggerButton)
+                secureInputActive ? TapEventSample(kind: kind, location: machine.pointer, timestamp: now) : TapEventSample(kind, event, trigger: machine.policy.triggerButton, deliveredAt: now)
             case .wake(let deadline, let source) where source == machine.id && deadline == machine.deadline: TapEventSample(kind: .null, location: machine.pointer, timestamp: deadline)
             case .native, .wake: nil
             }
@@ -784,7 +778,7 @@ final class EventTapRouter: Sendable {
                 secureInputActive: client.isSecureInputActive(), modalLayerActive: isModalLayerActive(), switcherInput: switcherInput(), at: nil, in: environment)
             publishSecureInputChange(from: previous, to: current.machine.secureInputActive)
             events.forEach(broadcast.yield)
-            let now = Duration.seconds(ProcessInfo.processInfo.systemUptime)
+            let now = client.uptime()
             let leavingSecureInput = previous && !current.machine.secureInputActive && !current.machine.isCascadeTripped
             let reenable = current.machine.takePendingEnable(at: now) || leavingSecureInput
             reschedule(&current, at: now)
@@ -797,7 +791,7 @@ final class EventTapRouter: Sendable {
 
     func recordAppGesture(_ gesture: TrackpadGestureEvent) {
         let effect = state.withLock { current in
-            let now = Duration.seconds(ProcessInfo.processInfo.systemUptime)
+            let now = client.uptime()
             return (client.isSecureInputActive() || current.machine.secureInputActive ? nil : current.tap).map { tap in
                 let packets = current.machine.recordAppGesture(gesture, at: now)
                 reschedule(&current, at: now)
@@ -814,12 +808,12 @@ final class EventTapRouter: Sendable {
     @discardableResult private func route(_ delivery: Delivery) -> TapRouting {
         let effects = state.withLock { current in
             let secureInputActive = client.isSecureInputActive()
-            return delivery.sample(in: current.machine, secureInputActive: secureInputActive).map { sample in
-                let now =
-                    switch delivery {
-                    case .native: Duration.seconds(ProcessInfo.processInfo.systemUptime)
-                    case .wake: sample.timestamp
-                    }
+            let now =
+                switch delivery {
+                case .native: client.uptime()
+                case .wake(let deadline, _): deadline
+                }
+            return delivery.sample(in: current.machine, secureInputActive: secureInputActive, at: now).map { sample in
                 let previous = current.machine.secureInputActive
                 let step = current.machine.step(
                     sample, secureInputActive: secureInputActive, modalLayerActive: isModalLayerActive(), at: now, switcherInputEnabled: switcherInputEnabled(), switcherInput: switcherInput(),

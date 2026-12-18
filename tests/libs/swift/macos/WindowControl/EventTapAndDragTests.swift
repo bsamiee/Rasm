@@ -24,8 +24,18 @@ private final class TestEventTapState: Sendable {
     let reenables = AsyncStream<Int>.makeStream()
     let environment = Mutex(DragEnvironmentSnapshot())
     let reads = Mutex(0)
-    let wakes = Deferred<Void>()
+    let wakes: Deferred<Void>
+    private let clock: ScheduledClock
+    private let origin: ContinuousClock.Instant
     private let tap = Mutex<(@Sendable (CGEventType, CGEvent) -> Bool)?>(nil)
+
+    private var uptime: Duration { origin.duration(to: clock.now) }
+
+    init() {
+        let wakes = Deferred<Void>()
+        let clock = ScheduledClock { _ in try await wakes.wait() }
+        (self.wakes, self.clock, origin) = (wakes, clock, clock.now)
+    }
 
     func makeRouter(_ policy: EventTapPolicy, broadcast: Broadcast<InputEvent> = Broadcast()) -> EventTapRouter {
         EventTapRouter(
@@ -33,7 +43,7 @@ private final class TestEventTapState: Sendable {
             environment: { [self] _ in
                 reads.withLock { count in count += 1 }
                 return environment.withLock { snapshot in snapshot }
-            }, clock: ScheduledClock { [wakes] _ in try await wakes.wait() },
+            }, clock: clock,
             client: EventTapClient(
                 start: { [self] _, _, handler in
                     tap.withLock { installed in installed = handler }
@@ -47,25 +57,29 @@ private final class TestEventTapState: Sendable {
                                 })
                         }, replay: { _ in }
                     )
-                }, isSecureInputActive: { [self] in secureInput.withLock { value in value } }))
+                }, isSecureInputActive: { [self] in secureInput.withLock { value in value } }, uptime: { [self] in uptime }))
     }
 
-    @discardableResult func deliver(_ event: CGEvent, as kind: CGEventType? = nil) -> Bool { tap.withLock { installed in installed }?(kind ?? event.type, event) == true }
+    @discardableResult func deliver(_ event: CGEvent, as kind: CGEventType? = nil) -> Bool {
+        clock.advance(by: .milliseconds(1))
+        event.timestamp = CGEventTimestamp(uptime / .nanoseconds(1))
+        return tap.withLock { installed in installed }?(kind ?? event.type, event) == true
+    }
 }
 
 private func keyboard(_ kind: CGEventType, code: CGKeyCode = Key.unmappedCode, flags: CGEventFlags = [], at location: CGPoint = .zero) throws -> CGEvent {
-    let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: kind != .keyUp))
+    let source = try #require(CGEventSource(stateID: .privateState))
+    let event = try #require(CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: kind != .keyUp))
     event.type = kind
     event.flags = flags
     event.location = location
-    event.timestamp = CGEventTimestamp(ProcessInfo.processInfo.systemUptime * 1_000_000_000)
     return event
 }
 
 private func mouse(_ kind: CGEventType, at location: CGPoint, button: CGMouseButton = .left, flags: CGEventFlags = []) throws -> CGEvent {
-    let event = try #require(CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: location, mouseButton: button))
+    let source = try #require(CGEventSource(stateID: .privateState))
+    let event = try #require(CGEvent(mouseEventSource: source, mouseType: kind, mouseCursorPosition: location, mouseButton: button))
     event.flags = flags
-    event.timestamp = CGEventTimestamp(ProcessInfo.processInfo.systemUptime * 1_000_000_000)
     return event
 }
 
@@ -73,8 +87,7 @@ private func mouse(_ kind: CGEventType, at location: CGPoint, button: CGMouseBut
 
 struct EventTapAndDragTests {
     private func sample(_ kind: CGEventType, button: CGMouseButton, at point: CGPoint = .zero) throws -> TapEventSample {
-        let event = try #require(CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: point, mouseButton: button))
-        return TapEventSample(event.type, event, trigger: MouseButton(button))
+        try TapEventSample(kind, mouse(kind, at: point, button: button), trigger: MouseButton(button), deliveredAt: .zero)
     }
 
     @Test func configuredRightButtonTracksDragsReplaysClicksAndRejectsUnknownButtons() throws {
@@ -185,7 +198,8 @@ struct EventTapAndDragTests {
         ]
         expectNoDifference(routed, [false, false, true])
 
-        let notice = try #require(CGEvent(source: nil))
+        let source = try #require(CGEventSource(stateID: .privateState))
+        let notice = try #require(CGEvent(source: source))
         double.deliver(notice, as: .tapDisabledByTimeout)
         double.deliver(notice, as: .tapDisabledByUserInput)
         expectNoDifference(double.reenabledCount.withLock { count in count }, 2)

@@ -4,6 +4,7 @@ internal import CustomDump
 internal import Encoding
 internal import Foundation
 internal import Synchronization
+internal import TestSupport
 internal import Testing
 
 @testable internal import Automation
@@ -100,14 +101,15 @@ struct PointerTests {
                 contact: .button(.left), path: [ActionStep.Sample(at: point)], hold: .zero, modifiers: [], schedule: Input.Schedule(count: 1, every: nil, jitter: .zero),
                 edges: Set(ActionStep.Edge.allCases))
             var generator = SystemRandomNumberGenerator()
-            let events = try click.timeline(doubleClick: .milliseconds(500), keyRepeat: nil, frame: { _ in .milliseconds(8) }, layout: { _, _ in nil }, clickState: 1, using: &generator)
             let source: CGEventSource =
                 switch CGEventSource(stateID: .privateState) {
                 case let source?: source
                 case nil: throw AutomationError(.refused)
                 }
+            let events = try click.timeline(
+                doubleClick: .milliseconds(500), keyRepeat: nil, frame: { _ in .milliseconds(8) }, layout: { _, _ in nil }, clickState: 1, using: &generator, source: source)
             return try await InputRoute.window(number: 41).post(
-                Input.Timeline(source: source, events: events, partials: []), for: 501, connection: connection, clock: ContinuousClock(), matching: { _ in }
+                Input.Timeline(source: source, events: events, partials: []), for: 501, connection: connection, clock: ScheduledClock(), matching: { _ in }
             ).posted
         }
         expectNoDifference(refused[case: \.failure]?.reason, refusal.reason)
