@@ -31,8 +31,9 @@ public sealed class ArrowPlacementRule() : RuleSource(Descriptors.s_arrowPlaceme
         string? unit = options.TryGetValue("indent_style", out string? style) && string.Equals(style, "tab", StringComparison.OrdinalIgnoreCase) ? "\t"
             : (Stated(options, "indent_size") ?? (options.TryGetValue("indent_size", out string? size) && string.Equals(size, "tab", StringComparison.OrdinalIgnoreCase)
                 ? Stated(options, "tab_width") : null)) is { } spaces && spaces <= text.Length ? new string(' ', spaces) : null;
+        int? width = Stated(options, "max_line_length");
         bool? joined = body != text.Lines.IndexOf(end.Span.End) ? false
-            : Stated(options, "max_line_length") is { } width ? arrow.GetPreviousToken().Span.End - head.Start + " => ".Length + (end.Span.End - first.SpanStart) <= width
+            : width is { } limit ? arrow.GetPreviousToken().Span.End - head.Start + " => ".Length + (end.Span.End - first.SpanStart) <= limit
             : null;
         bool placed = joined switch {
             true => held.LineNumber == head.LineNumber && body == head.LineNumber,
@@ -63,7 +64,12 @@ public sealed class ArrowPlacementRule() : RuleSource(Descriptors.s_arrowPlaceme
                             text.ToString(TextSpan.FromBounds(gap.Token.GetPreviousToken().Span.End, gap.Token.SpanStart)), gap.Whitespace, StringComparison.Ordinal))
                         .Select(static gap => Edits.Space(gap.Token, gap.Whitespace)),
                 ],
-                analysis.CancellationToken, Label(Member(declared))));
+                analysis.CancellationToken, Label(Member(declared)), (joined, width) switch {
+                    (true, var columns) => string.Format(CultureInfo.InvariantCulture, "joins its signature line, as both fit in {0} columns", columns),
+                    (_, { } columns) when body == text.Lines.IndexOf(end.Span.End)
+                        => string.Format(CultureInfo.InvariantCulture, "opens the line after its signature one indent deeper, as the joined line passes {0} columns", columns),
+                    _ => "opens the line after its signature one indent deeper, as its body spans lines",
+                }));
     }
 
     private static int? Stated(AnalyzerConfigOptions options, string key)

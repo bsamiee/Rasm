@@ -494,7 +494,7 @@ internal static class Descriptors {
     internal static readonly DiagnosticDescriptor s_arrowPlacement = Rule(
         "TRZ3050", Categories.CSharp,
         "Expression body arrow on the wrong line, move it",
-        "`=>` of `{0}` sits on the wrong line, join a body that fits its signature line and start the next line with `=>` for any other",
+        "`=>` of `{0}` {1}",
         "Keep the expression body with the signature when both fit the configured width. Otherwise start the arrow on the following line one indentation level deeper.",
         [Fixed]);
 

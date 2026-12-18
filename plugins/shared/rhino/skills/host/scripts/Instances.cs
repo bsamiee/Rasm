@@ -58,8 +58,7 @@ internal static class Listing {
 
     private static string Entry(string? name, bool modified) => Line(string.IsNullOrEmpty(name) ? "untitled" : name, modified ? "modified" : "unmodified");
 
-    private static IEnumerable<string> Section(string title, IEnumerable<string> entries)
-        => [$"  {title}", .. entries.DefaultIfEmpty("none").Select(static entry => $"    {entry}")];
+    private static IEnumerable<string> Section(string title, IEnumerable<string> entries) => [$"  {title}", .. entries.DefaultIfEmpty("none").Select(static entry => $"    {entry}")];
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static IEnumerable<string> Canvases()
@@ -99,8 +98,7 @@ internal static class Program {
            from decoded in result.IsError is true ? IO.fail<T>(text) : Read(text, answer)
            select decoded;
 
-    private static IO<T> Read<T>(string json, JsonTypeInfo<T> type)
-        => IO.lift(() => Optional(JsonSerializer.Deserialize(json, type)).ToFin(Error.New($"{type.Type.Name} JSON is null")));
+    private static IO<T> Read<T>(string json, JsonTypeInfo<T> type) => IO.lift(() => Optional(JsonSerializer.Deserialize(json, type)).ToFin(Error.New($"{type.Type.Name} JSON is null")));
 
     private static bool Unanswered(Error error) => error.IsExpected || error.HasException<HttpRequestException>() || error.HasException<McpException>();
 
