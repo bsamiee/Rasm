@@ -1,5 +1,4 @@
 using System.Drawing;
-using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -78,15 +77,7 @@ public closed record RenderingEvent {
             TextureMappingsChanged { Document: var document } => Some(document.RuntimeSerialNumber),
             EngineStateChanged or BakingCompleted or PostEffectParameterChanged or Cloned or ImageFileChanged => Option<uint>.None,
         },
-        EventRow.Of<RenderingEvent, SettingsChanged>(rhino_event_kind.rendering_settings_changed,
-            static raised => raised.Document.Map(document => new SettingsChanged(document, (RenderSetting)raised.Value))) with {
-            Fallback = Some(
-                Changed(static handler => RenderChannels.Changed += handler, static handler => RenderChannels.Changed -= handler, RenderSetting.RenderChannels)
-                + Changed(static handler => SafeFrame.Changed += handler, static handler => SafeFrame.Changed -= handler, RenderSetting.SafeFrame)
-                + Changed(static handler => GroundPlane.Changed += handler, static handler => GroundPlane.Changed -= handler, RenderSetting.GroundPlane)
-                + Changed(static handler => Skylight.Changed += handler, static handler => Skylight.Changed -= handler, RenderSetting.Skylight)
-                + Changed(static handler => Sun.Changed += handler, static handler => Sun.Changed -= handler, RenderSetting.Sun)),
-        },
+        DocumentEvents.RenderSettingsChanged<RenderingEvent, SettingsChanged>(static (document, setting) => new SettingsChanged(document, (RenderSetting)setting)),
         EventRow.Of<RenderingEvent, RhinoSettingsChanged>(rhino_event_kind.rhino_settings_changed,
             static raised => raised.Document.Map(static document => new RhinoSettingsChanged(document))),
         EventRow.Of<RenderingEvent, Finished>(rhino_event_kind.rendering_finished, static raised => Some(new Finished(raised.Id, raised.Document, raised.Flag))),
@@ -107,11 +98,6 @@ public closed record RenderingEvent {
              + HostEvent.Of<ImageFileEventArgs>(static handler => ImageFile.Loaded += handler, static handler => ImageFile.Loaded -= handler)
              + HostEvent.Of<ImageFileEventArgs>(static handler => ImageFile.Deleted += handler, static handler => ImageFile.Deleted -= handler))
             .Choose(static args => Some(new ImageFileChanged(args)))));
-
-    private static HostEvent<RenderingEvent> Changed(
-        Action<EventHandler<RenderPropertyChangedEvent>> add, Action<EventHandler<RenderPropertyChangedEvent>> remove, RenderSetting setting,
-        [CallerArgumentExpression(nameof(add))] string label = "")
-        => HostEvent.Of(add, remove, label).Choose(args => Optional(args.Document).Map<RenderingEvent>(document => new SettingsChanged(document, setting)));
 }
 
 public closed record RenderWindowEvent {

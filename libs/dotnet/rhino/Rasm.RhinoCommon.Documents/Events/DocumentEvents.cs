@@ -141,6 +141,19 @@ public sealed class DocumentMark(
 
 public static unsafe class DocumentEvents {
 
+    private static readonly Seq<(rhino_rendering_info Setting, HostEvent<RenderPropertyChangedEvent> Changed)> s_renderPropertyEvents = [
+        (rhino_rendering_info.render_channels, HostEvent.Of<RenderPropertyChangedEvent>(static h => RenderChannels.Changed += h, static h => RenderChannels.Changed -= h)),
+        (rhino_rendering_info.safe_frame, HostEvent.Of<RenderPropertyChangedEvent>(static h => SafeFrame.Changed += h, static h => SafeFrame.Changed -= h)),
+        (rhino_rendering_info.ground_plane, HostEvent.Of<RenderPropertyChangedEvent>(static h => GroundPlane.Changed += h, static h => GroundPlane.Changed -= h)),
+        (rhino_rendering_info.skylight, HostEvent.Of<RenderPropertyChangedEvent>(static h => Skylight.Changed += h, static h => Skylight.Changed -= h)),
+        (rhino_rendering_info.sun, HostEvent.Of<RenderPropertyChangedEvent>(static h => Sun.Changed += h, static h => Sun.Changed -= h)),
+    ];
+
+    private static readonly WatchedEvent<RhinoDoc> s_lightingSettingsChanged = new EventFamily<RhinoDoc>(
+        nameof(RenderSettingsChanged), static doc => Some(doc.RuntimeSerialNumber),
+        RenderSettingsChanged<RhinoDoc, RhinoDoc>(static (doc, _) => doc, rhino_rendering_info.sun, rhino_rendering_info.skylight, rhino_rendering_info.ground_plane))
+        .Of<RhinoDoc>();
+
     // --- [DOCUMENTS]
 
     public static WatchedEvent<DocumentEventArgs> Created { get; } = Watched(nameof(Created),
@@ -176,6 +189,19 @@ public static unsafe class DocumentEvents {
     public static DocumentEvent<DocumentEventArgs> PropertiesChanged { get; } =
         HostEvent.Of<DocumentEventArgs>(static h => RhinoDoc.DocumentPropertiesChanged += h, static h => RhinoDoc.DocumentPropertiesChanged -= h)
             .Documented(DocumentSerial);
+
+    public static EventRow<TEvent>.Watched RenderSettingsChanged<TEvent, TChange>(
+        Func<RhinoDoc, rhino_rendering_info, TChange> change, params Seq<rhino_rendering_info> settings)
+        where TEvent : class where TChange : class, TEvent {
+        bool Includes(rhino_rendering_info setting) => settings.IsEmpty || settings.Exists(held => held == setting);
+        return EventRow.Of<TEvent, TChange>(rhino_event_kind.rendering_settings_changed, raised => {
+            rhino_rendering_info setting = (rhino_rendering_info)raised.Value;
+            return Includes(setting) ? raised.Document.Map(doc => change(doc, setting)) : None;
+        }) with {
+            Fallback = Some(Monoid.combine(s_renderPropertyEvents.Filter(row => Includes(row.Setting))
+                .Map(row => row.Changed.Choose(args => Optional(args.Document).Map<TEvent>(doc => change(doc, row.Setting)))))),
+        };
+    }
 
     public static DocumentEvent<UnitsChangedWithScalingEventArgs> UnitsChanged { get; } =
         HostEvent.Of<UnitsChangedWithScalingEventArgs>(static h => RhinoDoc.UnitsChangedWithScaling += h, static h => RhinoDoc.UnitsChangedWithScaling -= h)
@@ -366,18 +392,13 @@ public static unsafe class DocumentEvents {
         HostEvent<Unit> global = LayersChanged.In(doc).Signal() + MaterialsChanged.In(doc).Signal() + BlocksChanged.In(doc).Signal()
             + LightsChanged.In(doc).Signal() + ContentsChanged.In(doc).Signal() + PropertiesChanged.In(doc).Signal() + MappingChanged.In(doc).Signal()
             + UndoRedone.In(doc).Signal() + WorksessionChanged.In(doc).Signal()
-            + RenderProperty(doc, static h => Sun.Changed += h, static h => Sun.Changed -= h)
-            + RenderProperty(doc, static h => Skylight.Changed += h, static h => Skylight.Changed -= h)
-            + RenderProperty(doc, static h => GroundPlane.Changed += h, static h => GroundPlane.Changed -= h)
+            + s_lightingSettingsChanged.WithHeadless().In(doc).Signal()
             + HostEvent.Of<RenderContentChangedEventArgs>(static h => RenderContent.ContentChanged += h, static h => RenderContent.ContentChanged -= h)
                 .Choose(args => Conversions.Present(args.Document?.RuntimeSerialNumber == doc.RuntimeSerialNumber, unit))
             + HostEvent.Of<RenderContentEventArgs>(static h => RenderContent.CurrentEnvironmentChanged += h, static h => RenderContent.CurrentEnvironmentChanged -= h)
                 .Choose(args => Conversions.Present(args.Document?.RuntimeSerialNumber == doc.RuntimeSerialNumber, unit));
         return local + global.Choose(static _ => Some(Seq<Guid>()));
     }
-
-    private static HostEvent<Unit> RenderProperty(RhinoDoc doc, Action<EventHandler<RenderPropertyChangedEvent>> add, Action<EventHandler<RenderPropertyChangedEvent>> remove)
-        => HostEvent.Of(add, remove).Choose(args => Conversions.Present(args.Document?.RuntimeSerialNumber == doc.RuntimeSerialNumber, unit));
 
     private static Seq<Guid> Touched(RhinoObject? item, Guid id) => item is LightObject or { IsInstanceDefinitionGeometry: true } ? [] : Seq(id);
 
