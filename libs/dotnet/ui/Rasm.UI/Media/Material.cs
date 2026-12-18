@@ -52,8 +52,7 @@ public closed record Material {
 
         [MethodShape]
         public static Fin<Drawn> Validated(string sksl, HashMap<string, ColorValue> colors = default, HashMap<string, StyleLength> lengths = default,
-            HashMap<string, Material> children = default)
-            => RuntimeEffect.Validated(SKRuntimeEffect.CreateShader, sksl, colors, lengths, children).Map(static effect => new Drawn(effect));
+            HashMap<string, Material> children = default) => RuntimeEffect.Validated(SKRuntimeEffect.CreateShader, sksl, colors, lengths, children).Map(static effect => new Drawn(effect));
 
         internal override Option<SKShader> Shader(PaintTarget target)
             => _effect.Bound(target, SKMatrix.CreateTranslation(-target.Frame.Left, -target.Frame.Top),
@@ -71,8 +70,7 @@ public closed record Material {
     }
 
     public sealed record Skin(SKImage Source, SKRectI Center) : Material {
-        internal override Option<SKShader> Shader(PaintTarget target)
-            => Pictured(target.Frame, canvas => canvas.DrawImageNinePatch(Source, Center, target.Frame, SKFilterMode.Linear));
+        internal override Option<SKShader> Shader(PaintTarget target) => Pictured(target.Frame, canvas => canvas.DrawImageNinePatch(Source, Center, target.Frame, SKFilterMode.Linear));
     }
 
     public sealed record Noise(float Frequency, int Octaves) : Material {
@@ -161,8 +159,7 @@ internal sealed record PaintTarget(SKRect Frame, Func<ColorValue, Option<SKColor
 }
 
 internal readonly record struct PaintInputs(bool Timed, bool Pointing, Seq<Icon> Arts) {
-    internal static PaintInputs Of(Seq<PaintInputs> parts)
-        => new(parts.Exists(static part => part.Timed), parts.Exists(static part => part.Pointing), parts.Bind(static part => part.Arts).Strict());
+    internal static PaintInputs Of(Seq<PaintInputs> parts) => new(parts.Exists(static part => part.Timed), parts.Exists(static part => part.Pointing), parts.Bind(static part => part.Arts).Strict());
 }
 
 [SmartEnum<string>(SkipIComparable = true)]

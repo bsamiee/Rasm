@@ -57,8 +57,7 @@ public sealed class ControlsTests(RasterFixture ui) {
     private static Bound<T> Measured<T>(T value, Scale scale) where T : notnull
         => new(new Key.Named("bar"), "Bar", Some(value), static _ => unitIO) { Domain = new Domain<T>.Measured(scale), Settable = true };
 
-    private static Part.Drag<T> Dragged<T>(Bar<T> bar, Context context) where T : notnull
-        => Flattened(bar, context).Choose(static view => view.Behavior.Part).OfType<Part.Drag<T>>().First();
+    private static Part.Drag<T> Dragged<T>(Bar<T> bar, Context context) where T : notnull => Flattened(bar, context).Choose(static view => view.Behavior.Part).OfType<Part.Drag<T>>().First();
 
     private static T Moved<T>(Part.Drag<T> drag, T value, uint thumb, float share) where T : notnull
         => drag.Grips.Moved(value, [new Grip(new Key.Ordinal(thumb), new Vector2(share, 0.5f))], KeyModifiers.None).Value;
@@ -91,8 +90,7 @@ public sealed class ControlsTests(RasterFixture ui) {
             .Filter(static mark => mark.Style.Role == Some(StyleRole.Grid))
             .Choose(static mark => mark.Figure is Figure.Path { Vertices: var points } ? Some(points) : None).Strict();
 
-        Assert.Equal(2, ticks.Count);
-        Assert.All(ticks, static points => Assert.Equal([0.3f, 0.7f], points.Map(static point => point.Y).Order()));
+        Assert.Equal<Vector2>([new(0.25f, 0.3f), new(0.25f, 0.7f), new(0.75f, 0.3f), new(0.75f, 0.7f)], ticks.Flatten());
     }
 
     [Fact]
@@ -131,14 +129,54 @@ public sealed class ControlsTests(RasterFixture ui) {
     // --- [COMMANDS]
 
     [Fact]
-    public void ADisabledToolbarButtonSpeaksTheRefusalInPlaceOfItsOrdinaryHelp() {
-        Fault<UIReason> refusal = Fault.Of(UIReason.Missing, Pane);
-        Update<int> command = new(_ => refusal) { Name = "Export", Help = "Write a copy" };
-        Strip<int> strip = new([command], new Snapshot<int>([0], static (_, _) => unitIO));
+    public void PrintingAValidInterfaceIncludesItsToolWithoutRepeatingValidation() {
+        Interface<int> declared = new(new Tool<int>("Exposure"));
+
+        Assert.Contains("Exposure", declared.ToString(), StringComparison.Ordinal);
+    }
+
+    private static readonly Fault<UIReason> s_refusal = Fault.Of(UIReason.Missing, Pane);
+
+    public static TheoryData<Command<int>, int[]> RefusedCommands
+        => new() {
+            { new Update<int>(static target => target is 0 ? target : s_refusal) { Name = "Export", Help = "Write a copy" }, [0, 1] },
+            { new Operation<int>(static target => target is 0 ? Fin.Succ(unitIO) : s_refusal) { Name = "Export", Help = "Write a copy" }, [0, 1] },
+        };
+
+    [Theory]
+    [MemberData(nameof(RefusedCommands), DisableDiscoveryEnumeration = true)]
+    public void AToolbarButtonRefusedByAnyTargetSpeaksTheRefusalInPlaceOfItsHelpAndOffersNoAction(Command<int> command, int[] targets) {
+        Strip<int> strip = new([command], new Snapshot<int>([.. targets], static (_, _) => unitIO));
 
         View button = Assert.Single(Assert.IsType<View.Overflowing>(strip.Drawn(ui.Context)).Views);
-        Assert.Equal(Some(refusal.Message), button.Spoken.Help);
+        Assert.Equal(Some(s_refusal.Message), button.Spoken.Help);
         Assert.Empty(button.Behavior.Part.ToSeq());
+    }
+
+    [Fact]
+    public void AnOperationPreparesOneActionPerTargetAndRunsThemOnlyOnPress() {
+        Atom<Seq<int>> ran = Atom(Seq<int>());
+        Atom<Seq<int>> prepared = Atom(Seq<int>());
+        Operation<int> operation = new(target => {
+            _ = prepared.Swap(prior => prior.Add(target));
+            return Observe(ran)(target);
+        });
+        View button = Form.Button(operation, new Snapshot<int>([3, 5], static (_, _) => unitIO));
+
+        Assert.Equal<int>([3, 5], prepared.Value);
+        Assert.Empty(ran.Value);
+        _ = Assert.IsType<Part.Press>(Assert.Single(button.Behavior.Part.ToSeq())).Run(SKRect.Empty).Run();
+        Assert.Equal<int>([3, 5], ran.Value);
+    }
+
+    [Fact]
+    public void ACheckedMenuFlagSpeaksAsACheckedBoxWithoutAnExpansionState() {
+        Property<Switched, bool> on = Property.Of(static (Switched model) => model.On);
+        Menu<Switched> menu = new([new Field<Switched, bool>(on)], new Snapshot<Switched>([new Switched(On: true)], static (_, _) => unitIO));
+
+        AccessibilityNode box = Assert.Single(ui.Open(menu, new SKSize(240f, 160f)).Spoken[Pane].Flattened, static node => node.Role == AccessRole.CheckBox);
+        Assert.True(box.Phase.Has(StyleState.Chosen));
+        Assert.True(box.Spoken.Expanded.IsNone);
     }
 
     [Fact]
@@ -238,8 +276,9 @@ public sealed class ControlsTests(RasterFixture ui) {
             Some<Func<TreeItem, bool>>(static node => node.Name is "b" or "c"));
 
         Assert.Equal(
-            Seq(("root", 0, Some(value: true)), ("branch-1", 1, Some(value: true)), ("b", 2, None), ("branch-2", 1, Some(value: false))),
-            rows.Map(static row => (row.Item.Name, row.Depth, row.Open)));
+            Seq(("root", 0, Disclosure.Open), ("branch-1", 1, Disclosure.Open), ("b", 2, Disclosure.Leaf), ("branch-2", 1, Disclosure.Closed)),
+            rows.Map(static row => (row.Item.Name, row.Depth, row.Disclosure)));
+        Assert.Equal<Option<bool>>([true, true, None, false], rows.Map(static row => row.Disclosure.Expanded));
     }
 
     public static TheoryData<string, string, string[]> SearchHits
@@ -255,7 +294,7 @@ public sealed class ControlsTests(RasterFixture ui) {
         Seq<Span> marked = Search.Of(query).Marked(source, CultureInfo.InvariantCulture);
 
         Assert.Equal(source, string.Concat(marked.Map(static span => span.Text)));
-        Assert.Equal<string>(expected, marked.Filter(static span => span.Role == Some(StyleRole.Mark)).Map(static span => span.Text), StringComparer.Ordinal);
+        Assert.Equal(expected, marked.Filter(static span => span.Role == Some(StyleRole.Mark)).Map(static span => span.Text), StringComparer.Ordinal);
     }
 
     // --- [TIMELINE]
@@ -347,9 +386,23 @@ public sealed class ControlsTests(RasterFixture ui) {
             .Choose(drop => drop.Accepted(fromN3, None, Placement.Inside).ToOption()).Strict();
         accepted.Iter(static effect => effect.Run());
         Seq<Seq<Wire>> changes = rewired.Value.Choose(static edit => edit.Value);
-        Assert.Equal<Seq<Wire>>([[originalMany, new Wire(new Socket(n3, outPort), new Socket(n2, inSingle))],
+        Assert.Equal([[originalMany, new Wire(new Socket(n3, outPort), new Socket(n2, inSingle))],
             wires.Add(new Wire(new Socket(n3, outPort), new Socket(n2, inMany)))],
             changes.OrderBy(static change => change.Count));
+    }
+
+    [Fact]
+    public void AGraphBoundToSomeNodePositionsStillDrawsEveryNode() {
+        Context context = ui.Context;
+        Key placed = new Key.Named("placed");
+        Key free = new Key.Named("free");
+        NodeGraph graph = new([new(placed, placed.Identifier), new(free, free.Identifier)], new Vector2(80f, 24f),
+            new Part.Navigate(new Bound<PlotPlane>(Pane, "View", Some<PlotPlane>(PlotPlane.Cartesian.Unit), static _ => unitIO))) {
+            Positions = new Bound<HashMap<Key, Vector2>>(new Key.Named("positions"), "Positions", Some(HashMap((placed, Vector2.Zero))), static _ => unitIO) { Settable = true },
+        };
+
+        Seq<View> drawn = Flattened(graph.Drawn(context), context);
+        Assert.All(Seq(placed, free), key => Assert.Contains(drawn, view => view.Key == Some(key)));
     }
 
     // --- [TEXT]
@@ -369,20 +422,19 @@ public sealed class ControlsTests(RasterFixture ui) {
         ], Lines(panes[0]).Zip(Lines(panes[1])).Select(static pair => (pair.First, pair.Second)));
     }
 
-    [Fact]
-    public void ActivatingTheSecondLinkFollowsItsDestinationEvenWhenTheCaptionsMatch() {
-        Uri first = new("https://example.com/terms");
-        Uri second = new("https://example.com/privacy");
+    [Theory]
+    [InlineData("[Read](https://example.com/terms) and [Read](https://example.com/privacy)", new[] { "https://example.com/terms", "https://example.com/privacy" })]
+    [InlineData("<user@example.org>", new[] { "mailto:user@example.org" })]
+    public void ActivatingEachLinkFollowsItsOwnDestination(string markdown, string[] destinations) {
         Atom<Seq<Uri>> followed = Atom(Seq<Uri>());
-        DocumentView document = new($"[Read]({first}) and [Read]({second})") { Followed = Some(Observe(followed)) };
+        DocumentView document = new(markdown) { Followed = Some(Observe(followed)) };
         Seq<Part.Press> links = toSeq(Flattened(document, ui.Context).OfType<View.Text>()
             .SelectMany(static text => text.Spans).Where(static span => span.Role == Some(StyleRole.Link))
             .SelectMany(static span => span.Part.ToSeq()).OfType<Part.Press>());
-        Assert.Equal(2, links.Count);
 
-        links[1].Run(SKRect.Empty).Run();
+        links.Iter(static link => link.Run(SKRect.Empty).Run());
 
-        Assert.Equal(second, Assert.Single(followed.Value));
+        Assert.Equal(destinations.Select(static destination => new Uri(destination)), followed.Value);
     }
 
     // --- [MEASUREMENT]
@@ -474,15 +526,16 @@ public sealed class ControlsTests(RasterFixture ui) {
         Assert.Equal(expected, Assert.Single(changes.Value).Change(12d).ThrowIfFail(), 1e-5d);
     }
 
-    [Fact]
-    public void OrderedThumbsCannotPassTheirNeighbours() {
-        Context context = ui.Context;
-        Scale domain = Scale.Free.Within(0d, 100d);
-        Part.Drag<Seq<double>> dual = Dragged(new Bar<Seq<double>>(Measured(Seq(20d, 60d), domain with { Step = 5d })), context);
-        Assert.Equal(Seq(60d, 60d), Moved(dual, Seq(20d, 60d), 0u, 0.83f));
+    [Theory]
+    [InlineData(new[] { 20d, 60d }, 0u, 0.83f, new[] { 60d, 60d })]
+    [InlineData(new[] { 80d, 20d }, 1u, 0.92f, new[] { 80d, 80d })]
+    [InlineData(new[] { 20d, 60d, 60d, 80d }, 1u, 0.75f, new[] { 20d, 60d, 60d, 80d })]
+    [InlineData(new[] { 80d, 60d, 60d, 20d }, 2u, 0.75f, new[] { 80d, 60d, 60d, 20d })]
+    public void AnOrderedThumbStopsAtTheNeighbourItIsDraggedTowardsInSequenceOrder(double[] values, uint thumb, float share, double[] expected) {
+        Seq<double> held = toSeq(values);
+        Part.Drag<Seq<double>> bar = Dragged(new Bar<Seq<double>>(Measured(held, Scale.Free.Within(0d, 100d))), ui.Context);
 
-        Part.Drag<Seq<double>> descending = Dragged(new Bar<Seq<double>>(Measured(Seq(80d, 20d), domain with { Step = 5d })), context);
-        Assert.Equal(Seq(80d, 80d), Moved(descending, Seq(80d, 20d), 1u, 0.92f));
+        Assert.Equal(toSeq(expected), Moved(bar, held, thumb, share));
     }
 
     [Theory]
@@ -527,7 +580,47 @@ public sealed class ControlsTests(RasterFixture ui) {
         Assert.Contains("Advanced", texts, StringComparer.Ordinal);
         Assert.Contains("Note", texts, StringComparer.Ordinal);
         Assert.DoesNotContain("Opacity", texts, StringComparer.Ordinal);
+    }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MaskedValuesStayOutOfFormAndTableSearchAndCannotBeDraggedOrSpoken(bool byRule) {
+        const string Secret = "swordfish";
+        Property<Exposed, string> note = Property.Of<Exposed, string>(static model => model.Note) with {
+            Domain = _ => new Domain<string>.Text(new TextRules { Secret = byRule }),
+        };
+        Field<Exposed, string> field = new(note) { Control = byRule ? ControlForm.Entry : ControlForm.Secret };
+        Snapshot<Exposed> state = new([new Exposed(0d, Secret, "full")], static (_, _) => unitIO);
+        Search filter = Search.Of(Secret);
+        Form<Exposed> form = new(state, new Group<Exposed>(field)) { Layout = new SessionLayout(Pane), Filter = filter };
+        Table<Exposed> table = new(new Content<Seq<Exposed>>.Ready(state.Targets), static _ => s_current, [new Column<Exposed>(field)]) { Find = filter };
+
+        Assert.Empty(Flattened(form, ui.Context).OfType<TextField>());
+        Assert.Empty(Assert.Single(Flattened(table, ui.Context).OfType<View.List>()).Keys);
+        Assert.All([state, state with { Locked = [note.Key] }], held => {
+            TextField entry = Assert.IsType<TextField>(Form.Control(field, held));
+            Assert.True(entry.Behavior.Lift.IsNone);
+            Assert.True(entry.Spoken.Value.IsNone);
+            View drawn = entry.Drawn(ui.Context);
+            Assert.True(drawn.Behavior.Lift.IsNone);
+            Assert.True(drawn.Style.Rules.Styles[StyleRole.Field].Face.Replacement.IsSome);
+            Assert.DoesNotContain(ui.Open(entry, new SKSize(240f, 80f)).Spoken[Pane].Flattened,
+                static node => node.Spoken.Label == Some(Secret) || node.Spoken.Value.IsSome);
+        });
+    }
+
+    [Fact]
+    public void OpeningADateCalendarTitlesItWithTheCultureYearMonthPattern() {
+        Context context = ui.Context;
+        CultureInfo culture = context.Format.Culture;
+        DateOnly day = new(2024, 3, 15);
+        DateField<NodaTime.LocalDate> field = new(new Bound<NodaTime.LocalDate>(new Key.Named("date"), "Date", Some(NodaTime.LocalDate.FromDateOnly(day)), static _ => unitIO) {
+            Settable = true,
+        });
+        View.Opening calendar = Assert.Single(Flattened(field, context).OfType<View.Opening>());
+
+        Assert.Contains(day.ToString(culture.DateTimeFormat.YearMonthPattern, culture), Texts(Flattened(calendar.Opened.Value, context)), StringComparer.Ordinal);
     }
 
     [Fact]
@@ -568,11 +661,63 @@ public sealed class ControlsTests(RasterFixture ui) {
         float[] patches = [.. slider.Behind.Bind(view => Flattened(view, ui.Context)).OfType<View.Mark>()
             .Select(static mark => mark.Figure).OfType<Figure.Points>().SelectMany(static dots => dots.At).Select(static dot => dot.X)];
 
-        Assert.Equal<float>([5f, 7f, 9f, 11f], patches);
+        Assert.Equal([5f, 7f, 9f, 11f], patches);
         Assert.Empty(writes.Value);
     }
 
     // --- [COLLECTIONS]
+
+    [Fact]
+    public void AnAddCommandCannotRunForOnlyTheFirstOfTwoSelectedCollections() {
+        Catalogued empty = new([]);
+        Catalogued full = new([new Tagged("First", "a")]);
+        Atom<Seq<Catalogued>> added = Atom(Seq<Catalogued>());
+        Items<Catalogued, Tagged> items = new(Property.Of(static (Catalogued state) => state.Rows)) {
+            Added = Some<Command<Catalogued>>(new Operation<Catalogued>(state => state.Rows.IsEmpty ? Fin.Succ(Observe(added)(state)) : s_refusal)),
+        };
+        Snapshot<Catalogued> selected = new([empty, full], static (_, _) => unitIO);
+
+        Assert.True(Assert.IsType<CollectionView<Tagged>>(Form.Control(items, selected)).Added.IsNone);
+        CollectionView<Tagged> allowed = Assert.IsType<CollectionView<Tagged>>(Form.Control(items, selected with { Targets = [empty] }));
+        _ = Assert.Single(allowed.Added.ToSeq()).Run();
+        Assert.Equal<Catalogued>([empty], added.Value);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void TabbedItemsOfferReorderingAndDismissalEachOnlyWhereAllowed(bool ordered, bool removable) {
+        Seq<Key> keys = [new Key.Named("a"), new Key.Named("b")];
+        Atom<Seq<Edit<Seq<Key>>>> edits = Atom(Seq<Edit<Seq<Key>>>());
+        CollectionView<Key> tabs = new(new Bound<Seq<Key>>(Pane, "Tabs", Some(keys), Observe(edits)) { Settable = true },
+            key => new Item<Key>(key.Identifier) { Pinned = key == keys[0] }, identity) {
+            Arrangement = new Arrangement.Tabs(),
+            Chosen = new Bound<Selection>(new Key.Named("chosen"), "Chosen", Some<Selection>(new Selection.One(keys.Head)), static _ => unitIO) { Settable = true },
+            Ordered = ordered,
+            Removable = removable,
+        };
+
+        Seq<View> drawn = Flattened(tabs, ui.Context);
+        Part.Choose choose = Assert.Single(drawn.Choose(static view => view.Behavior.Part).OfType<Part.Choose>());
+        drawn.Filter(static view => view.Style.Role == Some(StyleRole.Dismiss))
+            .Iter(view => Assert.IsType<Part.Press>(Assert.Single(view.Behavior.Part.ToSeq())).Run(SKRect.Empty).Run());
+        Key later = new Key.Named("c");
+        Assert.Equal<Seq<Key>>(removable ? [[keys[0], later]] : [], edits.Value.Map(edit => edit.Change(keys.Add(later)).ThrowIfFail()));
+        Assert.Equal((ordered, removable), (choose.Ordered, choose.Removable));
+        Assert.True(choose.Order.Exists(static order => order.Settable));
+    }
+
+    [Fact]
+    public void DismissingTheSecondEqualTokenKeepsTheFirstAndAnyLaterAdditions() {
+        Atom<Seq<Edit<Seq<string>>>> edits = Atom(Seq<Edit<Seq<string>>>());
+        Seq<string> names = ["oak", "ash", "oak"];
+        Tokens<string> tokens = new(new Bound<Seq<string>>(Pane, "Trees", Some(names), Observe(edits)) { Settable = true });
+        View dismiss = Flattened(tokens, ui.Context).Filter(static view => view.Style.Role == Some(StyleRole.Dismiss))[2];
+
+        _ = Assert.IsType<Part.Press>(Assert.Single(dismiss.Behavior.Part.ToSeq())).Run(SKRect.Empty).Run();
+
+        Assert.Equal(["oak", "ash", "elm"], Assert.Single(edits.Value).Change(names.Add("elm")).ThrowIfFail(), StringComparer.Ordinal);
+    }
 
     [Fact]
     public void ASearchTermFindsTheCardWithoutBecomingItsCaption() {
@@ -683,19 +828,19 @@ public sealed class ControlsTests(RasterFixture ui) {
         Assert.Equal(expected, string.Concat(Texts(Flattened(form, ui.Context))));
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void AZeroTileWidthKeepsCardsInOneColumn(bool board) {
-        Seq<Key> items = [new Key.Ordinal(0), new Key.Ordinal(1)];
-        Metric tile = new Metric.Points(0f);
-        View cards = board
-            ? new Board<Key>(items, static key => new Item<Key>(key.Identifier), identity, tile)
-            : new CollectionView<Key>(new Bound<Seq<Key>>(Pane, "Tiles", Some(items), static _ => unitIO),
-                static key => new Item<Key>(key.Identifier), identity) { Arrangement = new Arrangement.Gallery { Tile = new Sizing.Fixed(tile) } };
+    public static TheoryData<View> ZeroWidthCards
+        => [
+            new Board<Key>([new Key.Ordinal(0), new Key.Ordinal(1)], static key => new Item<Key>(key.Identifier), identity, new Metric.Points(0f)),
+            new CollectionView<Key>(new Bound<Seq<Key>>(Pane, "Tiles", Some<Seq<Key>>([new Key.Ordinal(0), new Key.Ordinal(1)]), static _ => unitIO),
+                static key => new Item<Key>(key.Identifier), identity) { Arrangement = new Arrangement.Gallery { Tile = new Sizing.Fixed(new Metric.Points(0f)) } },
+        ];
 
+    [Theory]
+    [MemberData(nameof(ZeroWidthCards), DisableDiscoveryEnumeration = true)]
+    public void AZeroTileWidthKeepsCardsInOneColumn(View cards) {
         View.Grid grid = Flattened(cards, ui.Context).OfType<View.Grid>().First();
         Assert.Single(grid.Columns.Sizes.Take(2));
+        Assert.Equal<Key>([new Key.Ordinal(0), new Key.Ordinal(1)], grid.Rows.Flatten().Choose(static view => view.Key));
     }
 
     [Fact]
@@ -763,7 +908,7 @@ public sealed class ControlsTests(RasterFixture ui) {
         View.Scroll scroll = Assert.Single(views.OfType<View.Scroll>());
         Assert.Equal(PhysicalAxis.Horizontal, scroll.Axis);
         Assert.Equal(Some(strip), scroll.Follows);
-        Assert.Equal<string>(["Start", "End"], Texts(views).Filter(static label => label is "Start" or "End"), StringComparer.Ordinal);
+        Assert.Equal(["Start", "End"], Texts(views).Filter(static label => label is "Start" or "End"), StringComparer.Ordinal);
     }
 
     [Theory]
@@ -938,6 +1083,19 @@ public sealed class ControlsTests(RasterFixture ui) {
         Assert.Empty(edits.Value);
     }
 
+    [Fact]
+    public void RenamingAFileByItsShownNameKeepsItInItsFolder() {
+        string folder = Path.Combine(Path.GetTempPath(), nameof(RenamingAFileByItsShownNameKeepsItInItsFolder));
+        FileInfo original = new(Path.Combine(folder, "a.txt"));
+        Atom<Seq<Edit<FileInfo>>> edits = Atom(Seq<Edit<FileInfo>>());
+        FileField<FileInfo> field = new(new Bound<FileInfo>(new Key.Ordinal(0u), nameof(field), Some(original), Observe(edits)) { Settable = true });
+        TextField entry = Assert.Single(Flattened(field, ui.Context).OfType<TextField>());
+
+        _ = entry.Value.Write(EditPhase.Commit, "b.txt").Run();
+
+        Assert.Equal(Path.Combine(folder, "b.txt"), Assert.Single(edits.Value).Change(original).ThrowIfFail().FullName);
+    }
+
     // --- [VARIATION]
 
     [Theory]
@@ -998,4 +1156,6 @@ public sealed class ControlsTests(RasterFixture ui) {
     internal sealed record Scaled(Extent Scale);
 
     internal sealed record Exposed(double Exposure, string Note, string Opacity);
+
+    internal sealed record Switched(bool On);
 }

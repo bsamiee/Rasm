@@ -215,8 +215,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
 
     private bool Shown(Row<TState> row) => State.Targets.ForAll(row.Shown);
 
-    private bool Hits(Row<TState> row, Context context)
-        => Filter.Terms.IsEmpty || (row.Name.ToSeq() + row.Help.ToSeq() + row.Terms).Exists(term => Filter.Matches(term, context.Format.Culture));
+    private bool Hits(Row<TState> row, Context context) => Filter.Terms.IsEmpty || (row.Name.ToSeq() + row.Help.ToSeq() + row.Terms).Exists(term => Filter.Matches(term, context.Format.Culture));
 
     private Seq<Field<TState>> Pinned(Row<TState> row)
         => row switch {
@@ -308,8 +307,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
             HashMap<T, Key> keys = toHashMap(values.Map((item, index) => (item, new Key.Ordinal((uint)index).Under(key))));
             HashMap<Key, T> items = toHashMap(values.Map(item => (keys[item], item)));
             Selection current = new Selection.One(None);
-            IO<Unit> Apply(EditPhase phase, Option<T> item)
-                => Owner.State.Edited(member, new Edit<TState>(phase, state => item.Match(Some: value => offer.Apply(state, value), None: () => state)));
+            IO<Unit> Apply(EditPhase phase, Option<T> item) => Owner.State.Edited(member, new Edit<TState>(phase, state => item.Match(Some: value => offer.Apply(state, value), None: () => state)));
             return new CollectionView<T>(new Bound<Seq<T>>(key, name, Some(values), _ => IO.fail<Unit>(Fault.Of(UIReason.Derived, key))),
                 item => offer.Face(head, item), item => keys[item]) {
                 Key = key,

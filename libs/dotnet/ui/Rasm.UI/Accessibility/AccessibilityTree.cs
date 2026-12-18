@@ -61,8 +61,7 @@ public sealed partial class ElementChange {
     [UseDelegateFromConstructor]
     internal partial bool Differs(AccessibilityNode prior, AccessibilityNode next);
 
-    private static HashSet<Key> Selected(AccessibilityNode node)
-        => toHashSet(node.Children.Filter(static child => child.Phase.Has(StyleState.Chosen)).Map(static child => child.Key));
+    private static HashSet<Key> Selected(AccessibilityNode node) => toHashSet(node.Children.Filter(static child => child.Phase.Has(StyleState.Chosen)).Map(static child => child.Key));
 }
 
 [SmartEnum]
@@ -216,7 +215,7 @@ file sealed record Projection(HitMap Hits, PaneTree Tree, HashSet<Seq<Key>> Open
                            role,
                            (Accessible.Derived with { Label = role.NamedByContents ? None : caption.Bind(static held => held.Text) })
                                .Combine(accessible)
-                               .Combine(Accessible.Derived with { Label = role.NamedByContents ? Contents(layout) : None })
+                               .Combine(Accessible.Derived with { Label = role.NamedByContents && !(role == AccessRole.Text && accessible.Value.IsSome) ? Contents(layout) : None })
                                .Combine(inherited) with { LabelledBy = caption.Map(static held => held.Key) },
                            toSeq((owning.Filter(held => held.Offers.Contains(layout.Path)).Map(held => Offered(held.Owner, layout.Path)).IfNone([]) + acts).Distinct()),
                            layout.Style.Phase,

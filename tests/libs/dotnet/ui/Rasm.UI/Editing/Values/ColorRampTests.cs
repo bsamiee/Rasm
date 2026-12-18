@@ -21,7 +21,7 @@ public sealed class ColorRampTests {
         ColorRamp mapped = new ColorRamp.Mapped(new RedToBlue());
         ColorRamp restopped = mapped.WithStops(mapped.Stops);
 
-        Assert.Equal((0.5d, 0d, 0.5d), Assert.Single(restopped.At(Fraction.Half).Bind(static color => color.Literal).ToSeq()).Rgb.Tuple);
+        Assert.Equal(Some((0.5d, 0d, 0.5d)), restopped.At(Fraction.Half).Bind(static color => color.Literal).Map(static color => color.Rgb.Tuple));
     }
 
     // --- [BANDS]

@@ -38,8 +38,7 @@ public sealed partial class FilterFunction {
 
     private static bool NonNegative(float amount) => amount is >= 0f and < float.PositiveInfinity;
 
-    private static Matrix4x4 Rows(Vector3 red, Vector3 green, Vector3 blue)
-        => new(red.X, red.Y, red.Z, 0f, green.X, green.Y, green.Z, 0f, blue.X, blue.Y, blue.Z, 0f, 0f, 0f, 0f, 1f);
+    private static Matrix4x4 Rows(Vector3 red, Vector3 green, Vector3 blue) => new(red.X, red.Y, red.Z, 0f, green.X, green.Y, green.Z, 0f, blue.X, blue.Y, blue.Z, 0f, 0f, 0f, 0f, 1f);
 
     private static Matrix4x4 Toward(Matrix4x4 full, float amount) => Matrix4x4.Lerp(full, Matrix4x4.Identity, 1f - float.Min(amount, 1f));
 
@@ -91,8 +90,7 @@ public closed record Filter {
         public float Amount { get; }
 
         [MethodShape]
-        public static Fin<Css> Validated(FilterFunction function, float amount)
-            => Fault.Unless(function.Accepts(amount), UIReason.Range, amount).Map(_ => new Css(function, amount));
+        public static Fin<Css> Validated(FilterFunction function, float amount) => Fault.Unless(function.Accepts(amount), UIReason.Range, amount).Map(_ => new Css(function, amount));
 
         private protected override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input) => Function.Built(Amount, input);
     }
@@ -156,8 +154,7 @@ public closed record Filter {
 
         [MethodShape]
         public static Fin<Effect> Validated(string sksl, HashMap<string, ColorValue> colors = default, HashMap<string, StyleLength> lengths = default,
-            HashMap<string, Material> children = default)
-            => RuntimeEffect.Validated(SKRuntimeEffect.CreateColorFilter, sksl, colors, lengths, children).Map(static effect => new Effect(effect));
+            HashMap<string, Material> children = default) => RuntimeEffect.Validated(SKRuntimeEffect.CreateColorFilter, sksl, colors, lengths, children).Map(static effect => new Effect(effect));
 
         private protected override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input)
             => _effect.Bound(target, SKMatrix.Identity, static (program, uniforms, children) => program.ToColorFilter(uniforms, children))

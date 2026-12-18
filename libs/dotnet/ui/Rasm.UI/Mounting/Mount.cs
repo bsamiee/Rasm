@@ -248,8 +248,7 @@ public sealed partial record Mount {
 
     internal Mount WithEffects(Seq<IO<Unit>> effects) => this with { Dispatch = Dispatch with { Effects = Dispatch.Effects + effects } };
 
-    internal Mount Ran(Option<Seq<Key>> node, Seq<IO<Unit>> effects)
-        => node.Filter(_ => !effects.IsEmpty).Map(path => this with { Busy = Busy.TryAdd(path) }).IfNone(this).WithEffects(effects);
+    internal Mount Ran(Option<Seq<Key>> node, Seq<IO<Unit>> effects) => node.Filter(_ => !effects.IsEmpty).Map(path => this with { Busy = Busy.TryAdd(path) }).IfNone(this).WithEffects(effects);
 
     internal Mount Requested(PaneChange change) => this with { Dispatch = Dispatch with { Changes = Dispatch.Changes.Add(change) } };
 

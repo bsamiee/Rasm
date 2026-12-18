@@ -149,8 +149,7 @@ public sealed partial record Mount {
                 : Followed() || Chorded() || Acted())
             || Keyboard.Numeric(key, Theme.Host.Format.Culture.NumberFormat).Bind(text => resting.Numbered(text, pressed.Modifiers, now))).IfNone(resting);
 
-        Option<Mount> Acted()
-            => Act.Of(key, pressed.Modifiers).Bind(act => resting.Targeted(pane, new InputEvent.Perform(act, new Target.Focused()) { Modifiers = pressed.Modifiers }));
+        Option<Mount> Acted() => Act.Of(key, pressed.Modifiers).Bind(act => resting.Targeted(pane, new InputEvent.Perform(act, new Target.Focused()) { Modifiers = pressed.Modifiers }));
 
         Option<Mount> Followed()
             => from pending in held.Keys.Pending

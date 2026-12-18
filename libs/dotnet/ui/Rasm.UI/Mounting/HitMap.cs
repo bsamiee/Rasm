@@ -136,8 +136,7 @@ internal sealed class HitMap {
 
     internal Option<PartOwner> Owner(Seq<Key> path) => Owners(path).Head;
 
-    internal Seq<(PartOwner Owner, Seq<Key> Hit)> Chain(Seq<Seq<Key>> hits)
-        => toSeq(hits.Choose(hit => Owner(hit).Map(owner => (Owner: owner, Hit: hit))).DistinctBy(static held => held.Owner.Path));
+    internal Seq<(PartOwner Owner, Seq<Key> Hit)> Chain(Seq<Seq<Key>> hits) => toSeq(hits.Choose(hit => Owner(hit).Map(owner => (Owner: owner, Hit: hit))).DistinctBy(static held => held.Owner.Path));
 
     internal Seq<Scroller> Scrollers(Key pane, SKPoint at)
         => _panes.Find(pane).Filter(_ => !Inert(pane))

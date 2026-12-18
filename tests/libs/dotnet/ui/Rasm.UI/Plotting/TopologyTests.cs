@@ -190,7 +190,7 @@ public sealed class TopologyTests {
 
         Seq<Arranged> bins = Densities.Hexbins(frame, points, Factor.Validated(15f).ThrowIfFail());
 
-        Assert.Equal<float>([1f, 2f], bins.Map(static bin => bin.Weight).Order());
+        Assert.Equal([1f, 2f], bins.Map(static bin => bin.Weight).Order());
     }
 
     [Fact]
@@ -213,13 +213,14 @@ public sealed class TopologyTests {
         => Gen.Int[80, 400].Select(Gen.Int[4, 60], Gen.Int).Sample(static (height, width, seed) => {
             PlotFrame frame = PlotPlane.Cartesian.Unit.In(SKRect.Create(20f, 30f, 200f, height));
             Seq<float> values = [0.75f, 0.25f, 0.5f];
-            Factor band = Factor.Validated(width).ThrowIfFail();
-
-            Seq<SKPoint> placed = frame.Points(Distributions.Jittered(frame, PhysicalAxis.Horizontal, values, band, seed).At);
+            Seq<SKPoint> At(float band) => frame.Points(Distributions.Jittered(frame, PhysicalAxis.Horizontal, values, Factor.Validated(band).ThrowIfFail(), seed).At);
+            Seq<SKPoint> placed = At(width);
 
             Expect.Close([170f, 70f, 120f], placed.Map(static point => point.X).ToArray(), 1e-4f);
             float middle = 30f + height / 2f;
             Assert.All(placed, point => Assert.InRange(point.Y, middle - width / 2f - 1e-4f, middle + width / 2f + 1e-4f));
+            Assert.Contains(placed, point => MathF.Abs(point.Y - middle) > 1e-4f);
+            Expect.Close(placed.Map(point => (point.Y + middle) / 2f).ToArray(), At(width / 2f).Map(static point => point.Y).ToArray(), 1e-4f);
         });
 
     // --- [MESHES]
@@ -247,7 +248,7 @@ public sealed class TopologyTests {
         Seq<Arranged> cells = Meshes.Voronoi(frame, sites);
         Arranged[] byOwner = [.. cells.OrderBy(static cell => Assert.IsType<Key.Ordinal>(cell.Key).Index)];
 
-        Assert.Equal<Key>([new Key.Ordinal(0), new Key.Ordinal(3)], byOwner.Select(static cell => cell.Key));
+        Assert.Equal([new Key.Ordinal(0), new Key.Ordinal(3)], byOwner.Select(static cell => cell.Key));
         Expect.Close([7_500f, 12_500f], byOwner.Select(static cell => cell.Weight).ToArray(), 1e-3f);
         Vector2[] leftRim = [.. Assert.IsType<Figure.Path>(byOwner[0].Figure).Vertices.OrderBy(static at => at.X).ThenBy(static at => at.Y)];
         Expect.Close([0f, 0f, 0f, 1f, 0.375f, 0f, 0.375f, 1f],

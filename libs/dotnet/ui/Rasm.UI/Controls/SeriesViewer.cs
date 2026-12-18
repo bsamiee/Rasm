@@ -65,8 +65,7 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
     public Func<Vector2, Vector2, float> Distance { get; init; } = Vector2.Distance;
     public Option<string> DistanceUnit { get; init; }
 
-    private Option<ColorAxis> Mapped
-        => Color.Map(axis => Window.Bind(static window => window.Value).Bind(axis.Axis.WithDomain).Map(windowed => axis with { Axis = windowed }).IfNone(axis));
+    private Option<ColorAxis> Mapped => Color.Map(axis => Window.Bind(static window => window.Value).Bind(axis.Axis.WithDomain).Map(windowed => axis with { Axis = windowed }).IfNone(axis));
 
     // --- [DRAWING]
 
@@ -207,8 +206,7 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
     private static View Faced(View face, DataSeries data, Key key, HashSet<StyleState> states)
         => face with { Key = key, Style = face.Style with { Role = face.Style.Role | Some(StyleRole.Series), Series = data, States = face.Style.States + states } };
 
-    private Selection Toggled
-        => Shown.Bind(static shown => shown.Value).IfNone(() => new Selection.Many(Series.Filter(static series => series.Visible).Map(static series => series.Key)));
+    private Selection Toggled => Shown.Bind(static shown => shown.Value).IfNone(() => new Selection.Many(Series.Filter(static series => series.Visible).Map(static series => series.Key)));
 
     private bool Visible(Series<T> series) => series.Visible && (series.Legend.IsNone || Toggled.Holds(series.Key));
 

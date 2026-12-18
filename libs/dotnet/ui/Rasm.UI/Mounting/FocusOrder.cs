@@ -32,8 +32,7 @@ internal sealed class FocusOrder(Seq<PaneFrame> frames, HashMap<Key, Accessibili
         from stop in Stopped(root)
         select stop.Map(node => node with { Frame = NodePlace.Absolute(node.Frame, frame.Frame.Location) });
 
-    internal Option<Seq<Key>> Entered(OpenedView view)
-        => Stops.Find(stop => stop.Exists(node => view.Holds(node.Path))).Bind(static stop => Entry(stop, 1)).Map(static node => node.Path);
+    internal Option<Seq<Key>> Entered(OpenedView view) => Stops.Find(stop => stop.Exists(node => view.Holds(node.Path))).Bind(static stop => Entry(stop, 1)).Map(static node => node.Path);
 
     internal Option<Seq<Key>> Traversed(Stage stage, Option<Seq<Key>> focused, int sign)
         => from stop in focused.Bind(Holding).Map(index => index + sign).Match(

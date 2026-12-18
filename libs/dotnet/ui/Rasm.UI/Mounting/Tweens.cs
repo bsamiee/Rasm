@@ -218,8 +218,7 @@ internal sealed record Tweens {
                 false => this with { Panes = Panes.AddOrUpdate(pane, new Morph<Tween>(from, to, now, curve)) },
             });
 
-    internal Tweens Flying(Key flight, Seq<Key> left, Tween from, Tween to, TimingCurve curve, NodaTime.Duration now)
-        => Moved(flight, from, to, curve, now) with { Leaving = Leaving.Remove(left) };
+    internal Tweens Flying(Key flight, Seq<Key> left, Tween from, Tween to, TimingCurve curve, NodaTime.Duration now) => Moved(flight, from, to, curve, now) with { Leaving = Leaving.Remove(left) };
 
     internal Tweens Closing(PaneTree tree, Tween to, TimingCurve curve, NodaTime.Duration now)
         => Moved(tree.Pane, Pane(tree.Pane, new Tween(tree.Window, Fraction.MaxValue), now), to, curve, now) with {
@@ -227,8 +226,7 @@ internal sealed record Tweens {
                 new Exit(tree.Layout, NodePlace.Root(tree.Layout, tree.Window), new Morph<Fraction>(Fraction.MaxValue, Fraction.MinValue, now, curve))),
         };
 
-    internal bool Closed(Key pane, NodaTime.Duration now)
-        => Leaving.Find(Seq(pane)).ForAll(exit => exit.Opacity.Settled(now)) && Panes.Find(pane).ForAll(morph => morph.Settled(now));
+    internal bool Closed(Key pane, NodaTime.Duration now) => Leaving.Find(Seq(pane)).ForAll(exit => exit.Opacity.Settled(now)) && Panes.Find(pane).ForAll(morph => morph.Settled(now));
 
     private Option<Morph<Tween>> Transited(PaneTree prior, PaneTree next, LayoutNode layout, NodaTime.Duration now) {
         TimingCurve curve = layout.Style.Transition.IfNone(Timed(layout).Move);

@@ -171,8 +171,7 @@ internal sealed class PaintCache : IDisposable {
             return new SKPaint { IsAntialias = true, ColorF = held.Color, MaskFilter = blur };
         });
 
-    internal SKCanvasSaveLayerRecFlags Layer(Option<SKBlender> blend)
-        => Precision | blend.Map(static _ => SKCanvasSaveLayerRecFlags.InitializeWithPrevious).IfNone(SKCanvasSaveLayerRecFlags.None);
+    internal SKCanvasSaveLayerRecFlags Layer(Option<SKBlender> blend) => Precision | blend.Map(static _ => SKCanvasSaveLayerRecFlags.InitializeWithPrevious).IfNone(SKCanvasSaveLayerRecFlags.None);
 
     // --- [PAINTS]
 
@@ -202,8 +201,7 @@ internal sealed class PaintCache : IDisposable {
             }))
             : None;
 
-    internal SKPaint Solid(SKColorF color, Option<SKBlender> blend)
-        => Solids.GetOrAdd((color, blend), () => new SKPaint { IsAntialias = true, ColorF = color, Blender = blend.ValueUnsafe() });
+    internal SKPaint Solid(SKColorF color, Option<SKBlender> blend) => Solids.GetOrAdd((color, blend), () => new SKPaint { IsAntialias = true, ColorF = color, Blender = blend.ValueUnsafe() });
 
     internal Option<SKPicture> Glyph(OutlineKey key, SKColorF color)
         => Outline.Keyed(Outlines, key).ToOption().Map(outline => Glyphs.GetOrAdd((key, color), () => Recorded(key.Frame, canvas => outline.Draw(canvas, Solid(color, None)))));

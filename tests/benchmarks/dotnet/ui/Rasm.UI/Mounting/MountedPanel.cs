@@ -119,7 +119,7 @@ internal sealed class MountedPanel : IDisposable {
             .IfNone(static () => throw new InvalidDataException("The queue row has no accessible node."));
 
     internal static ulong LayoutDigest((Mount Next, Dispatch Dispatch) step)
-        => DigestValidator.HashSpan<SKRect>([
+        => DigestValidator.HashSpan([
             .. toSeq(step.Next.Spoken.Values).Bind(static tree => tree.Flattened).Map(static node => node.Frame),
             .. toSeq(step.Dispatch.Changes.OfType<PaneChange.Painted>()).Bind(static paint => paint.Damage),
         ]);

@@ -428,8 +428,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
                 ? [new PaneContent(Key.Slot.Edge, new Place.Beside(), Tier.Strip,
                     new EdgeHandle(Bounded(new Key.Named(nameof(SessionLayout.Panel)), Some(panel), static (next, value) => next with { Panel = value }), Side.Near))]
                 : [];
-        Seq<PaneContent> Panel(Place place, Seq<PaneContent> edge)
-            => _declared.Tools.IsEmpty ? actions : Kept(new PaneContent(Key.Slot.Tools, place, Tier.Panel, panel), layout).Cons(edge + actions);
+        Seq<PaneContent> Panel(Place place, Seq<PaneContent> edge) => _declared.Tools.IsEmpty ? actions : Kept(new PaneContent(Key.Slot.Tools, place, Tier.Panel, panel), layout).Cons(edge + actions);
         return layout.Panel.Switch(
             (Declared: _declared, Actions: actions, Edge: (Func<PanelState, Seq<PaneContent>>)Edge, Panel: (Func<Place, Seq<PaneContent>, Seq<PaneContent>>)Panel),
             docked: static held => held.Panel(held.Declared.ToolsAt, held.Edge(PanelState.Docked)),

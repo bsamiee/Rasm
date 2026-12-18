@@ -31,6 +31,7 @@ public sealed class PlottingTests(RasterFixture ui) {
         => new() {
             { [(0f, 0f)], UIReason.Range },
             { [(0f, 0f), (float.NaN, 1f)], UIReason.Range },
+            { [(0f, float.BitDecrement(0f)), (1f, 1f)], UIReason.Range },
             { [(0f, 0f), (1f, float.BitIncrement(1f))], UIReason.Range },
             { [(0f, 0f), (1f, 0f)], UIReason.Order },
             { [(0f, 0f), (0f, 1f)], UIReason.Order },
@@ -92,15 +93,11 @@ public sealed class PlottingTests(RasterFixture ui) {
     }
 
     [Fact]
-    public void TicksAtLargeOffsetsHaveDistinctDisplayValues() {
-        const float Low = 1e10f;
-        Axis.Linear axis = new(AxisRange.Validated(Low, Low + 10_000f).ThrowIfFail());
+    public void TicksFarFromZeroStepByTheFirstNiceIntervalTheFloatGridResolves() {
+        Axis.Linear axis = new(AxisRange.Validated(1e10f, 1e10f + 10_000f).ThrowIfFail());
 
-        (float Value, bool Major)[] ticks = [.. axis.Ticks(0.001f)];
-
-        Assert.Contains(ticks, static tick => tick.Major);
-        Assert.All(ticks, tick => Assert.InRange(tick.Value, axis.Domain.Low, axis.Domain.High));
-        Assert.Equal(ticks.Length, ticks.Select(static tick => tick.Value).Distinct().Count());
+        Assert.Equal<(float Value, bool Major)>([(1e10f, true), (10_000_002_048f, true), (10_000_004_096f, true), (10_000_006_144f, true), (10_000_008_192f, true),
+            (10_000_010_240f, true)], axis.Ticks(0.001f));
     }
 
     [Fact]
@@ -115,13 +112,30 @@ public sealed class PlottingTests(RasterFixture ui) {
         });
 
     [Fact]
-    public void FiveMinuteTicksCoverTheRepeatedHourAfterFallBack() {
-        Axis.Time axis = Axis.Time.Validated(AxisRange.Validated(0f, 1_800f).ThrowIfFail(),
-            Instant.FromUtc(2026, 11, 1, 6, 0), DateTimeZoneProviders.Tzdb["America/New_York"]).ThrowIfFail();
+    public void FiveMinuteTicksCoverBothPassesOfTheHourRepeatedAtFallBack() {
+        Axis.Time axis = Axis.Time.Validated(AxisRange.Validated(0f, 3_600f).ThrowIfFail(),
+            Instant.FromUtc(2026, 11, 1, 5, 30), DateTimeZoneProviders.Tzdb["America/New_York"]).ThrowIfFail();
 
-        Seq<float> majors = axis.Ticks(0.1f).Filter(static tick => tick.Major).Map(static tick => tick.Value).Strict();
+        Seq<float> majors = axis.Ticks(0.05f).Filter(static tick => tick.Major).Map(static tick => tick.Value).Strict();
 
-        Assert.Equal([0f, 300f, 600f, 900f, 1_200f, 1_500f, 1_800f], majors);
+        Assert.Equal([0f, 300f, 600f, 900f, 1_200f, 1_500f, 1_800f, 2_100f, 2_400f, 2_700f, 3_000f, 3_300f, 3_600f], majors);
+    }
+
+    [Fact]
+    public void AMinuteStraddlingFallBackStillCountsAsOneMinuteWhenChoosingTickSpacing() {
+        Axis.Time axis = Axis.Time.Validated(AxisRange.Validated(0f, 3_600f).ThrowIfFail(),
+            Instant.FromUtc(2026, 11, 1, 5, 59), DateTimeZoneProviders.Tzdb["America/New_York"]).ThrowIfFail();
+
+        Assert.Equal(Enumerable.Range(0, 12).Select(static tick => 60f + 300f * tick),
+            axis.Ticks(0.05f).Filter(static tick => tick.Major).Map(static tick => tick.Value));
+    }
+
+    [Fact]
+    public void AnHourlyGridShiftsTheSkippedHourForwardOnALordHoweHalfHourJump() {
+        Axis.Time axis = Axis.Time.Validated(AxisRange.Validated(0f, 12_600f).ThrowIfFail(),
+            Instant.FromUtc(2026, 10, 3, 14, 30), DateTimeZoneProviders.Tzdb["Australia/Lord_Howe"]).ThrowIfFail();
+
+        Assert.Equal<float>([0f, 3_600f, 5_400f, 9_000f, 12_600f], axis.Ticks(0.25f).Filter(static tick => tick.Major).Map(static tick => tick.Value));
     }
 
     [Fact]
@@ -140,8 +154,8 @@ public sealed class PlottingTests(RasterFixture ui) {
         PlotPlane.Polar plane = new(new Axis.Periodic(AxisRange.Validated(0f, 360f).ThrowIfFail(), 12, 24), Some<Axis>(new Axis.Linear(AxisRange.Unit)));
         PlotFrame frame = plane.In(SKRect.Create(20f, 10f, 200f, 100f));
 
-        Expect.Close(new SKPoint(120f, 35f), frame.Point(new Vector2(90f, 0.5f)), 1e-4f, static (want, got) => SKPoint.Distance(want, got));
-        Expect.Close(new Vector2(270f, 0.5f), Assert.Single(frame.At(new SKPoint(120f, 85f)).ToSeq()), 1e-4f, static (want, got) => Vector2.Distance(want, got));
+        Expect.Close(new Vector2(120f, 35f), frame.Point(new Vector2(90f, 0.5f)), 1e-4f);
+        Expect.Close(new Vector2(270f, 0.5f), Assert.Single(frame.At(new SKPoint(120f, 85f)).ToSeq()), 1e-4f);
     }
 
     [Fact]
@@ -154,8 +168,8 @@ public sealed class PlottingTests(RasterFixture ui) {
             static (_, _) => SKRect.Create(-2f, 0f, 6f, 2f)).ThrowIfFail();
         PlotFrame frame = plane.In(SKRect.Create(20f, 10f, 300f, 100f));
 
-        Expect.Close(new SKPoint(245f, 35f), frame.Point(new Vector2(1f, 1.5f)), 1e-4f, static (want, got) => SKPoint.Distance(want, got));
-        Expect.Close(new Vector2(1f, 1.5f), Assert.Single(frame.At(new SKPoint(245f, 35f)).ToSeq()), 1e-4f, static (want, got) => Vector2.Distance(want, got));
+        Expect.Close(new Vector2(245f, 35f), frame.Point(new Vector2(1f, 1.5f)), 1e-4f);
+        Expect.Close(new Vector2(1f, 1.5f), Assert.Single(frame.At(new SKPoint(245f, 35f)).ToSeq()), 1e-4f);
     }
 
     // --- [DISTRIBUTIONS]
@@ -166,28 +180,27 @@ public sealed class PlottingTests(RasterFixture ui) {
             float[] values = [0f, 1f, 1f, 2f, float.NaN, float.PositiveInfinity, .. halves.Select(static half => half / 2f)];
             Series series = Series.Histogram(new Key.Ordinal(0), "Reading", new Samples(values), Some<Seq<float>>([0f, 1f, 2f])).ThrowIfFail();
 
-            Assert.Equal<float>([values.Count(static value => value is >= 0f and <= 1f), values.Count(static value => value is > 1f and <= 2f)],
+            Assert.Equal([values.Count(static value => value is >= 0f and <= 1f), values.Count(static value => value is > 1f and <= 2f)],
                 Assert.IsType<Figure.Bars>(series.Figure).Values.Values.ToArray());
         });
-
-    private static readonly float[] s_reading = [0.5f];
 
     public static TheoryData<float[]> InvalidHistogramCuts => [new([0f]), new([0f, 0f, 1f]), new([1f, 0f]), new([0f, float.PositiveInfinity])];
 
     [Theory]
     [MemberData(nameof(InvalidHistogramCuts))]
     public void HistogramRefusesCutsThatCannotDefineOrderedFiniteBins(float[] cuts)
-        => Expect.FailedReason(Series.Histogram(new Key.Ordinal(0), "Reading", new Samples(s_reading), Some(toSeq(cuts))), UIReason.Order);
+        => Expect.FailedReason(Series.Histogram(new Key.Ordinal(0), "Reading", new Samples(cuts), Some(toSeq(cuts))), UIReason.Order);
 
     [Fact]
-    public void AOneBinHistogramReachesAcrossItsBinAlone()
-        => Gen.Int[-8, 8].Select(Gen.Int[1, 8]).Sample(static (low, width) => {
-            Series series = Series.Histogram(new Key.Ordinal(0), "Reading", new Samples(new float[] { low + width / 2f }), Some<Seq<float>>([low, low + width])).ThrowIfFail();
+    public void AHistogramReachesExactlyAcrossItsBinsFromOneBinUp()
+        => Gen.Int[-8, 8].Select(Gen.Int[1, 8], Gen.Int[1, 4]).Sample(static (low, width, bins) => {
+            Seq<float> cuts = toSeq(Enumerable.Range(0, bins + 1).Select(index => (float)(low + index * width)));
+            Series series = Series.Histogram(new Key.Ordinal(0), "Reading", new Samples(new float[] { low + width / 2f }), Some(cuts)).ThrowIfFail();
 
             AxisRange reach = Assert.Single(series.Figure.Reached(PhysicalAxis.Horizontal).Range.ToSeq());
 
-            Assert.Equal((float)low, reach.From);
-            Assert.Equal((float)(low + width), reach.To);
+            Assert.Equal(low, reach.From);
+            Assert.Equal(low + bins * width, reach.To);
         });
 
     [Fact]
@@ -222,18 +235,38 @@ public sealed class PlottingTests(RasterFixture ui) {
         Expect.FailedReason(Series.Regression(new Key.Ordinal(0), "Reading", points, order: 2), UIReason.Range);
     }
 
-    [Fact]
-    public void ABoxSummaryRefusesAnUpperQuartileBelowItsMedian() => Expect.FailedReason(Summary.Validated(1f, 2f, 4f, 3f, 5f), UIReason.Order);
+    [Theory]
+    [InlineData(2f, 1f, 3f, 4f, 5f)]
+    [InlineData(1f, 3f, 2f, 4f, 5f)]
+    [InlineData(1f, 2f, 4f, 3f, 5f)]
+    [InlineData(1f, 2f, 3f, 5f, 4f)]
+    [InlineData(1f, 2f, 3f, 4f, float.PositiveInfinity)]
+    [InlineData(float.NegativeInfinity, 2f, 3f, 4f, 5f)]
+    public void ABoxSummaryRefusesAQuartileOutOfOrderOrAnInfiniteBound(float minimum, float lower, float median, float upper, float maximum)
+        => Expect.FailedReason(Summary.Validated(minimum, lower, median, upper, maximum), UIReason.Order);
 
     // --- [CHARTS]
 
-    [Fact]
-    public void SteppingPastTheLastFiniteSampleSettlesBackOnIt() {
-        Figure curve = new Figure.Curve(new Samples(new float[] { 1f, float.NaN }));
+    [Theory]
+    [InlineData(5f)]
+    [InlineData(-5f)]
+    public void ASingleSampleCurveReachesOnlyItsOwnAbscissa(float value) {
+        Figure curve = new Figure.Curve(AxisRange.Validated(3f, 7f).ThrowIfFail(), new Samples(new[] { value }));
 
-        (int Index, Vector2 Value) settled = Assert.Single(curve.Stepped(Some((0, new Vector2(0f, 1f))), Some(1), 1).ToSeq());
+        AxisRange reach = Assert.Single(curve.Reached(PhysicalAxis.Horizontal).Joined(Reach.Of(1f)).Range.ToSeq());
 
-        Assert.Equal((0, new Vector2(0f, 1f)), settled);
+        Assert.Equal((1f, 3f), (reach.From, reach.To));
+    }
+
+    [Theory]
+    [InlineData(new[] { 2f, 5f, float.NaN, float.NaN }, 1, 0, 1, 12f)]
+    [InlineData(new[] { float.NaN, float.NaN, 5f, 2f }, -1, 1, 2, 14f)]
+    public void SteppingPastAFiniteRunSettlesBackOnItsEdge(float[] values, int sign, int start, int index, float x) {
+        Figure curve = new Figure.Curve(AxisRange.Validated(10f, 16f).ThrowIfFail(), new Samples(values));
+
+        (int Index, Vector2 Value) settled = Assert.Single(curve.Stepped(Some((start, Vector2.Zero)), Some(3), sign).ToSeq());
+
+        Assert.Equal((index, new Vector2(x, 5f)), settled);
     }
 
     [Fact]
@@ -341,17 +374,14 @@ public sealed class PlottingTests(RasterFixture ui) {
 
     [Fact]
     public void AMonotoneCurveDenserThanItsPixelsTracesInsideItsSampleHull() {
-        const float Width = 1e-3f;
-        Figure.Curve curve = new(AxisRange.Validated(0f, Width).ThrowIfFail(), new Samples(Enumerable.Range(0, 65).Select(static index => index / 64f).ToArray())) {
+        Figure.Curve curve = new(AxisRange.Validated(0f, 1e-3f).ThrowIfFail(), new Samples(Enumerable.Range(0, 65).Select(static index => index / 64f).ToArray())) {
             Interpolation = Interpolation.Monotone,
         };
         PlotFrame frame = PlotPlane.Cartesian.Unit.In(SKRect.Create(200f, 100f));
-        (SKPoint first, SKPoint last) = (frame.Point(Vector2.Zero), frame.Point(new Vector2(Width, 1f)));
-        SKRect hull = new SKRect(first.X, last.Y, last.X, first.Y).Standardized;
 
         using SKPath traced = Outline.Built(path => curve.Edges(path, frame, Pen.Hit));
 
-        Expect.Close([hull.Left, hull.Top, hull.Right, hull.Bottom], [traced.Bounds.Left, traced.Bounds.Top, traced.Bounds.Right, traced.Bounds.Bottom], 1e-3f);
+        Expect.Close([0f, 0f, 0.2f, 100f], [traced.Bounds.Left, traced.Bounds.Top, traced.Bounds.Right, traced.Bounds.Bottom], 1e-3f);
     }
 
     private Task<SKImage> RenderedAsync(Figure figure, PlotPlane plane, SKSizeI size, float scale) {

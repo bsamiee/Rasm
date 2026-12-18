@@ -56,10 +56,8 @@ public sealed class MediaTests(RasterFixture raster) {
                 return p.x < bandWidth ? half4(1, 0, 0, 1) : half4(0, 0, 1, 1);
             }
             """, lengths: HashMap(("bandWidth", StyleLength.Stroke))).ThrowIfFail();
-        StyleRole role = new();
-        ViewStyle style = ViewStyle.Unpainted with { Fills = Seq<Material>(band), Lengths = [(StyleLength.Stroke, new Metric.Points(11f))] };
         View banded = new View.Layers {
-            Style = new(role) { Rules = new StyleSheet(HashMap((role, style))) },
+            Style = RasterFixture.Styled(ViewStyle.Unpainted with { Fills = Seq<Material>(band), Lengths = [(StyleLength.Stroke, new Metric.Points(11f))] }),
         }.Grown();
         using SKImage image = raster.Composed(banded, SKRect.Create(40f, 24f)).Image(raster.Format, 2f).Run();
         using SKPixmap pixels = image.PeekPixels();
@@ -74,22 +72,27 @@ public sealed class MediaTests(RasterFixture raster) {
         => new() {
             { new SKSizeI(2, 3), [1f, 2f] },
             { new SKSizeI(0, 3), [] },
+            { new SKSizeI(3, 0), [] },
         };
 
     [Theory(DisableDiscoveryEnumeration = true)]
     [MemberData(nameof(InvalidKernels))]
-    public void AConvolutionRefusesAMissingOrIncompleteKernel(SKSizeI size, float[] weights)
-        => Expect.FailedReason(Filter.Convolve.Validated(size, toSeq(weights), 1f, 0f), UIReason.Range);
+    public void AConvolutionRefusesAMissingOrIncompleteKernel(SKSizeI size, float[] weights) => Expect.FailedReason(Filter.Convolve.Validated(size, toSeq(weights), 1f, 0f), UIReason.Range);
 
     // --- [STROKES]
 
     [Theory]
+    [InlineData(new float[] { })]
     [InlineData(new[] { 4f })]
     [InlineData(new[] { 4f, 2f, 1f })]
     [InlineData(new[] { 0f, 0f })]
     [InlineData(new[] { 4f, -2f })]
     [InlineData(new[] { 4f, float.NaN })]
+    [InlineData(new[] { 4f, float.PositiveInfinity })]
     public void ADashRefusesAnUnusableRhythm(float[] beats) => Expect.FailedReason(PathEffect.Dash.Validated(toSeq(beats)), UIReason.Range);
+
+    [Fact]
+    public void ADottedStrokeCanHaveZeroLengthMarksWithPositiveGaps() => Assert.Equal<float>([0f, 4f], PathEffect.Dash.Validated([0f, 4f]).ThrowIfFail().Rhythm);
 
     // --- [FILTERS]
 
@@ -116,17 +119,13 @@ public sealed class MediaTests(RasterFixture raster) {
             using SKSurface flat = SKSurface.Create(raster.Format.WithSize(new SKSizeI(32, 24)));
             flat.Canvas.Clear(new SKColor(red, green, blue));
             using ImageSource.Still unfiltered = new(flat.Snapshot());
-            StyleRole role = new();
-            View view = new View.Image(unfiltered) {
-                Style = new(role) { Rules = new StyleSheet(HashMap((role, ViewStyle.Unpainted with { Filters = filters }))) },
-            }.Grown();
+            View view = new View.Image(unfiltered) { Style = RasterFixture.Styled(ViewStyle.Unpainted with { Filters = filters }) }.Grown();
             using SKImage image = raster.Composed(view, bounds).Image(raster.Format, 1f).Run();
             using SKPixmap pixels = image.PeekPixels();
             SKColor actual = pixels.GetPixelColor(16, 12);
 
             Vector3 complement = new Vector3(byte.MaxValue) - new Vector3(red, green, blue);
-            Expect.Close(new Vector4(complement * gain, byte.MaxValue), new Vector4(actual.Red, actual.Green, actual.Blue, actual.Alpha),
-                2d, static (expected, shown) => Vector4.Distance(expected, shown));
+            Expect.Close(new Vector4(complement * gain, byte.MaxValue), new Vector4(actual.Red, actual.Green, actual.Blue, actual.Alpha), 2d);
         }, iter: 32, threads: 1);
 
     [Fact]
@@ -137,10 +136,7 @@ public sealed class MediaTests(RasterFixture raster) {
         using ImageSource.Still source = new(flat.Snapshot());
         LightSource.Spot light = new(new SKPoint3(16f, 16f, 16f), new SKPoint3(16f, 16f, 0f), 1f, Angle.FromDegrees(12d));
         Filter.Lit filter = new(light, new Reflection.Diffuse(1f), new ColorValue.Fixed(Css.White), 1f);
-        StyleRole role = new();
-        View view = new View.Image(source) {
-            Style = new(role) { Rules = new StyleSheet(HashMap((role, ViewStyle.Unpainted with { Filters = Seq<Filter>(filter) }))) },
-        }.Grown();
+        View view = new View.Image(source) { Style = RasterFixture.Styled(ViewStyle.Unpainted with { Filters = Seq<Filter>(filter) }) }.Grown();
         using SKImage image = raster.Composed(view, bounds).Image(raster.Format, 1f).Run();
         using SKPixmap pixels = image.PeekPixels();
 

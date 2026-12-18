@@ -62,6 +62,7 @@ public class PainterBenchmarks : IDisposable {
             _painter = painter;
             SKCanvas canvas = surface.Canvas;
             _ = painter.Draw(canvas, painting, []).Run();
+            ulong full = PixelDigest(surface);
             Seq<SKRect> damage = Regime switch {
                 PaintRegime.FullPane => [],
                 PaintRegime.OneRow or PaintRegime.LiveRow => [_row],
@@ -71,6 +72,7 @@ public class PainterBenchmarks : IDisposable {
             _ = Draw();
             _expected = PixelDigest(surface);
             DigestValidator.Require(nameof(Draw), _expected != erased);
+            DigestValidator.RequireEqual(nameof(Draw), full, _expected);
         } catch {
             Dispose();
             throw;

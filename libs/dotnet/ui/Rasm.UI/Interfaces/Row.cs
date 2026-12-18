@@ -75,7 +75,7 @@ public abstract record Field<TState> : Row<TState> where TState : notnull {
 
     private protected TField Nested<TOuter, TField>(TField field, Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write)
         where TOuter : notnull where TField : Field<TOuter>
-        => (TField)(((Field<TOuter>)Row<TState>.Lifted(this, field, read)) with {
+        => (TField)(((Field<TOuter>)Lifted(this, field, read)) with {
             Folded = Folded.Map(group => group.Under(read, write)),
             Actions = Actions.Map(action => action.Under(read, write)),
             Steps = Steps.Map<(int, Func<TOuter, Option<ItemPicture>>)>(steps => (steps.Count, outer => read(outer).Bind(steps.Picture))),
@@ -545,8 +545,7 @@ public closed record ItemPicture {
     public sealed record Drawn(View View) : ItemPicture;
 
     public sealed record Live(object Identity, Func<SKSizeI, IO<ImageSource>> Render) : ItemPicture {
-        public static Live Of(object identity, Func<SKSizeI, IO<SKImage>> render)
-            => new(identity, size => render(size).Map(static image => (ImageSource)new ImageSource.Still(image)));
+        public static Live Of(object identity, Func<SKSizeI, IO<SKImage>> render) => new(identity, size => render(size).Map(static image => (ImageSource)new ImageSource.Still(image)));
     }
 }
 

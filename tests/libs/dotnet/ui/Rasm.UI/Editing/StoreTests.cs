@@ -117,7 +117,7 @@ public sealed class StoreTests {
     public void RetryingAfterOneTargetRefusesCannotApplyTheEditTwiceToAnotherTarget() {
         StateSource<int> first = StateSource.Held(1);
         StateSource<int> last = StateSource.Held(2);
-        StateSource<int> draft = StateSource.Deferred(StateSource.Merged<int>([first, last]));
+        StateSource<int> draft = StateSource.Deferred(StateSource.Merged([first, last]));
         Commit<int> raise = new("Raise", static value => value < 3 ? value + 1 : Fault.Of(UIReason.Range, value));
         _ = (draft.Write(raise) >> last.Write(raise)).Run();
 
@@ -132,7 +132,7 @@ public sealed class StoreTests {
     public void DiscardRestoresEachTargetEvenWhenTheirEditedValuesCoincide() {
         StateSource<Level> first = StateSource.Held(new Level(1d, 2));
         StateSource<Level> other = StateSource.Held(new Level(3d, 2));
-        StateSource<Level> source = StateSource.Revertible(StateSource.Merged<Level>([first, other]));
+        StateSource<Level> source = StateSource.Revertible(StateSource.Merged([first, other]));
         _ = source.Write(new Commit<Level>("Mute", static level => level with { Gain = 0d })).Run();
         Assert.Equal<double>([0d, 0d], source.Read.Run().Map(static level => level.Gain));
         _ = source.Settlement.Discard.Run();
@@ -180,7 +180,7 @@ public sealed class StoreTests {
         StateSource<int> source = StateSource.Held(0);
         int[] deltas = [.. Enumerable.Range(1, 32)];
 
-        Fin<Unit>[] completed = await Fixtures.TogetherAsync<Fin<Unit>>([.. deltas.Select<int, Func<Task<Fin<Unit>>>>(delta => () =>
+        Fin<Unit>[] completed = await Fixtures.TogetherAsync([.. deltas.Select<int, Func<Task<Fin<Unit>>>>(delta => () =>
             Expect.RunSafeAsync(source.Write(new Commit<int>(nameof(ConcurrentRelativeEditsAgreeWithTheirSerialSum), value => value + delta))))]);
 
         Assert.All(completed, static result => Assert.True(result.IsSucc));
@@ -203,8 +203,8 @@ public sealed class StoreTests {
 
         Fault<UIReason> refused = store.Now.Run().Refused[mapped.Key].Single<Fault<UIReason>>();
         Assert.Equal(Some(UIReason.Missing), refused.Reason);
-        Assert.Equal<object>(absent, refused.Subject);
-        Assert.Equal<Level>(original, source.Read.Run());
+        Assert.Equal(absent, refused.Subject);
+        Assert.Equal(original, source.Read.Run());
     }
 
     [Fact]
@@ -219,5 +219,29 @@ public sealed class StoreTests {
         _ = (other.Write(new Commit<int>("Lower", static value => value - 1)) >> joined.Settlement.Discard).Run();
 
         Assert.Equal((7, 22), Assert.Single(joined.Read.Run()));
+    }
+
+    [Fact]
+    public void AJoinedWriteRefusedForAnyPairLeavesBothSidesUntouched() {
+        StateSource<int> ones = StateSource.Merged([StateSource.Held(1), StateSource.Held(2)]);
+        StateSource<int> twos = StateSource.Merged([StateSource.Held(10), StateSource.Held(20)]);
+        StateSource<(int One, int Two)> joined = StateSource.Join(ones, twos, static (one, two) => (one, two), static pair => pair);
+        Commit<(int One, int Two)> raise = new("Raise", static pair => pair is (2, 20) ? Fault.Of(UIReason.Range, pair) : pair with { One = pair.One + 1 });
+
+        Expect.FailedReason(joined.Write(raise).RunSafe(), UIReason.Range);
+        Assert.Equal<int>([1, 2], ones.Read.Run());
+        Assert.Equal<int>([10, 20], twos.Read.Run());
+    }
+
+    [Fact]
+    public void AJoinedWriteGivingOneSideTwoValuesLeavesBothSidesUntouched() {
+        StateSource<int> one = StateSource.Held(1);
+        StateSource<int> twos = StateSource.Merged([StateSource.Held(10), StateSource.Held(20)]);
+        StateSource<(int One, int Two)> joined = StateSource.Join(one, twos, static (left, right) => (left, right), static pair => pair);
+        Commit<(int One, int Two)> sum = new("Sum", static pair => pair with { One = pair.One + pair.Two });
+
+        Expect.FailedReason(joined.Write(sum).RunSafe(), UIReason.Unfit);
+        Assert.Equal<int>([1], one.Read.Run());
+        Assert.Equal<int>([10, 20], twos.Read.Run());
     }
 }

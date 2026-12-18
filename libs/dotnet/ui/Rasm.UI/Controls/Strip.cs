@@ -64,8 +64,7 @@ public sealed record Strip<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State
                 Emphasis = command.Emphasis,
             });
 
-    internal static Option<IO<Unit>> Run(Command<TState> command, Snapshot<TState> state, Option<Property<TState>> member = default)
-        => Ran(command, state, member).ToOption().Bind(identity);
+    internal static Option<IO<Unit>> Run(Command<TState> command, Snapshot<TState> state, Option<Property<TState>> member = default) => Ran(command, state, member).ToOption().Bind(identity);
 
     internal static Option<Seq<Row<TState>>> Offering(Command<TState> command, Snapshot<TState> state) => state.Targets.Head.Bind(target => command.Read(new Offerings(target)));
 
@@ -92,8 +91,7 @@ public sealed record Strip<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State
                     static (property, name) => property with { Name = name })),
                 new Edit<TState>(EditPhase.Commit, change.Apply))));
 
-        public override Fin<Option<IO<Unit>>> Read(Operation<TState> effect)
-            => State.Targets.Traverse(effect.Effect).As().Map(static runs => Some(runs.MapM(identity).Map(static _ => unit)));
+        public override Fin<Option<IO<Unit>>> Read(Operation<TState> effect) => State.Targets.Traverse(effect.Effect).As().Map(static runs => Some(runs.MapM(identity).Map(static _ => unit)));
 
         public override Fin<Option<IO<Unit>>> Read<T>(Offer<TState, T> offer) => State.Targets.Traverse(offer.Ready).As().Map(static _ => Option<IO<Unit>>.None);
     }

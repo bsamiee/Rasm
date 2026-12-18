@@ -1,14 +1,11 @@
 using System.Runtime.InteropServices;
 using Eto.Drawing;
 using Eto.Forms;
-using Microsoft.Extensions.Time.Testing;
 using Rasm.UI.Editing;
-using Rasm.UI.Eto.Panes;
 using Rasm.UI.Hosting;
 using Rasm.UI.Media;
 using Rasm.UI.Styling;
 using SkiaSharp;
-using Wacton.Unicolour;
 using Xunit;
 
 namespace Rasm.UI.Eto.Tests.Panes;
@@ -32,35 +29,27 @@ public sealed partial class WpfBackdropTests {
 
     // --- [BACKDROPS]
 
-    public static TheoryData<bool, float, int, int> Floated
+    public static TheoryData<Backdrop, float, int, int> Floated
         => new() {
-            { true, 8f, 3, 2 },
-            { false, 4f, 1, 3 },
+            { new Backdrop.Blur(new Metric.Points(20f)), 8f, 3, 2 },
+            { new Backdrop.Solid(), 4f, 1, 3 },
         };
 
-    [Theory]
+    [Theory(DisableDiscoveryEnumeration = true)]
     [MemberData(nameof(Floated))]
-    public Task AFloatingPaneTakesTheSystemBackdropAndCornerItsShapesAsk(bool blurred, float radius, int backdrop, int corner)
+    public Task AFloatingPaneTakesTheSystemBackdropAndCornerItsShapesAsk(Backdrop behind, float radius, int backdrop, int corner)
         => Application.Instance.InvokeAsync(() => {
-            using RasterPaneHost host = new(new FakeTimeProvider());
-            using Form owner = new() { Content = host.Docked, ClientSize = new Size(320, 240), ShowActivated = false, ShowInTaskbar = false };
-            owner.Show();
-            try {
-                Key pane = new Key.Ordinal(1u);
-                SKRect frame = SKRect.Create(40f, 30f, 160f, 120f);
-                Backdrop behind = blurred ? new Backdrop.Blur(new Metric.Points(20f)) : new Backdrop.Solid();
-                host.Apply([
-                    new PaneChange.Opened(pane, PanePlane.Above),
-                    new PaneChange.Moved(pane, None, frame, frame, 1f),
-                    new PaneChange.Backed(pane, [new BackdropShape(behind, SKRect.Create(frame.Size), Corners.Round(radius).ThrowIfFail(),
-                        CornerCurve.Continuous, new Unicolour("#202020"))]),
-                ]).Run();
-                FloatingForm popup = Assert.Single(Application.Instance.Windows.OfType<FloatingForm>(), window => window.Owner == owner);
+            using RasterPage page = new(new Size(320, 240));
+            Key pane = new Key.Ordinal(1u);
+            SKRect frame = SKRect.Create(40f, 30f, 160f, 120f);
+            page.Host.Apply([
+                new PaneChange.Opened(pane, PanePlane.Above),
+                new PaneChange.Moved(pane, None, frame, frame, 1f),
+                new PaneChange.Backed(pane, [new BackdropShape(behind, SKRect.Create(frame.Size), Corners.Round(radius).ThrowIfFail(),
+                    CornerCurve.Continuous, page.Host.Appearance.Run().Palette.Ground)]),
+            ]).Run();
+            FloatingForm popup = page.Popup;
 
-                Assert.Equal((backdrop, corner), (Read(popup.NativeHandle, SystemBackdrop), Read(popup.NativeHandle, CornerPreference)));
-            } finally {
-                owner.Content = null;
-                owner.Close();
-            }
+            Assert.Equal((backdrop, corner), (Read(popup.NativeHandle, SystemBackdrop), Read(popup.NativeHandle, CornerPreference)));
         });
 }

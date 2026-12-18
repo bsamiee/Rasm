@@ -43,8 +43,7 @@ public readonly partial struct Bounce {
     [MethodShape]
     public static Fin<Bounce> Validated(float value) => TryCreate(value, out Bounce bounce, out Fault<UIReason>? fault) ? bounce : fault;
 
-    static partial void ValidateFactoryArguments(ref Fault<UIReason>? validationError, ref float value)
-        => validationError = value is > -1f and < 1f ? null : Fault.Of(UIReason.Range, value);
+    static partial void ValidateFactoryArguments(ref Fault<UIReason>? validationError, ref float value) => validationError = value is > -1f and < 1f ? null : Fault.Of(UIReason.Range, value);
 }
 
 public closed record Entrance {

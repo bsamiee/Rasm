@@ -79,8 +79,7 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
             _ => [.. tracks.Sizes.Take(count), .. Enumerable.Repeat(Sizing.Content, int.Max(0, count - tracks.Sizes.Count))],
         };
 
-    internal static int PerLine(LayoutNode layout, Tracks tracks, PhysicalAxis across, int most)
-        => tracks.AutoFill ? Repeats(layout, tracks, across, most) : int.Max(1, tracks.Sizes.Count);
+    internal static int PerLine(LayoutNode layout, Tracks tracks, PhysicalAxis across, int most) => tracks.AutoFill ? Repeats(layout, tracks, across, most) : int.Max(1, tracks.Sizes.Count);
 
     private static int Repeats(LayoutNode layout, Tracks tracks, PhysicalAxis across, int most) {
         int period = int.Max(1, tracks.Sizes.Count);

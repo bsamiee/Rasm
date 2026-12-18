@@ -97,7 +97,7 @@ public sealed class LayoutTests(RasterFixture ui) {
         Key wrapped = new Key.Ordinal(0);
         Key single = new Key.Ordinal(1);
         static View Column(Key key, bool wraps) => new View.Flex(PhysicalAxis.Vertical, Cell(key, 20f, 20f)) { Wraps = wraps, BoxSizing = new(Sizing.Fill, Sizing.Content) };
-        Mount panel = Mounted(new View.Flex(PhysicalAxis.Vertical, Column(wrapped, true), Column(single, false)), new SKSize(300f, 100f), CultureInfo.GetCultureInfo("fa-IR"));
+        Mount panel = Mounted(new View.Flex(PhysicalAxis.Vertical, Column(wrapped, wraps: true), Column(single, wraps: false)), new SKSize(300f, 100f), CultureInfo.GetCultureInfo("fa-IR"));
         Assert.True(Framed(panel, single).Left > 150f);
 
         Assert.Equal(Framed(panel, single).Left, Framed(panel, wrapped).Left);
@@ -233,7 +233,7 @@ public sealed class LayoutTests(RasterFixture ui) {
     public void ADeficitShrinksGrowTracksBeforeFitTracksAndStopsAtTheirMinima(float width, float fit, float grow) {
         SolvedTheme theme = ui.Solved;
         Seq<Sizing> sizes = [
-            new Sizing.Fixed(new Metric.Points(60f)),
+            Fixed(60f),
             Sizing.Content with { Limits = Within(20f, 100f) },
             Sizing.Fill with { Limits = Within(10f, 200f) },
         ];
@@ -259,7 +259,7 @@ public sealed class LayoutTests(RasterFixture ui) {
     [Fact]
     public void AnUnboundedShareUsesContentWidthWithoutLosingItsNeighbours() {
         SolvedTheme theme = ui.Solved;
-        Seq<Sizing> sizes = [new Sizing.Fixed(new Metric.Points(40f)), Sizing.Content, new Sizing.Share(Fraction.Half)];
+        Seq<Sizing> sizes = [Fixed(40f), Sizing.Content, new Sizing.Share(Fraction.Half)];
         Seq<float> result = Sizing.Shared(sizes, [0f, 25f, 30f], float.PositiveInfinity, theme);
         Assert.Equal([40f, 25f, 30f], result);
     }

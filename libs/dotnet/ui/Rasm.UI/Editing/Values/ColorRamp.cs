@@ -40,8 +40,7 @@ public closed record ColorRamp {
 
     public abstract Option<ColorValue> At(Fraction at);
 
-    internal virtual Option<ColorValue> Valued(double value)
-        => Fraction.Validated((float)value).Match(Succ: At, Fail: _ => (value < 0d ? Stops.Head : Stops.Last).Map(static stop => stop.Color));
+    internal virtual Option<ColorValue> Valued(double value) => Fraction.Validated((float)value).Match(Succ: At, Fail: _ => (value < 0d ? Stops.Head : Stops.Last).Map(static stop => stop.Color));
 
     // --- [DENSITY]
 

@@ -46,10 +46,11 @@ public static class EtoAppearance {
     [SupportedOSPlatform("windows")]
     private static HashSet<DisplayChoice> Chosen() {
         bool contrast = System.Windows.SystemParameters.HighContrast;
+        bool opaque = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "EnableTransparency", 1) is 0;
         return toHashSet(Seq(
                 (Holds: contrast, Choice: DisplayChoice.MoreContrast),
                 (Holds: contrast, Choice: DisplayChoice.WithoutColor),
-                (Holds: Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "EnableTransparency", 1) is 0, Choice: DisplayChoice.LessTransparency),
+                (Holds: opaque, Choice: DisplayChoice.LessTransparency),
                 (Holds: !System.Windows.SystemParameters.ClientAreaAnimation, Choice: DisplayChoice.LessMotion))
             .Filter(static row => row.Holds)
             .Map(static row => row.Choice));

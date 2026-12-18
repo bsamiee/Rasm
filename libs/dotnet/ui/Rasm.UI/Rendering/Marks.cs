@@ -68,8 +68,7 @@ internal static class Marks {
         });
     }
 
-    private static Outline.Traced Interior(PaintPass pass, MarkKey key)
-        => pass.Cache.Interiors.GetOrAdd(key, () => Outline.Of(path => key.Figure.Interior(path, key.Frame, key.Pen)));
+    private static Outline.Traced Interior(PaintPass pass, MarkKey key) => pass.Cache.Interiors.GetOrAdd(key, () => Outline.Of(path => key.Figure.Interior(path, key.Frame, key.Pen)));
 
     private static Unit Traced(SKCanvas canvas, PaintPass pass, LayoutNode layout, PaintContext context, MarkKey key, Option<SKColorF> lead) {
         layout.Style.Fills.Head.Map(_ => Interior(pass, key)).Iter(interior => {

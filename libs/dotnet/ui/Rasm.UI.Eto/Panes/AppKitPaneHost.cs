@@ -208,8 +208,7 @@ public sealed class AppKitPaneHost : IPaneHost {
             select destination.ConvertRectFromView(target.ConvertRectFromScreen(source.ConvertRectToScreen(origin.ConvertRectToView(rect, aView: null))), aView: null))
            .IfNone(() => destination.ConvertRectFromView(rect, origin));
 
-    private AppKitHostView Housed(Option<Key> region)
-        => region.Bind(key => _overlays.Find(held => held.Views.ContainsKey(key))).Map(static held => held.View).IfNone(() => Staging);
+    private AppKitHostView Housed(Option<Key> region) => region.Bind(key => _overlays.Find(held => held.Views.ContainsKey(key))).Map(static held => held.View).IfNone(() => Staging);
 
     private AppKitHostView Seated(Key key, PanePlane plane, Option<Key> region)
         => plane.Switch(
@@ -220,7 +219,7 @@ public sealed class AppKitPaneHost : IPaneHost {
             framed: static state => state.Host._docked);
 
     private Unit Stacked() {
-        System.Linq.ILookup<AppKitHostView, AppKitPaneView> panes = _panes.AsIterable().OrderBy(static held => held.Value.Order)
+        ILookup<AppKitHostView, AppKitPaneView> panes = _panes.AsIterable().OrderBy(static held => held.Value.Order)
             .ToLookup(held => Seated(held.Key, held.Value.Plane, held.Value.Region), static held => held.Value.View);
         return Seats.Iter(seat => {
             Seq<AppKitPaneView> seated = toSeq(panes[seat]);

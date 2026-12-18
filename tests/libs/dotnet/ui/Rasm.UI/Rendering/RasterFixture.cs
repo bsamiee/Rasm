@@ -53,6 +53,11 @@ public sealed class RasterFixture : IDisposable {
 
     internal static Key Pane { get; } = new Key.Named(nameof(Pane));
 
+    internal static Look Styled(ViewStyle style) {
+        StyleRole role = new();
+        return new(role) { Rules = new StyleSheet(HashMap((role, style))) };
+    }
+
     // --- [INPUT]
 
     internal static InputEvent.Pointer Pointer(EditPhase phase, SKPoint position, int clicks = 1) => new(phase, position, PointerButton.Primary, clicks);
@@ -61,8 +66,7 @@ public sealed class RasterFixture : IDisposable {
 
     internal static T Latest<T>(Atom<Seq<Edit<T>>> events, T initial) where T : notnull => events.Value.Rev().Choose(static edit => edit.Value).Head.IfNone(initial);
 
-    internal static SKRect Framed(Mount mount, Key key)
-        => Assert.Single(mount.Spoken[Pane].Flattened, node => node.Key is Key.Path { Segments: var path } && path.Last == Some(key)).Frame;
+    internal static SKRect Framed(Mount mount, Key key) => Assert.Single(mount.Spoken[Pane].Flattened, node => node.Key is Key.Path { Segments: var path } && path.Last == Some(key)).Frame;
 
     internal static Sizing.Fixed Fixed(float points) => new(new Metric.Points(points));
 
@@ -92,8 +96,7 @@ public sealed class RasterFixture : IDisposable {
 
     // --- [CAPTURE]
 
-    internal Composition Composed(View view, SKRect bounds, SolvedTheme? theme = null)
-        => Composed(Stage(bounds, theme).Show([Panel(view)], NodaTime.Duration.Zero).ThrowIfFail().Next);
+    internal Composition Composed(View view, SKRect bounds, SolvedTheme? theme = null) => Composed(Stage(bounds, theme).Show([Panel(view)], NodaTime.Duration.Zero).ThrowIfFail().Next);
 
     internal static Composition Composed(Mount mount) => new(mount.Stage.Bounds.Size, mount.Panes.Map(static pane => (pane.Painting, pane.Frame, pane.Opacity)));
 

@@ -118,8 +118,7 @@ internal closed record PointerCapture {
             || mount.Chained(map, map.Chain(hits), hits.Head, Act.Press, Pointers.Staged(map, pane, at), (owner, over) => Pressed(mount, owner, over, press))
             || movable.Map(held => Grabbed(held.Frame, None))).IfNone(mount);
 
-        Mount Grabbed(PaneFrame frame, Option<UnitPoint> edge)
-            => (mount with { Pointers = mount.Pointers with { Capture = new Pane(Seq(pane), frame.Frame.Location + at, frame, edge) } }).Handled;
+        Mount Grabbed(PaneFrame frame, Option<UnitPoint> edge) => (mount with { Pointers = mount.Pointers with { Capture = new Pane(Seq(pane), frame.Frame.Location + at, frame, edge) } }).Handled;
     }
 
     private static Option<Mount> Pressed(Mount mount, PartOwner owner, Seq<Key> over, Gesture.Press press) {

@@ -37,8 +37,7 @@ internal static partial class Layouts {
         AvailableSpace across = available with { Along = stack.Axis.Cross };
         Seq<(LayoutNode Child, int Line)> placed = ((stack.Wraps, available.Along == stack.Axis, stack.Axis == PhysicalAxis.Vertical) switch {
             (false, true, _) => Seq(Along(available, available.Layout.Members, stack.Align)),
-            (false, false, _) or (true, false, true) => Seq(Across(available, available.Layout.Members, stack.Baseline, available.Along.Of(stack.Align),
-                (available.Start, available.Space))),
+            (false, false, _) or (true, false, true) => Seq(Across(available, available.Layout.Members, stack.Baseline, available.Along.Of(stack.Align), available.Band)),
             (true, true, var upright) => Lines(available.Layout, stack).Map(line => Along(available, upright
                 ? line.Members.Map(child => Aligned(across, child, line.Start, line.Extent, stack.Axis.Cross.Of(stack.Align))).Strict()
                 : line.Members, stack.Align)),

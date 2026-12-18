@@ -266,6 +266,5 @@ internal sealed record Paths<T>(Func<T, string> Read, Func<string, Fin<T>> Writt
         .Choose(static held => held is Paths<T> typed ? Some(typed) : None)
         .Head || StateShape.Keys<T, string>().Map(static form => new Paths<T>(form.ToKey, form.FromKey));
 
-    private static Fin<TPath> Found<TPath>(Func<TPath> made, string path) where TPath : FileSystemInfo
-        => Try.lift(made).Run().MapFail(error => Fault.Of(UIReason.Unreadable, path, inner: error));
+    private static Fin<TPath> Found<TPath>(Func<TPath> made, string path) where TPath : FileSystemInfo => Try.lift(made).Run().MapFail(error => Fault.Of(UIReason.Unreadable, path, inner: error));
 }

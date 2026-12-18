@@ -31,7 +31,7 @@ public sealed class DecodingTests(RasterFixture raster) {
         Mount mounted = raster.Stage(SKRect.Create(info.Width, info.Height))
             .Show([RasterFixture.Panel(new View.Image(film).Grown())], NodaTime.Duration.Zero).ThrowIfFail().Next;
 
-        Assert.All<int>([1, 2, 3, 6, 7, 9], tick => {
+        Assert.All([1, 2, 3, 6, 7, 9], tick => {
             NodaTime.Duration now = NodaTime.Duration.FromMilliseconds(100 * tick + 50);
             Painting painting = Assert.Single(mounted.Advance(now).Next.Panes).Painting;
             _ = painter.Draw(target.Canvas, painting, []).Run();

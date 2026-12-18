@@ -52,6 +52,7 @@ internal sealed record LayoutPass(HashMap<Seq<Key>, LayoutNode> Prior,
 internal sealed record AvailableSpace(LayoutPass Pass, LayoutNode Layout, PhysicalAxis Along) {
     internal float Start => Along.Of(Layout.ContentBox.Location);
     internal float Space => Along.Of(Layout.ContentBox.Size);
+    internal (float Start, float Extent) Band => (Start, Space);
 
     internal float Flowed(float start, float extent) => Along == PhysicalAxis.Horizontal && Pass.Mirrors ? 2f * Start + Space - start - extent : start;
 }
@@ -280,8 +281,7 @@ internal sealed class Placements(HashMap<Seq<Key>, LayoutNode> index, HashMap<Se
             .Map(parent => self.Find(key.Init).Map(place => place.Within(parent, layout, self._offsets)))
             .IfNone(() => Some(NodePlace.Root(layout, self._window)))), this);
 
-    internal Option<SKRect> Frame(Seq<Key> path)
-        => from layout in Index.Find(path) from place in Find(path) select place.Transform.MapRect(NodePlace.Absolute(layout.Frame, place.Origin));
+    internal Option<SKRect> Frame(Seq<Key> path) => from layout in Index.Find(path) from place in Find(path) select place.Transform.MapRect(NodePlace.Absolute(layout.Frame, place.Origin));
 }
 
 internal sealed record PlacedNode(LayoutNode Layout, NodePlace Place) {
@@ -487,14 +487,15 @@ internal static partial class Layouts {
                 View.List list => Shown(framed, Listed(framed, list).Arranged(available)),
                 View.Scroll scroll => Scroller.Arranged(available, scroll),
                 View.Layers layers => Shown(framed, (framed.Members.Take(1).Map(first => Filled(available, first))
-                    + Across(available, framed.Members.Tail, None, along.Of(layers.Align))).Strict()),
+                    + Across(available, framed.Members.Tail, None, along.Of(layers.Align), available.Band)).Strict()),
                 View.Fitted fitted => Chosen(available, fitted),
                 View.Overflowing overflowing when along == overflowing.Axis
                     => framed.Members.At(overflowing.Views.Count)
                         .Map(rest => Fitted(available, overflowing, framed.Members.Take(overflowing.Views.Count).Strict(), rest)).IfNone(framed),
-                View.Overflowing overflowing when along == PhysicalAxis.Horizontal && Across(available, framed.Members, None, along.Of(overflowing.Align)) is var placed
+                View.Overflowing overflowing when along == PhysicalAxis.Horizontal
+                    && Across(available, framed.Members, None, along.Of(overflowing.Align), available.Band) is var placed
                     => framed with { Members = placed, Children = placed.Take(overflowing.Views.Count).Strict() },
-                View.Overflowing overflowing => framed with { Children = Across(available, framed.Children, None, along.Of(overflowing.Align)) },
+                View.Overflowing overflowing => framed with { Children = Across(available, framed.Children, None, along.Of(overflowing.Align), available.Band) },
                 View.Plotted plotted => Gutter.Plot(available, plotted),
                 View.Component or View.Opening or View.Mark or View.Text or View.Glyph or View.Image or View.Native
                     => Shown(framed, framed.Members.Map(member => Filled(available, member)).Strict()),

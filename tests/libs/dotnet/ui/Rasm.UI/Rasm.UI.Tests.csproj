@@ -11,6 +11,10 @@
         <PackageReference Include="LanguageExt.Core" />
     </ItemGroup>
 
+    <ItemGroup Label="Domain Modeling">
+        <PackageReference Include="PolyType" />
+    </ItemGroup>
+
     <ItemGroup Label="Time">
         <PackageReference Include="NodaTime" />
     </ItemGroup>
@@ -34,7 +38,6 @@
 
     <ItemGroup Label="Testing">
         <PackageReference Include="CsCheck" />
-        <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects">

@@ -23,19 +23,18 @@ public sealed class TypesettingTests(RasterFixture raster) {
 
     [Fact]
     public async Task ConcurrentPasswordFieldsPaintOneBarForEachUserPerceivedCharacter() {
-        StyleRole role = new();
-        StyleSheet mask = new(HashMap((role, ViewStyle.Unpainted with {
+        Look mask = RasterFixture.Styled(ViewStyle.Unpainted with {
             Face = new TextFace {
                 Replacement = '|',
                 LetterSpacing = 4f,
                 Palette = [(ushort.MaxValue, new ColorValue.Fixed(Css.Red))],
             },
             Text = new ColorValue.Fixed(Css.Black),
-        })));
+        });
         string[] passwords = ["e\u0301👩🏽‍🚀", "🇫🇷🇬🇧a", "n\u0303각🇺🇳7", "👨‍👩‍👦👋🏿💡qZ"];
 
-        int[] painted = await Fixtures.TogetherAsync<int>([.. passwords.Select(password => fun(async () => {
-            View.Text field = new([password]) { Style = new(role) { Rules = mask } };
+        int[] painted = await Fixtures.TogetherAsync([.. passwords.Select(password => fun(async () => {
+            View.Text field = new([password]) { Style = mask };
             Composition composition = raster.Composed(field, SKRect.Create(320f, 48f));
             using SKImage image = await composition.Image(raster.Format, 2f).RunAsync(TestContext.Current.CancellationToken);
             using SKPixmap pixels = image.PeekPixels();
@@ -45,7 +44,7 @@ public sealed class TypesettingTests(RasterFixture raster) {
                 .Select(static (x, index) => x - index).Distinct().Count();
         }))]);
 
-        Assert.Equal(passwords.Select(static password => StringInfo.ParseCombiningCharacters(password).Length), painted);
+        Assert.Equal([2, 3, 4, 5], painted);
     }
 
     [Fact]
@@ -58,18 +57,17 @@ public sealed class TypesettingTests(RasterFixture raster) {
             TypeScale = declared.TypeScale with { Stated = declared.TypeScale.Stated.AddOrUpdate(TypeRole.Body, uppercase) },
         }).Solved(host).ThrowIfFail();
         View.Text input = new(["i"]) { Role = Some(TypeRole.Body), VerticalAlignment = Fraction.Half };
-        string dotted = turkish.TextInfo.ToUpper(input.Content);
         SolvedTheme plain = declared.Solved(host).ThrowIfFail();
         SKRect bounds = SKRect.Create(48f, 32f);
         SKImageInfo format = raster.Format;
         using SKImage actual = raster.Composed(input, bounds, theme).Image(format, 2f).Run();
-        using SKImage reference = raster.Composed(input with { Spans = [dotted] }, bounds, plain).Image(format, 2f).Run();
+        using SKImage reference = raster.Composed(input with { Spans = ["İ"] }, bounds, plain).Image(format, 2f).Run();
         using SKImage undotted = raster.Composed(input with { Spans = ["I"] }, bounds, plain).Image(format, 2f).Run();
         using SKPixmap actualPixels = actual.PeekPixels();
         using SKPixmap expectedPixels = reference.PeekPixels();
         using SKPixmap undottedPixels = undotted.PeekPixels();
 
-        Assert.Equal<byte>(expectedPixels.GetPixelSpan().ToArray(), actualPixels.GetPixelSpan().ToArray());
+        Assert.Equal(expectedPixels.GetPixelSpan().ToArray(), actualPixels.GetPixelSpan().ToArray());
         Assert.False(expectedPixels.GetPixelSpan().SequenceEqual(undottedPixels.GetPixelSpan()));
     }
 

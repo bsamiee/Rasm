@@ -77,8 +77,7 @@ public class LayoutsBenchmarks : IDisposable {
     [Benchmark]
     public object Arrange() => Arranged();
 
-    private LayoutNode Arranged()
-        => Layouts.Arrange(DigestValidator.Required(_pass), DigestValidator.Required(_root), MountedPanel.Pane, DigestValidator.Required(_view), MountedPanel.Viewport);
+    private LayoutNode Arranged() => Layouts.Arrange(DigestValidator.Required(_pass), DigestValidator.Required(_root), MountedPanel.Pane, DigestValidator.Required(_view), MountedPanel.Viewport);
 
     [GlobalCleanup]
     public void Verify() {
@@ -110,5 +109,5 @@ public class LayoutsBenchmarks : IDisposable {
     private static LayoutNode ListNode(LayoutNode arranged)
         => arranged.Children.Find(static child => child.View is View.List).IfNone(static () => throw new InvalidDataException("The scroll container has no virtualized list."));
 
-    private static ulong FrameDigest(LayoutNode list) => DigestValidator.HashSpan<SKRect>([list.Frame, .. list.Children.Map(static child => child.Frame)]);
+    private static ulong FrameDigest(LayoutNode list) => DigestValidator.HashSpan([list.Frame, .. list.Children.Map(static child => child.Frame)]);
 }

@@ -569,8 +569,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
             Amount: new Fraction(0.24f)), (Tone: StyleState.Dragged, Amount: new Fraction(0.24f)))
             .Map(step => (step.Tone, new ViewStyle { Fills = Solid(new ColorValue.Mixed(start, end, step.Amount) { Space = ColourSpace.Rgb }) })));
 
-    private static HashMap<StyleState, ViewStyle> Checked(ViewStyle style)
-        => toHashMap(Seq(StyleState.Chosen, StyleState.Mixed).Map(state => (state, style with { Strokes = Seq<Stroke>() })));
+    private static HashMap<StyleState, ViewStyle> Checked(ViewStyle style) => toHashMap(Seq(StyleState.Chosen, StyleState.Mixed).Map(state => (state, style with { Strokes = Seq<Stroke>() })));
 
     private static HashMap<StyleState, ViewStyle> Emphasized(ViewStyle style) => [(StyleState.Chosen, style), (StyleState.Highlighted, style)];
 

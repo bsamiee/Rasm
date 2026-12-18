@@ -154,8 +154,7 @@ internal sealed record PaneTree {
 
     internal Option<SKRect> Bounds(Seq<Key> path) => At(path).Map(static held => Damage.Painted(held.Layout, held.Place));
 
-    internal Option<SKRect> Visible(Seq<Key> path)
-        => At(path).Map(static held => held.Place.Transform.MapRect(SKRect.Intersect(held.Frame, held.Place.Clip))).Filter(static shown => !shown.IsEmpty);
+    internal Option<SKRect> Visible(Seq<Key> path) => At(path).Map(static held => held.Place.Transform.MapRect(SKRect.Intersect(held.Frame, held.Place.Clip))).Filter(static shown => !shown.IsEmpty);
 
     internal SKSize Preferred(SKSize offered) => Layouts.Preferred(_pass with { Prior = [] }, Layout, offered);
 
@@ -324,6 +323,5 @@ internal sealed record Damage(Seq<SKRect> Areas) : Monoid<Damage> {
 
     internal static SKRect Painted(LayoutNode layout, NodePlace place) => place.Transform.MapRect(SKRect.Intersect(NodePlace.Absolute(layout.Painted, place.Origin), place.Clip));
 
-    internal static Option<SKRect> Reached(PaneTree tree, Seq<Key> plot, LayoutNode fragment)
-        => tree.At(plot).Bind(held => Extents(fragment, held.Place.Within(held.Layout, fragment, tree.Offsets)));
+    internal static Option<SKRect> Reached(PaneTree tree, Seq<Key> plot, LayoutNode fragment) => tree.At(plot).Bind(held => Extents(fragment, held.Place.Within(held.Layout, fragment, tree.Offsets)));
 }

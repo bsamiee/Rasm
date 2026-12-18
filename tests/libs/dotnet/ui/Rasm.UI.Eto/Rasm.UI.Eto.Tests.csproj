@@ -52,10 +52,6 @@
         <PackageReference Include="LanguageExt.Core" />
     </ItemGroup>
 
-    <ItemGroup Label="Color" Condition="'$(IsTestApplication)' == 'true'">
-        <PackageReference Include="Wacton.Unicolour" />
-    </ItemGroup>
-
     <ItemGroup Label="User Interface" Condition="'$(IsTestApplication)' == 'true'">
         <PackageReference Include="Eto.Forms;Eto.Platform.macOS" ExcludeAssets="compile" Condition="!$([MSBuild]::IsOSPlatform(`Windows`))" />
         <PackageReference Include="Eto.Forms;Eto.Platform.Wpf" ExcludeAssets="compile" Condition="$([MSBuild]::IsOSPlatform(`Windows`))" />
@@ -77,7 +73,8 @@
 
     <Target Name="ExcludeWindowsPeersFromBundle" AfterTargets="ComputeFilesToPublish" Condition="'@(_WpfPeerBase)' != ''">
         <ItemGroup>
-            <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="$([System.String]::Copy('%(ResolvedFileToPublish.OriginalItemSpec)').StartsWith('$(PkgMicrosoft_WindowsDesktop_App_Ref)'))" />
+            <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+                Condition="$([System.String]::Copy('%(ResolvedFileToPublish.OriginalItemSpec)').StartsWith('$(PkgMicrosoft_WindowsDesktop_App_Ref)'))" />
         </ItemGroup>
     </Target>
 </Project>

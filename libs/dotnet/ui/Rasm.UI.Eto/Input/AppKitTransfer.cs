@@ -63,7 +63,7 @@ internal sealed class AppKitTransfer : NSObject, INSDraggingSource {
             Transfer.Files { Entries.IsEmpty: true } => Fault.Of(UIReason.Missing, board),
             Transfer.Files files => Owned(files.Entries.Map(static entry => new Func<NSUrl>(() => NSUrl.FromFilename(entry.FullName))),
                 urls => consume(urls.Map(static INSPasteboardWriting (url) => url))),
-            Transfer.Color color => Owned<NSColor, T>([() => AppKitAppearance.Tint(color.Value)], colors => consume(colors.Map(static INSPasteboardWriting (tint) => tint))),
+            Transfer.Color color => Owned([() => AppKitAppearance.Tint(color.Value)], colors => consume(colors.Map(static INSPasteboardWriting (tint) => tint))),
         };
     }
 

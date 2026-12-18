@@ -10,8 +10,6 @@ namespace Rasm.UI.Tests.Hosting;
 
 public sealed class PlacedControlsTests {
 
-    // --- [LIFETIME]
-
     [Fact]
     public async Task AClipChangeKeepsTheSurvivingControlAndReleasesItsNeighbourFirst() {
         Key pane = new Key.Ordinal(0);
@@ -53,7 +51,7 @@ public sealed class PlacedControlsTests {
 
         Fault<UIReason> failure = await Expect.FailReasonAsync(controls.Reconciled(pair, None), UIReason.Refused);
 
-        Assert.Equal<object>(requests.Value[1], failure.Subject);
+        Assert.Equal(requests.Value[1], failure.Subject);
         Assert.Equal(requests.Value[0], Assert.Single(removed.Value));
     }
 }

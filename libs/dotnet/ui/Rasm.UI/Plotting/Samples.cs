@@ -74,8 +74,7 @@ public sealed class Samples(ReadOnlyMemory<float> values) : IInterpolated<Sample
 
     private double Position(AxisRange domain, float across) => ((double)across - domain.From) / Slot(domain);
 
-    private Option<(int Index, Vector2 Value)> DatumAt(AxisRange domain, int index)
-        => At(index).Filter(float.IsFinite).Map(value => (Index: index, Value: new Vector2(Across(domain, index), value)));
+    private Option<(int Index, Vector2 Value)> DatumAt(AxisRange domain, int index) => At(index).Filter(float.IsFinite).Map(value => (Index: index, Value: new Vector2(Across(domain, index), value)));
 
     internal Seq<(int Index, Vector2 Value)> Data(AxisRange domain) => toSeq(Range(0, Values.Length)).Choose(index => DatumAt(domain, index));
 
@@ -154,8 +153,7 @@ public sealed class Samples(ReadOnlyMemory<float> values) : IInterpolated<Sample
         };
     }
 
-    private static (float Low, float High) Joined((float Low, float High) one, (float Low, float High) other)
-        => (float.MinNumber(one.Low, other.Low), float.MaxNumber(one.High, other.High));
+    private static (float Low, float High) Joined((float Low, float High) one, (float Low, float High) other) => (float.MinNumber(one.Low, other.Low), float.MaxNumber(one.High, other.High));
 
     private static (float[] Low, float[] High) Coarsened(ReadOnlyMemory<float> low, ReadOnlyMemory<float> high) {
         (float[] lows, float[] highs) = (new float[((low.Length - 1) >> Shift) + 1], new float[((low.Length - 1) >> Shift) + 1]);

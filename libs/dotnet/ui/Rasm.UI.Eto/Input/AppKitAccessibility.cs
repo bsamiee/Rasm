@@ -31,7 +31,7 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
         Option<TextSession> entering, QuantityFormat format) {
         (AccessibilityParent, AccessibilityFrameInParentSpace) = (parent, new CGRect(node.Frame.Left - origin.X, node.Frame.Top - origin.Y, node.Frame.Width, node.Frame.Height));
         Option<AccessValue> value = node.Value(entering);
-        Option<AccessValue.Ranged> ranged = value.Bind(static held => held.Range);
+        Option<AccessValue.Ranged> ranged = value.Bind(static held => held is AccessValue.Ranged range ? Some(range) : None);
         (NSString role, Option<NSString> subrole) = node.Role.Map<(NSString Role, Option<NSString> Subrole)>(
             text: (NSAccessibilityRoles.StaticTextRole, None), image: (NSAccessibilityRoles.ImageRole, None), heading: (NSAccessibilityRoles.HeadingRole, None),
             link: (NSAccessibilityRoles.LinkRole, None), button: (NSAccessibilityRoles.ButtonRole, None), menuButton: (NSAccessibilityRoles.MenuButtonRole, None),

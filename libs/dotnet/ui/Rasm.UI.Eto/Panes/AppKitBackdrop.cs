@@ -85,7 +85,8 @@ internal sealed class AppKitBackdrop : IDisposable {
         using NSArray values = NSArray.FromNSObjects([.. filters]);
         layer.Init();
         layer.SetValueForKey(values, key);
-        (layer.CornerRadius, layer.CornerCurve, layer.MasksToBounds) = (shape.Corners.Largest, shape.Curve.Map(circular: CACornerCurve.Circular, continuous: CACornerCurve.Continuous), true);
+        (layer.CornerRadius, layer.CornerCurve, layer.MasksToBounds) =
+            (shape.Corners.Largest, shape.Curve.Map(circular: CACornerCurve.Circular, continuous: CACornerCurve.Continuous), true);
         layer.MaskedCorners = Seq(
                 (Radius: shape.Corners.TopLeft, Corner: CACornerMask.MinXMaxYCorner),
                 (Radius: shape.Corners.TopRight, Corner: CACornerMask.MaxXMaxYCorner),

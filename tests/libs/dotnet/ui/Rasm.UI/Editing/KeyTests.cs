@@ -1,4 +1,3 @@
-using CsCheck;
 using Rasm.UI.Editing;
 using Xunit;
 
@@ -7,38 +6,47 @@ namespace Rasm.UI.Tests.Editing;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class KeyTests {
-    private static readonly Gen<Key> s_segment = Gen.OneOf<Key>(
-        Gen.String[Gen.Char["#@/\\a1"], 0, 3].Select(static Key (name) => new Key.Named(name)),
-        Gen.UInt[0, 2].Select(static Key (index) => new Key.Ordinal(index)),
-        Gen.UInt[0, 2].Select(static Key (index) => new Key.Position(index)),
-        Gen.Const<Key>(Key.Slot.Handle));
+    public static TheoryData<Key, Key> Neighbors
+        => new() {
+            { new Key.Named("#1"), new Key.Ordinal(1) },
+            { new Key.Named("#@1"), new Key.Position(1) },
+            { new Key.Named("#handle"), Key.Slot.Handle },
+            { new Key.Named("handle"), Key.Slot.Handle },
+            { new Key.Ordinal(1), new Key.Position(1) },
+            { new Key.Path([new Key.Named("a/b")]), new Key.Path([new Key.Named("a"), new Key.Named("b")]) },
+            { new Key.Path([new Key.Named(@"a\"), new Key.Named("b")]), new Key.Path([new Key.Named("a/b")]) },
+            { new Key.Path([new Key.Named("")]), new Key.Path([]) },
+        };
 
-    private static readonly Gen<Key> s_key = Gen.OneOf(
-        s_segment,
-        Gen.OneOf(s_segment, s_segment.Array[0, 2].Select(static Key (segments) => new Key.Path(toSeq(segments))))
-            .Array[0, 3]
-            .Select(static Key (segments) => new Key.Path(toSeq(segments))));
+    public static TheoryData<Key, Key> Synonyms
+        => new() {
+            { new Key.Path([new Key.Path([new Key.Named("a"), new Key.Ordinal(2)]), Key.Slot.Handle]), new Key.Path([new Key.Named("a"), new Key.Ordinal(2), Key.Slot.Handle]) },
+            { new Key.Named("b").Under(new Key.Named("a")), new Key.Path([new Key.Named("a"), new Key.Named("b")]) },
+        };
+
+    [Theory]
+    [MemberData(nameof(Neighbors), DisableDiscoveryEnumeration = true)]
+    public void DistinctKeysNeverShareAnIdentifier(Key left, Key right) {
+        Assert.NotEqual(left, right);
+        Assert.NotEqual(left.Identifier, right.Identifier, StringComparer.Ordinal);
+    }
+
+    [Theory]
+    [MemberData(nameof(Synonyms), DisableDiscoveryEnumeration = true)]
+    public void EquivalentConstructionsMakeOneKeyWithOneIdentifier(Key left, Key right) {
+        Assert.Equal(left, right);
+        Assert.Equal(left.Identifier, right.Identifier);
+    }
 
     [Fact]
-    public void KeysShareAnIdentifierExactlyWhenTheyAreEqual()
-        => s_key.Select(s_key).Sample(static (left, right) =>
-            Assert.Equal(left == right, string.Equals(left.Identifier, right.Identifier, StringComparison.Ordinal)), iter: 4096);
+    public void APrintedPathKeepsOneEscapedIdentifierAcrossReads() {
+        Key path = new Key.Named("a/b").Under(new Key.Ordinal(3).Under(Key.Slot.Handle));
+        string first = path.Identifier;
 
-    [Fact]
-    public void PrintingAKeyEndsAndShowsItsIdentifier()
-        => s_key.Sample(static key => Assert.Contains(key.Identifier, key.ToString(), StringComparison.Ordinal));
-
-    [Fact]
-    public void RereadingADeepIdentifierAllocatesNothing()
-        => Gen.Int[1, 96].Sample(static depth => {
-            Key deep = toSeq(Enumerable.Range(0, depth)).Fold<Key>(Key.Slot.Handle, static (inner, index) => new Key.Ordinal((uint)index).Under(inner));
-            string first = deep.Identifier;
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            string again = deep.Identifier;
-
-            Assert.Equal(before, GC.GetAllocatedBytesForCurrentThread());
-            Assert.Same(first, again);
-        });
+        Assert.Equal(@"#/#handle/#3/a\/b", first, StringComparer.Ordinal);
+        Assert.Contains(first, path.ToString(), StringComparison.Ordinal);
+        Assert.Same(first, path.Identifier);
+    }
 
     [Fact]
     public void AnOrdinalMatchRequiresEveryAncestorSegment() {

@@ -59,16 +59,14 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
 
     public Option<PlotPlane> Shifted(Vector2 delta) => Over((along, axis) => axis.Domain.Shifted(along.Of(delta)).Bind(axis.WithDomain));
 
-    public Option<PlotPlane> Scaled(Vector2 from, Vector2 to, Vector2 factors)
-        => Over((along, axis) => axis.Domain.Scaled(along.Of(from), along.Of(to), along.Of(factors)).Bind(axis.WithDomain));
+    public Option<PlotPlane> Scaled(Vector2 from, Vector2 to, Vector2 factors) => Over((along, axis) => axis.Domain.Scaled(along.Of(from), along.Of(to), along.Of(factors)).Bind(axis.WithDomain));
 
     public Option<PlotPlane> WithDomain(PhysicalAxis along, AxisRange domain) => Over((held, axis) => held == along ? axis.WithDomain(domain) : Some(axis));
 
     public Option<PlotPlane> Toward(PlotPlane to, float progress)
         => to.Over((along, _) => Dimension(along)).Filter(same => same == this).Bind(_ => Over((along, axis) => to.Dimension(along).Bind(other => axis.Toward(other, progress))));
 
-    public float Distance(PlotPlane to)
-        => toSeq(PhysicalAxis.Items).Choose(along => from axis in Dimension(along) from other in to.Dimension(along) select axis.Distance(other)).Fold(0f, float.Hypot);
+    public float Distance(PlotPlane to) => toSeq(PhysicalAxis.Items).Choose(along => from axis in Dimension(along) from other in to.Dimension(along) select axis.Distance(other)).Fold(0f, float.Hypot);
 
     internal float Bandwidth => Ruler(PhysicalAxis.Horizontal).Bandwidth;
 
@@ -144,8 +142,7 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
         return axis.Contains(band.IfNone(axis.Domain), value);
     }
 
-    internal (float Low, float High)[] Spans(PhysicalAxis along, Option<AxisRange> band)
-        => band.Match(Some: held => Ruler(along).Spans(held.From, held.To), None: static () => [(0f, 1f)]);
+    internal (float Low, float High)[] Spans(PhysicalAxis along, Option<AxisRange> band) => band.Match(Some: held => Ruler(along).Spans(held.From, held.To), None: static () => [(0f, 1f)]);
 
     internal Option<PlotPlane> Over(Func<PhysicalAxis, Axis, Option<Axis>> map)
         => this switch {

@@ -92,7 +92,7 @@ public class ParagraphBenchmarks : IDisposable {
     }
 
     private static ulong LayoutDigest(Typeset set)
-        => DigestValidator.HashSpan<int>([
+        => DigestValidator.HashSpan([
             set.Truncated ? 1 : 0,
             .. set.Lines.Bind(static line => Seq(
                 line.End,

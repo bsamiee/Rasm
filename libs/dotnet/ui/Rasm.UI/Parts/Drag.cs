@@ -105,15 +105,16 @@ public closed partial record Part {
         private Option<Reply> Commanded(T current, Gesture.Perform perform, HitTarget aim, PlotFrame frame)
             => perform.Act.SwitchPartially(
                 (Drag: this, Current: current, Aim: aim, Frame: frame, perform.Modifiers),
-                @default: static (held, act) => from toward in act.Toward
-                                                 let sign = held.Frame.Sign(toward)
-                                                 from reply in toward.Granularity == Granularity.Step && held.Frame.Plane.Dimensions is [var only] && only.Along == toward.Along
-                                                     ? held.Drag.Incrementing(held.Current, held.Aim, held.Frame, held.Modifiers, sign)
-                                                     : held.Drag.Nudged(held.Current, held.Aim, held.Modifiers, grip =>
-                                                         toward.Granularity.Distance(Extent(held.Aim, grip.Key), held.Aim.Owner.Layout.Styled(StyleRole.Grid)[StyleLength.Spacing]).Match(
-                                                             Some: stride => held.Frame.Stepped(grip.At, toward.Along, sign, stride),
-                                                             None: () => held.Frame.Ended(grip.At, toward.Along, sign)))
-                                                 select reply,
+                @default: static (held, act)
+                    => from toward in act.Toward
+                       let sign = held.Frame.Sign(toward)
+                       from reply in toward.Granularity == Granularity.Step && held.Frame.Plane.Dimensions is [var only] && only.Along == toward.Along
+                           ? held.Drag.Incrementing(held.Current, held.Aim, held.Frame, held.Modifiers, sign)
+                           : held.Drag.Nudged(held.Current, held.Aim, held.Modifiers, grip =>
+                               toward.Granularity.Distance(Extent(held.Aim, grip.Key), held.Aim.Owner.Layout.Styled(StyleRole.Grid)[StyleLength.Spacing]).Match(
+                                   Some: stride => held.Frame.Stepped(grip.At, toward.Along, sign, stride),
+                                   None: () => held.Frame.Ended(grip.At, toward.Along, sign)))
+                       select reply,
                 increment: static held => held.Drag.Incrementing(held.Current, held.Aim, held.Frame, held.Modifiers, 1),
                 decrement: static held => held.Drag.Incrementing(held.Current, held.Aim, held.Frame, held.Modifiers, -1),
                 reset: static held => held.Drag.Stepped(held.Current, start => held.Drag.Value.Default.Map(rest => start with { Value = rest })),
@@ -257,8 +258,7 @@ public closed partial record Part {
         // --- [READS]
 
         private static (T Value, Selection Selection, Option<Vector2> Detent) Rebuilt((T Value,
-            Selection Selection, Option<Vector2> Detent) start, (T Value, HashMap<Key, Option<Key>> Renames) changed)
-            => (changed.Value, start.Selection.Renamed(changed.Renames), start.Detent);
+            Selection Selection, Option<Vector2> Detent) start, (T Value, HashMap<Key, Option<Key>> Renames) changed) => (changed.Value, start.Selection.Renamed(changed.Renames), start.Detent);
 
         private Seq<Key> Removable(T current, HitTarget aim)
             => Grips.Read(current).Map(static grip => grip.Key).Filter(Selected.Holds) switch {
@@ -268,8 +268,7 @@ public closed partial record Part {
 
         private static Seq<Key> Layer(HitTarget aim) => aim.Owner.Layout.Path.Add(Key.Slot.Grips);
 
-        private static RoleStyle Style(HitTarget aim, Key key)
-            => aim.Tree.Index.Find(Layer(aim).Add(key)).Map(static node => node.Style).IfNone(() => aim.Owner.Layout.Styled(StyleRole.Handle));
+        private static RoleStyle Style(HitTarget aim, Key key) => aim.Tree.Index.Find(Layer(aim).Add(key)).Map(static node => node.Style).IfNone(() => aim.Owner.Layout.Styled(StyleRole.Handle));
 
         private static float Extent(HitTarget aim, Key key) => Style(aim, key)[StyleLength.Extent];
 

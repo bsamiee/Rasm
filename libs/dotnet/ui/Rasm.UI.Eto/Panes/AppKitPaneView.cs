@@ -253,7 +253,7 @@ internal sealed class AppKitPaneView : NSView {
 
     internal static Option<(KeyName Key, KeyModifiers Modifiers)> Keyed(NSEvent theEvent)
         => theEvent.CharactersIgnoringModifiers switch {
-            [var written, ..] => Some<(KeyName, KeyModifiers)>(((NSFunctionKey)written switch {
+            [var written, ..] => Some(((NSFunctionKey)written switch {
                 >= NSFunctionKey.F1 and <= NSFunctionKey.F24 => ConsoleKey.F1 + (written - (char)NSFunctionKey.F1),
                 _ => s_named.Find(written).Match(Some: static KeyName (named) => named, None: () => written),
             }, Modifiers(theEvent.ModifierFlags))),
@@ -266,8 +266,7 @@ internal sealed class AppKitPaneView : NSView {
 
     public override NSTextInputContext? InputContext => _entering.Map(static held => held.Context).ValueUnsafe();
 
-    public override void KeyDown(NSEvent theEvent)
-        => Routed(_entering.Exists(held => held.Context.HandleEvent(theEvent)) || Struck(theEvent), theEvent, static (below, held) => below.KeyDown(held));
+    public override void KeyDown(NSEvent theEvent) => Routed(_entering.Exists(held => held.Context.HandleEvent(theEvent)) || Struck(theEvent), theEvent, static (below, held) => below.KeyDown(held));
 
     public override void KeyUp(NSEvent theEvent)
         => Routed(_held.Exists(held => held.Host.Released(Modifiers(theEvent.ModifierFlags), theEvent.KeyCode)), theEvent, static (below, held) => below.KeyUp(held));

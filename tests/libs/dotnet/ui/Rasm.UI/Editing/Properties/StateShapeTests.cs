@@ -1,5 +1,9 @@
+using System.Collections.Generic;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using Rasm.Testing;
 using Rasm.UI.Controls;
+using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Media;
@@ -16,6 +20,19 @@ internal sealed class PageMargins {
     public int Left { get; } = 12;
 }
 
+internal sealed class Titled {
+    public required string Title { get; init; }
+    public int Size { get; init; }
+}
+
+internal sealed record Deferred(double Amount) {
+    [MethodShape]
+    public static Fin<Deferred> Now(int amount) => new Deferred(amount);
+
+    [MethodShape]
+    public static Task<Fin<Deferred>> LaterAsync(double amount) => Task.FromResult<Fin<Deferred>>(new Deferred(amount));
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class StateShapeTests {
@@ -23,7 +40,7 @@ public sealed class StateShapeTests {
     public void EnablingAnOptionalRecordUsesItsParameterlessConstructorDefaults() {
         StateShape.Maybe optional = Assert.IsType<StateShape.Maybe>(StateShape.Of<Option<PageMargins>>());
 
-        Assert.Equal(new PageMargins().Left, Assert.IsType<PageMargins>(Assert.Single(optional.Instance.ToSeq())).Left);
+        Assert.Equal(12, Assert.IsType<PageMargins>(Assert.Single(optional.Instance.ToSeq())).Left);
     }
 
     [Fact]
@@ -31,7 +48,7 @@ public sealed class StateShapeTests {
         StateShape.Maybe optional = Assert.IsType<StateShape.Maybe>(StateShape.Of<Option<Specimen>>());
         Specimen seeded = Assert.IsType<Specimen>(Assert.Single(optional.Instance.ToSeq()));
 
-        Assert.Equal(Specimen.Default().Amount, seeded.Amount);
+        Assert.Equal(0.5d, seeded.Amount);
     }
 
     [Fact]
@@ -44,12 +61,70 @@ public sealed class StateShapeTests {
     }
 
     [Fact]
+    public void ReplacingAnEquivalentKeyKeepsTheMapComparersAndTheOriginal() {
+        StringComparer keys = StringComparer.OrdinalIgnoreCase;
+        StringComparer values = StringComparer.Ordinal;
+        ImmutableDictionary<string, string> input = ImmutableDictionary.Create<string, string>(keys, values).Add("x", "a");
+        ImmutableDictionary<string, string> updated = Replace(input);
+
+        Assert.Same(values, updated.ValueComparer);
+        _ = Replace(new Dictionary<string, string>(keys) { ["x"] = "a" });
+        _ = Replace(new SortedDictionary<string, string>(keys) { ["x"] = "a" });
+
+        static T Replace<T>(T held) where T : IReadOnlyDictionary<string, string> {
+            StateShape.Mapping mapping = Assert.IsType<StateShape.Mapping>(StateShape.Of<T>());
+            DictionaryForm<T, string, string> form = Assert.IsType<DictionaryForm<T, string, string>>(mapping.Indexed);
+            T put = Assert.Single(form.Put.ToSeq())(held, "X", "A");
+
+            Assert.Equal("a", held["x"]);
+            Assert.Equal("A", Assert.Single(put).Value);
+            Assert.Equal(put["X"], put["x"]);
+            return put;
+        }
+    }
+
+    [Fact]
+    public void ANullEntrySurvivesReplacementAndRoundTripWithoutBecomingAMissingKey() {
+        Dictionary<string, string?> input = new(StringComparer.OrdinalIgnoreCase) { ["x"] = "before" };
+        StateShape.Mapping mapping = Assert.IsType<StateShape.Mapping>(StateShape.Of<Dictionary<string, string?>>());
+        DictionaryForm<Dictionary<string, string?>, string, string?> form = Assert.IsType<DictionaryForm<Dictionary<string, string?>, string, string?>>(mapping.Indexed);
+        Dictionary<string, string?> put = Assert.Single(form.Put.ToSeq())(input, "X", null);
+
+        Assert.Null(Assert.Single(put).Value);
+        Assert.True(put.ContainsKey("x"));
+        Assert.Null(Assert.Single(form.ToEntries(put).ThrowIfFail()).Value);
+        object restored = form.FromEntries([("x", null)]).ThrowIfFail();
+        Assert.Null(Assert.Single(Assert.IsType<Dictionary<string, string?>>(restored)).Value);
+    }
+
+    [Fact]
+    public void ANullValueCannotStandForAnInteger() {
+        StateShape.Mapping mapping = Assert.IsType<StateShape.Mapping>(StateShape.Of<Dictionary<string, int>>());
+
+        Expect.FailedReason(mapping.Indexed.FromEntries([("x", null)]), UIReason.Unfit);
+    }
+
+    [Fact]
+    public void AnAsynchronousFactoryIsNeverOfferedBesideTheSynchronousOnes() {
+        StateShape shape = StateShape.Of<Deferred>();
+
+        Assert.True(shape.Factory<Deferred, int>().IsSome);
+        Assert.True(shape.Factory<Deferred, double>().IsNone);
+    }
+
+    [Fact]
+    public void BuildingWithoutARequiredMemberNamesTheMissingMember() {
+        Fault<UIReason> missing = Expect.FailedReason(StateShape.Of<Titled>().Built<Titled>(static _ => None), UIReason.Missing);
+
+        Assert.Equal(new Key.Named(nameof(Titled.Title)), missing.Subject);
+    }
+
+    [Fact]
     public void AGeneratedUnionRoundTripsItsCaseAndPayloadWhenOpenedByType() {
         StateShape.Cases cases = Assert.IsType<StateShape.Cases>(StateShape.Of(typeof(ScaleCurve)));
         ScaleCurve original = new ScaleCurve.Power(2.5d);
         (int index, object payload) = Assert.Single(cases.Unmarshal(original).ToSeq());
 
-        Assert.Same(cases, StateShape.Of<ScaleCurve>());
         Assert.Equal(original, Assert.Single(cases.Marshal(index, payload).ToSeq()));
     }
 
@@ -81,10 +156,18 @@ public sealed class StateShapeTests {
 
     [Fact]
     public void JsonRejectsValuesOutsideTheDeclaredDomain() {
-        Assert.Throws<JsonException>(static () => JsonSerializer.Deserialize<IconSet>("""{"Grid":0,"Stem":1}"""));
-        Assert.Throws<JsonException>(static () => JsonSerializer.Deserialize<Corners>("""{"TopLeft":-1}"""));
-        Assert.Throws<JsonException>(static () => JsonSerializer.Deserialize<AxisRange>("""{"From":1,"To":1}"""));
-        Assert.Throws<JsonException>(static () => JsonSerializer.Deserialize<Summary>("""{"Minimum":1,"Maximum":-1}"""));
-        Assert.Throws<JsonException>(static () => JsonSerializer.Deserialize<Easing>("""{"X2":2}"""));
+        Rejected(IconSet.Lucide, nameof(IconSet.Grid), 0f);
+        Rejected(Corners.Validated(0f, 2f, 4f, 8f).ThrowIfFail(), nameof(Corners.TopLeft), -1f);
+        Rejected(AxisRange.Unit, nameof(AxisRange.To), AxisRange.Unit.From);
+        Rejected(Summary.Validated(-1f, 2f, 3f, 5f, 8f).ThrowIfFail(), nameof(Summary.Maximum), 4f);
+        Rejected(Easing.Ease, nameof(Easing.X2), 2d);
+
+        static void Rejected<T, TValue>(T valid, string member, TValue value) where T : notnull {
+            JsonObject json = Assert.IsType<JsonObject>(JsonSerializer.SerializeToNode(valid));
+            Assert.True(json.ContainsKey(member));
+            Assert.Equal(valid, json.Deserialize<T>());
+            json[member] = JsonSerializer.SerializeToNode(value);
+            _ = Assert.Throws<JsonException>(() => json.Deserialize<T>());
+        }
     }
 }

@@ -76,7 +76,7 @@ public class CurveBenchmarks {
             },
         };
         DigestValidator.Require(nameof(Trace), framed && spanned && split);
-        _expected = DigestValidator.HashSpan<SKPoint>(traced.Path.Points);
+        _expected = DigestValidator.HashSpan(traced.Path.Points);
     }
 
     [Benchmark]
@@ -88,7 +88,7 @@ public class CurveBenchmarks {
     [GlobalCleanup]
     public void Verify() {
         using Outline.Traced traced = Outline.Of(DigestValidator.Required(_trace));
-        DigestValidator.RequireEqual(nameof(Trace), _expected, DigestValidator.HashSpan<SKPoint>(traced.Path.Points));
+        DigestValidator.RequireEqual(nameof(Trace), _expected, DigestValidator.HashSpan(traced.Path.Points));
     }
 
     private static int Contours(SKPath path) {

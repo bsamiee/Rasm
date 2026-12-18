@@ -84,7 +84,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
 
     private View Listed(Seq<OutlineRow<(T Item, Item<T> Face)>> rows, Context context, Arrangement.List list) {
         Part.Choose choose = Chooser(rows) with { Reveal = list.ScrollChosenIntoView, Toggles = list.ExpandSelection, Highlighted = toHashSet(Hover.ToSeq()) };
-        Seq<View> separator = list.Separators ? Seq(View.Divider(PhysicalAxis.Vertical)) : [];
+        Seq<View> separator = list.Separators ? Seq(Divider(PhysicalAxis.Vertical)) : [];
         View scroll = choose.Drawn(member => new Scroll(PhysicalAxis.Vertical,
             new Flex(PhysicalAxis.Vertical, Sectioned(rows, section => new Flex(PhysicalAxis.Vertical, section
                 .Map(row => Seq(member(Element(context, row, Held([row.Item.Item]), list), row.Key)))
@@ -195,11 +195,9 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
             Progress.Waiting or Progress.Done => None,
         };
 
-    private static Seq<View> Noted(Option<string> note)
-        => note.Map(static text => (View)new Text(text) { Role = TypeRole.Note, MaxLines = 1, Style = new(StyleRole.Caption) }).ToSeq();
+    private static Seq<View> Noted(Option<string> note) => note.Map(static text => (View)new Text(text) { Role = TypeRole.Note, MaxLines = 1, Style = new(StyleRole.Caption) }).ToSeq();
 
-    private static Seq<View> Read(Option<string> reading)
-        => reading.Map(static text => (View)new Text(text) { Role = TypeRole.Value, MaxLines = 1, Style = new(StyleRole.Caption) }).ToSeq();
+    private static Seq<View> Read(Option<string> reading) => reading.Map(static text => (View)new Text(text) { Role = TypeRole.Value, MaxLines = 1, Style = new(StyleRole.Caption) }).ToSeq();
 
     private static HashSet<StyleState> Marks(Item<T> face)
         => (face.Omitted, face.Progress.Exists(static progress => progress is Progress.Failed)) switch {

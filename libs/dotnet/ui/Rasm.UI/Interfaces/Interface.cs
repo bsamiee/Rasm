@@ -91,8 +91,7 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
         return chosen.Bind(key => shown.Find(tool => tool.Key == key)) || shown.Head;
     }
 
-    internal bool Shows(Pane<TState> pane, Snapshot<TState> snapshot, Key chosen)
-        => pane.Tools.IsEmpty || Page(snapshot, chosen).Exists(tool => pane.Tools.Exists(tool.Key.Equals));
+    internal bool Shows(Pane<TState> pane, Snapshot<TState> snapshot, Key chosen) => pane.Tools.IsEmpty || Page(snapshot, chosen).Exists(tool => pane.Tools.Exists(tool.Key.Equals));
 
     internal static Seq<Row<TState>> Within(Seq<Row<TState>> rows)
         => rows.Bind(static row => row switch {
@@ -113,8 +112,7 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
     private sealed record Opened : FieldReader<TState, (StateShape Shape, Seq<Row<TState>> Inner)> {
         public override (StateShape Shape, Seq<Row<TState>> Inner) Read<T>(Field<TState, T> field) => (StateShape.Of<T>(), Seq<Row<TState>>());
 
-        public override (StateShape Shape, Seq<Row<TState>> Inner) Read<T>(Items<TState, T> items)
-            => (StateShape.Of<Seq<T>>(), [.. items.Selected.ToSeq(), .. items.Added.ToSeq()]);
+        public override (StateShape Shape, Seq<Row<TState>> Inner) Read<T>(Items<TState, T> items) => (StateShape.Of<Seq<T>>(), [.. items.Selected.ToSeq(), .. items.Added.ToSeq()]);
     }
 }
 

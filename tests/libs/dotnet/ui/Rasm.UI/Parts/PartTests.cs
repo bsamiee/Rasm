@@ -64,7 +64,7 @@ public sealed class PartTests(RasterFixture ui) {
             Selection actual = touches.Aggregate(Selection.Unselected,
                 (selection, index) => selection.Pressed(keys, keys[index], KeyModifiers.Primary, clicked: true));
 
-            Assert.Equal<Key>(model.Select(index => keys[index]), Assert.IsType<Selection.Many>(actual).Chosen);
+            Assert.Equal(model.Select(index => keys[index]), Assert.IsType<Selection.Many>(actual).Chosen);
         });
 
     [Fact]
@@ -95,7 +95,7 @@ public sealed class PartTests(RasterFixture ui) {
         Selection.Many selected = Assert.IsType<Selection.Many>(
             original.Enclosed(ordered, [ordered[1], new Key.Ordinal(3u)], modifiers));
 
-        Assert.Equal<Key>(expected.Select(index => ordered[(int)index]), selected.Chosen);
+        Assert.Equal(expected.Select(index => ordered[(int)index]), selected.Chosen);
     }
 
     // --- [DRAGGING]
@@ -252,7 +252,7 @@ public sealed class PartTests(RasterFixture ui) {
         (Mount moved, Dispatch first) = down.Receive(Pane, target, NodaTime.Duration.FromMilliseconds(10));
         Dispatch repeated = moved.Receive(Pane, target, NodaTime.Duration.FromMilliseconds(20)).Dispatch;
 
-        Assert.Equal<DetentKind>(kind.ToSeq(), first.Changes.OfType<PaneChange.Spoken>().SelectMany(static change => change.Notices)
+        Assert.Equal(kind.ToSeq(), first.Changes.OfType<PaneChange.Spoken>().SelectMany(static change => change.Notices)
             .OfType<AccessibilityNotice.Detent>().Select(static notice => notice.Kind));
         Assert.Empty(repeated.Changes.OfType<PaneChange.Spoken>().SelectMany(static change => change.Notices).OfType<AccessibilityNotice.Detent>());
         first.Effects.Iter(static effect => effect.Run());
@@ -292,6 +292,52 @@ public sealed class PartTests(RasterFixture ui) {
 
     // --- [NAVIGATION]
 
+    [Theory]
+    [InlineData(1f, 0.125f)]
+    [InlineData(0.5625f, 0.1875f)]
+    public void AnOverviewHandleStopsAtTheFirstLimitWithoutMovingTheOtherEnd(float maximum, float expected) {
+        Atom<Seq<Edit<PlotPlane>>> edits = Atom(Seq<Edit<PlotPlane>>());
+        PlotPlane.Cartesian world = PlotPlane.Cartesian.Unit;
+        PlotPlane.Cartesian view = world with { X = new Axis.Linear(AxisRange.Validated(0.25f, 0.75f).ThrowIfFail()) };
+        Part.Navigate navigation = new(new Bound<PlotPlane>(Pane, nameof(view), Some<PlotPlane>(view), Observe(edits)) { Default = world, Settable = true }) {
+            Bounds = Some<PlotPlane>(world with { X = new Axis.Linear(AxisRange.Validated(0.125f, 0.875f).ThrowIfFail()) }),
+            Magnification = (0f, maximum),
+            Free = HashSet(PhysicalAxis.Horizontal),
+        };
+        Mount start = ui.Open(navigation.Overview() with { BoxSizing = new(Fixed(256f), Fixed(128f)) }, new SKSize(400f, 300f));
+        AccessibilityNode left = Assert.Single(start.Spoken[Pane].Flattened,
+            static node => node.Spoken.Value.Exists(static value => value is AccessValue.Point { At.X: 0.25f }));
+
+        _ = Dispatch(start, (new InputEvent.Perform(Act.Home, new Target.Element(left.Key)), 1, None));
+
+        PlotPlane.Cartesian moved = Assert.IsType<PlotPlane.Cartesian>(Assert.Single(edits.Value).Change(view).ThrowIfFail());
+        Assert.Equal((expected, 0.75f, view.Y), (moved.X.Domain.From, moved.X.Domain.To, moved.Y));
+    }
+
+    public static TheoryData<Act, float, float> ReversedEnds => new() { { Act.Top, 20f, 0f }, { Act.Bottom, 100f, 80f } };
+
+    [Theory]
+    [MemberData(nameof(ReversedEnds), DisableDiscoveryEnumeration = true)]
+    public void AReversedAxisPansToItsVisualEnd(Act act, float from, float to) {
+        Atom<Seq<Edit<PlotPlane>>> edits = Atom(Seq<Edit<PlotPlane>>());
+        PlotPlane.Track view = new(PhysicalAxis.Vertical, new Axis.Linear(AxisRange.Validated(60f, 40f).ThrowIfFail()));
+        Part.Navigate navigation = new(new Bound<PlotPlane>(Pane, nameof(view), Some<PlotPlane>(view), Observe(edits)) { Settable = true }) {
+            Bounds = Some<PlotPlane>(view with { Axis = new Axis.Linear(AxisRange.Validated(100f, 0f).ThrowIfFail()) }),
+        };
+        View plot = new View.Plotted(view) {
+            BoxSizing = new(Fixed(40f), Fixed(200f)),
+            Behavior = Behavior.None with { Part = navigation },
+            Spoken = Accessible.Derived with { Role = AccessRole.Group },
+        };
+        Mount start = ui.Open(plot, new SKSize(400f, 300f));
+        Key key = Assert.Single(start.Spoken[Pane].Flattened).Key;
+
+        _ = Dispatch(start, (new InputEvent.Perform(act, new Target.Element(key)), 1, None));
+
+        PlotPlane.Track moved = Assert.IsType<PlotPlane.Track>(Assert.Single(edits.Value).Change(view).ThrowIfFail());
+        Assert.Equal((from, to), (moved.Axis.Domain.From, moved.Axis.Domain.To));
+    }
+
     [Fact]
     public void ZoomingOutFromTheButtonKeepsTheViewInsideItsBounds() {
         Atom<Seq<Edit<PlotPlane>>> edits = Atom(Seq<Edit<PlotPlane>>());
@@ -299,13 +345,14 @@ public sealed class PartTests(RasterFixture ui) {
         PlotPlane.Track bounds = new(PhysicalAxis.Horizontal, new Axis.Linear(AxisRange.Validated(0f, 10f).ThrowIfFail()));
         Part.Navigate navigate = new(new Bound<PlotPlane>(new Key.Named(nameof(view)), nameof(view), Some<PlotPlane>(view), Observe(edits)) { Settable = true }) {
             Bounds = Some<PlotPlane>(bounds),
+            Notch = Factor.Validated(1.4f).ThrowIfFail(),
         };
 
         Assert.IsType<Part.Press>(navigate.Stepped(1)).Run(SKRect.Empty).Run();
 
         PlotPlane.Track zoomed = Assert.IsType<PlotPlane.Track>(Assert.Single(edits.Value).Change(view).ThrowIfFail());
         Assert.Equal(0f, zoomed.Axis.Domain.Low, 1e-4f);
-        Assert.Equal(6f, zoomed.Axis.Domain.High, 1e-4f);
+        Assert.Equal(7f, zoomed.Axis.Domain.High, 1e-4f);
     }
 
     [Fact]
@@ -361,12 +408,9 @@ public sealed class PartTests(RasterFixture ui) {
 
             (Seq<Vector2> remaining, HashMap<Key, Option<Key>> renames) = Assert.Single(handles.Removed(points, removed.Rev()).ToSeq());
 
-            Assert.Equal<Vector2>(points.AsEnumerable().Where((_, index) => deleted[index] is 0), remaining);
-            Assert.All(keys, (key, index) => {
-                Option<Key> replacement = renames[key];
-                Assert.Equal(deleted[index] is 1, replacement.IsNone);
-                replacement.Iter(next => Assert.Equal(points[index], remaining[(int)Assert.IsType<Key.Ordinal>(next).Index]));
-            });
+            Assert.Equal(points.AsEnumerable().Where((_, index) => deleted[index] is 0), remaining);
+            Assert.All(keys, (key, index) => Assert.Equal(deleted[index] is 1 ? Option<Vector2>.None : Some(points[index]),
+                renames[key].Map(next => remaining[(int)Assert.IsType<Key.Ordinal>(next).Index])));
         });
 
     // --- [TRACING]

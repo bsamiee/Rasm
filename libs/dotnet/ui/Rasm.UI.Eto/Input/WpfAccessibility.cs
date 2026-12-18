@@ -162,7 +162,7 @@ internal static class WpfAccessibility {
                         (TogglePatternIdentifiers.ToggleStateProperty, Toggled(peer._prior), Toggled(peer._node)),
                         (ExpandCollapsePatternIdentifiers.ExpandCollapseStateProperty, Expansion(peer._prior), Expansion(peer._node)),
                         (AutomationElementIdentifiers.IsEnabledProperty, !peer._prior.Phase.Has(StyleState.Disabled), !peer._node.Phase.Has(StyleState.Disabled)))
-                    .Filter(static row => !object.Equals(row.Before, row.After))
+                    .Filter(static row => !Equals(row.Before, row.After))
                     .Iter(row => peer.RaisePropertyChangedEvent(row.Property, row.Before, row.After)),
                 selection: static peer => {
                     peer._node.Children.Choose(child => peer._surface.Peer(child.Key))
@@ -238,7 +238,7 @@ internal static class WpfAccessibility {
                 PatternInterface.Invoke => implied.IsNone && _node.Actions.Exists(static act => act == Act.Press || act == Act.Confirm),
                 PatternInterface.RangeValue => implied != Some(PatternInterface.Scroll) && Ranged(_node).IsSome,
                 PatternInterface.Scroll => implied == Some(PatternInterface.Scroll) && Ranged(_node).IsSome,
-                PatternInterface.Value => _node.Value(_surface.Entering).Exists(static value => value.Range.IsNone),
+                PatternInterface.Value => _node.Value(_surface.Entering).Exists(static value => value is not AccessValue.Ranged),
                 PatternInterface.ExpandCollapse => _node.Spoken.Expanded.IsSome,
                 _ => implied == Some(patternInterface),
             };
@@ -340,7 +340,7 @@ internal static class WpfAccessibility {
 
         private bool Sent(Act act, KeyModifiers modifiers) => _surface.Sent(_node.Key, act, modifiers);
 
-        private Option<AccessValue.Ranged> Ranged(AccessibilityNode held) => held.Value(_surface.Entering).Bind(static value => value.Range);
+        private Option<AccessValue.Ranged> Ranged(AccessibilityNode held) => held.Value(_surface.Entering).Bind(static value => value is AccessValue.Ranged range ? Some(range) : None);
 
         private string? Texted(AccessibilityNode held) => held.Value(_surface.Entering).Map(value => value.Spoken(_surface.Format)).ValueUnsafe();
 

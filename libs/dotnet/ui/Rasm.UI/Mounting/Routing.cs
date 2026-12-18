@@ -71,8 +71,7 @@ public sealed partial record Mount {
             false => Arranging(Laid.Applied(next)).Handled,
         };
 
-    internal Mount Replied(Reply reply, Func<Mount, Option<Track>, Mount> routed)
-        => routed(this with { Keys = Keys.Entered(reply.Track) }, reply.Track).WithEffects(reply.Effects).Handled;
+    internal Mount Replied(Reply reply, Func<Mount, Option<Track>, Mount> routed) => routed(this with { Keys = Keys.Entered(reply.Track) }, reply.Track).WithEffects(reply.Effects).Handled;
 
     internal Option<Mount> Performed(HitMap map, PartOwner owner, Seq<Key> over, Gesture gesture)
         => (owner.Part, gesture) switch {

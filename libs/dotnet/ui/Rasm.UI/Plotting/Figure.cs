@@ -238,8 +238,7 @@ public closed record Figure : IInterpolated<Figure> {
             });
 
     internal Option<(int Index, Vector2 Value)> Stepped(Option<(int Index, Vector2 Value)> from, Option<int> by, int sign) {
-        int Target(int count)
-            => int.Clamp(from.Bind(held => by.Map(stride => held.Index + sign * stride)).IfNone(by.IsSome == (sign > 0) ? 0 : count - 1), 0, int.Max(0, count - 1));
+        int Target(int count) => int.Clamp(from.Bind(held => by.Map(stride => held.Index + sign * stride)).IfNone(by.IsSome == (sign > 0) ? 0 : count - 1), 0, int.Max(0, count - 1));
         return Sampled.Match(Some: held => held.Values.Settled(held.Domain, Target(held.Values.Values.Length), sign), None: () => Data.At(Target(Data.Count)));
     }
 
@@ -267,8 +266,7 @@ public closed record Figure : IInterpolated<Figure> {
 
     internal static bool Placeable(Vector2 at) => float.IsFinite(at.X) && float.IsFinite(at.Y);
 
-    private static Seq<Vector2[]> Unbroken(Vector2[] fractions)
-        => Samples.Runs(System.Array.ConvertAll(fractions, Placeable), 0, fractions.Length).Map(run => fractions[run.Start..run.End]);
+    private static Seq<Vector2[]> Unbroken(Vector2[] fractions) => Samples.Runs(System.Array.ConvertAll(fractions, Placeable), 0, fractions.Length).Map(run => fractions[run.Start..run.End]);
 
     private static Option<T> Blended<T>(Option<T> from, Option<T> to, float progress) where T : IInterpolated<T>
         => to.Map(target => from.Bind(source => source.Toward(target, progress)).IfNone(target));
@@ -343,8 +341,7 @@ public closed record Figure : IInterpolated<Figure> {
         public Option<AxisRange> First { get; init; }
         public Option<AxisRange> Second { get; init; }
 
-        internal override Reach Reached(PhysicalAxis along)
-            => along.Map(horizontal: First, vertical: Second).Map(static range => Reach.Of(range.From, range.To)).IfNone(Reach.Empty);
+        internal override Reach Reached(PhysicalAxis along) => along.Map(horizontal: First, vertical: Second).Map(static range => Reach.Of(range.From, range.To)).IfNone(Reach.Empty);
 
         internal override void Edges(SKPathBuilder path, PlotFrame frame, Pen pen) => Interior(path, frame, pen);
 
@@ -398,8 +395,7 @@ public closed record Figure : IInterpolated<Figure> {
                 });
             });
 
-        internal override bool Hits(PlotFrame frame, SKPoint local, float reach)
-            => base.Hits(Shaping(frame, Pen.Hit) == Interpolation.Linear ? frame.Near(local, reach) : frame, local, reach);
+        internal override bool Hits(PlotFrame frame, SKPoint local, float reach) => base.Hits(Shaping(frame, Pen.Hit) == Interpolation.Linear ? frame.Near(local, reach) : frame, local, reach);
 
         private static Seq<Vector2[]> Levelled(Seq<Vector2[]> upper, float level) => upper.Map(line => (Vector2[])[line[0] with { Y = level }, line[^1] with { Y = level }]);
 
@@ -461,8 +457,7 @@ public closed record Figure : IInterpolated<Figure> {
         public bool Major { get; init; } = true;
         public Option<float> Spacing { get; init; }
 
-        internal override void Edges(SKPathBuilder path, PlotFrame frame, Pen pen)
-            => System.Array.ForEach(Placed(frame, pen, Some(Major)), at => frame.Plane.GridLine(path, frame, pen, Along, at));
+        internal override void Edges(SKPathBuilder path, PlotFrame frame, Pen pen) => System.Array.ForEach(Placed(frame, pen, Some(Major)), at => frame.Plane.GridLine(path, frame, pen, Along, at));
 
         internal override bool Hits(PlotFrame frame, SKPoint local, float reach) => false;
 
@@ -493,8 +488,7 @@ public closed record Figure : IInterpolated<Figure> {
             });
         }
 
-        internal override void Interior(SKPathBuilder path, PlotFrame frame, Pen pen)
-            => Dots(frame).Iter(held => held.Size.Iter(size => path.AddCircle(held.At.X, held.At.Y, size * pen.Icon / 2f)));
+        internal override void Interior(SKPathBuilder path, PlotFrame frame, Pen pen) => Dots(frame).Iter(held => held.Size.Iter(size => path.AddCircle(held.At.X, held.At.Y, size * pen.Icon / 2f)));
 
         internal override Reach Reached(PhysicalAxis along) => Reach.Of([.. At.Map(along.Of)]);
 

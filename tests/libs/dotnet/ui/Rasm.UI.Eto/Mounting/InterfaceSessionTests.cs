@@ -1,11 +1,9 @@
 using Eto;
 using Eto.Drawing;
 using Eto.Forms;
-using Microsoft.Extensions.Time.Testing;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Values;
-using Rasm.UI.Eto.Panes;
 using Rasm.UI.Hosting;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
@@ -17,13 +15,14 @@ namespace Rasm.UI.Eto.Tests.Mounting;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class InterfaceSessionTests : IAsyncLifetime {
+public sealed class InterfaceSessionTests {
 
     // --- [INSPECTOR]
 
     private sealed record Inspector(bool Expanded, double Amount);
 
-    private readonly FakeTimeProvider _time = new();
+    private static readonly Size s_client = new(640, 480);
+
     private readonly StateSource<Inspector> _source = StateSource.Held(new Inspector(Expanded: true, 3d));
     private readonly Tool<Inspector> _tool = new("Edit", new Group<Inspector>(
         new Field<Inspector, bool>(Property.Of(static (Inspector state) => state.Expanded))));
@@ -31,27 +30,6 @@ public sealed class InterfaceSessionTests : IAsyncLifetime {
         new Group<Inspector>(new Field<Inspector, double>(Property.Of(static (Inspector state) => state.Amount)))) {
         Open = Some(new Field<Inspector, bool>(Property.Of(static (Inspector state) => state.Expanded))),
     };
-
-    private Option<(RasterPaneHost Host, Form Owner, Store<Inspector> Store)> _opened;
-
-    // --- [LIFETIME]
-
-    public ValueTask InitializeAsync()
-        => new(Application.Instance.InvokeAsync(() => {
-            RasterPaneHost host = new(_time);
-            Form owner = new() { Content = host.Docked, ClientSize = new Size(640, 480), ShowActivated = false, ShowInTaskbar = false };
-            owner.Show();
-            _opened = Some((host, owner, Store.Open(_source, host.Appearance.Run().Format).Run()));
-        }));
-
-    public ValueTask DisposeAsync()
-        => new(Application.Instance.InvokeAsync(() => _opened.Iter(static page => {
-            page.Store.Dispose();
-            page.Owner.Content = null;
-            page.Owner.Close();
-            page.Owner.Dispose();
-            page.Host.Dispose();
-        })));
 
     // --- [CANCELLATION]
 
@@ -62,39 +40,33 @@ public sealed class InterfaceSessionTests : IAsyncLifetime {
         using CancellationTokenSource later = CancellationTokenSource.CreateLinkedTokenSource(token);
         using EnvIO first = EnvIO.New(token: earlier.Token);
         using EnvIO second = EnvIO.New(token: later.Token);
-        (RasterPaneHost Host, Form Owner, Store<Inspector> Store) page = Assert.Single(_opened.ToSeq());
-        Interface<Inspector> declared = new(_tool) { Theme = static theme => theme with { Motion = MotionLevel.None } };
-        InterfaceSession<Inspector> session = await Application.Instance.InvokeAsync(() =>
-            declared.Open(page.Host, page.Store, StateSource.Held(new SessionLayout(_tool.Key)), _time).Run());
+        await using RasterPage page = await RasterPage.ShownAsync(s_client);
         try {
-            Seq<Key> original = (await session.Mounted.RunAsync(token)).Panes.Map(static pane => pane.Pane).Strict();
+            InterfaceSession<Inspector> session = await Application.Instance.InvokeAsync(() =>
+                page.Opened(new Interface<Inspector>(_tool), _source, StateSource.Held(new SessionLayout(_tool.Key))));
+            Seq<Key> Panes() => session.Mounted.Run().Panes.Map(static pane => pane.Pane).Strict();
+            Seq<Key> original = await Application.Instance.InvokeAsync(Panes);
             Question<Inspector> apply = new("Apply changes?", Assert.Single(await _source.Read.RunAsync(token)),
                 new Group<Inspector>(new Field<Inspector, double>(Property.Of(static (Inspector model) => model.Amount))));
             Question<Inspector> save = apply with { Title = "Save a copy?" };
             bool Visible(Question<Inspector> question)
                 => session.Mounted.Run().Spoken.Values
                     .SelectMany(static tree => tree.Flattened).Any(node => node.Spoken.Label == Some(question.Title));
-            (Task<Option<Inspector>> applying, Task<Option<Inspector>> saving) = await Application.Instance.InvokeAsync(() => {
-                Task<Option<Inspector>> one = session.Ask(apply).RunAsync(first).AsTask();
-                Assert.True(Visible(apply));
-                Task<Option<Inspector>> two = session.Ask(save).RunAsync(second).AsTask();
-                Assert.True(Visible(save));
-                return (one, two);
-            });
+            (Task<Option<Inspector>> applying, bool applyShown) = await Application.Instance.InvokeAsync(() => (session.Ask(apply).RunAsync(first).AsTask(), Visible(apply)));
+            (Task<Option<Inspector>> saving, bool saveShown) = await Application.Instance.InvokeAsync(() => (session.Ask(save).RunAsync(second).AsTask(), Visible(save)));
+            Assert.Equal((true, true), (applyShown, saveShown));
 
             await Application.Instance.InvokeAsync(earlier.Cancel);
             _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => applying.WaitAsync(token));
-            bool stillAsking = Visible(save);
+            Assert.Equal((false, true), await Application.Instance.InvokeAsync(() => (Visible(apply), Visible(save))));
             await Application.Instance.InvokeAsync(later.Cancel);
             _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => saving.WaitAsync(token));
 
-            Assert.True(stillAsking);
-            Assert.Equal<Key>(original, (await session.Mounted.RunAsync(token)).Panes.Map(static pane => pane.Pane));
+            Assert.Equal<Key>(original, await Application.Instance.InvokeAsync(Panes));
         } finally {
             await Application.Instance.InvokeAsync(() => {
                 earlier.Cancel();
                 later.Cancel();
-                session.Dispose();
             });
         }
     }
@@ -102,17 +74,14 @@ public sealed class InterfaceSessionTests : IAsyncLifetime {
     [Fact]
     public Task EscapeCancelsTheActiveOperationBeforeClosingItsPane()
         => Application.Instance.InvokeAsync(() => {
-            (RasterPaneHost Host, Form Owner, Store<Inspector> Store) page = Assert.Single(_opened.ToSeq());
+            using RasterPage page = new(s_client);
             Atom<bool> active = Atom(value: true);
-            Interface<Inspector> declared = new(_tool) {
+            InterfaceSession<Inspector> session = page.Opened(new Interface<Inspector>(_tool) {
                 Panes = [_pane],
-                Theme = static theme => theme with { Motion = MotionLevel.None },
                 Cancel = (_, _, unhide) => active.Value ? Some(active.SwapIO(static _ => false).Map(static _ => unit)) : unhide,
-            };
-            using InterfaceSession<Inspector> session = declared.Open(page.Host, page.Store, StateSource.Held(new SessionLayout(_tool.Key)), _time).Run();
-            Key pane = new Key.Named(_pane.Name);
-            Assert.Contains(session.Mounted.Run().Panes, mounted => mounted.Pane == pane);
-            page.Host.Apply([new PaneChange.Focused(Some(pane))]).Run();
+            }, _source, StateSource.Held(new SessionLayout(_tool.Key)));
+            Assert.Contains(session.Mounted.Run().Panes, mounted => mounted.Pane == _pane.Key);
+            page.Host.Apply([new PaneChange.Focused(Some(_pane.Key))]).Run();
             Control.ICallback callbacks = Assert.IsType<Control.ICallback>(((ICallbackSource)page.Host.Docked).Callback, exactMatch: false);
             KeyEventArgs cancel = new(Keys.Escape, KeyEventType.KeyDown, keyChar: null);
             callbacks.OnKeyDown(page.Host.Docked, cancel);
@@ -123,7 +92,7 @@ public sealed class InterfaceSessionTests : IAsyncLifetime {
             Assert.True(Assert.Single(_source.Read.Run()).Expanded);
             callbacks.OnKeyDown(page.Host.Docked, new KeyEventArgs(Keys.Escape, KeyEventType.KeyDown, keyChar: null));
             Assert.False(Assert.Single(_source.Read.Run()).Expanded);
-            Assert.DoesNotContain(session.Mounted.Run().Panes, mounted => mounted.Pane == pane);
+            Assert.DoesNotContain(session.Mounted.Run().Panes, mounted => mounted.Pane == _pane.Key);
         });
 
     // --- [PAGES]
@@ -131,61 +100,53 @@ public sealed class InterfaceSessionTests : IAsyncLifetime {
     [Fact]
     public Task ASessionWithNoKeptLayoutOpensOnItsStartPageWhateverTheTabOrder()
         => Application.Instance.InvokeAsync(() => {
-            (RasterPaneHost Host, Form Owner, Store<Inspector> Store) page = Assert.Single(_opened.ToSeq());
+            using RasterPage page = new(s_client);
             Tool<Inspector> review = new("Review", new Group<Inspector>(new Field<Inspector, double>(Property.Of(static (Inspector state) => state.Amount))));
             StateSource<SessionLayout> unkept = new(IO.pure(Seq<SessionLayout>()), Source.empty<Unit>(), static _ => unitIO);
-            Interface<Inspector> declared = new(_tool, review) { Start = Some(review.Key), Theme = static theme => theme with { Motion = MotionLevel.None } };
-            using InterfaceSession<Inspector> session = declared.Open(page.Host, page.Store, unkept, _time).Run();
+            InterfaceSession<Inspector> session = page.Opened(new Interface<Inspector>(_tool, review) { Start = Some(review.Key) }, _source, unkept);
 
-            Assert.Equal(new Key.Named("Review"), session.Shown.Run().Layout.Tool);
+            Assert.Equal(review.Key, session.Shown.Run().Layout.Tool);
         });
 
     // --- [VISIBILITY]
 
     [Fact]
-    public Task AnUnboundPaneAnnouncesTheRefusalOnceAcrossLayouts()
+    public Task AnUnboundPaneAnnouncesItsRefusalOnceWhenAnotherPaneTurnsUnfit()
         => Application.Instance.InvokeAsync(() => {
-            (RasterPaneHost Host, Form Owner, Store<Inspector> Store) page = Assert.Single(_opened.ToSeq());
-            Pane<Inspector> pane = _pane with {
+            using RasterPage page = new(s_client);
+            Tool<Inspector> review = new("Review", new Group<Inspector>(new Field<Inspector, double>(Property.Of(static (Inspector state) => state.Amount))));
+            Pane<Inspector> everywhere = _pane with {
                 Open = None,
                 Width = Sizing.Fill with { Limits = new Limits(Some<Metric>(new Metric.Points(float.MaxValue)), None) },
             };
-            Interface<Inspector> declared = new(_tool) {
-                Panes = [pane],
-                Theme = static theme => theme with { Motion = MotionLevel.None },
-            };
-            using InterfaceSession<Inspector> session = declared.Open(page.Host, page.Store, StateSource.Held(new SessionLayout(_tool.Key)), _time).Run();
-            Option<string> label = Some($"{pane.Name} {UIReason.Unfit.Message}");
-            Mount first = session.Mounted.Run();
-            Assert.Equal(UIReason.Unfit, first.Unfit[pane.Key]);
-            Assert.Single(first.Spoken.Values.ToSeq().Bind(static tree => tree.Flattened), node => node.Spoken.Label == label);
+            Pane<Inspector> reviewing = everywhere with { Name = nameof(Inspector.Amount), Tools = [review.Key] };
+            InterfaceSession<Inspector> session = page.Opened(new Interface<Inspector>(_tool, review) { Panes = [everywhere, reviewing] },
+                _source, StateSource.Held(new SessionLayout(_tool.Key)));
+            int Announced(Pane<Inspector> pane)
+                => session.Mounted.Run().Spoken.Values.ToSeq().Bind(static tree => tree.Flattened)
+                    .Count(node => node.Spoken.Label == Some($"{pane.Name} {UIReason.Unfit.Message}"));
+            Assert.Equal((1, 0), (Announced(everywhere), Announced(reviewing)));
 
-            session.Show(identity).Run();
-            Mount next = session.Mounted.Run();
-            Assert.Single(next.Spoken.Values.ToSeq().Bind(static tree => tree.Flattened), node => node.Spoken.Label == label);
+            session.Show(state => state with { Layout = state.Layout with { Tool = review.Key } }).Run();
+
+            Assert.Equal((1, 1), (Announced(everywhere), Announced(reviewing)));
         });
 
     [Fact]
     public Task ClosingThePanelKeepsBothPanesAndHidingTheSessionKeepsOnlyTheIndependentPicture()
         => Application.Instance.InvokeAsync(() => {
-            (RasterPaneHost Host, Form Owner, Store<Inspector> Store) page = Assert.Single(_opened.ToSeq());
+            using RasterPage page = new(s_client);
             Pane<Inspector> picture = _pane with { WhileHidden = true };
             Pane<Inspector> controls = new(nameof(Inspector.Expanded), new Place.Floating(UnitPoint.Top),
                 new Group<Inspector>(new Field<Inspector, bool>(Property.Of(static (Inspector state) => state.Expanded))));
-            Interface<Inspector> declared = new(_tool) {
-                Panes = [picture, controls],
-                Theme = static theme => theme with { Motion = MotionLevel.None },
-            };
-            using InterfaceSession<Inspector> session = declared.Open(page.Host, page.Store,
-                StateSource.Held(new SessionLayout(_tool.Key) { Panel = PanelState.Undocked }), _time).Run();
-            Key pane = new Key.Named(picture.Name);
-            Key other = new Key.Named(controls.Name);
-            Assert.Contains(session.Mounted.Run().Panes, mounted => mounted.Pane != pane && mounted.Pane != other);
+            InterfaceSession<Inspector> session = page.Opened(new Interface<Inspector>(_tool) { Panes = [picture, controls] }, _source,
+                StateSource.Held(new SessionLayout(_tool.Key) { Panel = PanelState.Undocked }));
+            Assert.Contains(session.Mounted.Run().Panes, mounted => mounted.Pane != picture.Key && mounted.Pane != controls.Key);
 
             session.Show(static state => state with { Layout = state.Layout with { Panel = PanelState.Closed } }).Run();
-            Assert.Equal(toHashSet(Seq(pane, other)), toHashSet(session.Mounted.Run().Panes.Map(static mounted => mounted.Pane)));
+            Assert.Equal(toHashSet(Seq(picture.Key, controls.Key)), toHashSet(session.Mounted.Run().Panes.Map(static mounted => mounted.Pane)));
 
             session.Show(static state => state with { Hidden = true }).Run();
-            Assert.Equal(pane, Assert.Single(session.Mounted.Run().Panes).Pane);
+            Assert.Equal(picture.Key, Assert.Single(session.Mounted.Run().Panes).Pane);
         });
 }

@@ -89,8 +89,7 @@ public closed record Axis : IInterpolated<Axis> {
 
     public virtual Option<Axis> WithDomain(AxisRange range) => Some(this with { Domain = range });
 
-    public virtual Option<Axis> Toward(Axis to, float progress)
-        => Some(to with { Domain = Domain }).Filter(same => same == this).Bind(_ => Domain.Toward(to.Domain, progress)).Bind(WithDomain);
+    public virtual Option<Axis> Toward(Axis to, float progress) => Some(to with { Domain = Domain }).Filter(same => same == this).Bind(_ => Domain.Toward(to.Domain, progress)).Bind(WithDomain);
 
     public virtual float Distance(Axis to) => Domain.Distance(to.Domain);
 
@@ -138,8 +137,7 @@ public closed record Axis : IInterpolated<Axis> {
 
     internal virtual (float Low, float High)[] Covered(float start, float end) => Between(start, end);
 
-    internal static (float Low, float High)[] Between(float start, float end)
-        => float.IsNaN(start) || float.IsNaN(end) ? [] : [(Bounded(float.Min(start, end)), Bounded(float.Max(start, end)))];
+    internal static (float Low, float High)[] Between(float start, float end) => float.IsNaN(start) || float.IsNaN(end) ? [] : [(Bounded(float.Min(start, end)), Bounded(float.Max(start, end)))];
 
     internal static float Bounded(float fraction)
         => fraction switch {
@@ -365,8 +363,7 @@ public closed record Axis : IInterpolated<Axis> {
                 + Margin <= (Instant.MaxValue - origin).TotalSeconds, UIReason.Range, (domain, origin))
                 .Map(_ => new Time(domain, origin, zone));
 
-        public static Func<Reach, Fin<Axis>> Over(Instant origin, DateTimeZone zone)
-            => reach => Validated(reach.Range.IfNone(AxisRange.Unit), origin, zone).Map(static time => (Axis)time);
+        public static Func<Reach, Fin<Axis>> Over(Instant origin, DateTimeZone zone) => reach => Validated(reach.Range.IfNone(AxisRange.Unit), origin, zone).Map(static time => (Axis)time);
 
         public override Option<Axis> WithDomain(AxisRange range) => Validated(range, Origin, Zone).Map(_ => (Axis)(this with { Domain = range })).ToOption();
 
@@ -526,8 +523,7 @@ public closed record Axis : IInterpolated<Axis> {
             => least > 0f ? toSeq(Range(0, int.CreateSaturating(MathF.Floor(1f / least) + 1f)))
                 .Map(index => Snapped(Value(index * least), 0, least)).Distinct().Map(static at => (Value: at, Major: true)) : [];
 
-        internal override float Snapped(float value, int steps, float least)
-            => Rounded(value, steps, Nice(MathF.Abs(Value(Fraction(value) + least) - value)).Map(static held => held.Step));
+        internal override float Snapped(float value, int steps, float least) => Rounded(value, steps, Nice(MathF.Abs(Value(Fraction(value) + least) - value)).Map(static held => held.Step));
 
         private protected override void Transformed(Span<double> values, Span<double> room) => Applied(values, Forward);
 

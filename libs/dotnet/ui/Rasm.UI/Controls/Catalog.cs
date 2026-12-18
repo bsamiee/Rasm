@@ -144,6 +144,5 @@ public sealed record Catalog(Snapshot<Specimen> Specimen) : View.Component {
             ];
     }
 
-    private static Bound<T> Shown<T>(string name, Option<T> value) where T : notnull
-        => new(new Key.Named(name).Under(s_catalog), name, value, _ => IO.fail<Unit>(Fault.Of(UIReason.Derived, name)));
+    private static Bound<T> Shown<T>(string name, Option<T> value) where T : notnull => new(new Key.Named(name).Under(s_catalog), name, value, _ => IO.fail<Unit>(Fault.Of(UIReason.Derived, name)));
 }

@@ -29,8 +29,7 @@ public sealed record ColorBar(Bound<Unicolour> Value) : View.Component {
 
     // --- [DRAWING]
 
-    public static View Patch(Unicolour color)
-        => Patched([new Material.Solid(new ColorValue.Fixed(color))]) with { Spoken = Accessible.Derived with { Value = new AccessValue.Text(Hex(color)) } };
+    public static View Patch(Unicolour color) => Patched([new Material.Solid(new ColorValue.Fixed(color))]) with { Spoken = Accessible.Derived with { Value = new AccessValue.Text(Hex(color)) } };
 
     public override View Drawn(Context context) {
         Seq<Unicolour> offered = Swatches.IfNone(() => Value.Domain switch {
@@ -177,7 +176,8 @@ public sealed record RampBar(Bound<ColorRamp> Value) : View.Component {
             new Layers { Style = new(StyleRole.Stop) { States = Selection.Of(Chosen).Holds(key) ? [StyleState.Chosen] : [] } },
             new Lazy<View>(() => new ColorBar(Value.Focused(
                 ramp => ramp.Stops.At(key).Bind(static stop => stop.Color.Literal),
-                (ramp, color) => ramp.WithStops(ramp.Stops.Map((stop, index) => Grips.Keyed(index) == key ? stop with { Color = new ColorValue.Fixed(color) } : stop))) with { Key = key.Under(Value.Key) }) {
+                (ramp, color) => ramp.WithStops(ramp.Stops.Map((stop, index) =>
+                    Grips.Keyed(index) == key ? stop with { Color = new ColorValue.Fixed(color) } : stop))) with { Key = key.Under(Value.Key) }) {
                 Form = ControlForm.Wheel,
             })) {
             Trigger = new Trigger.Press(),

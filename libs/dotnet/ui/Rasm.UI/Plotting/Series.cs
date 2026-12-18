@@ -79,8 +79,7 @@ public sealed record Series(Key Key, string Label, Figure Figure) {
 
     private static double Centered(AxisRange domain, float at) => 2d * ((double)at - domain.Mid) / domain.Span;
 
-    private static int Rank(double[] ordered, double edge)
-        => ordered.Length is 0 ? 0 : (int)double.Round(ordered.Length * SortedArrayStatistics.EmpiricalCDF(ordered, edge), MidpointRounding.ToEven);
+    private static int Rank(double[] ordered, double edge) => ordered.Length is 0 ? 0 : (int)double.Round(ordered.Length * SortedArrayStatistics.EmpiricalCDF(ordered, edge), MidpointRounding.ToEven);
 
     private static double Estimated(double[] ordered, double at, double bandwidth) {
         int start = Rank(ordered, at - Deviations * bandwidth);

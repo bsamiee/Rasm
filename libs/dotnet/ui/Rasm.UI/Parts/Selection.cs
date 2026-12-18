@@ -292,8 +292,7 @@ public closed partial record Part {
                     : None,
             };
 
-        private Option<Reply> Stepping(Func<Selection, Selection> next)
-            => Binding.Bind(_ => Tracking(CursorShape.Default).Stepped(start => Some(start with { Value = next(start.Value) })));
+        private Option<Reply> Stepping(Func<Selection, Selection> next) => Binding.Bind(_ => Tracking(CursorShape.Default).Stepped(start => Some(start with { Value = next(start.Value) })));
 
         private Option<Reply> Toward(HitTarget aim, Bearing toward, KeyModifiers modifiers)
             => Toggles ? None : toward.Granularity.Switch(
@@ -346,8 +345,7 @@ public closed partial record Part {
                let placed = toHashMap(free.Zip(moved))
                select order.Map(key => placed.Find(key).IfNone(key));
 
-        private Option<Key> Hovering(HoverState sight)
-            => sight.Hover.Filter(path => path.StartsWith(sight.Layout.Path)).Choose(path => Under(sight.Layout, path)).Head.Map(static tile => tile.Key);
+        private Option<Key> Hovering(HoverState sight) => sight.Hover.Filter(path => path.StartsWith(sight.Layout.Path)).Choose(path => Under(sight.Layout, path)).Head.Map(static tile => tile.Key);
 
         private HashSet<Key> Seen(HoverState sight)
             => toHashSet(Tiles(sight.Layout).Filter(tile => sight.Tree.Bounds(tile.Layout.Path).Exists(static bounds => !bounds.IsEmpty)).Map(static tile => tile.Key));

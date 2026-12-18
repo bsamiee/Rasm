@@ -229,6 +229,5 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
             (At: new Vector2(along, (float)Fraction.Half), Item: item, Index: index, Handle: handle))).Flatten()
             .Map(static (held, ordinal) => (new Grip(Grips.Keyed(ordinal), held.At), held.Item, held.Index, held.Handle));
 
-    private static View Needle(float at)
-        => new Mark(new Figure.Path([new Vector2(at, (float)Fraction.MinValue), new Vector2(at, (float)Fraction.MaxValue)])) { Style = new(StyleRole.Needle) };
+    private static View Needle(float at) => new Mark(new Figure.Path([new Vector2(at, (float)Fraction.MinValue), new Vector2(at, (float)Fraction.MaxValue)])) { Style = new(StyleRole.Needle) };
 }

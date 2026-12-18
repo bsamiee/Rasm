@@ -122,8 +122,7 @@ public closed record Domain<T> where T : notnull {
             Any or Offered or Text or File => this,
         };
 
-    internal static Fin<T> Multiplied(T value, double times)
-        => Number(value).Bind(number => Numbered(Some(value), number * times)).ToFin(Fault.Of(UIReason.Derived, value)).Bind(static made => made);
+    internal static Fin<T> Multiplied(T value, double times) => Number(value).Bind(number => Numbered(Some(value), number * times)).ToFin(Fault.Of(UIReason.Derived, value)).Bind(static made => made);
 
     internal Seq<(Landmark Mark, T Value)> Marked(Option<T> current)
         => this switch {

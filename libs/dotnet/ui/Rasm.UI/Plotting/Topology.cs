@@ -63,8 +63,7 @@ public sealed record Hierarchy {
     public float Weight { get; }
     public Seq<Hierarchy> Members { get; }
 
-    public static Fin<Hierarchy> Leaf(Key key, float weight)
-        => Fault.Unless(float.IsFinite(weight) && weight >= 0f, UIReason.Range, weight).Map(_ => new Hierarchy(key, weight, []));
+    public static Fin<Hierarchy> Leaf(Key key, float weight) => Fault.Unless(float.IsFinite(weight) && weight >= 0f, UIReason.Range, weight).Map(_ => new Hierarchy(key, weight, []));
 
     public static Hierarchy Group(Key key, Seq<Hierarchy> members) => new(key, members.Sum(static member => member.Weight), members);
 }

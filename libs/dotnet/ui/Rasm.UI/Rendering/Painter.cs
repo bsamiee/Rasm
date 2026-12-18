@@ -346,8 +346,7 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
 
     // --- [ELEVATION]
 
-    private static Seq<(Shadow Shadow, SKColorF Color)> Shadows(RoleStyle style)
-        => style.Shadows.Choose(shadow => style.Color(shadow.Color).Map(color => (Shadow: shadow, Color: color))).Strict();
+    private static Seq<(Shadow Shadow, SKColorF Color)> Shadows(RoleStyle style) => style.Shadows.Choose(shadow => style.Color(shadow.Color).Map(color => (Shadow: shadow, Color: color))).Strict();
 
     private static void Elevated(SKCanvas canvas, PaintPass pass, LayoutNode layout, SKRect frame, Seq<(Shadow Shadow, SKColorF Color)> stack, Seq<Action<SKCanvas>> fills) {
         (Seq<(Shadow Shadow, SKColorF Color)> inside, Seq<(Shadow Shadow, SKColorF Color)> outside) = stack.Partition(static held => held.Shadow.Inside);
@@ -487,8 +486,7 @@ internal static class Fills {
         })))
             .Map<Action<SKCanvas>>(paint => canvas => shape.Draw(canvas, paint));
 
-    private static Option<SKPaint> Brushed(FillContext held, Material material, float scale, Func<Option<SKPaint>> brush)
-        => held.Pass.Cache.Brushes.GetOrAdd(held.Key(scale, material.Inputs), brush);
+    private static Option<SKPaint> Brushed(FillContext held, Material material, float scale, Func<Option<SKPaint>> brush) => held.Pass.Cache.Brushes.GetOrAdd(held.Key(scale, material.Inputs), brush);
 
     private static Action<SKCanvas> Clipped(Outline shape, Action<SKCanvas> draw)
         => canvas => {

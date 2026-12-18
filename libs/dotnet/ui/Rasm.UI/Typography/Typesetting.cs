@@ -199,8 +199,7 @@ internal static class Typesetting {
             || info.Find(static held => held.Properties.HasFlag(EmojiProperties.EmojiPresentation)).Map(static held => held.Point);
     }
 
-    private static Seq<(int Start, int End)> Graphemes(string text)
-        => toSeq(StringInfo.ParseCombiningCharacters(text).Append(text.Length).Window(2, static pair => (pair[0], pair[1]))).Strict();
+    private static Seq<(int Start, int End)> Graphemes(string text) => toSeq(StringInfo.ParseCombiningCharacters(text).Append(text.Length).Window(2, static pair => (pair[0], pair[1]))).Strict();
 
     internal static float Width(Seq<Typeset.Run> runs) => runs.Filter(static run => run.Kind is not FontRunKind.TrailingWhitespace).Sum(static run => run.Width);
 

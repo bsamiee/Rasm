@@ -76,8 +76,7 @@ public closed record ImageSource : IDisposable {
 
         public Backed(SKImageInfo info, Func<PaintDevice, Fin<SKImage>> open, Action release) : this(info, open, release, Atom(1L)) { }
 
-        private Backed(SKImageInfo info, Func<PaintDevice, Fin<SKImage>> open, Action release, Atom<long> references)
-            => (Info, Open, Release, _references) = (info, open, release, references);
+        private Backed(SKImageInfo info, Func<PaintDevice, Fin<SKImage>> open, Action release, Atom<long> references) => (Info, Open, Release, _references) = (info, open, release, references);
 
         public override SKImageInfo Info { get; }
         public Func<PaintDevice, Fin<SKImage>> Open { get; }
@@ -96,8 +95,7 @@ public closed record ImageSource : IDisposable {
     }
 
     public sealed record Encoded : ImageSource {
-        private Encoded(SKData data, SKCodec codec)
-            => (Data, FrameCount, Info) = (data, codec.FrameCount, codec.Info.WithSize(Oriented(codec.EncodedOrigin, codec.Info.Size).Shown));
+        private Encoded(SKData data, SKCodec codec) => (Data, FrameCount, Info) = (data, codec.FrameCount, codec.Info.WithSize(Oriented(codec.EncodedOrigin, codec.Info.Size).Shown));
 
         public override SKImageInfo Info { get; }
         public SKData Data { get; }

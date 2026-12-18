@@ -44,8 +44,7 @@ public closed record View {
             },
         };
 
-    internal static View Divider(PhysicalAxis container)
-        => new Layers { Style = new(StyleRole.Divider), Spoken = Accessible.Derived with { Role = AccessRole.Separator } }.Stretched(container.Cross);
+    internal static View Divider(PhysicalAxis container) => new Layers { Style = new(StyleRole.Divider), Spoken = Accessible.Derived with { Role = AccessRole.Separator } }.Stretched(container.Cross);
 
     // --- [PROJECTIONS]
 

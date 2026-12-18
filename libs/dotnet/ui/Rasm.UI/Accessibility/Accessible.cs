@@ -160,11 +160,3 @@ public sealed partial class Check {
 
     internal static Check Of(Option<bool> value) => value.Map(static on => on ? On : Off).IfNone(Mixed);
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class AccessValues {
-    extension(AccessValue value) {
-        public Option<AccessValue.Ranged> Range => Optional(value as AccessValue.Ranged);
-    }
-}

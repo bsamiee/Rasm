@@ -145,8 +145,7 @@ public closed partial record Part {
                from plane in held.CompareTo(1f) is 0 ? Some(start) : start.Scaled(about, about, Free.Fold(Vector2.One, (factors, along) => along.With(factors, held)))
                select plane;
 
-        private Option<PlotPlane> Notched(PlotFrame frame, PlotPlane start, SKPoint about, float notches)
-            => frame.At(about).Bind(at => Zoomed(start, at, MathF.Pow((float)Notch, notches)));
+        private Option<PlotPlane> Notched(PlotFrame frame, PlotPlane start, SKPoint about, float notches) => frame.At(about).Bind(at => Zoomed(start, at, MathF.Pow((float)Notch, notches)));
 
         private Option<PlotPlane> Fitted(PlotFrame frame, PlotPlane start, Figure.Region box)
             => start.Dimensions.Choose(free => free.Along.Map(horizontal: box.First, vertical: box.Second).Map(target => (Free: free, Target: target))).Strict() switch {

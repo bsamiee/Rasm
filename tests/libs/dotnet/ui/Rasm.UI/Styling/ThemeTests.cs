@@ -111,11 +111,10 @@ public sealed class ThemeTests(RasterFixture raster) {
     [Fact]
     public void ReducedTransparencyMakesAnExplicitlyTranslucentFillOpaque() {
         HostAppearance host = raster.Host with { Choices = [DisplayChoice.LessTransparency] };
-        StyleRole role = new();
         ViewStyle translucent = ViewStyle.Unpainted with {
             Fills = Seq<Material>(new Material.Solid(new ColorValue.Fixed(Css.Red) { Alpha = Fraction.Half })),
         };
-        View view = new View.Layers { Style = new(role) { Rules = new StyleSheet(HashMap((role, translucent))) } }.Grown();
+        View view = new View.Layers { Style = RasterFixture.Styled(translucent) }.Grown();
         using SKImage captured = raster.Composed(view, SKRect.Create(24f, 24f), Solved(host)).Image(raster.Format, 1f).Run();
         using SKPixmap pixels = captured.PeekPixels();
 
@@ -129,8 +128,13 @@ public sealed class ThemeTests(RasterFixture raster) {
     [InlineData(0d, 0d, 1.1d, 1d)]
     [InlineData(0.5d, double.NaN, 0.5d, 1d)]
     [InlineData(0.5d, 0d, 0.5d, double.PositiveInfinity)]
-    public void AnEasingRefusesNonfiniteOrUnreachableControlPoints(double x1, double y1, double x2, double y2)
-        => Expect.FailedReason(Easing.Validated(x1, y1, x2, y2), UIReason.Range);
+    public void AnEasingRefusesNonfiniteOrUnreachableControlPoints(double x1, double y1, double x2, double y2) => Expect.FailedReason(Easing.Validated(x1, y1, x2, y2), UIReason.Range);
+
+    [Theory]
+    [InlineData(1f)]
+    [InlineData(-1f)]
+    [InlineData(float.NaN)]
+    public void ASpringRefusesABounceWithNoPositiveFiniteDamping(float bounce) => Expect.FailedReason(Bounce.Validated(bounce), UIReason.Range);
 
     [Fact]
     public void AnEasingInvertsHorizontalTimeBeforeSamplingTheVerticalCurve()

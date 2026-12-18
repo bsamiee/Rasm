@@ -22,8 +22,7 @@ internal abstract class Outline : IDisposable {
 
     // --- [CONSTRUCTION]
 
-    internal static Fin<Outline> Of(Slot<OutlineKey, Outline> outlines, LayoutNode layout, SKRect frame, float offset)
-        => Keyed(outlines, OutlineKey.Of(layout.Style.Shape, layout, frame, offset));
+    internal static Fin<Outline> Of(Slot<OutlineKey, Outline> outlines, LayoutNode layout, SKRect frame, float offset) => Keyed(outlines, OutlineKey.Of(layout.Style.Shape, layout, frame, offset));
 
     internal static Traced Of(Action<SKPathBuilder> trace) => new(Built(trace));
 
@@ -134,8 +133,7 @@ internal abstract class Outline : IDisposable {
         return Optional(edge).ToFin(Fault.Of(UIReason.Refused, (owned.Bounds, by))).Bind(stroked => Joined(owned, stroked, by > 0f ? SKPathOp.Union : SKPathOp.Difference));
     }
 
-    private static Fin<SKPath> Joined(SKPath first, SKPath second, SKPathOp op)
-        => Optional(first.Op(second, op)).ToFin(Fault.Of(UIReason.Refused, (op, first.Bounds, second.Bounds)));
+    private static Fin<SKPath> Joined(SKPath first, SKPath second, SKPathOp op) => Optional(first.Op(second, op)).ToFin(Fault.Of(UIReason.Refused, (op, first.Bounds, second.Bounds)));
 
     internal static SKPath Built(Action<SKPathBuilder> trace) {
         using SKPathBuilder builder = new();

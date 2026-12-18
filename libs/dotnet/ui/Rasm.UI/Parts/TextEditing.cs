@@ -13,16 +13,14 @@ namespace Rasm.UI.Parts;
 
 public closed partial record Part {
     public sealed record Chord(Bound<Shortcut> Value) : Part {
-        internal (Shortcut.Pressed Chord, Reply Reply) Struck(Shortcut.Pressed stroke, Option<Shortcut.Pressed> recorded)
-            => Recording(recorded.Map(held => Appended(held, stroke)).IfNone(stroke));
+        internal (Shortcut.Pressed Chord, Reply Reply) Struck(Shortcut.Pressed stroke, Option<Shortcut.Pressed> recorded) => Recording(recorded.Map(held => Appended(held, stroke)).IfNone(stroke));
 
         internal Seq<IO<Unit>> Dropped => [Value.Edited(new Edit<Shortcut>(EditPhase.Cancel, static held => held))];
 
         private (Shortcut.Pressed Chord, Reply Reply) Recording(Shortcut.Pressed chord)
             => (chord, new Reply([Value.Write(EditPhase.Step, chord)], Some(new Track(_ => Recording(chord).Reply, _ => [Value.Write(EditPhase.Commit, chord)], () => Dropped))));
 
-        private static Shortcut.Pressed Appended(Shortcut.Pressed held, Shortcut.Pressed stroke)
-            => held with { Then = held.Then.Map(next => Appended(next, stroke)).IfNone(stroke) };
+        private static Shortcut.Pressed Appended(Shortcut.Pressed held, Shortcut.Pressed stroke) => held with { Then = held.Then.Map(next => Appended(next, stroke)).IfNone(stroke) };
     }
 
     public sealed record Select(Bound<TextSelection> Selection) : Part {

@@ -33,8 +33,7 @@ public readonly partial struct Fraction : IInterpolated<Fraction> {
             _ => MinValue,
         };
 
-    static partial void ValidateFactoryArguments(ref Fault<UIReason>? validationError, ref float value)
-        => validationError = value is >= 0f and <= 1f ? null : Fault.Of(UIReason.Range, value);
+    static partial void ValidateFactoryArguments(ref Fault<UIReason>? validationError, ref float value) => validationError = value is >= 0f and <= 1f ? null : Fault.Of(UIReason.Range, value);
 }
 
 [ValueObject<float>(ConstructorAccessModifier = AccessModifier.Internal)]

@@ -230,8 +230,7 @@ internal sealed class Paragraph {
         return new Typeset(this, width, lines, clipped || plans.Exists(plan => plan.Width > available));
     }
 
-    private Seq<Chunk> Wrapped(float available)
-        => toSeq(SuperEnumerable.Generate(Broken(0, available), chunk => Broken(chunk.End, available)).TakeUntil(chunk => chunk.End >= Source.Length));
+    private Seq<Chunk> Wrapped(float available) => toSeq(SuperEnumerable.Generate(Broken(0, available), chunk => Broken(chunk.End, available)).TakeUntil(chunk => chunk.End >= Source.Length));
 
     private Chunk Broken(int first, float available) {
         (int[] ends, int[] measures, int[] limits, float[] reaches) = _breaks.Value;
@@ -270,14 +269,12 @@ internal sealed class Paragraph {
             System.Array.ConvertAll(measures, measure => _reach.Value[measure]));
     }
 
-    private static bool Hard(int point)
-        => UChar.GetIntPropertyValue(point, UProperty.Line_Break) is LineBreak.MandatoryBreak or LineBreak.CarriageReturn or LineBreak.LineFeed or LineBreak.NextLine;
+    private static bool Hard(int point) => UChar.GetIntPropertyValue(point, UProperty.Line_Break) is LineBreak.MandatoryBreak or LineBreak.CarriageReturn or LineBreak.LineFeed or LineBreak.NextLine;
 
     private static int Past<T>(T[] sorted, T sought) where T : IComparisonOperators<T, T, bool>
         => ~System.Array.BinarySearch(sorted, sought, Comparer<T>.Create(static (held, bound) => held <= bound ? -1 : 1));
 
-    private int Measured(int end, int floor)
-        => Enumerable.Range(floor + 1, end - floor).Reverse().FirstOrDefault(measure => _context[measure - 1] is not ' ' && !Hard(_context[measure - 1]), floor);
+    private int Measured(int end, int floor) => Enumerable.Range(floor + 1, end - floor).Reverse().FirstOrDefault(measure => _context[measure - 1] is not ' ' && !Hard(_context[measure - 1]), floor);
 
     private Chunk Ranged(int first, int last, int measure) {
         Slice<int> line = _context.SubSlice(first, last - first);

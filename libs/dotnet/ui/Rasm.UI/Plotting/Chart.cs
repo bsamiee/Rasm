@@ -32,8 +32,7 @@ public sealed record ColorAxis(Axis Axis, ColorRamp Ramp) {
 }
 
 public closed record Legend : View.Component {
-    internal static Option<Legend> Of(Option<ColorAxis> color, Option<Swatches> swatches)
-        => color.Map(static axis => (Legend)new Ramp(axis)) | swatches.Map(static held => (Legend)held);
+    internal static Option<Legend> Of(Option<ColorAxis> color, Option<Swatches> swatches) => color.Map(static axis => (Legend)new Ramp(axis)) | swatches.Map(static held => (Legend)held);
 
     // --- [CASES]
 
@@ -229,8 +228,7 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Charts {
-    public static View Histogram(params Seq<(string Label, Seq<double> Values)> series)
-        => Overlaid(series, static (label, samples) => Series.Histogram(new Key.Named(label), label, samples));
+    public static View Histogram(params Seq<(string Label, Seq<double> Values)> series) => Overlaid(series, static (label, samples) => Series.Histogram(new Key.Named(label), label, samples));
 
     public static View Line(params Seq<(string Label, Seq<double> Values)> series) => Overlaid(series, static (label, samples) => new Series(label, new Figure.Curve(samples)));
 

@@ -23,8 +23,7 @@ public sealed record Edit<T>(EditPhase Phase, Func<T, Fin<T>> Change) where T : 
 
     public Fin<T> From(Option<T> current) => (current || Value).ToFin(Fault.Of(UIReason.Missing, typeof(T))).Bind(Change);
 
-    public Edit<TOuter> In<TOuter>(Func<TOuter, Option<T>> read, Func<TOuter, T, Fin<TOuter>> write) where TOuter : notnull
-        => new(Phase, outer => From(read(outer)).Bind(next => write(outer, next)));
+    public Edit<TOuter> In<TOuter>(Func<TOuter, Option<T>> read, Func<TOuter, T, Fin<TOuter>> write) where TOuter : notnull => new(Phase, outer => From(read(outer)).Bind(next => write(outer, next)));
 }
 
 public sealed record Snapshot<T>(Seq<T> Targets, Func<Property<T>, Edit<T>, IO<Unit>> Edited) where T : notnull {
@@ -314,8 +313,7 @@ public sealed class Store<T> : IDisposable where T : notnull {
                .Traverse(last => Kept(last.Property, last.Edit)).As()
            select unit;
 
-    private IO<Unit> Edited(Property<T> property, Edit<T> edit)
-        => _joined.SwapIO(held => held.Map(rows => rows.Add((property, edit)))).Bind(held => held.IsSome ? unitIO : Kept(property, edit));
+    private IO<Unit> Edited(Property<T> property, Edit<T> edit) => _joined.SwapIO(held => held.Map(rows => rows.Add((property, edit)))).Bind(held => held.IsSome ? unitIO : Kept(property, edit));
 
     private IO<Unit> Kept(Property<T> property, Edit<T> edit)
         => from held in _held.SwapIO(held => Next(held, property, edit))
