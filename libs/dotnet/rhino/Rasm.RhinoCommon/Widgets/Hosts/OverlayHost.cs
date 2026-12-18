@@ -89,7 +89,8 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     private IO<Unit> Added
         => _source.Host is WidgetHost.Drawn
             ? unitIO
-            : (from grips in IO.lift(() => Shown.Parts.Filter(Live).Choose(part => Gripped(part).Map(grip => (Grip: grip, Part: part))).Strict())
+            : (from grips in IO.lift(() => Shown.Parts.Filter(part => part.Viewport.IsNone && Live(part))
+                   .Choose(part => Gripped(part).Map(grip => (Grip: grip, Part: part))).Strict())
                let objects = Seq<UserInterfaceObjectBase>(new PartControl(this) {
                    BoundToActiveView = _source.Host is WidgetHost.Overlay { View: ViewScope.Active },
                    DisplayOrder = 1,
@@ -162,7 +163,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     private bool Live(WidgetPart part) => part.Input is not PartInput.Passive && part.Enabled && part.Shown.ForAll(shown => shown.Value(Scope) > 0d);
 
     private Option<WidgetPart> Hit(RhinoViewport viewport, System.Drawing.Point at)
-        => toSeq(Shown.Parts.Filter(Live)
+        => toSeq(Shown.Parts.Filter(part => part.Viewport.ForAll(viewport.Id.Equals) && Live(part))
                 .Map(part => (Part: part, Distance: viewport.WorldToClient(part.Anchor(Scope)).DistanceTo(new Point2d(at.X, at.Y))))
                 .Filter(static row => row.Distance <= ModelAidSettings.MousePickboxRadius)
                 .OrderBy(static row => row.Distance))
@@ -230,7 +231,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             : pipeline.IsVisible(place);
 
     private Unit Painted(DisplayPipeline pipeline, WidgetStyleSheet sheet, ScalarScope scope)
-        => Shown.Parts.Map(part => (Part: part, Style: sheet[part.Role, part.Series].Combine(part.Style)))
+        => Shown.Parts.Filter(part => part.Viewport.ForAll(pipeline.Viewport.Id.Equals)).Map(part => (Part: part, Style: sheet[part.Role, part.Series].Combine(part.Style)))
             .Filter(row => row.Part.Shown.ForAll(shown => shown.Value(scope) > 0d) && Revealed(row.Part, row.Style, scope))
             .Iter(row => row.Part.Placed(scope).Iter(moved => {
                 WidgetStyle style = Stated(row.Part, row.Style, scope);
@@ -478,7 +479,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     private sealed class PartControl(OverlayHost<TState> host)
         : UserInterfaceControl(System.Drawing.Point.Empty, new Size((int)Eto.Forms.Screen.DisplayBounds.Width, (int)Eto.Forms.Screen.DisplayBounds.Height)) {
         protected override bool IsMouseOver(MouseState mouse)
-            => host.Shown.Parts.Filter(host.Live)
+            => host.Shown.Parts.Filter(part => part.Viewport.ForAll(id => mouse.View?.ActiveViewportID == id) && host.Live(part))
                 .Find(part => mouse.IsMouseOver(part.Anchor(host.Scope)))
                 .Map(part => ignore(host._hovered.Swap(_ => Some(part))).Return(ignore(host._source.Hovered.Swap(_ => part.Keyed))).Return(anything: true))
                 .IfNone(noneValue: false);

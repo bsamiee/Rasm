@@ -5,6 +5,7 @@ using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.UI.Styling;
+using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
@@ -53,6 +54,13 @@ public sealed record Widget(params Seq<WidgetPart> Parts) : Monoid<Widget> {
     public Widget Styled(WidgetStyle style) => this with { Parts = Parts.Map(part => part with { Style = style.Combine(part.Style) }).Strict() };
 
     public Widget While(Scalar shown) => this with { Parts = Parts.Map(part => part.While(shown)).Strict() };
+
+    public Widget In(RhinoViewport viewport) => In(viewport.Id);
+
+    private Widget In(Guid viewport) => this with {
+        Parts = Parts.Map(part => part with { Viewport = Some(viewport) }).Strict(),
+        Samples = Samples.Map<(object Identity, Func<Widget> Show)>(sample => ((viewport, sample.Identity), () => sample.Show().In(viewport))).Strict(),
+    };
 
     public Widget Under(params Seq<Motion> motions) => this with { Parts = Parts.Map(part => part with { Motions = motions + part.Motions }).Strict() };
 
@@ -138,6 +146,7 @@ public sealed record ShownWidget(IO<BoundingBox> Bounds, WidgetNeeds Unserved) {
 
 public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> Of) where TState : notnull {
     public Seq<Command<TState>> Commands { get; init; }
+    public bool TracksViewport { get; init; }
     public Option<(TimingCurve Leave, Func<TState, TState, Widget> Draw)> Echo { get; init; }
     public Option<Func<WidgetState<TState>, Transform, RhinoViewport, Widget>> Transforming { get; init; }
 
@@ -202,6 +211,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                    + HostEvent.Of(motion).Signal()
                    + DocumentEvents.PropertiesChanged.In(document).Signal()
                    + DocumentEvents.UnitsChanged.In(document).Signal()
+                   + (TracksViewport ? Viewports.Changed(document).Signal() : HostEvent.Empty<Unit>())
                    + RhinoAppearance.Changed
                    + HostEvent.Of(source.Hovered).Distinct(static _ => unit, static hovered => hovered).Signal()
                    + HostEvent.Of(source.Inspecting).Signal()

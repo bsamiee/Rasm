@@ -425,12 +425,13 @@ auto place(const Reader& reader, const View& view) -> void {
     frame = part_frame_of(reader, view);
 }
 
-auto show(const Reader& reader, Clock::time_point now) -> void {
+auto show(const Reader& reader, const View& view, Clock::time_point now) -> void {
     const rhino_part& part = reader.row();
     const List_snapshot& list = reader.list();
     Evaluation& evaluation = reader.evaluation();
     Placement& placement = evaluation.placements[reader.part()];
-    const double revealed = evaluation.placements[part.group].crowded ? 0.0 : revealed_of(reader, style_of(reader, part.style));
+    const bool authored = belongs_to(part, view.id);
+    const double revealed = !authored || evaluation.placements[part.group].crowded ? 0.0 : revealed_of(reader, style_of(reader, part.style));
     const double target = revealed > 0.0 ? revealed * std::fmin(std::fmax(evaluate(reader, part.shown), 0.0), 1.0) : 0.0;
     const double seconds = span_of(std::span{style_of(reader, part.style).states}[placement.state].transition);
     const double step =
@@ -438,14 +439,15 @@ auto show(const Reader& reader, Clock::time_point now) -> void {
     const double copies = std::round(evaluate(reader, part.repeat));
     placement.shown += std::clamp(target - placement.shown, -step, step);
     placement.copies = copies > 1.0 && copies <= std::numeric_limits<std::uint32_t>::max() ? static_cast<std::uint32_t>(copies) : 1U;
-    placement.visible = placement.frame.ahead && placement.shown > 0.0 && !list.marked[reader.part()].hidden && !magic_enum::enum_flags_test(reader.rows().presence, rhino_presence_flags_hidden);
+    placement.visible =
+        authored && placement.frame.ahead && placement.shown > 0.0 && !list.marked[reader.part()].hidden && !magic_enum::enum_flags_test(reader.rows().presence, rhino_presence_flags_hidden);
     placement.opacity = placement.visible ? opacity_of(reader, now) : 0.0;
     evaluation.fading = evaluation.fading || !identical(placement.shown, target);
 }
 
 // --- [CROWDING]
 
-auto crowd(const List& list, Evaluation& evaluation) -> void {
+auto crowd(const List& list, Evaluation& evaluation, const View& view) -> void {
     constexpr double apart = 15.0;
 
     struct Standing {
@@ -457,8 +459,8 @@ auto crowd(const List& list, Evaluation& evaluation) -> void {
     };
 
     const Rows& rows = *list.rows;
-    auto standings = rows.ranked | std::views::transform([&](std::uint32_t part) { return Reader{list, evaluation, part}; }) | std::views::filter([](const Reader& reader) {
-        return evaluate(reader, reader.row().shown) > 0.0;
+    auto standings = rows.ranked | std::views::transform([&](std::uint32_t part) { return Reader{list, evaluation, part}; }) | std::views::filter([&view](const Reader& reader) {
+        return belongs_to(reader.row(), view.id) && evaluate(reader, reader.row().shown) > 0.0;
     }) | std::views::transform([&evaluation](const Reader& reader) {
         const ON_3dPoint seen = evaluation.screen * reader.placement().frame.origin;
         return Standing{.waits = !engaged(reader), .rank = reader.row().rank, .depth = seen.z, .part = reader.part(), .at = ON_2dPoint{seen}};
@@ -504,8 +506,8 @@ auto resolve(const List& list, Evaluation& evaluation, const View& view, const R
     evaluation.refreshes += 1U;
     evaluation.bounds.reset();
     std::ranges::for_each(due.frames, [&](std::uint32_t part) { place(reader_at(part), view); });
-    crowd(list, evaluation);
-    std::ranges::for_each(due.presences, [&](std::uint32_t part) { show(reader_at(part), now); });
+    crowd(list, evaluation, view);
+    std::ranges::for_each(due.presences, [&](std::uint32_t part) { show(reader_at(part), view, now); });
     std::ranges::for_each(due.primitives, [&](std::uint32_t primitive) { build(reader_at(rows.owners[primitive]), primitive); });
     std::ranges::for_each(list.interaction.held(), std::bind_front(build_ghost, std::cref(list), std::ref(evaluation)));
     evaluation.at = now;
@@ -614,6 +616,7 @@ auto view_of(const CRhinoDisplayPipeline& pipeline) -> std::optional<View> {
         return View{
             .viewport = viewport,
             .document = values::borrowed<const CRhinoDoc>(pipeline.GeometrySource()),
+            .id = rhino ? rhino->ViewportId() : ON_nil_uuid,
             .projection = projected(),
             .device = device,
             .local = local,

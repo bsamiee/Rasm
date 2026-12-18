@@ -757,6 +757,7 @@ typedef struct rhino_part {
     rhino_range scroll;
     rhino_range secondary;
     rhino_range click;
+    rhino_uuid viewport;
     uint32_t negative_y;
     uint32_t positive_y;
     uint32_t group;

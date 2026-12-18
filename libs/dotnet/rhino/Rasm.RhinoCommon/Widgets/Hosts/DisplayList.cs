@@ -480,6 +480,7 @@ internal sealed unsafe class DisplayList {
             scroll = Indexed(laid.Part.Scroll | laid.Part.Step | laid.Part.Input.Held, First),
             secondary = Indexed(laid.Part.Secondary, Edited),
             click = Indexed(laid.Part.Click, Edited),
+            viewport = laid.Part.Viewport.IfNone(Guid.Empty),
             negative_y = transverse.Map(path => Index(path.NegativeY)).IfNone(0u),
             positive_y = transverse.Map(path => Index(path.PositiveY)).IfNone(0u),
             group = Index(laid.Part.Group.IfNone(laid.Part)),

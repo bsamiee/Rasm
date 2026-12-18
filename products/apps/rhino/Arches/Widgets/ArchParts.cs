@@ -426,6 +426,7 @@ internal static class ArchParts {
 
     public static WidgetDefinition<ArchState> Definition { get; } = Over(All) with {
         Commands = ArchMenu.Keys,
+        TracksViewport = true,
         Echo = Some<(TimingCurve, Func<ArchState, ArchState, Widget>)>((ArchMotion.Leaving, ArchMotion.Echo)),
         Transforming = Some(ArchMotion.Transforming),
     };

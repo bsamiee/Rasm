@@ -76,7 +76,7 @@ internal static class ArchMenu {
                 Extent = Some(2.96d + 0.4d * lit), Opacity = Some(0.63d + 0.37d * lit), Reveal = WidgetReveal.Always, Width = Some<Scalar>(0d),
             },
         };
-        return new Widget(mark, dots) + (open ? Strip(state, viewport, top, viewport.Size.Width / dpi, viewport.Size.Height / dpi) : Widget.Empty);
+        return new Widget(mark, dots).In(viewport) + (open ? Strip(state, viewport, top, viewport.Size.Width / dpi, viewport.Size.Height / dpi) : Widget.Empty);
     }
 
     // --- [CHOICES]

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <concepts>
@@ -287,6 +288,7 @@ struct Projection {
 struct View {
     std::optional<const ON_Viewport&> viewport{};
     std::optional<const CRhinoDoc&> document{};
+    ON_UUID id{};
     Projection projection;
     ON_Xform device;
     ON_Xform local;
@@ -296,6 +298,11 @@ struct View {
     unsigned int serial{};
     bool dark{};
 };
+
+inline auto belongs_to(const rhino_part& part, const ON_UUID& view) -> bool {
+    const auto viewport = std::bit_cast<ON_UUID>(part.viewport);
+    return ON_UuidIsNil(viewport) || viewport == view;
+}
 
 struct Frame {
     View view;

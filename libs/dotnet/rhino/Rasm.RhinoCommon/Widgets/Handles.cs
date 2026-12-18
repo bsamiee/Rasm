@@ -469,7 +469,8 @@ public static class Handles {
     public static Fin<Widget> Strip(RhinoViewport viewport, SolvedTheme theme, Point3d at, (Readout Text, WidgetStyle Style) caption, Vector2d extent, Vector2d padding, double clearance,
         WidgetStyle style, StateEdit dismiss, Bound<int> scroll, params Seq<StripRow> rows)
         => Optional(viewport.ParentView).ToFin(Fault.Of(RhinoReason.Missing, viewport.Id))
-            .Bind(view => Laid(viewport, view.DisplayPipeline.DpiScale, theme, at, caption, extent, padding, clearance, style, dismiss, scroll, rows));
+            .Bind(view => Laid(viewport, view.DisplayPipeline.DpiScale, theme, at, caption, extent, padding, clearance, style, dismiss, scroll, rows))
+            .Map(widget => widget.In(viewport));
 
     private static Fin<Widget> Laid(RhinoViewport viewport, double dpi, SolvedTheme theme, Point3d at, (Readout Text, WidgetStyle Style) resting, Vector2d extent, Vector2d padding,
         double clearance, WidgetStyle style, StateEdit dismiss, Bound<int> scroll, Seq<StripRow> rows) {

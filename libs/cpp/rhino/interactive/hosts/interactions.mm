@@ -171,9 +171,9 @@ auto click(Overlay& overlay, Part part, std::optional<CRhinoDoc&> document, scen
 
 // --- [LISTS]
 
-auto stops_of(const Overlay& overlay) -> std::vector<Part> {
-    const auto stops = [](const std::shared_ptr<scene::List>& list) {
-        const auto offered = [&list](std::uint32_t part) {
+auto stops_of(const Overlay& overlay, const ON_UUID& viewport) -> std::vector<Part> {
+    const auto stops = [&viewport](const std::shared_ptr<scene::List>& list) {
+        const auto offered = [&list, &viewport](std::uint32_t part) {
             const auto& parts = list->rows->parts;
             const rhino_input& input = parts[part].input;
             const auto selected = [&] {
@@ -181,7 +181,7 @@ auto stops_of(const Overlay& overlay) -> std::vector<Part> {
                 const auto chosen = std::ranges::find_if(choices, [&](std::uint32_t choice) { return scene::equal(list->values[input.component].current, parts[choice].input.choice); });
                 return part == *(chosen == choices.end() ? choices.begin() : chosen);
             };
-            return eligible(*list, part) && (input.kind != rhino_input_kind_choose || selected());
+            return eligible(*list, part) && scene::belongs_to(parts[part], viewport) && (input.kind != rhino_input_kind_choose || selected());
         };
         return scene::indices_of(list->rows->parts) | std::views::filter(offered) | std::views::transform([&list](std::uint32_t part) { return Part{.list = list->handle, .part = part}; });
     };
@@ -746,10 +746,11 @@ auto handle_run_command(Overlay& overlay, scene::Scene& display, CRhinoDoc& docu
 }
 
 auto handle_key(Overlay& overlay, CRhinoDoc& document, const CRhinoMouseEventArgs& mouse, const Key_stroke& stroke, scene::Clock::time_point now) -> bool {
+    const ON_UUID viewport = values::borrowed(document.ActiveView()).transform([](const CRhinoView& view) { return view.ActiveViewport().ViewportId(); }).value_or(ON_nil_uuid);
     const auto menu_item = [&](Part part) {
         return overlay.part_of(part).transform([](const Held_row<rhino_part>& row) { return magic_enum::enum_flags_test(row.row.get().flags, rhino_part_flags_menu); }).value_or(false);
     };
-    const auto stops = stroke.navigation ? stops_of(overlay) : std::vector<Part>{};
+    const auto stops = stroke.navigation ? stops_of(overlay, viewport) : std::vector<Part>{};
     const auto menu = stops | std::views::filter(menu_item) | std::ranges::to<std::vector>();
     const bool activate =
         stroke.navigation
@@ -790,7 +791,7 @@ auto handle_key(Overlay& overlay, CRhinoDoc& document, const CRhinoMouseEventArg
         },
         [&](values::One_of<Activate, Adjust> auto change) {
             const std::uint32_t part = focus->part;
-            const auto action = list->pending || !eligible(*list, part) ? std::nullopt : key_action_of(*list, part, change);
+            const auto action = list->pending || !eligible(*list, part) || !scene::belongs_to(list->rows->parts[part], viewport) ? std::nullopt : key_action_of(*list, part, change);
             const auto defined = list->defined;
             return action && (!vacate(overlay, now) || !list->current(defined) || action->visit(perform));
         }

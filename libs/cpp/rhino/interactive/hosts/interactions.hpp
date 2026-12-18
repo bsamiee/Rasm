@@ -171,7 +171,7 @@ auto row_of(std::shared_ptr<scene::List> list, std::vector<Element> scene::Rows:
                                                                       : std::nullopt;
 }
 
-auto stops_of(const Overlay& overlay) -> std::vector<Part>;
+auto stops_of(const Overlay& overlay, const ON_UUID& viewport) -> std::vector<Part>;
 
 inline auto eligible(const scene::List& list, std::uint32_t part) -> bool {
     return part < list.rows->parts.size() && list.rows->parts[part].input.kind != rhino_input_kind_passive && !scene::is_disabled(list, part);

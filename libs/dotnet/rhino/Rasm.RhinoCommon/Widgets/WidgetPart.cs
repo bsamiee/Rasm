@@ -65,6 +65,7 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
     public Option<(Scalar Count, ScalarPoint Offset, Scalar Rotation)> Repeat { get; init; }
     public bool Enabled { get; init; } = true;
     internal object Identity { get; init; } = new();
+    internal Option<Guid> Viewport { get; init; }
 
     internal Seq<Bound> Fields
         => (Primitives.Choose(static primitive => Optional(primitive as Primitive.Label)).Map(static label => label.Readout) + Readout.ToSeq())

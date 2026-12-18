@@ -248,7 +248,8 @@ auto Canvas::OnMouseLeave(const CRhinoMouseEventArgs& mouse) -> void {
 auto Canvas::enter(CRhinoDoc& document, Direction direction, scene::Clock::time_point now) -> bool {
     return values::contain(false, [&] {
         const std::shared_ptr<Overlay> overlay = overlay_.lock();
-        const auto entry = values::borrowed(overlay.get()).and_then([&](const Overlay& shown) { return next_of(stops_of(shown), std::nullopt, direction); });
+        const ON_UUID viewport = values::borrowed(document.ActiveView()).transform([](const CRhinoView& view) { return view.ActiveViewport().ViewportId(); }).value_or(ON_nil_uuid);
+        const auto entry = values::borrowed(overlay.get()).and_then([&](const Overlay& shown) { return next_of(stops_of(shown, viewport), std::nullopt, direction); });
         std::ranges::for_each(entry, [&](Part part) {
             overlay->last_at = now;
             take_focus(*overlay, document, part, CRhinoUserInterfaceObject::FocusReason::Navigation, now);
