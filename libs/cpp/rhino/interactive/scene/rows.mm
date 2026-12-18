@@ -311,7 +311,9 @@ auto check(const Rows& rows, const Primitive& primitive) -> std::expected<void, 
                 [](const rhino_burst& burst) { return values::require(burst.count != 0U && std::isfinite(burst.span) && burst.span > 0.0, values::Rhino_error::invalid); },
                 [&rows](const rhino_inset& inset) {
                     const auto surface = (__bridge id<MTLTexture>)inset.texture;
-                    const bool picture = surface != nil || inset.image != rhino_handle{};
+                    const bool bitmap = inset.image != rhino_handle{};
+                    const bool annotations = magic_enum::enum_flags_test(inset.flags, rhino_inset_flags_annotations);
+                    const bool picture = surface != nil || (bitmap && !annotations);
                     const bool readable = surface == nil || (surface.textureType == MTLTextureType2D && (surface.usage == MTLTextureUsageUnknown || (surface.usage & MTLTextureUsageShaderRead) != 0U));
                     const bool model = inset.objects.count != 0U || inset.section.count != 0U || inset.edge.count != 0U || !ON_UuidIsNil(std::bit_cast<ON_UUID>(inset.mode))
                                        || !ON_UuidIsNil(std::bit_cast<ON_UUID>(inset.viewport));
@@ -329,8 +331,9 @@ auto check(const Rows& rows, const Primitive& primitive) -> std::expected<void, 
                         either(rows.scalars.size(), inset.edge, coordinates),
                         either(rows.scalars.size(), inset.section, pair * coordinates),
                         inset.clip == 0U ? std::expected<void, values::Rhino_error>{} : outline(),
-                        values::require(readable && (surface == nil || inset.image == rhino_handle{}) && !(picture && model), values::Rhino_error::mismatched),
-                        values::require(inset.filter <= rhino_inset_filter_linear && inset.associated_alpha <= 1U, values::Rhino_error::invalid),
+                        values::require(readable && (surface == nil || !bitmap) && (!annotations || bitmap) && !(picture && model), values::Rhino_error::mismatched),
+                        values::require(inset.filter <= rhino_inset_filter_linear && (inset.flags == rhino_inset_flags_none || magic_enum::enum_flags_contains(inset.flags)),
+                            values::Rhino_error::invalid),
                         values::require(ON_Interval::ZeroToOne.Includes(inset.sample.x) && ON_Interval::ZeroToOne.Includes(inset.sample.y), values::Rhino_error::out_of_range));
                 },
                 [&rows](const rhino_label& label) { return check(rows, label); }

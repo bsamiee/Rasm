@@ -38,13 +38,15 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
 
     private static DetailMark.Label Lettered(Point2d at, Readout text, double size = 11d) => new(at, text, s_ink, size);
 
-    private Widget Drawn(WidgetState<ArchState> widget, Point3d source, double radius, Readout title, double scale, Seq<DetailMark> marks)
+    private Widget Drawn(WidgetState<ArchState> widget, Point3d source, double radius, Readout title, double scale, Seq<DetailMark> marks,
+        Option<Primitive.Inset.Model> model = default)
         => widget.Theme.Map(theme => new Detail(source, radius, title, marks) {
             Scale = Some((Graduation.Linear(widget.Units, double.Min(19d, radius / 4d) / scale), scale)),
             Avoid = State.Beside.Add(State.Arch).Bind(static arch => arch.Stood).Bind(static bay => bay.Contour),
             KeepClear = widget.PointerIn(Viewport.Id).ToSeq(),
             Sites = Seq(60d, 101d, 142d).Bind(gap => toSeq(Range(0, 16)).Map(index => new Vector2d(double.CosPi(index / 8d), double.SinPi(index / 8d)) * (radius + gap))),
             Paper = s_paper,
+            Model = model,
         }.In(Viewport, theme).ThrowIfFail()).IfNone(Widget.Empty);
 
     private static bool Active(WidgetState<ArchState> widget, Property<ArchState> property) => widget.Held ? widget.Holds(property) : widget.Hovered.Exists(key => key.Within(property.Key));
@@ -202,15 +204,19 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
         return DetailProjection.Fit(Viewport, State.Arch.At(center), subject.Map(State.Arch.At), radius * (block ? 0.78d : 0.59d),
             new Interval(block ? 1d : 1.25d, joint ? 36d : 12d), State.Arch.At(inner[0])).Map(projection => {
                 Point2d Face(Complex point) => projection.Project(State.Arch.At(point));
+                Option<Primitive.Inset.Model> model = State.Owner != Guid.Empty && State.Arch == State.Placed
+                    ? Some(projection.Model(radius) with { Objects = [State.Owner] })
+                    : None;
                 Seq<DetailMark> stones = toSeq(Range(0, section.Ring.Count)).Map(index =>
-                    (DetailMark)new DetailMark.Path(section.Face(index).Map(Face), Faded(s_ink, 0.59d), 0.9d) { Fill = Faded(s_ink, 0.34d) });
+                    (DetailMark)new DetailMark.Path(section.Face(index).Map(Face), Faded(s_ink, 0.59d), 0.9d) { Fill = Faded(s_ink, model.IsSome ? 0.07d : 0.34d) });
                 Seq<DetailMark> marks = (key, joint && k > 0, block) switch {
                     (true, _, _) => Keyed(widget.Units, section, k, Face, first, tip, radius),
                     (_, true, _) => Opened(section, k, Face, first, second, radius),
                     (_, _, true) => Blocked(section, k, Face, wide ? None : Some(ring)),
                     _ => Bearing(Face, first, second, foot ? "Foot" : "Ring"),
                 };
-                return Drawn(widget, State.Arch.At(second), radius, string.Create(CultureInfo.CurrentCulture, $"× {projection.Zoom:0.#}"), projection.PointsPerUnit, stones + marks);
+                return Drawn(widget, State.Arch.At(second), radius, string.Create(CultureInfo.CurrentCulture, $"× {projection.Zoom:0.#}"),
+                    projection.PointsPerUnit, stones + marks, model);
             }).IfNone(Widget.Empty);
     }
 

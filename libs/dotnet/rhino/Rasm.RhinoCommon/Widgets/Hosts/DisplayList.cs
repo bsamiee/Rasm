@@ -720,6 +720,8 @@ internal sealed unsafe class DisplayList {
                 section = Lowered(model.Section.ToSeq().Bind(static plane => Seq(plane.Origin, (Point3d)plane.Normal)), At),
                 edge = Lowered(model.Fit.ToSeq(), fit => Lowered(fit.Edge)),
                 minimum = model.Fit.Map(fit => Lowered(fit.Minimum)).IfNone(default(rhino_scalar)),
+                image = model.Annotations.Map(image).IfNone(default(rhino_handle)),
+                flags = model.Annotations.IsSome ? rhino_inset_flags.annotations : default,
             },
             Primitive.Inset.Pixels pixels => frame with {
                 image = image(pixels.Picture),
@@ -731,7 +733,7 @@ internal sealed unsafe class DisplayList {
             Primitive.Inset.Texture texture => frame with {
                 texture = (void*)(nint)texture.Surface.Handle,
                 sample = new Vector2d(texture.Sample.Vector.X, texture.Sample.Vector.Y),
-                associated_alpha = texture.Alpha == AlphaConvention.Associated ? 1u : 0u,
+                flags = texture.Alpha == AlphaConvention.Associated ? rhino_inset_flags.associated_alpha : default,
             },
         };
     }

@@ -81,7 +81,11 @@ static inline auto sample_stops(const device Gradient_stop* const stops, const u
 }
 
 [[fragment]] auto magnified(
-    const Sample sample [[stage_in]], const metal::texture2d<float> image [[texture(0)]], constant Inset_uniforms& uniforms [[buffer(0)]], const device uint32_t* const outline [[buffer(1)]])
+    const Sample sample [[stage_in]],
+    const metal::texture2d<float> image [[texture(0)]],
+    const metal::texture2d<float> annotations [[texture(1)]],
+    constant Inset_uniforms& uniforms [[buffer(0)]],
+    const device uint32_t* const outline [[buffer(1)]])
     -> float4 {
     constexpr metal::sampler linear(metal::filter::linear, metal::address::clamp_to_zero);
     constexpr metal::sampler nearest(metal::filter::nearest, metal::address::clamp_to_zero);
@@ -96,11 +100,17 @@ static inline auto sample_stops(const device Gradient_stop* const stops, const u
     };
     const float4 picture = straight && uniforms.nearest == 0U ? filtered() : input();
     const float4 tinted = blend_normal_premul(picture, uniforms.wash);
+    const auto lettered = [&] {
+        const float2 direction = float2(1.0F, uniforms.annotations == inset_annotations_bottom_up ? -1.0F : 1.0F);
+        const float2 at = float2(0.5F) + sample.plane * direction / (2.0F * uniforms.radius);
+        return blend_normal_premul(tinted, bilinear(annotations, at * float2(texture_extent(annotations)), metal_wrap_mode_code_black,
+            metal_wrap_mode_code_black, float2(0.0F), [](const float4 color) { return premultiply(color); }));
+    };
     const float2 delta = metal::abs(sample.plane - float2(0.0F, uniforms.baseline));
     const float end = delta.x - uniforms.ruler;
     const float rule = metal::min(metal::max(end, delta.y - uniforms.weight), metal::max(metal::abs(end) - uniforms.weight, delta.y - 3.0F * uniforms.weight));
     const float4 scale = blend_normal_premul(uniforms.halo * sdf_aa_fill(rule - uniforms.spread, 1.0F), uniforms.ink * sdf_aa_fill(rule, 1.0F));
-    const float4 shown = uniforms.ruler > 0.0F ? blend_normal_premul(tinted, scale) : tinted;
+    const float4 shown = uniforms.annotations != inset_annotations_none ? lettered() : uniforms.ruler > 0.0F ? blend_normal_premul(tinted, scale) : tinted;
     const auto inset_distance = [&] {
         const vector_clip clip = {
             .bounds = float4(float2(-uniforms.radius), float2(2.0F * uniforms.radius)),

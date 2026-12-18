@@ -439,9 +439,10 @@ struct Capture {
     id<MTLSharedEvent> transferred{};
     std::uint64_t next_ticket{};
     std::vector<Staging> staging{};
-    std::vector<Slot> slots{};
+    std::vector<Slot> images{};
+    std::vector<Slot> frames{};
 
-    auto slot_at(std::uint32_t run, std::uint32_t copies) -> Slot& {
+    static auto slot_at(std::vector<Slot>& slots, std::uint32_t run, std::uint32_t copies) -> Slot& {
         slots.resize(std::max<std::size_t>(copies, std::size_t{run} + 1U));
         return slots[run];
     }
@@ -509,7 +510,7 @@ struct Capture {
     }
 
     auto pixels(CRhinoDisplayPipeline& target, const viewport::Bitmap& picture, rhino_handle handle, std::uint32_t run, std::uint32_t copies) -> id<MTLTexture> {
-        Slot& slot = slot_at(run, copies);
+        Slot& slot = slot_at(images, run, copies);
         const auto format = [](CRhinoDisplayEngine::PixelFormat layout) static {
             switch (layout) {
             case CRhinoDisplayEngine::PixelFormat::RGBA32F:
@@ -537,7 +538,7 @@ struct Capture {
 
     auto model(const Reader& reader, const rhino_inset& inset, CRhinoDisplayPipeline& parent, const ON_3dPoint& center, double scale, int side, std::uint32_t run, std::uint32_t copies)
         -> id<MTLTexture> {
-        Slot& slot = slot_at(run, copies);
+        Slot& slot = slot_at(frames, run, copies);
         const auto target = std::bit_cast<ON_UUID>(inset.viewport);
         const CRhinoViewport* const source = ON_UuidIsNil(target) ? parent.GetRhinoVP() : CRhinoViewport::FromViewportId(target);
         const auto& current = reader.evaluation().frame;
@@ -865,7 +866,8 @@ auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, c
                                                 : std::vector<std::uint32_t>{};
     };
     const auto outline = active ? clip.transform(packed).value_or(std::vector<std::uint32_t>{}) : std::vector<std::uint32_t>{};
-    const bool model = inset.texture == nullptr && inset.image == rhino_handle{};
+    const bool annotated = magic_enum::enum_flags_test(inset.flags, rhino_inset_flags_annotations);
+    const bool model = inset.texture == nullptr && (inset.image == rhino_handle{} || annotated);
     const auto picture = inset.image == rhino_handle{} ? std::nullopt
                                                        : state.viewport->drawings.find(inset.image)
                                                              .transform([](const auto& drawing) {
@@ -883,15 +885,22 @@ auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, c
     double pixels{};
     const bool measured = model && view.viewport && view.viewport->GetWorldToScreenScale(center, &pixels);
     const double scale = measured ? pixels * candidate.zoom : 0.0;
-    const id<MTLTexture> image = !active || (clip && outline.empty()) ? nil
-                                 : inset.texture != nullptr           ? (__bridge id<MTLTexture>)inset.texture
-                                 : picture                            ? captured().pixels(pipeline, *picture, inset.image, candidate.run, reader.placement().copies)
-                                 : ON_IsValidPositiveNumber(scale)    ? captured().model(reader, inset, pipeline, center, scale, ON_Round(diameter), candidate.run, reader.placement().copies)
-                                                                      : nil;
+    const bool available = active && (!clip || !outline.empty());
+    const id<MTLTexture> bitmap = available && picture ? captured().pixels(pipeline, *picture, inset.image, candidate.run, reader.placement().copies) : nil;
+    const id<MTLTexture> scene = available && ON_IsValidPositiveNumber(scale)
+                                    ? captured().model(reader, inset, pipeline, center, scale, ON_Round(diameter), candidate.run, reader.placement().copies)
+                                    : nil;
+    const id<MTLTexture> image = !available                 ? nil
+                                 : inset.texture != nullptr ? (__bridge id<MTLTexture>)inset.texture
+                                 : scene != nil              ? scene
+                                                             : bitmap;
     const auto show = [&](id<MTLTexture> surface) {
-        const bool flipped = model || (picture && picture->bottom_up);
+        const bool shaded = scene != nil;
+        const bool bottom_up = picture && picture->bottom_up;
+        const bool flipped = shaded || bottom_up;
+        const auto annotations = shaded && annotated && bitmap != nil ? (bottom_up ? inset_annotations_bottom_up : inset_annotations_top_down) : inset_annotations_none;
         const double zoom = model ? 1.0 : candidate.zoom;
-        const double unit = model ? std::pow(10.0, std::floor(std::log10(radius / scale))) : 0.0;
+        const double unit = shaded && !annotated ? std::pow(10.0, std::floor(std::log10(radius / scale))) : 0.0;
         const double length = unit * (5.0 * unit * scale <= radius ? 5.0 : 2.0 * unit * scale <= radius ? 2.0 : 1.0);
         const double baseline = radius * 0.6;
         const double width = look.width * look.dpi;
@@ -914,9 +923,9 @@ auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, c
             .baseline = static_cast<float>(baseline),
             .weight = static_cast<float>(look.dpi),
             .clip_count = static_cast<std::uint32_t>(outline.size() / 3U),
-            .associated_alpha = inset.associated_alpha,
-            .opaque = model ? 1U : 0U,
-            .reserved = 0U
+            .associated_alpha = magic_enum::enum_flags_test(inset.flags, rhino_inset_flags_associated_alpha) ? 1U : 0U,
+            .opaque = shaded ? 1U : 0U,
+            .annotations = annotations
         };
         const auto corner = [&](double across, double down) {
             const simd_float2 xy = screen_of(view, at + ON_2dVector{across, down});
@@ -961,6 +970,7 @@ auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, c
         std::ranges::for_each(ready, [&](id<MTLRenderCommandEncoder> encoder) {
             [encoder setVertexBytes:corners.data() length:sizeof(corners) atIndex:0U];
             [encoder setFragmentTexture:surface atIndex:0U];
+            [encoder setFragmentTexture:(annotations == inset_annotations_none ? surface : bitmap) atIndex:1U];
             [encoder setFragmentBytes:&uniforms length:sizeof(uniforms) atIndex:0U];
             [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0U vertexCount:corners.size()];
         });
@@ -992,7 +1002,7 @@ auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, c
             };
             fits ? place() : skip();
         };
-        ready && model && look.font_size > 0.0 ? label_scale(length) : skip();
+        ready && shaded && !annotated && look.font_size > 0.0 ? label_scale(length) : skip();
     };
     active&& image != nil&& image.device == device ? show(image) : skip();
 }

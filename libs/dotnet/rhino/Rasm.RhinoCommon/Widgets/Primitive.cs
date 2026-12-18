@@ -188,6 +188,7 @@ public closed record Primitive {
             public Seq<Guid> Objects { get; init; }
             public Option<Plane> Section { get; init; }
             public Option<(ScalarPoint Edge, Scalar Minimum)> Fit { get; init; }
+            public Option<DisplayImage.Pixels> Annotations { get; init; }
         }
 
         public sealed record Pixels(ScalarPoint Center, Scalar Zoom, Scalar Radius, DisplayImage.Pixels Picture, UnitPoint Sample) : Inset(Center, Zoom, Radius);

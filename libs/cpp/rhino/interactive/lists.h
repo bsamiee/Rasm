@@ -709,6 +709,12 @@ typedef struct rhino_burst {
 
 typedef enum rhino_inset_filter : uint32_t { rhino_inset_filter_automatic, rhino_inset_filter_nearest, rhino_inset_filter_linear } rhino_inset_filter;
 
+typedef enum __attribute__((flag_enum)) rhino_inset_flags : uint32_t {
+    rhino_inset_flags_none = 0U,
+    rhino_inset_flags_associated_alpha = 1U << 0U,
+    rhino_inset_flags_annotations = 1U << 1U
+} rhino_inset_flags;
+
 typedef struct rhino_inset {
     rhino_place center;
     rhino_scalar zoom;
@@ -725,7 +731,7 @@ typedef struct rhino_inset {
     rhino_handle image;
     uint32_t clip;
     rhino_inset_filter filter;
-    uint32_t associated_alpha;
+    rhino_inset_flags flags;
 } rhino_inset;
 
 typedef union rhino_primitive_data {

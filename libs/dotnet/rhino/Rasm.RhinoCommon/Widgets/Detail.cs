@@ -68,14 +68,17 @@ public closed record DetailMark {
 
 public sealed class DetailProjection {
     private readonly Transform _screen;
+    private readonly Point3d _center;
     private readonly Point2d _focus;
     private readonly double _logicalZoom;
 
-    private DetailProjection(Transform screen, Point2d focus, double dpi, double zoom, double calibration)
-        => (_screen, _focus, _logicalZoom, Zoom, PointsPerUnit) = (screen, focus, zoom / dpi, zoom, calibration * zoom / dpi);
+    private DetailProjection(Transform screen, Point3d center, Point2d focus, double dpi, double zoom, double calibration)
+        => (_screen, _center, _focus, _logicalZoom, Zoom, PointsPerUnit) = (screen, center, focus, zoom / dpi, zoom, calibration * zoom / dpi);
 
     public double Zoom { get; }
     public double PointsPerUnit { get; }
+
+    public Primitive.Inset.Model Model(double radius) => new(_center, Zoom, radius);
 
     public Point2d Project(Point3d point) {
         Vector2d delta = (new Point2d(_screen * point) - _focus) * _logicalZoom;
@@ -91,7 +94,7 @@ public sealed class DetailProjection {
             && zoom.T0 > 0d && zoom.T1 >= zoom.T0 && double.IsFinite(zoom.T1)
             && ((viewport.GetWorldToScreenScale(calibration, out double pixels) && pixels > 0d)
                 || (viewport.GetWorldToScreenScale(focus, out pixels) && pixels > 0d))
-            ? Some(new DetailProjection(screen, center, dpi, double.Clamp(radius * dpi / points.Max(point => point.DistanceTo(center)), zoom.T0, zoom.T1), pixels))
+            ? Some(new DetailProjection(screen, focus, center, dpi, double.Clamp(radius * dpi / points.Max(point => point.DistanceTo(center)), zoom.T0, zoom.T1), pixels))
             : None;
     }
 }
@@ -107,6 +110,7 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
     public Seq<Point2d> KeepClear { get; init; }
 
     public Option<SKPath> Clip { get; init; }
+    public Option<Primitive.Inset.Model> Model { get; init; }
 
     // --- [DRAWING]
 
@@ -123,20 +127,25 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
            let read = (Func<ThemeKey, Fin<Unicolour>>)(key => palette.Find(key).ToFin(Fault.Of(RhinoReason.Missing, key)))
            from ground in read(RhinoTheme.ViewportBackground)
            let sheet = new Sheet(Radius, theme, Face, binding => RhinoTheme.Resolved(binding, read, ground, 0d), readout => readout.Written(format, ScalarScope.Still))
-           from drawn in sheet.Drawn(Paper, Marks.Bind(mark => mark.Drafted(Radius)))
+           from drawn in sheet.Drawn(Paper, Marks.Bind(mark => mark.Drafted(Radius)), Model.IsNone)
            from pixels in ModelStyles.Picture(theme, theme.Host.Shaping, drawn, new SKSize((float)(2d * Radius), (float)(2d * Radius)), Some((float)dpi), Clip).RunSafe()
-           select Framed(pixels, site).In(viewport);
+           select Framed(pixels, site, viewport, dpi).In(viewport);
 
-    private Widget Framed(Display.Conduits.DisplayImage.Pixels pixels, Vector2d shift) {
+    private Widget Framed(Display.Conduits.DisplayImage.Pixels pixels, Vector2d shift, RhinoViewport viewport, double dpi) {
         PartFrame facing = new PartFrame.Facing(Source);
         double below = shift.Y + double.CopySign(Radius + CaptionGap, shift.Y);
         double end = shift.X + 0.6d * Radius;
         WidgetStyle letters = new() { Reveal = WidgetReveal.Always, Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0d) };
-        WidgetPart lens = Clip.IsSome
-            ? new WidgetPart(new Primitive.Image(pixels, new Point3d(shift.X, shift.Y, 0d), 2d * Radius, 2d * Radius)) { Style = letters, Frame = facing }
-            : new WidgetPart(new Primitive.Inset.Pixels(Source, 1d, Radius, pixels, UnitPoint.Center) { Places = [new LabelPlace(shift)] }) {
-                Style = letters with { HaloWidth = 1d, OccludedOpacity = 1d },
-            };
+        WidgetStyle glass = letters with { HaloWidth = 1d, OccludedOpacity = 1d };
+        WidgetPart lens = Model.Match(
+            Some: model => {
+                Vector2d delta = viewport.WorldToClient(Source) - viewport.WorldToClient(model.Center.Value(ScalarScope.Still));
+                Vector2d offset = shift + new Vector2d(delta.X / dpi, -delta.Y / dpi);
+                return new WidgetPart(model with { Places = [new LabelPlace(offset)], Annotations = Some(pixels) }) { Style = glass };
+            },
+            None: () => Clip.IsSome
+                ? new WidgetPart(new Primitive.Image(pixels, new Point3d(shift.X, shift.Y, 0d), 2d * Radius, 2d * Radius)) { Style = letters, Frame = facing }
+                : new WidgetPart(new Primitive.Inset.Pixels(Source, 1d, Radius, pixels, UnitPoint.Center) { Places = [new LabelPlace(shift)] }) { Style = glass });
         return new Widget(lens, new WidgetPart(new Primitive.Label(Title, new Point3d(shift.X - 0.7d * Radius, below, 0d))) { Role = WidgetRole.Measure, Style = letters, Frame = facing })
             + Scale.Map(scale => {
                 double start = end - scale.Division.Step * scale.PointsPerUnit;
@@ -175,14 +184,14 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
         private static readonly StyleRole s_traced = new();
         private static readonly StyleRole s_lettered = new();
 
-        public Fin<View> Drawn(ColorBinding paper, Seq<DetailMark> marks)
+        public Fin<View> Drawn(ColorBinding paper, Seq<DetailMark> marks, bool groundShown)
             => from ground in Color(paper)
                from range in AxisRange.Validated(-(float)Radius, (float)Radius)
                from side in Metric.Points.Validated((float)(2d * Radius))
                from pins in marks.Traverse(mark => Pins(mark, ground)).As()
                select (View)new View.Plotted(new PlotPlane.Cartesian(new Axis.Linear(range), new Axis.Linear(range)), pins.Flatten()) {
                    BoxSizing = new BoxSizing(new Sizing.Fixed(side), new Sizing.Fixed(side)),
-                   Style = Styled(s_paper, ViewStyle.Unpainted with { Fills = Seq<Material>(new Material.Solid(new ColorValue.Fixed(ground))) }),
+                   Style = Styled(s_paper, ViewStyle.Unpainted with { Fills = groundShown ? [new Material.Solid(new ColorValue.Fixed(ground))] : [] }),
                };
 
         private Fin<Seq<Pinned>> Pins(DetailMark mark, Unicolour paper)

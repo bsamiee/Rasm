@@ -16,6 +16,8 @@ extern "C" {
 
 enum Gradient_mode : uint32_t { gradient_mode_linear, gradient_mode_radial };
 
+enum Inset_annotations : uint32_t { inset_annotations_none, inset_annotations_top_down, inset_annotations_bottom_up };
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Surface_vertex {
@@ -70,7 +72,7 @@ struct Inset_uniforms {
     uint32_t clip_count;
     uint32_t associated_alpha;
     uint32_t opaque;
-    uint32_t reserved;
+    Inset_annotations annotations;
 };
 
 static_assert(sizeof(Gradient_mode) == 4U && alignof(Gradient_mode) == 4U);
@@ -116,6 +118,7 @@ static_assert(__builtin_offsetof(Inset_uniforms, weight) == 108U);
 static_assert(__builtin_offsetof(Inset_uniforms, clip_count) == 112U);
 static_assert(__builtin_offsetof(Inset_uniforms, associated_alpha) == 116U);
 static_assert(__builtin_offsetof(Inset_uniforms, opaque) == 120U);
+static_assert(__builtin_offsetof(Inset_uniforms, annotations) == 124U);
 
 #ifndef __METAL_VERSION__
 }
