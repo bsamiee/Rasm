@@ -349,10 +349,14 @@ internal sealed record FormReader<TState>(Snapshot<TState> State) : FieldReader<
         bool masked = TextField.Masked(bound.Domain, field.Form);
         Func<T, Item<T>> face = State.Targets.Head.Match<Func<T, Item<T>>>(Some: head => value =>
             field.Face(head, value), None: static () => static value => Item.Named(unit, value));
-        View control = Locked(bound, field.Control switch {
+        View drawn = field.Control switch {
             FieldForm<T>.Drawn { Draw: var draw } => draw(bound),
             FieldForm<T>.Stated or FieldForm<T>.Derived when masked && bound is Bound<string> text => new TextField(text) { Form = field.Form.IfNone(ControlForm.Entry) },
             FieldForm<T>.Stated or FieldForm<T>.Derived => Variation(field, bound).IfNone(() => Chosen(field, bound, face)),
+        };
+        View control = Locked(bound, drawn switch {
+            Bar<T> bar => bar with { Behind = bar.Behind + Patches(field, bar.Value.Domain, bar.Value.Value, field.Member.Written) },
+            _ => drawn,
         });
         return control with {
             Key = field.Member.Key,
@@ -411,14 +415,11 @@ internal sealed record FormReader<TState>(Snapshot<TState> State) : FieldReader<
             (Bound<ColorRamp> ramp, _) => new RampBar(ramp),
             (Bound<ToneCurve> curve, var form) => new CurveBar(curve) { Form = form.IfNone(ControlForm.Bar) },
             (_, var form) when Numbers<T>.Derived.IsSome => form.IfNone(ControlForm.Bar).SwitchPartially(
-                (Reader: this, Field: field, Bound: bound),
-                @default: static (ctx, kind) => (View)new Bar<T>(ctx.Bound) {
-                    Form = kind,
-                    Behind = ctx.Reader.Patches(ctx.Field, ctx.Bound.Domain, ctx.Bound.Value, ctx.Field.Member.Written),
-                },
-                dial: static ctx => new Dial<T>(ctx.Bound),
-                pad: static ctx => new Pad<T>(ctx.Bound),
-                sphere: static ctx => new Pad<T>(ctx.Bound) { Form = ControlForm.Sphere }),
+                bound,
+                @default: static (held, kind) => (View)new Bar<T>(held) { Form = kind },
+                dial: static held => new Dial<T>(held),
+                pad: static held => new Pad<T>(held),
+                sphere: static held => new Pad<T>(held) { Form = ControlForm.Sphere }),
             (_, var form) when bound.Domain is Domain<T>.File || typeof(T).IsAssignableTo(typeof(FileSystemInfo)) =>
                 new FileField<T>(bound) { Form = form.IfNone(ControlForm.Entry) },
             (Bound<string> text, var form) => new TextField(text) { Form = form.IfNone(ControlForm.Entry) },

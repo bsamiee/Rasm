@@ -197,14 +197,14 @@ internal static class EffectRows {
             }, form.State)) {
             Align = UnitPoint.Leading, Gap = Gap.Float, BoxSizing = new BoxSizing(Sizing.Fill, DarkroomInterface.Fixed(48f)),
         };
-        return wide
-            ? new View.Scroll(PhysicalAxis.Horizontal, new View.Flex(PhysicalAxis.Horizontal,
+        Seq<View> content = wide
+            ? [new View.Scroll(PhysicalAxis.Horizontal, new View.Flex(PhysicalAxis.Horizontal,
                 Column([name, .. tone], DarkroomInterface.Fixed(245f)),
                 Column([effects, films], DarkroomInterface.Fixed(260f)),
                 Column(room.View.Open.Choose(room.Stack.Find).Map(Detail), Sizing.Fill with { Limits = s_detail })) {
                 Style = ViewRows.Spacing(22f),
-            }.Grown()).Grown()
-            : new View.Flex(PhysicalAxis.Vertical, [
+            }.Grown()).Grown()]
+            : [
                 room.View.Naming.IsSome ? name : Identity(room, name),
                 .. tone, effects, films,
                 .. Some(room.View).Filter(view => view.Open.IsEmpty && !view.Visible.IsEmpty && listed.Count > view.Visible.Count)
@@ -213,8 +213,8 @@ internal static class EffectRows {
                         : DarkroomWords.Write(culture, "Picture.More", ("count", below.Count)),
                         state => DarkroomPanel.Interface.Show(state.Document).Bind(shown => shown.Session.Show(current => current with { Focused = target }))),
                         form.State)).ToSeq(),
-                line, footer,
-            ]) { Gap = Gap.Row }.Grown();
+            ];
+        return new View.Flex(PhysicalAxis.Vertical, [.. content, line, footer]) { Gap = Gap.Row }.Grown();
 
         View Column(Seq<View> children, Sizing width)
             => new View.Scroll(PhysicalAxis.Vertical, new View.Flex(PhysicalAxis.Vertical, children) { Gap = Gap.Row }.Stretched(PhysicalAxis.Horizontal)) {
@@ -487,6 +487,11 @@ internal static class EffectRows {
                 bool open = room.View.Open.Exists(id => id == effect.Id);
                 Option<string> range = effect.Kind.Main.Bind(main => PicturePart.Range(effect, main.Key, snapshot.Format));
                 string power = DarkroomWords.Write(culture, effect.On ? "Picture.ToggleOff" : "Picture.ToggleOn", ("effect", effect.Kind.Name));
+                string disclosure = DarkroomWords.Write(culture, open ? "Picture.Shut" : "Picture.Open");
+                IO<Unit> ToggleSettings(Effect held)
+                    => DarkroomState.Write(room.Document, view => view with {
+                        Open = view.Open.Exists(id => id == held.Id) ? view.Open.Filter(id => id != held.Id) : view.Open.Add(held.Id),
+                    });
                 Option<Property<Effect>> strength = effect.Kind.Strength;
                 Option<Operation<Effect>> test = strength.Map(main => Row.Run<Effect>(DarkroomWords.Write(LocalText.Culture, "Picture.Test"),
                     held => Test(room, held, main.Key)) with { Icon = DarkroomPanes.IconFor("Steps") });
@@ -500,7 +505,8 @@ internal static class EffectRows {
                     new View.Layers(new View.Text(effect.Kind.Name) { Key = title, Role = TypeRole.Label, MaxLines = 1 }) {
                         Behavior = Behavior.None with { Part = new Part.Choose([title]) { Ordered = false } },
                     },
-                    .. Some(effect.Where).Filter(static where => where != Coverage.Whole).Map<View>(where =>
+                    .. effect.On ? [] : Seq<View>(new View.Text(DarkroomWords.Write(culture, "Picture.Inactive")) { Role = TypeRole.Note, MaxLines = 1 }),
+                    .. Some(effect.Where).Filter(where => effect.On && where != Coverage.Whole).Map<View>(where =>
                         new View.Text(PicturePart.Title(room, where, brief: true)) { Role = TypeRole.Note, MaxLines = 1 }).ToSeq(),
                 ];
                 return new Item<Effect>(effect.Kind.Name) {
@@ -520,8 +526,9 @@ internal static class EffectRows {
                         ]) { Align = UnitPoint.Leading, BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } });
                         View chevron = new View.Layers {
                             Style = new(StyleRole.Chevron) { States = open ? [StyleState.Chosen] : [] },
+                            Behavior = Behavior.None with { Part = new Part.Press(_ => ToggleSettings(effect)), Help = new View.Text(disclosure) },
                             Spoken = Accessible.Derived with {
-                                Label = DarkroomWords.Write(LocalText.Culture, open ? "Picture.Shut" : "Picture.Open"),
+                                Label = disclosure,
                                 Role = AccessRole.Disclosure,
                                 Expanded = open,
                             },
@@ -539,10 +546,7 @@ internal static class EffectRows {
                     Actions = [
                         .. test.ToSeq(), .. vary.ToSeq(),
                         Row.Change<Effect>(power, static held => held with { On = !held.On }),
-                        Row.Run<Effect>(DarkroomWords.Write(LocalText.Culture, open ? "Picture.Shut" : "Picture.Open"),
-                            held => DarkroomState.Write(room.Document, view => view with {
-                                Open = open ? view.Open.Filter(id => id != held.Id) : view.Open.Add(held.Id),
-                            })),
+                        Row.Run<Effect>(disclosure, ToggleSettings),
                         Row.Run<Effect>(DarkroomWords.Write(LocalText.Culture, "Views.Duplicate"), held
                             => room.Apply(new EffectEdit.Insert(held with { Id = Guid.CreateVersion7() },
                             Some(room.Stack.Effects.TakeWhile(film => film.Id != held.Id).Count + 1)))),
@@ -804,7 +808,8 @@ internal static class EffectRows {
                         _ => field.Property.Open(new Parameter(field.Property, effect, Field: field)),
                     };
                     return control with {
-                        Steps = Some<(int, Func<Effect, Option<ItemPicture>>)>((9, Sample)),
+                        Steps = Some<(int, Func<Effect, Option<ItemPicture>>)>((9, Sample))
+                            .Filter(_ => effect.On && room.Picture.Frame.IsSome),
                         Action = hue
                             ? Some<(Command<Effect>, Func<Effect, bool>)>((Tool(room, DarkroomWords.Write(LocalText.Culture,
                                 "Picture.PickHue"), new PictureTool.HuePick(effect.Id, setting)),
