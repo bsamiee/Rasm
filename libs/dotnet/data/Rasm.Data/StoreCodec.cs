@@ -94,13 +94,15 @@ public closed record StoreCodec<T> {
         };
 
     public Fin<EncodedBytes> Encode(T value)
-        => Try.lift(EncodedBytes () => new(Kind, this switch {
-            Json { Info: var info } => JsonSerializer.SerializeToUtf8Bytes(value, info),
-            MsgPack pack => pack.Encoded(value),
-            Cbor cbor => cbor.Encoded(value),
-        }))
-            .Run()
-            .MapFail(error => Fault.Of(DataReason.Invalid, (Codec: Kind, Value: typeof(T)), inner: error));
+        => value is null
+            ? Fault.Of(DataReason.Invalid, (Codec: Kind, Value: typeof(T)))
+            : Try.lift(EncodedBytes () => new(Kind, this switch {
+                Json { Info: var info } => JsonSerializer.SerializeToUtf8Bytes(value, info),
+                MsgPack pack => pack.Encoded(value),
+                Cbor cbor => cbor.Encoded(value),
+            }))
+                .Run()
+                .MapFail(error => Fault.Of(DataReason.Invalid, (Codec: Kind, Value: typeof(T)), inner: error));
 
     public Fin<T> Decode(EncodedBytes bytes)
         => Fault.Unless(bytes.Kind == Kind, DataReason.Unreadable, (Codec: Kind, Bytes: bytes.Kind))
