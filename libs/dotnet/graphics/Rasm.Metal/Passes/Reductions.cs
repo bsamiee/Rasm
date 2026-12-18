@@ -16,7 +16,8 @@ internal sealed record CellCounts(PixelExtent Extent, PixelExtent Plot, int Plan
         MPSGraphTensor cell = graph.Binned(graph.Swap(graph.Shape(graph.Cut(feeds[0], 3, 0, Planes), [count, Planes]), 0, 1), cells);
         MPSGraphTensor plane = graph.Mul(graph.As(graph.CoordinateAlongAxis(0, [Planes, count], name: null), MPSDataType.Int32), graph.Int(cells + 1));
         MPSGraphTensor tallied = graph.Scatter(
-            graph.Constant(1d, [Planes * count], MPSDataType.Int32), graph.Shape(graph.Add(cell, plane), [Planes * count]), [Planes * (cells + 1)], 0, MPSGraphScatterMode.Add, name: null);
+            graph.Constant(1d, [Planes * count], MPSDataType.Int32), graph.Shape(graph.Add(cell, plane), [Planes * count]),
+            [Planes * (cells + 1)], 0, MPSGraphScatterMode.Add, name: null);
         MPSGraphTensor kept = graph.As(graph.Cut(graph.Shape(tallied, [Planes, cells + 1]), 1, 0, cells), MPSDataType.Float32);
         MPSGraphTensor padded = graph.Pad(kept, MPSGraphPaddingMode.Constant, [0, 0], [4 - Planes, 0], 0d, name: null);
         return [graph.Shape(graph.Swap(padded, 0, 1), Targets[0].Shape)];
@@ -34,7 +35,8 @@ internal sealed record ClusterMoments(PixelExtent Extent, int Count) : GraphPass
         MPSGraphTensor row = graph.As(graph.Shape(graph.CoordinateAlongAxis(0, [Extent.Height, Extent.Width], name: null), [count]), MPSDataType.Int32);
         MPSGraphTensor bucket = graph.Add(graph.Binned(graph.Plane(feeds[1], 0, count), Count), graph.Mul(row, graph.Int(Count + 1)));
         MPSGraphTensor members = graph.Shape(graph.Join([graph.Colors(feeds[0]), graph.Cut(feeds[1], 3, 1, 2), graph.Channel(feeds[1], 3)], 3), [count, Fields]);
-        MPSGraphTensor rows = graph.Shape(graph.Scatter(members, bucket, [Extent.Height * (Count + 1), Fields], 0, MPSGraphScatterMode.Add, name: null), [Extent.Height, Count + 1, Fields]);
+        MPSGraphTensor rows = graph.Shape(
+            graph.Scatter(members, bucket, [Extent.Height * (Count + 1), Fields], 0, MPSGraphScatterMode.Add, name: null), [Extent.Height, Count + 1, Fields]);
         MPSGraphTensor sums = graph.Cut(graph.Shape(graph.Sum(rows, 0), [Count + 1, Fields]), 0, 0, Count);
         MPSGraphTensor held = graph.Cut(sums, 1, Fields - 1, 1);
         MPSGraphTensor means = graph.DivNoNaN(graph.Cut(sums, 1, 0, Fields - 1), held);
@@ -73,13 +75,16 @@ internal sealed record FrameDifference(PixelExtent Extent) : GraphPass {
     internal override Seq<TensorImage> Targets => [new TensorImage(PixelExtent.Validated(Extent.Width, Extent.Height + 1).ThrowIfFail(), 4)];
 
     internal override Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds) {
-        (MPSGraphTensor test, MPSGraphTensor reference) = (graph.Colors(feeds[0]), graph.Colors(feeds[1]));
+        MPSGraphTensor covered = graph.GreaterThan(graph.Min(graph.Channel(feeds[0], 3), graph.Channel(feeds[1], 3)), graph.Scalar(0d), name: null);
+        (MPSGraphTensor test, MPSGraphTensor reference) =
+            (graph.If(covered, graph.Colors(feeds[0]), graph.Scalar(0d)), graph.If(covered, graph.Colors(feeds[1]), graph.Scalar(0d)));
+        MPSGraphTensor coverage = graph.As(covered, MPSDataType.Float32);
         MPSGraphTensor delta = graph.Absolute(graph.Sub(reference, test), name: null);
         MPSGraphTensor error = graph.Sum(graph.Square(delta, name: null), [1, 2, 3]);
         MPSGraphTensor energy = graph.Sum(graph.Square(reference, name: null), [1, 2, 3]);
         MPSGraphTensor peak = graph.Max(graph.ReductionMaximum(reference, [1, 2, 3], name: null), graph.ReductionMaximum(test, [1, 2, 3], name: null));
-        MPSGraphTensor totals = graph.Join([error, energy, peak, graph.Constant(1d, [1, 1, 1, 1], MPSDataType.Float32)], 3);
-        return [graph.Join([graph.Pad(delta, MPSGraphPaddingMode.Constant, [0, 0, 0, 0], [0, 0, 0, 1], 1d, name: null), graph.Expand(totals, [1, 1, Extent.Width, 4])], 1)];
+        MPSGraphTensor totals = graph.Join([error, energy, peak, graph.Sum(coverage, [1, 2, 3])], 3);
+        return [graph.Join([graph.Join([delta, coverage], 3), graph.Expand(totals, [1, 1, Extent.Width, 4])], 1)];
     }
 }
 

@@ -58,7 +58,8 @@ public static class ImageDecoding {
                 Optional(properties[ImageIO.CGImageProperties.DPIWidth] as NSNumber).Map(static width => width.DoubleValue),
                 Map<string, string>().AddOrUpdateRange(Optional(tiff?[ImageIO.CGImageProperties.TIFFImageDescription]?.ToString()).ToSeq().Bind(FileMetadata.Fielded)))));
 
-    private static bool Unknown(Error error) => error.Filter<Fault<ImagingReason>>().Head is Fault<ImagingReason> fault && fault.Reason == ImagingReason.UnknownFormat;
+    private static bool Unknown(Error error)
+        => !error.FoldM(static leaf => guard<Seq>(leaf is Fault<ImagingReason> fault && fault.Reason == ImagingReason.UnknownFormat)).As().IsEmpty;
 
     private static IO<T> FromSource<T>(string path, Func<CGImageSource, IO<T>> read)
         => (from address in use(() => NSUrl.FromFilename(path))

@@ -197,7 +197,7 @@ internal static class CoreImageRendering {
     private static IO<Unit> Render(CommandScope scope, CIImage image, MPSImage destination, bool flipped)
         => from extent in destination.Colored
            from context in IO.lift(scope.Encoder.Context.Value)
-           from root in use(IO.lift(() => scope.Settled().RootCommandBuffer))
+           from root in use(() => scope.Stream.Settled().RootCommandBuffer)
            from target in use(() => new CIRenderDestination(destination.Texture, root) {
                AlphaMode = CIRenderDestinationAlphaMode.Premultiplied, ColorSpace = null, Clamped = false, Dithered = false, Flipped = flipped,
            })

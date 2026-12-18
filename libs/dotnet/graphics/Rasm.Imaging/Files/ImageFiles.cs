@@ -36,10 +36,10 @@ public sealed record FileMetadata(Option<string> Software, Option<DateTimeOffset
     public Option<string> Zone => Created.Map(static created => created.ToString(ZoneForm, CultureInfo.InvariantCulture));
     public Fin<Option<string>> Description
         => Fields.ToSeq().Find(static row => row.Key.Length is 0 || row.Key.Contains(FieldBreak, StringComparison.Ordinal)
-                || !string.Equals(row.Key + row.Value, (row.Key + row.Value).ReplaceLineEndings(string.Empty), StringComparison.Ordinal))
-            .Match(
-                Some: static row => Fin.Fail<Option<string>>(Fault.Of(ImagingReason.Malformed, row.Key)),
-                None: () => Fin.Succ(Some(string.Join('\n', Fields.ToSeq().Map(static row => row.Key + FieldBreak + row.Value))).Filter(static text => text.Length > 0)));
+                || !string.Equals(row.Key + row.Value, (row.Key + row.Value).ReplaceLineEndings(""), StringComparison.Ordinal))
+            .Match<Fin<Option<string>>>(
+                Some: static row => Fault.Of(ImagingReason.Malformed, row.Key),
+                None: () => Some(string.Join('\n', Fields.ToSeq().Map(static row => row.Key + FieldBreak + row.Value))).Filter(static text => text.Length > 0));
 
     public static Option<DateTimeOffset> Stamped(string stamp, TimeSpan offset)
         => DateTime.TryParseExact(stamp, StampForm, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime local)
@@ -71,7 +71,8 @@ public sealed record FileMetadata(Option<string> Software, Option<DateTimeOffset
 
 [SmartEnum<string>]
 public sealed partial class JpegColor {
-    public static readonly JpegColor Luminance = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Luminance)), JpegColorType.Luminance, static (encoding, created) => encoding.Gray(created).ToFin(RasterCodec.Untagged(encoding)).Map(Some));
+    public static readonly JpegColor Luminance = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Luminance)), JpegColorType.Luminance,
+        static (encoding, created) => encoding.Gray(created).ToFin(RasterCodec.Untagged(encoding)).Map(Some));
     public static readonly JpegColor Ratio444 = new("ycbcr-444", JpegColorType.YCbCrRatio444, RasterCodec.Profiled);
     public static readonly JpegColor Ratio422 = new("ycbcr-422", JpegColorType.YCbCrRatio422, RasterCodec.Profiled);
     public static readonly JpegColor Ratio420 = new("ycbcr-420", JpegColorType.YCbCrRatio420, RasterCodec.Profiled);
@@ -131,11 +132,14 @@ public closed record ImageFile {
                     false => Packed<Rgb24>(RasterCodec.Profiled, new BmpEncoder { BitsPerPixel = BmpBitsPerPixel.Bit24 }, metadata, stream),
                 },
                 RasterCodec.Targa { RunLength: var runLength } => (Alpha, runLength ? TgaCompression.RunLength : TgaCompression.None) switch {
-                    (true, var compression) => Packed<Rgba32>(RasterCodec.Implied, new TgaEncoder { BitsPerPixel = TgaBitsPerPixel.Bit32, Compression = compression }, metadata, stream),
-                    (false, var compression) => Packed<Rgb24>(RasterCodec.Implied, new TgaEncoder { BitsPerPixel = TgaBitsPerPixel.Bit24, Compression = compression }, metadata, stream),
+                    (true, var compression) => Packed<Rgba32>(RasterCodec.Implied, new TgaEncoder { BitsPerPixel = TgaBitsPerPixel.Bit32, Compression = compression },
+                        metadata, stream),
+                    (false, var compression) => Packed<Rgb24>(RasterCodec.Implied, new TgaEncoder { BitsPerPixel = TgaBitsPerPixel.Bit24, Compression = compression },
+                        metadata, stream),
                 },
             }
-            | @catch(static error => error.HasException<SixLabors.ImageSharp.ImageFormatException>(), error => IO.fail<Unit>(Fault.Of(ImagingReason.Refused, (Codec, Frame.Extent), inner: error)));
+            | @catch(static error => error.HasException<SixLabors.ImageSharp.ImageFormatException>(),
+                error => IO.fail<Unit>(Fault.Of(ImagingReason.Refused, (Codec, Frame.Extent), inner: error)));
 
         private IO<Unit> Portable(OutputDepth depth, FileMetadata metadata, Stream stream)
             => (from tagged in IO.lift(Frame.Content.Encoding.Traverse(encoding => (Icc: encoding.Icc(metadata.Created), encoding.Cicp) switch {
@@ -147,7 +151,8 @@ public closed record ImageFile {
                 from described in IO.lift(() => {
                     Described(image.Metadata, metadata, tagged.Bind(static forms => forms.Icc));
                     tagged.Bind(static forms => forms.Cicp).Iter(cicp => image.Metadata.CicpProfile = cicp);
-                    image.Metadata.GetFormatMetadata(PngFormat.Instance).TextData = [.. metadata.Fields.ToSeq().Map(static field => new PngTextData(field.Key, field.Value, "", ""))];
+                    image.Metadata.GetFormatMetadata(PngFormat.Instance).TextData = [.. metadata.Fields.ToSeq()
+                        .Map(static field => new PngTextData(field.Key, field.Value, "", ""))];
                 })
                 let encoder = new PngEncoder { BitDepth = (PngBitDepth)depth.Bits, ColorType = Alpha ? PngColorType.RgbWithAlpha : PngColorType.Rgb }
                 from encoded in IO.liftAsync(environment => image.SaveAsync(header, encoder, environment.Token).ToUnit())
@@ -257,7 +262,8 @@ public closed record ImageFile {
             Tagged(image, ExifTag.Software),
             FileMetadata.Stamped(Tagged(image, ExifTag.DateTimeOriginal), Tagged(image, ExifTag.OffsetTimeOriginal))
                 | FileMetadata.Stamped(Tagged(image, ExifTag.DateTime), Tagged(image, ExifTag.OffsetTime)),
-            Tagged(image, ExifTag.XResolution).Bind(resolution => FileMetadata.DotsPerInch(resolution.ToDouble(), Tagged(image, ExifTag.ResolutionUnit).IfNone((ushort)ResUnit.INCH))),
+            Tagged(image, ExifTag.XResolution)
+                .Bind(resolution => FileMetadata.DotsPerInch(resolution.ToDouble(), Tagged(image, ExifTag.ResolutionUnit).IfNone((ushort)ResUnit.INCH))),
             Map<string, string>().AddOrUpdateRange(
                 toSeq(image.GetFormatMetadata(PngFormat.Instance).TextData).Map(static text => (Key: text.Keyword, text.Value))
                 + Tagged(image, ExifTag.ImageDescription).ToSeq().Bind(FileMetadata.Fielded)));
@@ -294,7 +300,8 @@ public closed record ImageFile {
             (null, null) => Some(chunked.IfNone(ColorEncoding.Srgb)),
         });
 
-    private static IO<Option<PixelFrame>> Pixels<TPixel>(Stream stream, DecoderOptions options, Func<ImageMetadata, Fin<Option<ColorEncoding>>> encoded) where TPixel : unmanaged, IPixel<TPixel>
+    private static IO<Option<PixelFrame>> Pixels<TPixel>(Stream stream, DecoderOptions options, Func<ImageMetadata, Fin<Option<ColorEncoding>>> encoded)
+        where TPixel : unmanaged, IPixel<TPixel>
         => (from rewound in IO.lift(() => stream.Seek(0, SeekOrigin.Begin))
             from image in use(IO.liftAsync(environment => SixLabors.ImageSharp.Image.LoadAsync<TPixel>(options, stream, environment.Token)))
             from encoding in IO.lift(encoded(image.Metadata))
@@ -305,11 +312,12 @@ public closed record ImageFile {
         => from oriented in IO.lift(() => image.Mutate(static context => context.AutoOrient()))
            from size in IO.lift(PixelExtent.Validated(image.Width, image.Height))
            let expansion = Optional(image.Metadata.CicpProfile).Filter(static cicp => !cicp.FullRange).Map(static _ => Expanding.Of(8 * Unsafe.SizeOf<TPixel>() / 4))
-           from frame in PixelFrame.Filled(size, content, canvas => IO.lift(environment => ignore(Parallel.For(0, canvas.Height, new ParallelOptions { CancellationToken = environment.Token }, y => {
-               Span<Vector4> line = canvas.Span.GetRowSpan(y);
-               PixelOperations<TPixel>.Instance.ToVector4(image.Configuration, image.DangerousGetPixelRowMemory(y).Span, line);
-               expansion.Iter(kernel => canvas.Span.GetRowSpan(y).Into(canvas.Span.GetRowSpan(y), kernel));
-           }))))
+           from frame in PixelFrame.Filled(size, content, canvas => IO.lift(environment => ignore(Parallel.For(0, canvas.Height,
+               new ParallelOptions { CancellationToken = environment.Token }, y => {
+                   Span<Vector4> line = canvas.Span.GetRowSpan(y);
+                   PixelOperations<TPixel>.Instance.ToVector4(image.Configuration, image.DangerousGetPixelRowMemory(y).Span, line);
+                   expansion.Iter(kernel => canvas.Span.GetRowSpan(y).Into(canvas.Span.GetRowSpan(y), kernel));
+               }))))
            select frame;
 
     private readonly struct Expanding(Vector4 gain, Vector4 offset) : IKernel<Vector4, Vector4> {

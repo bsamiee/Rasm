@@ -1,6 +1,4 @@
-using System.Buffers.Binary;
 using System.Collections.Generic;
-using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -14,54 +12,45 @@ namespace Rasm.Metal.Pipelines;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal readonly union TextureBinding(PixelPass, MPSImage, TextureBinding.Texels, Lut3D, Lut1D) {
-    public sealed record Texels(ImmutableArray<Vector4> Values, int Width);
-}
+internal readonly union TextureBinding(PixelPass, MPSImage, Fin<PixelTable>, Lut3D, Lut1D);
 
-internal sealed record Binding(int Offset, TextureBinding Source);
-
-internal sealed record Parameters(ImmutableArray<byte> Bytes, Seq<Binding> Bindings) {
+internal sealed record Parameters(Arr<byte> Bytes, Seq<(int Offset, TextureBinding Source)> Bindings) {
     internal static readonly int s_span = Unsafe.SizeOf<metal_step_header>();
 
     internal static Parameters NoArguments { get; } = new([], []);
 
-    internal static Parameters Of<T>(T value) where T : unmanaged => new([.. MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in value))], []);
+    internal static Parameters Of<T>(T value, Seq<(int Offset, TextureBinding Source)> bindings = default) where T : unmanaged
+        => new(toArray(MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in value))), bindings);
 
-    internal static Parameters Of<T>(Func<Func<TextureBinding, metal_table_texture>, T> written) where T : unmanaged {
-        List<TextureBinding> tables = [with(Slots<T>.s_offsets.Count)];
+    internal static Parameters Of<T>(Func<Func<TextureBinding, metal_table_texture>, T> written) where T : unmanaged
+        => Bound(written, static (value, bindings) => Of(value, bindings));
+
+    internal static TResult Bound<T, TSource, TResult>(
+        Func<Func<TSource, metal_table_texture>, T> written, Func<T, Seq<(int Offset, TSource Source)>, TResult> build) where T : unmanaged {
+        List<TSource> tables = [with(Slots<T>.s_offsets.Count)];
         T value = written(table => {
             tables.Add(table);
             return new metal_table_texture { handle = (ulong)tables.Count };
         });
-        ImmutableArray<byte> bytes = [.. MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in value))];
-        return new Parameters(bytes, Slots<T>.s_offsets
-            .Map(offset => (Offset: offset, Handle: BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(offset..))))
-            .Filter(static slot => slot.Handle is not 0)
-            .Map(slot => new Binding(slot.Offset, tables[(int)slot.Handle - 1])));
+        return build(value, (from offset in Slots<T>.s_offsets
+                             let slot = MemoryMarshal.Read<metal_table_texture>(MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in value))[offset..])
+                             where slot.handle is not 0
+                             select (Offset: offset, Source: tables[(int)slot.handle - 1])).Strict());
     }
 
-    internal Parameters Record(Parameters content) => Record(Seq(content));
-
-    internal Parameters Record(Seq<Parameters> contents) {
-        Seq<Parameters> bodies = contents.Map(static content => content.Aligned(s_span)).Strict();
-        Parameters head = Aligned(s_span);
-        Seq<int> starts = bodies.Scan(head.Bytes.Length, static (at, body) => at + s_span + body.Bytes.Length).Strict();
-        Seq<(Parameters Body, int At)> placed = bodies.Map((body, index) => (body, starts[index])).Strict();
-        byte[] bytes = new byte[starts[bodies.Count]];
-        head.Bytes.CopyTo(bytes);
-        placed.Iter(step => {
-            metal_step_header header = new() { stride = (uint)(s_span + step.Body.Bytes.Length) };
-            MemoryMarshal.AsBytes(new ReadOnlySpan<metal_step_header>(in header)).CopyTo(bytes.AsSpan(step.At));
-            step.Body.Bytes.CopyTo(bytes, step.At + s_span);
-        });
-        return new Parameters(
-            ImmutableCollectionsMarshal.AsImmutableArray(bytes),
-            head.Bindings + placed.Bind(static step => step.Body.Bindings.Map(binding => binding with { Offset = binding.Offset + step.At + s_span })).Strict());
+    internal Parameters Record(params Seq<Parameters> contents) {
+        Parameters head = Aligned;
+        Seq<(Parameters Body, int Stride)> steps = contents.Map(static content => content.Aligned)
+            .Map(static body => (Body: body, Stride: s_span + body.Bytes.Length)).Strict();
+        Seq<int> starts = steps.Scan(head.Bytes.Length + s_span, static (at, step) => at + step.Stride);
+        return new(
+            [.. head.Bytes.AsSpan(), .. steps.Bind(static step => Of(new metal_step_header { stride = (uint)step.Stride }).Bytes.ToSeq() + step.Body.Bytes.ToSeq())],
+            head.Bindings + steps.Zip(starts, static (step, at) => step.Body.Bindings.Map(binding => (Offset: at + binding.Offset, binding.Source))).Flatten().Strict());
     }
 
-    internal KernelDispatch Called(string function) => new(typeof(KernelDispatch).Assembly, function, Aligned(s_span));
+    internal KernelDispatch Called(string function) => new(typeof(KernelDispatch).Assembly, function, Aligned);
 
-    private Parameters Aligned(int alignment) => Bytes.Length % alignment is 0 ? this : this with { Bytes = Bytes.AddRange(new byte[alignment - Bytes.Length % alignment]) };
+    private Parameters Aligned => Bytes.Length % s_span is 0 ? this : this with { Bytes = Bytes.AddRange(new byte[s_span - Bytes.Length % s_span]) };
 
     private static class Slots<T> where T : unmanaged {
         internal static readonly Seq<int> s_offsets = Within(typeof(T)).Map(static slot => slot.Shift + (slot.Path.IsEmpty ? 0 : Offset([.. slot.Path]))).Strict();

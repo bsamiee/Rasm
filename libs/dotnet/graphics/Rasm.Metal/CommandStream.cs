@@ -11,6 +11,7 @@ using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Passes;
 using Rasm.Metal.Pipelines;
+using Rasm.Traversals;
 
 namespace Rasm.Metal;
 
@@ -22,6 +23,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
     private readonly List<Memo<Fin<Unit>>> _completions = [];
     private readonly List<Segment> _committed = [];
     private readonly Dictionary<NativeHandle, (Seq<PixelPass.Measured> Readings, IMTLBuffer Shared, PixelExtent Extent)> _readings = [];
+    private readonly TaskCompletionSource<Fin<Unit>> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private IMTLComputeCommandEncoder? _dispatching;
     private Lifetime<IMTLComputePipelineState>? _conversion;
     private Action? _onDrop;
@@ -53,21 +55,15 @@ internal sealed class CommandStream : MPSCommandBuffer {
                     using NSAutoreleasePool pool = new();
                     using IMTLCommandBuffer root = RootCommandBuffer;
                     Optional(pipeline).Match(
-                        Some: held => {
-                            using IMTLComputeCommandEncoder pass = Optional(root.ComputeCommandEncoder).ToFin(Fault.Of(MetalReason.Refused, nameof(Commit))).ThrowIfFail();
+                        Some: held => Encoded(() => root.ComputeCommandEncoder, pass => {
                             IMTLComputePipelineState state = held.Value;
                             pass.SetComputePipelineState(state);
                             pass.SetTexture(texture, 0);
                             pass.SetTexture(source, 1);
                             pass.DispatchThreads(new MTLSize((nint)source.Width, (nint)source.Height, 1),
                                 new MTLSize((nint)state.ThreadExecutionWidth, (nint)(state.MaxTotalThreadsPerThreadgroup / state.ThreadExecutionWidth), 1));
-                            pass.EndEncoding();
-                        },
-                        None: () => {
-                            using IMTLBlitCommandEncoder blit = Optional(root.BlitCommandEncoder).ToFin(Fault.Of(MetalReason.Refused, nameof(Commit))).ThrowIfFail();
-                            blit.Copy(source, 0, 0, texture, 0, 0, source.ArrayLength, 1);
-                            blit.EndEncoding();
-                        });
+                        }, nameof(Commit)),
+                        None: () => Encoded(() => root.BlitCommandEncoder, blit => blit.Copy(source, 0, 0, texture, 0, 0, source.ArrayLength, 1), nameof(Commit))).Run();
                 });
                 Action? release = Interlocked.Exchange(ref _onRelease, value: null);
                 AddCompletedHandler(done => {
@@ -98,31 +94,18 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     // --- [READINGS]
 
-    internal Fin<Unit> Reading(PixelPass.Measured reading, IMTLTexture source)
-        => _readings.TryGetValue(source.Handle, out (Seq<PixelPass.Measured> Readings, IMTLBuffer Shared, PixelExtent Extent) held)
-            ? ignore(_readings[source.Handle] = (held.Readings.Add(reading), held.Shared, held.Extent))
-            : from extent in PixelExtent.Validated((int)source.Width, (int)source.Height)
-              from shared in Optional(source.Device.CreateBuffer((nuint)extent.Width * (nuint)extent.Height * (nuint)Unsafe.SizeOf<Vector4>(), MTLResourceOptions.StorageModeShared))
-                  .ToFin(Fault.Of(MetalReason.Refused, extent))
-              from copied in Copied(source, shared, extent).MapFail(error => {
-                  shared.Dispose();
-                  return error;
-              })
-              select ignore(_readings[source.Handle] = (Seq(reading), shared, extent));
+    internal IO<Unit> Reading(PixelPass.Measured reading, IMTLTexture source)
+        => IO.lift(() => source.Handle).Bind(handle => _readings.TryGetValue(handle, out (Seq<PixelPass.Measured> Readings, IMTLBuffer Shared, PixelExtent Extent) held)
+            ? IO.lift(() => ignore(_readings[handle] = (held.Readings.Add(reading), held.Shared, held.Extent)))
+            : Copied(source).Map(copy => ignore(_readings[handle] = (Seq(reading), copy.Shared, copy.Extent))).BracketFail());
 
-    internal Fin<Unit> Copied(IMTLTexture source, IMTLBuffer shared, PixelExtent extent) {
-        using NSAutoreleasePool pool = new();
-        using IMTLCommandBuffer root = Settled().RootCommandBuffer;
-        return Optional(root.BlitCommandEncoder).ToFin(Fault.Of(MetalReason.Refused, nameof(Copied))).Map(blit => {
-            using (blit) {
-                nuint row = (nuint)extent.Width * (nuint)Unsafe.SizeOf<Vector4>();
-                blit.CopyFromTexture(source, 0, 0, new MTLOrigin(0, 0, 0), new MTLSize(extent.Width, extent.Height, 1), shared, 0, row, row * (nuint)extent.Height);
-                blit.EndEncoding();
-            }
-
-            return unit;
-        });
-    }
+    internal IO<(IMTLBuffer Shared, PixelExtent Extent)> Copied(IMTLTexture source)
+        => from extent in IO.lift(() => PixelExtent.Validated((int)source.Width, (int)source.Height))
+           let row = (nuint)extent.Width * (nuint)Unsafe.SizeOf<Vector4>()
+           let bytes = row * (nuint)extent.Height
+           from shared in use(IO.lift(() => Optional(source.Device.CreateBuffer(bytes, MTLResourceOptions.StorageModeShared)).ToFin(Fault.Of(MetalReason.Refused, extent))))
+           from copied in Blit(blit => blit.CopyFromTexture(source, 0, 0, default, new MTLSize(extent.Width, extent.Height, 1), shared, 0, row, bytes))
+           select (shared, extent);
 
     internal Fin<HashMap<PixelPass.Measured, MeasuredValue>> Measured()
         => Outcome(this).Bind(_ => toSeq(_readings.Values).Traverse(static held => {
@@ -134,6 +117,16 @@ internal sealed class CommandStream : MPSCommandBuffer {
         => new(default, extent, extent, content, block => new ReadOnlySpan<float>((void*)shared.Contents, block.Length).CopyTo(block));
 
     // --- [ENCODERS]
+
+    internal IO<Unit> Blit(Action<IMTLBlitCommandEncoder> encode, [CallerMemberName] string operation = "")
+        => (from pool in use(static () => new NSAutoreleasePool())
+            from root in use(() => Settled().RootCommandBuffer)
+            from encoded in Encoded(() => root.BlitCommandEncoder, encode, operation)
+            select encoded).Bracket();
+
+    internal static IO<Unit> Encoded<T>(Func<T?> open, Action<T> encode, object subject) where T : class, IMTLCommandEncoder
+        => IO.lift(() => Optional(open()).ToFin(Fault.Of(MetalReason.Refused, subject)))
+            .Using(pass => IO.lift(() => encode(pass)), static pass => IO.lift(pass.EndEncoding).Ensuring(IO.lift(pass.Dispose)));
 
     internal Fin<IMTLComputeCommandEncoder> Dispatching(string name, long workUnits) {
         ignore(Spent(workUnits));
@@ -158,18 +151,19 @@ internal sealed class CommandStream : MPSCommandBuffer {
     public override void Commit() {
         ignore(Settled());
         Interlocked.Exchange(ref _onCommit, value: null)?.Invoke();
+        ignore(Completing(this, _completion));
         base.Commit();
     }
 
-    internal static Task<Fin<Unit>> CompletionAsync(IMTLCommandBuffer command) {
-        TaskCompletionSource<Fin<Unit>> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        Action<IMTLCommandBuffer> finish = done => completion.TrySetResult(Outcome(done));
-        Action attach = command switch {
-            CommandStream stream => () => stream._onCommit += () => stream.AddCompletedHandler(finish),
-            _ => () => command.AddCompletedHandler(finish),
+    internal static Task<Fin<Unit>> CompletionAsync(IMTLCommandBuffer command)
+        => command switch {
+            CommandStream stream => stream._completion.Task,
+            _ => Completing(command, new TaskCompletionSource<Fin<Unit>>(TaskCreationOptions.RunContinuationsAsynchronously)).Task,
         };
-        attach();
-        return completion.Task;
+
+    private static TaskCompletionSource<Fin<Unit>> Completing(IMTLCommandBuffer command, TaskCompletionSource<Fin<Unit>> completion) {
+        command.AddCompletedHandler(done => completion.TrySetResult(Outcome(done)));
+        return completion;
     }
 
     public override void CommitAndContinue() {

@@ -140,37 +140,26 @@ internal static unsafe class Denoiser {
             from matched in IO.lift(Fault.Unless(written == extent, MetalReason.Mismatch, (written, extent)))
             let row = (nuint)extent.Width * (nuint)Unsafe.SizeOf<Vector4>()
             let bytes = row * (nuint)extent.Height
+            let size = new MTLSize(extent.Width, extent.Height, 1)
             from shared in scope.Rented(bytes)
             from albedoGuide in Guided(scope, albedo, extent, bytes)
             from normalGuide in Guided(scope, normal, extent, bytes)
-            from submitted in IO.lift(() => {
-                using IMTLBlitCommandEncoder blit = scope.Settled().BlitCommandEncoder;
-                MTLSize size = new(extent.Width, extent.Height, 1);
-                (source.Texture, Buffer: shared).Cons(albedoGuide.ToSeq() + normalGuide.ToSeq())
-                    .Iter(copy => blit.CopyFromTexture(copy.Texture, 0, 0, new MTLOrigin(0, 0, 0), size, copy.Buffer, 0, row, bytes));
-                blit.EndEncoding();
-                scope.Settled().CommitAndContinue();
-                return scope.Encoder.Oidn.Executed(new metal_denoise_request {
-                    image_buffer = (void*)(nint)shared.Handle,
-                    output_buffer = null,
-                    albedo_buffer = (void*)Address(albedoGuide),
-                    normal_buffer = (void*)Address(normalGuide),
-                    width = (uint)extent.Width,
-                    height = (uint)extent.Height,
-                    input_scale = inputScale,
-                    format = metal_pixel_format.float4,
-                    kind = kind,
-                    quality = quality.Code(),
-                    flags = flags,
-                    reserved = 0u,
-                }).Map(scope.Settled().Awaiting);
-            })
-            from loaded in IO.lift(() => {
-                using IMTLBlitCommandEncoder blit = scope.Settled().BlitCommandEncoder;
-                blit.CopyFromBuffer(shared, 0, row, bytes, new MTLSize(extent.Width, extent.Height, 1), destination.Texture, 0, 0, new MTLOrigin(0, 0, 0));
-                blit.EndEncoding();
-                return unit;
-            })
+            from copied in scope.Stream.Blit(blit => (source.Texture, Buffer: shared).Cons(albedoGuide.ToSeq() + normalGuide.ToSeq())
+                .Iter(copy => blit.CopyFromTexture(copy.Texture, 0, 0, default, size, copy.Buffer, 0, row, bytes)))
+            from committed in IO.lift(scope.Stream.CommitAndContinue)
+            from submitted in IO.lift(() => scope.Encoder.Oidn.Executed(new metal_denoise_request {
+                image_buffer = (void*)(nint)shared.Handle,
+                albedo_buffer = (void*)Address(albedoGuide),
+                normal_buffer = (void*)Address(normalGuide),
+                width = (uint)extent.Width,
+                height = (uint)extent.Height,
+                input_scale = inputScale,
+                format = metal_pixel_format.float4,
+                kind = kind,
+                quality = quality.Code(),
+                flags = flags,
+            }).Map(scope.Stream.Awaiting))
+            from loaded in scope.Stream.Blit(blit => blit.CopyFromBuffer(shared, 0, row, bytes, size, destination.Texture, 0, 0, default))
             select loaded).Bracket();
 
     private static IO<PixelExtent> Plane(MPSImage image)

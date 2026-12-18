@@ -50,8 +50,8 @@ internal static class Statistics {
 
     private static readonly Rectangle s_texel = new(0, 0, 1, 1);
     private static readonly int s_steepest = RegionCount + LuminanceBand.Items.Count + 2;
-    private static readonly ImageFilter s_across = new ImageFilter.Convolution(3, 1, [-0.5f, 0f, 0.5f], WrapMode.Clamp);
-    private static readonly ImageFilter s_down = new ImageFilter.Convolution(1, 3, [0.5f, 0f, -0.5f], WrapMode.Clamp);
+    private static readonly ImageFilter s_across = new ImageFilter.Correlation(3, 1, [-0.5f, 0f, 0.5f], WrapMode.Clamp);
+    private static readonly ImageFilter s_down = new ImageFilter.Correlation(1, 3, [0.5f, 0f, -0.5f], WrapMode.Clamp);
 
     // --- [EXTENT]
 
@@ -309,18 +309,7 @@ internal static class Statistics {
         return (
             from bounded in IO.lift(Fault.Unless(histogram.Bins is > 0 and <= 1 << 15, MetalReason.Oversize, histogram.Bins))
             from counts in target.Scope.Rented(length)
-            from cleared in IO.lift(() => {
-                using NSAutoreleasePool pool = new();
-                using IMTLCommandBuffer root = target.Scope.Settled().RootCommandBuffer;
-                return Optional(root.BlitCommandEncoder).ToFin(Fault.Of(MetalReason.Refused, nameof(Binned))).Map(blit => {
-                    using (blit) {
-                        blit.FillBuffer(counts, new NSRange(0, (nint)length), 0);
-                        blit.EndEncoding();
-                    }
-
-                    return unit;
-                });
-            })
+            from cleared in target.Scope.Stream.Blit(blit => blit.FillBuffer(counts, new NSRange(0, (nint)length), 0))
             from accumulated in target.Scope.Dispatch(
                 ShaderCalls.Kernel(new PixelKernel<Histogram_accumulate>(scale with { luminance = histogram.Working.Luminance, bins = entries })),
                 target.Source, [], inputBuffer: Some(counts))
@@ -463,15 +452,15 @@ internal static class Statistics {
                 ? new MeasuredValue.Tones(new ToneField.Grid(default, tones.Grid.Width, tones.Grid.Height,
                     Enumerable.Range(0, pixels.Length).Select(index => (pixels.Span[index].X, pixels.Span[index].Y)).ToArray()))
                 : Fault.Of(ImagingReason.Unsupported, tones.Grid),
-            Measurement.Comparison => PixelExtent.Validated(texels.Width, texels.Height - 1).Map(MeasuredValue (extent) => {
-                Vector4 totals = texels.Span[extent.Height, 0];
-                double peak = double.Max(1d, totals.Z);
-                return new MeasuredValue.Comparison(
-                    10d * double.Log10(peak * peak * 3d * extent.Width * extent.Height / totals.X),
-                    totals.Y > 0f ? Some(double.Sqrt(totals.X / (double)totals.Y)) : None,
-                    new PixelFrame(Point.Empty, extent, extent, new PixelContent.Values(),
-                        block => texels.Span[..extent.Height, ..].CopyTo(MemoryMarshal.Cast<float, Vector4>(block))));
-            }),
+            Measurement.Comparison comparison => PixelExtent.Validated(texels.Width, texels.Height - 1).Bind(extent =>
+                Counted(texels.Span[extent.Height, 0], comparison).Map(MeasuredValue (totals) => {
+                    double peak = double.Max(1d, totals.Z);
+                    return new MeasuredValue.Comparison(
+                        10d * double.Log10(peak * peak * 3d * totals.W / totals.X),
+                        totals.Y > 0f ? Some(double.Sqrt(totals.X / (double)totals.Y)) : None,
+                        new PixelFrame(Point.Empty, extent, extent, new PixelContent.Values(),
+                            block => texels.Span[..extent.Height, ..].CopyTo(MemoryMarshal.Cast<float, Vector4>(block))));
+                })),
             Measurement.Temperature temperature => Counted(texels.Span[0, 0], temperature.Region).Bind(texel =>
                 temperature.Working.Temperature(texel.AsVector3() / texel.W)).Map(static MeasuredValue (value) => new MeasuredValue.Cct(value)),
         };

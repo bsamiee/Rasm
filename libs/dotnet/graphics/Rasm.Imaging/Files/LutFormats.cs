@@ -28,11 +28,14 @@ public sealed partial class LutFormat {
     public static readonly LutFormat Cube = Text("cube", ParseCube, static (table, name) =>
         from parts in Parts(table)
         let both = parts.Curve.IsSome && parts.Lattice.IsSome
-        where !both || (parts.Curve.ForAll(static curve => Uniform(curve.DomainMinimum, curve.DomainMaximum)) && parts.Lattice.ForAll(static lattice => Uniform(lattice.DomainMinimum, lattice.DomainMaximum)))
+        where !both || (parts.Curve.ForAll(static curve => Uniform(curve.DomainMinimum, curve.DomainMaximum))
+            && parts.Lattice.ForAll(static lattice => Uniform(lattice.DomainMinimum, lattice.DomainMaximum)))
         let head = string.Concat(
             both ? $"# {name}\n" : $"TITLE \"{name}\"\n",
-            parts.Curve.Map(curve => string.Create(CultureInfo.InvariantCulture, $"{Lut1DSize} {curve.Length}\n{Bounded(Some(Lut1DInputRange).Filter(_ => both), curve.DomainMinimum, curve.DomainMaximum)}")).IfNone(""),
-            parts.Lattice.Map(lattice => string.Create(CultureInfo.InvariantCulture, $"{Lut3DSize} {lattice.Size}\n{Bounded(Some(Lut3DInputRange).Filter(_ => both), lattice.DomainMinimum, lattice.DomainMaximum)}")).IfNone(""))
+            parts.Curve.Map(curve => string.Create(CultureInfo.InvariantCulture,
+                $"{Lut1DSize} {curve.Length}\n{Bounded(Some(Lut1DInputRange).Filter(_ => both), curve.DomainMinimum, curve.DomainMaximum)}")).IfNone(""),
+            parts.Lattice.Map(lattice => string.Create(CultureInfo.InvariantCulture,
+                $"{Lut3DSize} {lattice.Size}\n{Bounded(Some(Lut3DInputRange).Filter(_ => both), lattice.DomainMinimum, lattice.DomainMaximum)}")).IfNone(""))
         select parts.Curve.Map(curve => new Section(head, curve.Data.Length, 3, at => curve.Data[at])).ToSeq()
             + parts.Lattice.Map(lattice => new Section(both ? "" : head, lattice.Data.Length, 3, at => lattice.Data[at])).ToSeq());
     public static readonly LutFormat Spi1d = Text("spi1d", ParseSpi1d, RenderSpi1d);
@@ -58,9 +61,11 @@ public sealed partial class LutFormat {
     public static readonly LutFormat ColorCorrectionCollection = Correction("ccc", ["ColorCorrectionCollection"]);
     public static readonly LutFormat ColorDecisionList = Correction("cdl", ["ColorDecisionList", "ColorDecision"]);
     public static readonly LutFormat Hald = Lookup("hald", static edge => edge.IsPerfectSquare() ? Some(edge * (int)float.Sqrt(edge)) : None, static (tile, _) => tile);
-    public static readonly LutFormat KeyShotLookup = Lookup("keyshot-lookup", static edge => Some(edge * edge), static (tile, edge) => edge * (tile % edge) + edge - 1 - tile / edge);
+    public static readonly LutFormat KeyShotLookup = Lookup("keyshot-lookup", static edge => Some(edge * edge),
+        static (tile, edge) => edge * (tile % edge) + edge - 1 - tile / edge);
     public static readonly LutFormat DirectDrawSurface = new(Dds, $".{Dds}", ParseDds, static (table, _, _) => Written(
-        UnitLattice(table).Filter(static lattice => DdsHeader + sizeof(uint) * Cubed(lattice.Size) <= System.Array.MaxLength && !lattice.Data.ContainsAnyExceptInRange(0f, SharedExponent.Peak)),
+        UnitLattice(table).Filter(static lattice => DdsHeader + sizeof(uint) * Cubed(lattice.Size) <= System.Array.MaxLength
+            && !lattice.Data.ContainsAnyExceptInRange(0f, SharedExponent.Peak)),
         Dds,
         static (lattice, stream) => IO.lift(() => {
             byte[] file = new byte[DdsHeader + sizeof(uint) * (int)Cubed(lattice.Size)];
@@ -132,8 +137,11 @@ public sealed partial class LutFormat {
     private static Fin<ColorTransform> ParseCube(Memory<char> text)
         => from scan in Scan.Of(text, ["TITLE", Lut1DSize, Lut3DSize, DomainMin, DomainMax, Lut1DInputRange, Lut3DInputRange])
            let sized = fun(static (string value) => Numbers(value).Bind(static held => Sized(held, 1)))
-           from stated in (scan.Stated(Lut1DSize, sized), scan.Stated(Lut3DSize, sized), scan.Stated(DomainMin, Triple), scan.Stated(DomainMax, Triple), scan.Stated(Lut1DInputRange, Interval), scan.Stated(Lut3DInputRange, Interval))
-               .Apply(static (curve, lattice, low, high, curveRange, latticeRange) => (Curve: curve, Lattice: lattice, Domain: (low.IfNone(Vector3.Zero), high.IfNone(Vector3.One)), CurveRange: curveRange, LatticeRange: latticeRange))
+           from stated in (
+                   scan.Stated(Lut1DSize, sized), scan.Stated(Lut3DSize, sized), scan.Stated(DomainMin, Triple), scan.Stated(DomainMax, Triple),
+                   scan.Stated(Lut1DInputRange, Interval), scan.Stated(Lut3DInputRange, Interval))
+               .Apply(static (curve, lattice, low, high, curveRange, latticeRange)
+                   => (Curve: curve, Lattice: lattice, Domain: (low.IfNone(Vector3.Zero), high.IfNone(Vector3.One)), CurveRange: curveRange, LatticeRange: latticeRange))
                .As()
            from _ in Fault.Unless(stated.Curve.IsSome || stated.Lattice.IsSome, ImagingReason.Missing, (Lut1DSize, Lut3DSize))
            let length = stated.Curve.IfNone(0)
@@ -156,11 +164,13 @@ public sealed partial class LutFormat {
                    scan.Stated(Version, static value => value is "1" ? Some(unit) : None),
                    scan.Stated(From, Interval),
                    scan.Stated(Length, Single<int>).Bind(static length => length.ToFin(Fault.Of(ImagingReason.Missing, Length))),
-                   scan.Stated(Components, static value => Single<int>(value).Filter(static width => width is 1 or 2 or 3)).Bind(static width => width.ToFin(Fault.Of(ImagingReason.Missing, Components))))
+                   scan.Stated(Components, static value => Single<int>(value).Filter(static width => width is 1 or 2 or 3))
+                       .Bind(static width => width.ToFin(Fault.Of(ImagingReason.Missing, Components))))
                .Apply(static (_, domain, length, width) => (Domain: domain.IfNone(s_unitDomain), Length: length, Width: width))
                .As()
            from rows in scan.Table(0, stated.Width, stated.Length)
-           from table in Curve(stated.Width is 3 ? rows : Rows(stated.Length, (row, channel) => (stated.Width, channel) switch { (1, _) => rows[row], (_, 2) => 0f, _ => rows[2 * row + channel] }), stated.Domain)
+           from table in Curve(stated.Width is 3 ? rows : Rows(stated.Length,
+                   (row, channel) => (stated.Width, channel) switch { (1, _) => rows[row], (_, 2) => 0f, _ => rows[2 * row + channel] }), stated.Domain)
            select table;
 
     private static Option<Seq<Section>> RenderSpi1d(ColorTransform table, string name)
@@ -168,7 +178,8 @@ public sealed partial class LutFormat {
            let width = Enumerable.Range(0, curve.Length).All(row => curve.Data.Slice(3 * row, 3) is [var red, var green, var blue] && red == green && red == blue) ? 1 : 3
            select Seq(
                new Section(
-                   string.Create(CultureInfo.InvariantCulture, $"{Version} 1\n{From} {curve.DomainMinimum.X} {curve.DomainMaximum.X}\n{Length} {curve.Length}\n{Components} {width}\n{{\n"),
+                   string.Create(CultureInfo.InvariantCulture,
+                       $"{Version} 1\n{From} {curve.DomainMinimum.X} {curve.DomainMaximum.X}\n{Length} {curve.Length}\n{Components} {width}\n{{\n"),
                    width * curve.Length, width, at => curve.Data[at * 3 / width]),
                new Section("}\n", 0, 1, static _ => 0f));
 
@@ -210,18 +221,17 @@ public sealed partial class LutFormat {
 
     private static Fin<ColorTransform> Parse3dl(Memory<char> text)
         => from scan in Scan.Of(text, [])
-           let first = scan.Row(0)
-           let start = first.Length > 3 ? 1 : 0
-           from size in Edge(scan.Rows.Length - start).ToFin(Fault.Of(ImagingReason.Miscounted, scan.Rows.Length - start))
-           from shaper in start is 0 ? Option<ColorTransform>.None : Shaper(first, scan.Line(0))
-           from rows in scan.Table(start, 3, Cubed(size))
+           from mesh in (Edge(scan.Rows.Length).Map(static size => (Start: 0, Size: size)) | Edge(scan.Rows.Length - 1).Map(static size => (Start: 1, Size: size)))
+               .ToFin(Fault.Of(ImagingReason.Miscounted, scan.Rows.Length))
+           from shaper in mesh.Start is 0 ? Option<ColorTransform>.None : Shaper(scan.Row(0), scan.Line(0))
+           from rows in scan.Table(mesh.Start, 3, Cubed(mesh.Size))
            let range = (Low: TensorPrimitives.Min(rows), High: TensorPrimitives.Max(rows))
            from stated in scan.Stated(Mesh, static value => Numbers(value).Bind(static held =>
                held is [_, >= 8f and <= 16f and var output] && float.IsInteger(output) ? Some((int)output) : None))
            from bits in (stated | Inferred(range.High)).ToFin(Fault.Of(ImagingReason.Range, range.High))
            from levels in Quantizer.Validated(1 << bits)
            from valid in Fault.Unless(range.Low >= 0f && TensorPrimitives.IsIntegerAll(rows), ImagingReason.Malformed, range.Low)
-           from table in Lattice(size, Transposed(rows, size, 1f / levels.MaxCode), s_unitDomain)
+           from table in Lattice(mesh.Size, Transposed(rows, mesh.Size, 1f / levels.MaxCode), s_unitDomain)
            select ColorTransform.Of(shaper.ToSeq().Add(table));
 
     private static Fin<Option<ColorTransform>> Shaper(float[] codes, Option<int> line)
@@ -237,11 +247,9 @@ public sealed partial class LutFormat {
         => from parts in Parts(table)
            from lattice in parts.Lattice
            where (lattice.DomainMinimum, lattice.DomainMaximum) == s_unitDomain && !lattice.Data.ContainsAnyExceptInRange(0f, 1f)
-           where parts.Curve.Match(
-               Some: static curve => curve.Length > 3 && (curve.DomainMinimum, curve.DomainMaximum) == s_unitDomain
-                   && !curve.Data.ContainsAnyExceptInRange(0f, 1f) && Enumerable.Range(0, curve.Length).All(row =>
-                       curve.Data.Slice(3 * row, 3) is [var red, var green, var blue] && red == green && green == blue),
-               None: () => lattice.Size > 3)
+           where parts.Curve.ForAll(static curve => (curve.DomainMinimum, curve.DomainMaximum) == s_unitDomain
+               && !curve.Data.ContainsAnyExceptInRange(0f, 1f) && Enumerable.Range(0, curve.Length).All(row =>
+                   curve.Data.Slice(3 * row, 3) is [var red, var green, var blue] && red == green && green == blue))
            from mesh in (parts.Curve.IsSome ? OutputDepth.UInt16 : OutputDepth.UInt10).Levels
            let peak = TensorPrimitives.Max(lattice.Data)
            let depths = Seq(OutputDepth.UInt12, OutputDepth.UInt16).Choose(static depth => depth.Levels.Map(levels => (depth.Bits, Levels: levels)))
@@ -252,7 +260,8 @@ public sealed partial class LutFormat {
            where parts.Curve.IsNone || Inferred(TensorPrimitives.Max(ramp)) == Some(OutputDepth.UInt16.Bits)
            let codes = Quantized(Transposed(lattice.Data.ToArray(), lattice.Size, 1f), depth.Levels)
            select Seq(
-               new Section(legible.IsSome ? "" : string.Create(CultureInfo.InvariantCulture, $"{Mesh} {int.Log2(lattice.Size - 1)} {depth.Bits}\n"), ramp.Length, ramp.Length, at => ramp[at]),
+               new Section(legible.IsSome ? "" : string.Create(CultureInfo.InvariantCulture, $"{Mesh} {int.Log2(lattice.Size - 1)} {depth.Bits}\n"),
+                   ramp.Length, ramp.Length, at => ramp[at]),
                new Section("", codes.Length, 3, at => codes[at]));
 
     private static float[] Quantized(float[] values, Quantizer levels) {
@@ -274,24 +283,28 @@ public sealed partial class LutFormat {
                from size in Sized(sizes, cube ? 3 : 1).ToFin(Fault.Of(ImagingReason.Malformed, sizes.Length, scan.Line(prelut.Next)))
                from rows in scan.Table(prelut.Next + 1, 3, cube ? Cubed(size) : size)
                let linear = prelut.Channels.ForAll(static channel => channel.Inputs.Length is 2 && channel.Outputs[1] > channel.Outputs[0])
-               let reached = fun((float level) => Across(prelut.Channels, held => held.Inputs[0] + (level - held.Outputs[0]) * (held.Inputs[1] - held.Inputs[0]) / (held.Outputs[1] - held.Outputs[0])))
+               let reached = fun((float level) => Across(prelut.Channels,
+                   held => held.Inputs[0] + (level - held.Outputs[0]) * (held.Inputs[1] - held.Inputs[0]) / (held.Outputs[1] - held.Outputs[0])))
                let domain = linear ? (reached(0f), reached(1f)) : s_unitDomain
                from body in cube ? Lattice(size, rows, domain) : Curve(rows, domain)
                from shaper in Some(prelut.Channels.Map(static held => Sampled(held.Inputs, held.Outputs)))
                    .Filter(_ => !linear && prelut.Channels.Exists(static held => !held.Inputs.AsSpan().SequenceEqual(held.Outputs)))
-                   .Traverse(curves => Curve(Rows(ushort.MaxValue + 1, (row, channel) => curves[channel][row]), (Across(prelut.Channels, static held => held.Inputs[0]), Across(prelut.Channels, static held => held.Inputs[^1]))))
+                   .Traverse(curves => Curve(Rows(ushort.MaxValue + 1, (row, channel) => curves[channel][row]),
+                       (Across(prelut.Channels, static held => held.Inputs[0]), Across(prelut.Channels, static held => held.Inputs[^1]))))
                    .As()
                select ColorTransform.Of(shaper.ToSeq().Add(body));
     }
 
     private static Span<char> Metadata(Span<char> text)
-        => text.IndexOf(MetadataBegin, StringComparison.OrdinalIgnoreCase) is var begin and >= 0 && text[begin..].IndexOf(MetadataEnd, StringComparison.OrdinalIgnoreCase) is var length and >= 0
+        => text.IndexOf(MetadataBegin, StringComparison.OrdinalIgnoreCase) is var begin and >= 0
+            && text[begin..].IndexOf(MetadataEnd, StringComparison.OrdinalIgnoreCase) is var length and >= 0
             ? text.Slice(begin, length + MetadataEnd.Length)
             : [];
 
     private static Option<Seq<Section>> RenderCsp(ColorTransform table, string name)
         => from parts in Parts(table)
-           let domain = parts.Lattice.Map(static lattice => (Low: lattice.DomainMinimum, High: lattice.DomainMaximum)) | parts.Curve.Map(static curve => (Low: curve.DomainMinimum, High: curve.DomainMaximum))
+           let domain = parts.Lattice.Map(static lattice => (Low: lattice.DomainMinimum, High: lattice.DomainMaximum))
+               | parts.Curve.Map(static curve => (Low: curve.DomainMinimum, High: curve.DomainMaximum))
            from bounds in domain
            let head = $"{CspLut}\n{(parts.Lattice.IsSome ? Csp3D : Csp1D)}\n\n{MetadataBegin}\n{name}\n{MetadataEnd}\n\n"
            select Seq(0, 1, 2).Bind(channel => {
@@ -305,8 +318,10 @@ public sealed partial class LutFormat {
                    new Section(string.Create(CultureInfo.InvariantCulture, $"{(channel is 0 ? head : "")}{inputs.Length}\n"), inputs.Length, inputs.Length, at => inputs[at]),
                    new Section("", outputs.Length, outputs.Length, at => outputs[at]));
            })
-           + (parts.Lattice.Map(static lattice => new Section(string.Create(CultureInfo.InvariantCulture, $"\n{lattice.Size} {lattice.Size} {lattice.Size}\n"), lattice.Data.Length, 3, at => lattice.Data[at]))
-               | parts.Curve.Map(static curve => new Section(string.Create(CultureInfo.InvariantCulture, $"\n{curve.Length}\n"), curve.Data.Length, 3, at => curve.Data[at]))).ToSeq();
+           + (parts.Lattice.Map(static lattice => new Section(string.Create(CultureInfo.InvariantCulture, $"\n{lattice.Size} {lattice.Size} {lattice.Size}\n"),
+                   lattice.Data.Length, 3, at => lattice.Data[at]))
+               | parts.Curve.Map(static curve => new Section(string.Create(CultureInfo.InvariantCulture, $"\n{curve.Length}\n"), curve.Data.Length, 3,
+                   at => curve.Data[at]))).ToSeq();
 
     private static Fin<(Seq<(float[] Inputs, float[] Outputs)> Channels, int Next)> Prelut(Scan scan)
         => Seq(0, 1, 2).FoldM((Channels: Seq<(float[] Inputs, float[] Outputs)>(), Next: 0), (held, channel) =>
@@ -334,15 +349,18 @@ public sealed partial class LutFormat {
 
     private static LutFormat Lookup(string key, Func<int, Option<int>> width, Func<int, int, int> run)
         => new(key, ".png",
-            bytes => Try.lift(() => SixLabors.ImageSharp.Image.Load<RgbaVector>(bytes.Span)).Run().MapFail(error => Fault.Of(ImagingReason.Refused, key, inner: error)).Bind(image => {
-                using Image<RgbaVector> owned = image;
-                return Edge((long)owned.Width * owned.Height).Filter(edge => width(edge) == owned.Width).ToFin(Fault.Of(ImagingReason.UnknownFormat, (owned.Width, owned.Height))).Bind(edge => {
-                    float[] samples = GC.AllocateUninitializedArray<float>(3 * edge * edge * edge);
-                    _ = Parallel.For(0, edge * edge, tile => MemoryMarshal.Cast<RgbaVector, float>(owned.DangerousGetPixelRowMemory(tile * edge / owned.Width).Span.Slice(tile * edge % owned.Width, edge))
-                        .AsSpan2D(edge, 4)[.., ..3].CopyTo(samples.AsSpan(3 * edge * run(tile, edge))));
-                    return Lattice(edge, samples, s_unitDomain);
-                });
-            }),
+            bytes => Try.lift(() => SixLabors.ImageSharp.Image.Load<RgbaVector>(bytes.Span)).Run()
+                .MapFail(error => Fault.Of(ImagingReason.Refused, key, inner: error)).Bind(image => {
+                    using Image<RgbaVector> owned = image;
+                    return Edge((long)owned.Width * owned.Height).Filter(edge => width(edge) == owned.Width)
+                        .ToFin(Fault.Of(ImagingReason.UnknownFormat, (owned.Width, owned.Height))).Bind(edge => {
+                            float[] samples = GC.AllocateUninitializedArray<float>(3 * edge * edge * edge);
+                            _ = Parallel.For(0, edge * edge, tile => MemoryMarshal.Cast<RgbaVector, float>(
+                                    owned.DangerousGetPixelRowMemory(tile * edge / owned.Width).Span.Slice(tile * edge % owned.Width, edge))
+                                .AsSpan2D(edge, 4)[.., ..3].CopyTo(samples.AsSpan(3 * edge * run(tile, edge))));
+                            return Lattice(edge, samples, s_unitDomain);
+                        });
+                }),
             (table, name, metadata) => Written(
                 from cube in UnitLattice(table)
                 where !cube.Data.ContainsAnyExceptInRange(0f, 1f)
@@ -353,12 +371,15 @@ public sealed partial class LutFormat {
                     int edge = held.Cube.Size;
                     texels.Span.Fill(Vector4.One);
                     _ = Parallel.For(0, edge * edge, tile => held.Cube.Data.Slice(3 * edge * run(tile, edge), 3 * edge).AsSpan2D(edge, 3)
-                        .CopyTo(MemoryMarshal.Cast<Vector4, float>(texels.Span.GetRowSpan(tile * edge / texels.Width).Slice(tile * edge % texels.Width, edge)).AsSpan2D(edge, 4)[.., ..3]));
+                        .CopyTo(MemoryMarshal.Cast<Vector4, float>(texels.Span.GetRowSpan(tile * edge / texels.Width).Slice(tile * edge % texels.Width, edge))
+                            .AsSpan2D(edge, 4)[.., ..3]));
                 }))
-                    .Bind(frame => new ImageFile.Raster(frame, Alpha: false, new RasterCodec.Png(Wide: true)).Write(metadata with { Fields = metadata.Fields.AddOrUpdate("Title", name) }, stream))));
+                    .Bind(frame => new ImageFile.Raster(frame, Alpha: false, new RasterCodec.Png(Wide: true))
+                        .Write(metadata with { Fields = metadata.Fields.AddOrUpdate("Title", name) }, stream))));
 
     private static Fin<ColorTransform> ParseDds(ReadOnlyMemory<byte> bytes) {
-        return from _ in Fault.Unless(bytes.Length >= DdsHeader && bytes.Span.StartsWith("DDS "u8) && bytes.Span[84..].StartsWith("DX10"u8), ImagingReason.Unsupported, bytes.Length)
+        return from _ in Fault.Unless(bytes.Length >= DdsHeader && bytes.Span.StartsWith("DDS "u8) && bytes.Span[84..].StartsWith("DX10"u8),
+                   ImagingReason.Unsupported, bytes.Length)
                let field = fun((int offset) => BinaryPrimitives.ReadInt32LittleEndian(bytes.Span[offset..]))
                let size = field(16)
                let shape = (Height: field(12), Width: size, Depth: field(24), Format: field(128), Dimension: field(132), Count: field(140))
@@ -382,7 +403,8 @@ public sealed partial class LutFormat {
         public const float Peak = 511f / 512f * 65536f;
 
         public Vector3 Invoke(uint source)
-            => new Vector3(BitHelper.ExtractRange(source, 0, 9), BitHelper.ExtractRange(source, 9, 9), BitHelper.ExtractRange(source, 18, 9)) * float.ScaleB(1f, (int)BitHelper.ExtractRange(source, 27, 5) - 24);
+            => new Vector3(BitHelper.ExtractRange(source, 0, 9), BitHelper.ExtractRange(source, 9, 9), BitHelper.ExtractRange(source, 18, 9))
+                * float.ScaleB(1f, (int)BitHelper.ExtractRange(source, 27, 5) - 24);
 
         public uint Invoke(Vector3 source) {
             float largest = float.Max(source.X, float.Max(source.Y, source.Z));
@@ -399,7 +421,8 @@ public sealed partial class LutFormat {
         => table.Steps switch {
             [ColorTransform.ChannelCurve { Inversion.IsNone: true, HueAdjust: false, Table: { HalfDomain: false } curve }] => (Some(curve), Option<Lut3D>.None),
             [ColorTransform.Cube { Lattice: var lattice }] => (Option<Lut1D>.None, Some(lattice)),
-            [ColorTransform.ChannelCurve { Inversion.IsNone: true, HueAdjust: false, Table: { HalfDomain: false } curve }, ColorTransform.Cube { Lattice: var lattice }] => (Some(curve), Some(lattice)),
+            [ColorTransform.ChannelCurve { Inversion.IsNone: true, HueAdjust: false, Table: { HalfDomain: false } curve }, ColorTransform.Cube { Lattice: var lattice }]
+                => (Some(curve), Some(lattice)),
             _ => None,
         };
 
@@ -409,7 +432,8 @@ public sealed partial class LutFormat {
     internal static Fin<ColorTransform> Curve(ReadOnlyMemory<float> rows, (Vector3 Low, Vector3 High) domain, bool halfDomain = false, bool hueAdjust = false)
         => Lut1D.From(rows, domain.Low, domain.High, halfDomain).Map(curve => (ColorTransform)new ColorTransform.ChannelCurve(curve, hueAdjust));
 
-    internal static Fin<ColorTransform> Lattice(int size, ReadOnlyMemory<float> rows, (Vector3 Low, Vector3 High) domain, LutInterpolation interpolation = LutInterpolation.Tetrahedral)
+    internal static Fin<ColorTransform> Lattice(int size, ReadOnlyMemory<float> rows, (Vector3 Low, Vector3 High) domain,
+        LutInterpolation interpolation = LutInterpolation.Tetrahedral)
         => Lut3D.From(size, rows, domain.Low, domain.High).Map(lattice => (ColorTransform)new ColorTransform.Cube(lattice, interpolation));
 
     internal static Int128 Cubed(int size) => (Int128)size * size * size;
@@ -474,7 +498,10 @@ public sealed partial class LutFormat {
 
     private readonly unsafe struct Number(char* text) : IKernel<System.Range, float> {
         public float Invoke(System.Range source)
-            => float.TryParse(new ReadOnlySpan<char>(text + source.Start.Value, source.End.Value - source.Start.Value), NumberStyles.Float, CultureInfo.InvariantCulture, out float value) ? value : float.NaN;
+            => float.TryParse(new ReadOnlySpan<char>(text + source.Start.Value, source.End.Value - source.Start.Value),
+                    NumberStyles.Float, CultureInfo.InvariantCulture, out float value)
+                ? value
+                : float.NaN;
     }
 
     private sealed record Scan(ReadOnlyMemory<char> Text, System.Range[] Rows, HashMap<string, System.Range> Keywords) {
@@ -484,7 +511,8 @@ public sealed partial class LutFormat {
             return toSeq(lines.Where(line => !Numeric(text.Span[line]) && text.Span[line][0] is not '#'))
                 .FoldM(HashMap<string, System.Range>(), (held, line) => {
                     string word = Word(text.Span[line]).ToString();
-                    return (keywords.IsEmpty ? Some(word) : keywords.Find(known => string.Equals(known, word, StringComparison.OrdinalIgnoreCase))).Filter(key => !held.ContainsKey(key))
+                    return (keywords.IsEmpty ? Some(word) : keywords.Find(known => string.Equals(known, word, StringComparison.OrdinalIgnoreCase)))
+                        .Filter(key => !held.ContainsKey(key))
                         .ToFin(Fault.Of(ImagingReason.Malformed, word, LineOf(text, line)))
                         .Map(key => held.Add(key, line));
                 }).As()
@@ -502,24 +530,24 @@ public sealed partial class LutFormat {
             }).As();
 
         public Fin<float[]> Table(int first, int width, Int128 count)
-            => Fault.Unless(count <= System.Array.MaxLength / width && Rows.Length - first == count, ImagingReason.Miscounted, (count, Rows.Length - first)).Bind(Fin<float[]> (_) => {
-                float[] values = GC.AllocateUninitializedArray<float>(width * (Rows.Length - first));
-                Parallel.For(first, Rows.Length, row => {
-                    Span<System.Range> tokens = stackalloc System.Range[width];
-                    ReadOnlySpan<char> line = Text.Span[Rows[row]];
-                    tokens[line.SplitAny(tokens, ReadOnlySpan<char>.Empty, StringSplitOptions.RemoveEmptyEntries)..].Clear();
-                    Parsed(line, tokens, values.AsSpan((row - first) * width, width));
+            => Fault.Unless(count <= System.Array.MaxLength / width && Rows.Length - first == count, ImagingReason.Miscounted, (count, Rows.Length - first))
+                .Bind(Fin<float[]> (_) => {
+                    float[] values = GC.AllocateUninitializedArray<float>(width * (Rows.Length - first));
+                    Parallel.For(first, Rows.Length, row => {
+                        Span<System.Range> tokens = stackalloc System.Range[width];
+                        ReadOnlySpan<char> line = Text.Span[Rows[row]];
+                        tokens[line.SplitAny(tokens, ReadOnlySpan<char>.Empty, StringSplitOptions.RemoveEmptyEntries)..].Clear();
+                        Parsed(line, tokens, values.AsSpan((row - first) * width, width));
+                    });
+                    return TensorPrimitives.IsFiniteAll(values) ? values : Fault.Of(ImagingReason.Malformed, width,
+                        Line(first + System.Array.FindIndex(values, static value => !float.IsFinite(value)) / width));
                 });
-                return TensorPrimitives.IsFiniteAll(values) ? values : Fault.Of(ImagingReason.Malformed, width,
-                    Line(first + System.Array.FindIndex(values, static value => !float.IsFinite(value)) / width));
-            });
 
         private static bool Numeric(ReadOnlySpan<char> line) => line[0] is (>= '0' and <= '9') or '.' or '-' or '+' && Word(line)[^1] is (>= '0' and <= '9') or '.';
 
         private static ReadOnlySpan<char> Word(ReadOnlySpan<char> line) => line[..(line.IndexOfAny(' ', '\t') is var end and >= 0 ? end : line.Length)];
 
-        private static int LineOf(ReadOnlyMemory<char> text, System.Range line)
-            => 1 + text.Span[..line.Start].CountAny(s_breaks) - System.MemoryExtensions.Count(text.Span[..line.Start], "\r\n");
+        private static int LineOf(ReadOnlyMemory<char> text, System.Range line) => 1 + text.Span[..line.Start].CountAny(s_breaks) - text.Span[..line.Start].Count("\r\n");
     }
 
     internal sealed record Section(string Head, int Count, int Width, Func<int, float> Value) {

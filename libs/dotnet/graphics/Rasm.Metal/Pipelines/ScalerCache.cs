@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Runtime.InteropServices;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
@@ -15,11 +16,12 @@ namespace Rasm.Metal.Pipelines;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal readonly record struct SpatialKey(PixelExtent Input, PixelExtent Output, MTLPixelFormat ColorFormat, MTLPixelFormat OutputFormat, MTLFXSpatialScalerColorProcessingMode Mode);
+internal readonly record struct SpatialKey(
+    PixelExtent Input, PixelExtent Output, MTLPixelFormat ColorFormat, MTLPixelFormat OutputFormat, MTLFXSpatialScalerColorProcessingMode Mode);
 
 internal readonly record struct TemporalKey(
-    TemporalHistory History, PixelExtent Input, PixelExtent Output, MTLPixelFormat ColorFormat, MTLPixelFormat DepthFormat, MTLPixelFormat MotionFormat, MTLPixelFormat OutputFormat,
-    bool AutoExposure, Option<MTLPixelFormat> ReactiveFormat);
+    TemporalHistory History, PixelExtent Input, PixelExtent Output, MTLPixelFormat ColorFormat, MTLPixelFormat DepthFormat, MTLPixelFormat MotionFormat,
+    MTLPixelFormat OutputFormat, bool AutoExposure, Option<MTLPixelFormat> ReactiveFormat);
 
 internal readonly record struct TemporalDenoisedKey(
     TemporalKey Base, MTLPixelFormat DiffuseFormat, MTLPixelFormat SpecularFormat, MTLPixelFormat NormalFormat, MTLPixelFormat RoughnessFormat,
@@ -54,7 +56,8 @@ internal sealed unsafe class ScalerCache(IMTLDevice device) : IDisposable {
         => use(IO.lift(() => PipelineCache.Cached(_temporalDenoised, key, made =>
             from supported in Fault.Unless(MTLFXTemporalDenoisedScalerDescriptor.SupportsDevice(device), MetalReason.Missing, device.Name)
             from bounded in InRange(
-                made.Base.Input, made.Base.Output, MTLFXTemporalDenoisedScalerDescriptor.GetSupportedInputContentMinScale(device), MTLFXTemporalDenoisedScalerDescriptor.GetSupportedInputContentMaxScale(device))
+                made.Base.Input, made.Base.Output, MTLFXTemporalDenoisedScalerDescriptor.GetSupportedInputContentMinScale(device),
+                MTLFXTemporalDenoisedScalerDescriptor.GetSupportedInputContentMaxScale(device))
             from scaler in CreatedTemporalDenoised(made)
             select scaler)));
 
@@ -71,7 +74,8 @@ internal sealed unsafe class ScalerCache(IMTLDevice device) : IDisposable {
 
     private Fin<LockedScaler<IMTLFXTemporalScaler>> CreatedTemporal(TemporalKey key)
         => (from supported in Fault.Unless(MTLFXTemporalScalerDescriptor.SupportsDevice(device), MetalReason.Missing, device.Name)
-            from bounded in InRange(key.Input, key.Output, MTLFXTemporalScalerDescriptor.GetSupportedInputContentMinScale(device), MTLFXTemporalScalerDescriptor.GetSupportedInputContentMaxScale(device))
+            from bounded in InRange(key.Input, key.Output, MTLFXTemporalScalerDescriptor.GetSupportedInputContentMinScale(device),
+                MTLFXTemporalScalerDescriptor.GetSupportedInputContentMaxScale(device))
             from descriptor in Descriptor<MTLFXTemporalScalerDescriptor>(NativeMethods.metal_fx_temporal_descriptor_create, key)
             select descriptor).Bind(made => {
                 using MTLFXTemporalScalerDescriptor descriptor = made;
@@ -156,7 +160,8 @@ internal static class Upscaling {
         => (from held in scope.Encoder.Scalers.Spatial(new SpatialKey(input, output, source.PixelFormat, destination.PixelFormat, mode.Code()))
             let scaler = held.Value.Scaler
             from encoded in Scaled(
-                scope, held.Value, destination, output, (scaler.OutputTextureUsage, texture => scaler.OutputTexture = texture), [(source, scaler.ColorTextureUsage, texture => scaler.ColorTexture = texture)],
+                scope, held.Value, destination, output, (scaler.OutputTextureUsage, texture => scaler.OutputTexture = texture),
+                [(source, scaler.ColorTextureUsage, texture => scaler.ColorTexture = texture)],
                 () => (scaler.InputContentWidth, scaler.InputContentHeight) = ((nuint)input.Width, (nuint)input.Height), scaler.Encode)
             select encoded).Bracket();
 
@@ -179,7 +184,8 @@ internal static class Upscaling {
             }, scaler.Encode)
             select encoded).Bracket();
 
-    private static IO<Unit> TemporalDenoised(CommandScope scope, IMTLTexture source, MPSImage destination, PixelExtent input, PixelExtent output, TemporalInputs inputs, TemporalDenoiseGuides guides)
+    private static IO<Unit> TemporalDenoised(
+        CommandScope scope, IMTLTexture source, MPSImage destination, PixelExtent input, PixelExtent output, TemporalInputs inputs, TemporalDenoiseGuides guides)
         => (from tracked in Tracked(scope, source, destination, input, output, inputs)
             from diffuse in MatchedGuide(scope, guides.DiffuseAlbedo, input)
             from specular in MatchedGuide(scope, guides.SpecularAlbedo, input)
@@ -210,7 +216,7 @@ internal static class Upscaling {
                 (scaler.JitterOffsetX, scaler.JitterOffsetY) = (inputs.Jitter.X, inputs.Jitter.Y);
                 (scaler.MotionVectorScaleX, scaler.MotionVectorScaleY) = (inputs.MotionScale.X, inputs.MotionScale.Y);
                 (scaler.DepthReversed, scaler.ShouldResetHistory) = (inputs.DepthReversed, inputs.Reset);
-                (scaler.WorldToViewMatrix, scaler.ViewToClipMatrix) = ((NMatrix4)guides.WorldToView, (NMatrix4)guides.ViewToClip);
+                (scaler.WorldToViewMatrix, scaler.ViewToClipMatrix) = ((NMatrix4)Matrix4x4.Transpose(guides.WorldToView), (NMatrix4)Matrix4x4.Transpose(guides.ViewToClip));
             }, scaler.Encode)
             select encoded).Bracket();
 
@@ -243,7 +249,8 @@ internal static class Upscaling {
             _ => unit,
         })
                from valid in IO.lift(Fault.Unless(target.Supports(scope.Encoder.Device, MTLTextureUsage.Unknown), ImagingReason.Unsupported, target.Label))
-               from encoded in target.StorageMode is MTLStorageMode.Private && target.Usage.HasFlag(output.Usage) && !inputs.Any(input => input.Texture is { } texture && texture.SharesStorage(target))
+               from encoded in target.StorageMode is MTLStorageMode.Private && target.Usage.HasFlag(output.Usage)
+                   && !inputs.Any(input => input.Texture is { } texture && texture.SharesStorage(target))
                    ? IO.lift(() => Encoded(target))
                    : from scratch in scope.Rented(() => new() {
                        PixelFormat = target.PixelFormat, Width = target.Width, Height = target.Height, Usage = output.Usage, StorageMode = MTLStorageMode.Private,
@@ -256,12 +263,12 @@ internal static class Upscaling {
 
         Unit Encoded(IMTLTexture written) {
             lock (held.Gate) {
-                ignore(scope.Settled().Spent((long)extent.Width * extent.Height));
+                ignore(scope.Stream.Settled().Spent((long)extent.Width * extent.Height));
                 try {
                     configure();
                     System.Array.ForEach(inputs, static input => input.Bind(input.Texture));
                     output.Bind(written);
-                    using IMTLCommandBuffer root = scope.Settled().RootCommandBuffer;
+                    using IMTLCommandBuffer root = scope.Stream.RootCommandBuffer;
                     encode(root);
                     return unit;
                 } finally {
@@ -280,7 +287,8 @@ internal static class Upscaling {
             from half in source is { Width: 1, Height: 1, PixelFormat: MTLPixelFormat.R16Float }
                 ? IO.pure(source)
                 : from texture in scope.Rented(static () => new() {
-                    PixelFormat = MTLPixelFormat.R16Float, Width = 1, Height = 1, Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite, StorageMode = MTLStorageMode.Private,
+                    PixelFormat = MTLPixelFormat.R16Float, Width = 1, Height = 1, Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite,
+                    StorageMode = MTLStorageMode.Private,
                 })
                   from wrapped in texture.Wrap()
                   from converted in scope.Dispatch("exposure_half", wrapped, [image])

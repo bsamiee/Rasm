@@ -235,17 +235,13 @@ internal static partial class ShaderCalls {
     // --- [KERNELS]
 
     internal static KernelDispatch Kernel(PixelKernel kernel)
-        => new(kernel.Library, kernel.Entry, new Parameters([.. kernel.Parameters.Span], kernel.Planes
-            .Map(static held => new Binding(held.Offset, held.Plane)))) { WorkUnits = kernel.Taps };
+        => new(kernel.Library, kernel.Entry, new Parameters(toArray(kernel.Parameters.Span), kernel.Planes
+            .Map(static held => (held.Offset, (TextureBinding)held.Plane)))) { WorkUnits = kernel.Taps };
 
     internal static Work.Kernel Kernel(PixelKernel kernel, Seq<PixelPass> arguments) => new(Kernel(kernel), arguments, kernel.Tables);
 
-    private static PixelKernel Kernel<T>(Func<Func<PixelPass, metal_table_texture>, T> written) where T : unmanaged {
-        Parameters parameters = Parameters.Of(bind => written(plane => bind(plane)));
-        return new PixelKernel(typeof(T).Assembly, s_names(typeof(T)), parameters.Bytes.AsMemory()) {
-            Planes = parameters.Bindings.Choose(static held => held.Source is PixelPass plane ? Some((held.Offset, plane)) : None),
-        };
-    }
+    private static PixelKernel<T> Kernel<T>(Func<Func<PixelPass, metal_table_texture>, T> written) where T : unmanaged
+        => Parameters.Bound(written, static (value, planes) => new PixelKernel<T>(value) { Planes = planes });
 
     // --- [QUANTIZATION]
 
@@ -279,34 +275,29 @@ internal static partial class ShaderCalls {
     // --- [COMPOSITING]
 
     internal static KernelDispatch Composited(PixelPass.Composited composited)
-        => composited.Masks.Fold(
-                Parameters.Of(new Composited_parameters {
-                    mode = composited.Mode.Code, opacity = composited.Opacity, alpha = composited.Alpha.Code(),
-                    masks = (uint)composited.Masks.Count,
-                }),
-                static (parameters, mask) => parameters.Record(Parameters.Of(bind => (mask.Key switch {
-                    MaskKey.Alpha => new Mask_parameters(),
-                    MaskKey.Lightness lightness => new Mask_parameters { luminance = lightness.Working.Luminance },
-                    MaskKey.Luminance luminance => new Mask_parameters {
-                        luminance = luminance.Working.Luminance,
-                        levels = new Vector2(luminance.Levels.Low, luminance.Levels.High),
-                    },
-                    MaskKey.Clipping clipping => new Mask_parameters { levels = new Vector2(clipping.Levels.Low, clipping.Levels.High) },
-                }) with {
-                    operation = mask.Operation.Code,
-                    inverted = mask.Inverted.Flag,
-                    key = mask.Key.Code,
-                    matte = mask.Matte.Map(matte => bind(matte)).IfNone(new metal_table_texture()),
-                })))
-            .Called(Named(composited)) with { WorkUnits = 1L + composited.Masks.Count };
+        => Parameters.Of(new Composited_parameters {
+            mode = composited.Mode.Code, opacity = composited.Opacity, alpha = composited.Alpha.Code(), masks = (uint)composited.Masks.Count,
+        }).Record(composited.Masks.Map(static mask => Parameters.Of(bind => (mask.Key switch {
+            MaskKey.Alpha => new Mask_parameters(),
+            MaskKey.Lightness lightness => new Mask_parameters { luminance = lightness.Working.Luminance },
+            MaskKey.Luminance luminance => new Mask_parameters {
+                luminance = luminance.Working.Luminance, levels = new Vector2(luminance.Levels.Low, luminance.Levels.High),
+            },
+            MaskKey.Clipping clipping => new Mask_parameters { levels = new Vector2(clipping.Levels.Low, clipping.Levels.High) },
+        }) with {
+            operation = mask.Operation.Code,
+            inverted = mask.Inverted.Flag,
+            key = mask.Key.Code,
+            matte = mask.Matte.Map(matte => bind(matte)).IfNone(default(metal_table_texture)),
+        }))).Called(Named(composited)) with { WorkUnits = 1L + composited.Masks.Count };
 
     // --- [WARPING]
 
     internal static Fin<KernelDispatch> Warped(PixelPass.Warped warped)
-        => warped.Samples.FoldM(
-                Parameters.Of(bind => new Warped_parameters { share = warped.Share.Parameters(plane => bind(plane)), samples = (uint)warped.Samples.Count }),
-                static (parameters, sample) => Mapped(Parameters.Of(new Warp_sample_parameters { gains = sample.Gains }), sample.Map).Map(parameters.Record)).As()
-            .Map(parameters => parameters.Called(Named(warped)) with { WorkUnits = warped.Samples.Sum(static sample => WorkUnitsOf(sample.Map) + Window(sample.Map.Sampling)) });
+        => from samples in warped.Samples.TraverseM(static sample => Mapped(Parameters.Of(new Warp_sample_parameters { gains = sample.Gains }), sample.Map)).As()
+           select Parameters.Of(bind => new Warped_parameters {
+               share = warped.Share.Parameters(plane => bind(plane)), samples = (uint)samples.Count,
+           }).Record(samples).Called(Named(warped)) with { WorkUnits = warped.Samples.Sum(static sample => WorkUnitsOf(sample.Map) + Window(sample.Map.Sampling)) };
 
     private static long WorkUnitsOf(CoordinateMap map)
         => map switch {
@@ -335,17 +326,18 @@ internal static partial class ShaderCalls {
             })),
             (CoordinateMap.Composed composed, _) => Mapped(parameters, composed.Second).Bind(rewritten => Mapped(rewritten, composed.First)),
             (CoordinateMap.Planar planar, var header) => parameters.Record(Parameters.Of(new Planar_map_parameters { map = header, homography = planar.Homography })),
-            (CoordinateMap.Reprojection reprojection, var header) => (
+            (CoordinateMap.Reprojection reprojection, var header) =>
                 from output in Window(reprojection.Output)
                 from input in Window(reprojection.Input)
-                select Parameters.Of(bind => new Reprojection_map_parameters {
+                select parameters.Record(Parameters.Of(bind => new Reprojection_map_parameters {
                     map = header, output = reprojection.Output.Parameters, input = reprojection.Input.Parameters, turn = reprojection.Turn,
                     output_window = output.Map(pass => bind(pass)).IfNone(default(metal_table_texture)),
                     input_window = input.Map(pass => bind(pass)).IfNone(default(metal_table_texture)),
-                })).Map(parameters.Record),
+                })),
             (CoordinateMap.Displacement displacement, var header) => Displaced(displacement.Field)
-                .Map(field => Parameters.Of(new Displacement_map_parameters { map = header, center = displacement.Center, field = displacement.Field.Code }).Record(field))
-                .Map(parameters.Record),
+                .Map(field => parameters.Record(Parameters.Of(new Displacement_map_parameters {
+                    map = header, center = displacement.Center, field = displacement.Field.Code,
+                }).Record(field))),
             (CoordinateMap.Polar polar, var header) => parameters.Record(Parameters.Of(new Polar_map_parameters {
                 map = header, inverse = polar.Inverse.Flag, center = polar.Center, feather = (float)polar.Feather.Revolutions,
             })),
@@ -678,6 +670,7 @@ internal static partial class ShaderCalls {
             (extent.Height - 1) / ProceduralField.Particles.Band + 1)
                from lattice in PixelTable.Row(lattices.Bind(static held => Seq(held.Window, held.Travel, held.Slice)).AsSpan())
                from nodes in PixelTable.Row([.. particles.Nodes.Map(static node => new Vector4(node, 0f, 0f))])
+               from quadrature in Quadrature
                from planes in PixelExtent.Validated(motes.Width, 5 * motes.Height)
                let field = new PixelPass.Kernel(
                    Kernel(bind => new Dust_field { particles = Layered(bind), width = (uint)extent.Width, height = (uint)extent.Height }) with {
@@ -686,7 +679,7 @@ internal static partial class ShaderCalls {
                    }, [], planes)
                let bounds = new PixelPass.Kernel(Unary("dust_order", 1L), [field], motes)
                select (Work)Kernel(
-                   Kernel(Layered) with { Taps = long.Max(16L, motes.Width / 32L) * (nodes.Width + 1L), Tables = [nodes, s_quadrature] },
+                   Kernel(Layered) with { Taps = long.Max(16L, motes.Width / 32L) * (nodes.Width + 1L), Tables = [nodes, quadrature] },
                    [
                        new PixelPass.Sorted(bounds, s_descending),
                        Table([.. particles.Colors.Samples, .. particles.Coating.Samples, .. particles.Glow.Samples], particles.Encoding.Transfer),
@@ -745,7 +738,7 @@ internal static partial class ShaderCalls {
     // --- [TABLES]
 
     private static readonly ConditionalWeakTable<SignalLight, PixelPass> s_lights = [];
-    private static readonly ConditionalWeakTable<RampTable, StrongBox<(PixelPass Colors, TextureBinding.Texels Opacity)>> s_ramps = [];
+    private static readonly ConditionalWeakTable<RampTable, StrongBox<(PixelPass Colors, Fin<PixelTable> Opacity)>> s_ramps = [];
     private static readonly ConditionalWeakTable<AcesRendering, StrongBox<(Aces_rendering Rendering, PixelPass Tables)>> s_aces = [];
     private static readonly Seq<HueCurveKind> s_hues = toSeq(HueCurveKind.Items.OrderBy(static kind => kind.Code)).Strict();
     private static readonly PixelExtent s_texel = PixelExtent.Validated(1, 1).ThrowIfFail();
@@ -754,7 +747,7 @@ internal static partial class ShaderCalls {
     private static readonly PixelExtent s_rampBlocks = PixelExtent.Validated(8, 8).ThrowIfFail();
     private static readonly PixelPass s_seen =
         PixelPass.Table([new Vector4(1f, 0f, 0f, 1f)]).ThrowIfFail();
-    private static readonly PixelTable s_quadrature = PixelTable.Row([.. Iris.Quadrature.Select(static node => new Vector4(node, 0f, 0f))]).ThrowIfFail();
+    internal static Fin<PixelTable> Quadrature { get; } = PixelTable.Row([.. Iris.Quadrature.Select(static node => new Vector4(node, 0f, 0f))]);
     private static readonly SortOrder s_descending = SortOrder.Keyed.Validated(0, @descending: true).ThrowIfFail();
     private static readonly metal_noise_source_parameters s_glint =
         new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Four, NoiseBasis.Perlin.Plain.Noise.Octaves, 0f, Fractal.Fbm, 0f, 1f)).Parameters;
@@ -768,7 +761,7 @@ internal static partial class ShaderCalls {
         => (filter switch {
             ImageFilter.Lines lines => [lines.Line, lines.Under],
             ImageFilter.Outlines outlines => outlines.Strokes.Map(static stroke => stroke.Color).Add(outlines.Paper),
-            ImageFilter.Gaussian or ImageFilter.Separable or ImageFilter.Convolution or ImageFilter.Box or ImageFilter.Integral or ImageFilter.Laplacian
+            ImageFilter.Gaussian or ImageFilter.Separable or ImageFilter.Correlation or ImageFilter.Box or ImageFilter.Integral or ImageFilter.Laplacian
                 or ImageFilter.AdaptiveSharpen or ImageFilter.Dilate or ImageFilter.Crop or ImageFilter.Scale or ImageFilter.Transpose
                 or ImageFilter.CumulativeSum or ImageFilter.RowMinimum or ImageFilter.NormalScores or ImageFilter.Bloom
                 or ImageFilter.Ghosts or ImageFilter.BokehGather or ImageFilter.LocalTone or ImageFilter.Residual
@@ -791,17 +784,17 @@ internal static partial class ShaderCalls {
         return [bins, within, totals, new PixelPass.Filtered(totals, new ImageFilter.CumulativeSum(Axis: 1, Exclusive: false))];
     }
 
-    private static TextureBinding.Texels Texels(ReadOnlyMemory2D<float> values) {
+    private static Fin<PixelTable> Texels(ReadOnlyMemory2D<float> values) {
         float[] texels = [.. values.Span];
-        return new([.. texels.Select(static value => new Vector4(value, 0f, 0f, 0f))], values.Width);
+        return PixelTable.Validated([.. texels.Select(static value => new Vector4(value, 0f, 0f, 0f))], values.Width);
     }
 
-    private static (PixelPass Colors, TextureBinding.Texels Opacity) Ramped(RampTable ramp)
+    private static (PixelPass Colors, Fin<PixelTable> Opacity) Ramped(RampTable ramp)
         => s_ramps.GetValue(ramp, static held => new(PixelPass.Table([.. held.Samples.Select(static sample => new Vector4(sample.AsVector3(), 1f))]).Map(colors => (
             colors,
-            new TextureBinding.Texels([.. held.Samples.Select(static sample => new Vector4(sample.W, 0f, 0f, 0f))], held.Samples.Length))).ThrowIfFail())).Value;
+            PixelTable.Row([.. held.Samples.Select(static sample => new Vector4(sample.W, 0f, 0f, 0f))]))).ThrowIfFail())).Value;
 
-    private static TextureBinding.Texels Zones(Seq<ToneZone> zones)
+    private static Fin<PixelTable> Zones(Seq<ToneZone> zones)
         => Rows(zones.Bind(static zone => Seq(zone.Red, zone.Green, zone.Blue, zone.Master)).Map(static curve => curve switch {
             ZoneCurve.Identity identity => Seq(new Vector4((float)identity.Code, 0f, 0f, 0f), Vector4.Zero) + Knots(None),
             ZoneCurve.Forward forward => Seq(new Vector4((float)forward.Code, 0f, 0f, 0f), Vector4.Zero) + Knots(Some(forward.Knots)),
@@ -811,7 +804,7 @@ internal static partial class ShaderCalls {
                 + Knots(Some(tailed.Below.Knots)),
         }));
 
-    private static TextureBinding.Texels Knotted(Seq<Option<CurveKnots>> curves) => Rows(curves.Map(Knots));
+    private static Fin<PixelTable> Knotted(Seq<Option<CurveKnots>> curves) => Rows(curves.Map(Knots));
 
     private static Seq<Vector4> Knots(Option<CurveKnots> knots)
         => knots.Match(
@@ -819,9 +812,9 @@ internal static partial class ShaderCalls {
                 .Cons(toSeq(Range(0, curve.X.Length)).Map(knot => new Vector4(curve.X[knot], curve.Y[knot], curve.Slopes[knot], 0f))),
             None: static () => Seq(Vector4.Zero));
 
-    private static TextureBinding.Texels Rows(Seq<Seq<Vector4>> rows) {
+    private static Fin<PixelTable> Rows(Seq<Seq<Vector4>> rows) {
         int width = rows.Map(static row => row.Count).Max(1);
-        return new([.. rows.Bind(row => row + toSeq(Enumerable.Repeat(Vector4.Zero, width - row.Count)))], width);
+        return PixelTable.Validated([.. rows.Bind(row => row + toSeq(Enumerable.Repeat(Vector4.Zero, width - row.Count)))], width);
     }
 
     // --- [PARAMETERS]

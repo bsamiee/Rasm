@@ -27,7 +27,7 @@ internal static class Filtering {
     private const float SliceSpacing = 12f / 31f;
 
     private static readonly int s_slices = 2 * ((int)float.Ceiling((float.Log2((float)Half.MaxValue) - float.Log2(FrameStatistic.Floor)) / SliceSpacing / 2f) + 1);
-    private static readonly ImageFilter.Convolution s_scharr = EdgeOperator.Scharr.Kernels[0];
+    private static readonly ImageFilter.Correlation s_scharr = EdgeOperator.Scharr.Kernels[0];
     private static readonly Convolution s_structureWindow = Window(s_scharr);
     private static readonly float[] s_structure = [
         .. s_scharr.Weights.Select(static weight => weight * EdgeOperator.Scharr.Gain),
@@ -38,7 +38,6 @@ internal static class Filtering {
 
     internal static Fin<PixelExtent> Extent(ImageFilter filter, PixelExtent source)
         => filter switch {
-            ImageFilter.Integral => PixelExtent.Validated(source.Width + 1, source.Height + 1),
             ImageFilter.Crop { Region: var region } =>
                 from extent in PixelExtent.Validated(region.Width, region.Height)
                 from valid in Fault.Unless(region.Left >= 0 && region.Top >= 0 && region.Left <= source.Width - region.Width && region.Top <= source.Height - region.Height,
@@ -47,8 +46,8 @@ internal static class Filtering {
             ImageFilter.Scale scale => scale.Extent,
             ImageFilter.Transpose => source.Transposed,
             ImageFilter.RowMinimum => PixelExtent.Validated(2, source.Height),
-            ImageFilter.Gaussian or ImageFilter.Separable or ImageFilter.Convolution or ImageFilter.Box or ImageFilter.Laplacian or ImageFilter.AdaptiveSharpen
-                or ImageFilter.Dilate or ImageFilter.CumulativeSum or ImageFilter.NormalScores or ImageFilter.Bloom or ImageFilter.Ghosts
+            ImageFilter.Gaussian or ImageFilter.Separable or ImageFilter.Correlation or ImageFilter.Box or ImageFilter.Integral or ImageFilter.Laplacian
+                or ImageFilter.AdaptiveSharpen or ImageFilter.Dilate or ImageFilter.CumulativeSum or ImageFilter.NormalScores or ImageFilter.Bloom or ImageFilter.Ghosts
                 or ImageFilter.BokehGather or ImageFilter.LocalTone or ImageFilter.Residual
                 or ImageFilter.KuwaharaQuadrants or ImageFilter.KuwaharaSectors or ImageFilter.EdgeResponse or ImageFilter.Canny or ImageFilter.Lines or ImageFilter.Outlines
                 or ImageFilter.Guided => source,
@@ -65,7 +64,7 @@ internal static class Filtering {
            from encoded in filter switch {
                ImageFilter.Gaussian gaussian => Blur(target, gaussian.SigmaX, gaussian.SigmaY, gaussian.Border),
                ImageFilter.Separable separable => Separate(target, separable),
-               ImageFilter.Convolution convolution => Convolve(target, convolution),
+               ImageFilter.Correlation correlation => Correlate(target, correlation),
                ImageFilter.Box box =>
                    int.IsOddInteger(box.Width) && int.IsOddInteger(box.Height)
                        ? IO.lift(PixelExtent.Validated(box.Width, box.Height)).Bind(window => target.Scope.Encode(
@@ -173,20 +172,20 @@ internal static class Filtering {
     private static IO<Unit> Separate(Target target, ImageFilter.Separable separable)
         => Seq((Width: separable.Row.Length, Height: 1, Taps: separable.Row), (Width: 1, Height: separable.Column.Length, Taps: separable.Column))
             .Filter(static pass => pass.Taps is not [1d])
-            .Map(pass => new ImageFilter.Convolution(pass.Width, pass.Height, [.. pass.Taps.Select(static tap => (float)tap)], separable.Border)) switch {
+            .Map(pass => new ImageFilter.Correlation(pass.Width, pass.Height, [.. pass.Taps.Select(static tap => (float)tap)], separable.Border)) switch {
                 [] => target.Scope.Copy(target.Source, target.Destination, target.Extent),
-                [var only] => Convolve(target, only),
+                [var only] => Correlate(target, only),
                 [var across, var down, ..] => (
                     from row in target.Scope.Scratch(target.Extent, (int)target.Source.FeatureChannels)
-                    from swept in Convolve(target with { Destination = row }, across)
-                    from convolved in Convolve(target with { Source = row }, down)
-                    select convolved).Bracket(),
+                    from swept in Correlate(target with { Destination = row }, across)
+                    from correlated in Correlate(target with { Source = row }, down)
+                    select correlated).Bracket(),
             };
 
     private static IO<Unit> Box(Target target, int width, int height)
         => Separate(target, new ImageFilter.Separable([.. Enumerable.Repeat(1d / width, width)], [.. Enumerable.Repeat(1d / height, height)], WrapMode.Clamp));
 
-    private static Convolution Window(ImageFilter.Convolution kernel)
+    private static Convolution Window(ImageFilter.Correlation kernel)
         => new() {
             width = (uint)kernel.Width, height = (uint)kernel.Height, origin_x = -(kernel.Width / 2), origin_y = -(kernel.Height / 2),
             across = kernel.Border.Code, down = kernel.Border.Code,
@@ -197,9 +196,9 @@ internal static class Filtering {
     private static bool Tiled(Convolution window)
         => (Vertical(window) ? (Width: 8L, Height: 32L) : (Width: 32L, Height: 8L)) is var (width, height) && (width + window.width - 1L) * (height + window.height - 1L) <= 1024L;
 
-    private static IO<Unit> Convolve(Target target, ImageFilter.Convolution convolution) => Convolve(target, Window(convolution), convolution.Weights.AsMemory());
+    private static IO<Unit> Correlate(Target target, ImageFilter.Correlation correlation) => Correlate(target, Window(correlation), correlation.Weights.AsMemory());
 
-    private static IO<Unit> Convolve(Target target, Convolution window, ReadOnlyMemory<float> weights)
+    private static IO<Unit> Correlate(Target target, Convolution window, ReadOnlyMemory<float> weights)
         => ((int)window.width, (int)window.height) switch {
             var (width, height) when width > 0 && height > 0 && (long)width * height == weights.Length => target.Scope.Dispatch(
                 Parameters.Of(window).Called(Tiled(window) ? "convolution_tiled" : "convolution") with { WorkUnits = weights.Length, Vertical = Vertical(window) },
@@ -382,9 +381,8 @@ internal static class Filtering {
             ? (from valid in IO.lift(Fault.Unless(
                    quadrants.Radius.Value >= 0f && quadrants.Radius.Magnitude < int.MaxValue - int.Max(target.Extent.Width, target.Extent.Height),
                    ImagingReason.Range, quadrants.Radius))
-               from extent in IO.lift(PixelExtent.Validated(target.Extent.Width + 1, target.Extent.Height + 1))
-               from sums in target.Scope.Scratch(extent)
-               from squares in target.Scope.Scratch(extent)
+               from sums in target.Scratch
+               from squares in target.Scratch
                from first in Encode(target.Scope, new ImageFilter.Integral(Squares: false), target.Source, sums)
                from second in Encode(target.Scope, new ImageFilter.Integral(Squares: true), target.Source, squares)
                from chosen in target.Dispatch(
@@ -464,9 +462,9 @@ internal static class Filtering {
 
     private static Edge_response_parameters Response(EdgeOperator edge) => new() { strongest = edge.Strongest.Flag, gain = edge.Gain };
 
-    private static IO<Option<MPSTemporaryImage>> Fold(Target target, ImageFilter.Convolution kernel, bool strongest, Option<MPSTemporaryImage> prior)
+    private static IO<Option<MPSTemporaryImage>> Fold(Target target, ImageFilter.Correlation kernel, bool strongest, Option<MPSTemporaryImage> prior)
         => from response in target.Scratch
-           from convolved in Convolve(target with { Destination = response }, kernel)
+           from correlated in Correlate(target with { Destination = response }, kernel)
            from total in target.Scope.Chain(target.Extent, response, (read, write) =>
                target.Scope.Dispatch(new Edge_fold { strongest = strongest.Flag, first = prior.IsNone.Flag }, write, [read, prior.IfNone(read)]))
            from freed in IO.lift(() => prior.Iter(static image => image.Free()))
@@ -506,18 +504,12 @@ internal static class Filtering {
                 from guidance in Scaled(guide, grid)
                 from coefficients in target.Scope.Scratch(grid)
                 from filter in use(() => new MPSImageGuidedFilter(target.Scope.Encoder.Device, (nuint)(guided.Diameter / scale | 1)) { Epsilon = guided.Epsilon })
-                from regressed in IO.lift(() => {
-                    using IMTLCommandBuffer root = target.Scope.Settled().RootCommandBuffer;
-                    filter.EncodeRegression(root, source.Texture, guidance.Texture, weight.Case is MPSImage held ? held.Texture : null, coefficients.Texture);
-                    return unit;
-                })
+                from regressed in use(() => target.Scope.Stream.Settled().RootCommandBuffer).Bind(root => IO.lift(() =>
+                    filter.EncodeRegression(root, source.Texture, guidance.Texture, weight.Map(static held => held.Texture).ValueUnsafe(), coefficients.Texture))).Bracket()
                 from full in Scaled(coefficients, extent)
                 from reconstructed in target.Scope.Scratch(extent, 1)
-                from encoded in IO.lift(() => {
-                    using IMTLCommandBuffer root = target.Scope.Settled().RootCommandBuffer;
-                    filter.EncodeReconstruction(root, guide.Texture, full.Texture, reconstructed.Texture);
-                    return unit;
-                })
+                from encoded in use(() => target.Scope.Stream.Settled().RootCommandBuffer).Bind(root => IO.lift(() =>
+                    filter.EncodeReconstruction(root, guide.Texture, full.Texture, reconstructed.Texture))).Bracket()
                 from spread in target.Scope.Dispatch("image_first_channel", target.Destination, [reconstructed])
                 select spread).Bracket();
 
@@ -545,7 +537,7 @@ internal static class Filtering {
                 using MPSImageAdd covered = new(target.Scope.Encoder.Device) {
                     PrimaryScale = outlines.Paper.Linear.W, SecondaryScale = 0f, PrimaryStrideInPixels = new MTLSize(0, 0, 0), SecondaryStrideInPixels = new MTLSize(0, 0, 0),
                 };
-                covered.EncodeToCommandBuffer(target.Scope.Settled(), light, light, sheet);
+                covered.EncodeToCommandBuffer(target.Scope.Stream.Settled(), light, light, sheet);
                 return unit;
             })
             from composited in drawn.Layer.Match(

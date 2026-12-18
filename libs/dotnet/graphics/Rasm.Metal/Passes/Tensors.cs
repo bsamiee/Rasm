@@ -21,7 +21,7 @@ internal static class Tensors {
                 from outputs in Data(bound.Targets)
                 from encoded in IO.lift(() => {
                     using NSAutoreleasePool pool = new();
-                    CommandStream stream = scope.Settled();
+                    CommandStream stream = scope.Stream.Settled();
                     stream.Spent(executable.Value.WorkUnits);
                     MPSGraphTensorData[] results = executable.Value.Compiled.Encode(stream, [.. inputs], [.. outputs], executionDescriptor: null);
                     stream.CommitAndContinue();
@@ -106,7 +106,8 @@ internal static class Tensors {
                 mirror: static state => state.Graph.Gather(state.Image, state.Extent, state.Margins, Mirrored));
 
         private MPSGraphTensor Gather(MPSGraphTensor image, PixelExtent extent, Margins margins, Func<int, int, int> wrap)
-            => graph.Pick(graph.Pick(image, graph.Positions(margins.Left, extent.Width, margins.Right, wrap), 2), graph.Positions(margins.Top, extent.Height, margins.Bottom, wrap), 1);
+            => graph.Pick(graph.Pick(image, graph.Positions(margins.Left, extent.Width, margins.Right, wrap), 2),
+                graph.Positions(margins.Top, extent.Height, margins.Bottom, wrap), 1);
 
         private MPSGraphTensor Positions(int before, int size, int after, Func<int, int, int> wrap)
             => graph.Values([.. Enumerable.Range(-before, before + size + after).Select(at => wrap(at, size))], MPSDataType.Int32);

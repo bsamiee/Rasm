@@ -501,13 +501,13 @@ file sealed class ChainConverter(EffectCatalog catalog) : JsonConverter<EffectCh
         bool repeated = id.Exists(stack.Seen.Contains);
         Guid identity = id.Filter(_ => !repeated).IfNone(Guid.CreateVersion7);
         ImmutableHashSet<Guid> seen = stack.Seen.Add(identity);
-        Fin<Effect> read = id.Match<Fin<Effect>>(
+        Fin<Effect> read = id.Match(
             Some: known => repeated
                 ? Fault.Of(ImagingReason.Repeated, known)
                 : Try.lift(() => Optional(row.Deserialize<EffectEntry>(options))).Run()
-                    .Bind(static found => found.ToFin(Errors.ParseError(nameof(EffectEntry))))
+                    .Bind(static found => found.Filter(static entry => entry.State is not null).ToFin(Errors.ParseError(nameof(EffectEntry))))
                     .MapFail(error => Fault.Of(ImagingReason.Malformed, at, inner: error))
-                    .Bind(entry => entry is { State: not null } ? entry.Read(catalog, options) : Fault.Of(ImagingReason.Malformed, at)),
+                    .Bind(entry => entry.Read(catalog, options)),
             None: () => Fault.Of(ImagingReason.Malformed, at));
         return read.Match(
             Succ: effect => (seen, stack.Effects.Add(effect), stack.Unread),

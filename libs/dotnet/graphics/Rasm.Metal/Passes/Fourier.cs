@@ -69,7 +69,6 @@ internal sealed record PupilEnergy(int Grid) : GraphPass {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Fourier {
-    private static readonly TextureBinding.Texels s_rule = new([.. Iris.Quadrature.Select(static node => new Vector4(node, 0f, 0f))], Iris.Quadrature.Length);
 
     // --- [LAYOUT]
 
@@ -142,7 +141,7 @@ internal static class Fourier {
                 _ => 2 * Length((int)double.Min(double.Ceiling(reach) + 2d, int.MaxValue / 4)),
             };
             int side = extent.ShortSide >= 256 ? int.Min(rawSide, 512) : rawSide;
-            TextureBinding.Texels matching = new(lines, lines.Length);
+            Fin<PixelTable> matching = PixelTable.Validated(lines, lines.Length);
             Parameters Lines(Spread_block block) => Parameters.Of(bind => new Diffraction_lines { block = block, matching = bind(matching) });
             return (
                 from grid in IO.lift(PixelExtent.Validated(side, side))
@@ -155,7 +154,7 @@ internal static class Fourier {
                 from sums in scope.Scratch(row, 1)
                 from opened in scope.Dispatch(
                     Parameters.Of(bind => new Diffraction_iris_parameters {
-                        iris = diffraction.Pupil.Parameters, rule = bind(s_rule),
+                        iris = diffraction.Pupil.Parameters, rule = bind(ShaderCalls.Quadrature),
                     }).Called(ShaderCalls.Named(diffraction, diffraction.Pupil)),
                     pupil, [])
                 from transformed in scope.Execute(new PupilEnergy(side), [pupil], [energy])
