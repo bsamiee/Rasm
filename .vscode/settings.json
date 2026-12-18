@@ -18,6 +18,8 @@
 
     // --- [DOTNET] ----------------------------------------------------------------------
 
+    "dotnet.backgroundAnalysis.analyzerDiagnosticsScope": "fullSolution",
+    "dotnet.backgroundAnalysis.compilerDiagnosticsScope": "fullSolution",
     "dotnet.defaultSolution": "disable",
     "dotnet.diagnostics.reportInformationAsHint": false,
     "dotnet.fileBasedApps.enableAutomaticDiscovery": false,
@@ -149,7 +151,7 @@
 
     // --- [SWIFTLINT] -------------------------------------------------------------------
 
-    "swiftlint.autoLintWorkspace": false,
+    "swiftlint.autoLintWorkspace": true,
     "swiftlint.configSearchPaths": [".config/swiftlint.yml"],
     "swiftlint.lintOnType": true,
     "swiftlint.path": ".cache/editor-tools/bin/swiftlint",
