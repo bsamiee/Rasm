@@ -49,7 +49,11 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
     protected DefinedEffect() {
         _definition = s_prepared.Value.ToFin(Fault.Of(RhinoReason.Unavailable, typeof(TSelf))).ThrowIfFail();
         _held = Atom((_definition.Default, Option<Guid>.None));
-        EffectList.Held(this, () => _held.Value.Rendering, Refreshed);
+        EffectList.Held(this, () => _held.Value.Rendering, (rendering, text) => Restored(text)
+            .Bind(next => _held.SwapIO(held => held.Rendering == Some(rendering)
+                && !EqualityComparer<TState>.Default.Equals(held.State, next) && _definition.CanSynchronize(held.State) && _definition.CanSynchronize(next)
+                    ? (next, held.Rendering)
+                    : held)).Map(unit));
     }
 
     static IO<Unit> IEffectRegistration.Prepare() => IO.lift(PreparedDefinition).Map(unit);
@@ -194,12 +198,6 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
     private IO<TState> Restored(Option<string> text)
         => text.Map(stored => IO.lift(() => EffectList.Decoded(stored, _definition.Codec)))
             .IfNone(() => _definition.Saved.Map(static saved => saved.Read).IfNone(() => IO.pure(_definition.Default)));
-
-    private IO<Unit> Refreshed(Guid rendering, Option<string> text)
-        => Restored(text).Bind(next => _held.SwapIO(held => held.Rendering == Some(rendering)
-            && !EqualityComparer<TState>.Default.Equals(held.State, next) && _definition.CanSynchronize(held.State) && _definition.CanSynchronize(next)
-                ? (next, held.Rendering)
-                : held)).Map(unit);
 
     public sealed override bool WriteState(ref PostEffectState state) {
         PostEffectState target = state;
