@@ -11,7 +11,6 @@ using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.UI;
-using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.UI;
 using Rasm.UI.Accessibility;
@@ -29,6 +28,7 @@ using Rasm.UI.Styling;
 using Rhino;
 using SkiaSharp;
 using UnitsNet.Units;
+using static Rasm.Data.ContentKeys;
 
 namespace Darkroom.Interface;
 
@@ -884,7 +884,7 @@ internal static class EffectRows {
     private static EffectEdit.Insert Insertion(EffectChain stack, EffectKind kind) {
         HashSet<Guid> used = toHashSet(stack.Effects.Map(static effect => effect.Id) + stack.Unread.Map(static effect => effect.Id));
         Guid id = Enumerable.InfiniteSequence(0, 1)
-            .Select(at => Rasm.Data.ContentKeys.Of(nameof(EffectEdit.Insert), hash => hash.Id(kind.Id).Integer(at)).Id)
+            .Select(at => Of(nameof(EffectEdit.Insert), hash => hash.Id(kind.Id).Integer(at)).Id)
             .First(candidate => candidate != Guid.Empty && !used.Contains(candidate));
         return new(kind.First with { Id = id });
     }

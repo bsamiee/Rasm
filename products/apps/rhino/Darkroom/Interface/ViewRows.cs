@@ -157,7 +157,6 @@ internal static class ViewRows {
         Property.Of(static (DarkroomState room) => room.View.Entry)
             .Mapped(static id => id.Map(DarkroomInterface.KeyOf), static key => key.Traverse(DarkroomInterface.IdOf).As()));
 
-
     public static Command<DarkroomState> Settings { get; } =
         Row.Run<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Views.Settings"), static room => DarkroomSettings.Page.Show(room.Document));
 
@@ -529,7 +528,7 @@ internal static class ViewRows {
         string estimate = count is 0 ? DarkroomWords.Write(LocalText.Culture, "Views.AllOff")
             : end.Map(at => Span(at - start)).IfNone(() => DarkroomWords.Write(LocalText.Culture, "Night.NoTime"));
         Option<QueuedRender> At(Key key) => entries.Find(entry => DarkroomInterface.KeyOf(entry.Id) == key);
-        Option<QueuedRender> indicated = form.State.Hovered.Bind(At) || form.State.Focused.Bind(At) || room.Chosen || entries.Head;
+        Option<QueuedRender> indicated = form.State.Hovered.Bind(At) || room.Chosen || entries.Head;
         Option<Guid> linked = indicated.Map(static entry => entry.Id);
         View time = Timeline(room, form.State, spans, linked, estimate, start, end);
         bool wide = layout.Axis == PhysicalAxis.Horizontal;
@@ -1055,9 +1054,11 @@ internal static class ViewRows {
 
         private static Pinned Outlined(Seq<Vector2> points, ColorValue ink, bool closed = false)
             => new(s_plane.Center, new Mark(new Figure.Path(points) { Closed = closed }) {
-                Style = new(s_coverage) { Rules = new([(s_coverage, ViewStyle.Unpainted with {
+                Style = new(s_coverage) {
+                    Rules = new([(s_coverage, ViewStyle.Unpainted with {
                     Strokes = Seq(new Stroke(ink)), Lengths = [(StyleLength.Stroke, new Metric.Points(0.8f))],
-                })]) },
+                })])
+                },
             });
 
         private Pinned Station(KeyPlanCamera camera, Option<QueuedRender> entry, ColorValue ink, bool chosen, bool interactive, SolvedTheme theme) {
@@ -1093,9 +1094,12 @@ internal static class ViewRows {
                     BoxSizing = new BoxSizing(DarkroomInterface.Fixed(target), DarkroomInterface.Fixed(target)),
                     Key = DarkroomInterface.KeyOf(queued.Id),
                     Align = UnitPoint.Center,
-                    Behavior = Behavior.None with { Part = new Part.Press(_ => Stand(Room, queued)), Help = new Flex(PhysicalAxis.Vertical, [
+                    Behavior = Behavior.None with {
+                        Part = new Part.Press(_ => Stand(Room, queued)),
+                        Help = new Flex(PhysicalAxis.Vertical, [
                         new Text(caption) { Role = TypeRole.Label }, .. details.Map<View>(Note),
-                    ]) },
+                    ])
+                    },
                     Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = caption, Help = string.Join(". ", details) },
                 };
             }).IfNone(marker)) { Align = UnitPoint.Center };

@@ -28,7 +28,6 @@ using Rasm.UI.Parts;
 using Rasm.UI.Plotting;
 using Rasm.UI.Styling;
 using Rhino;
-using Rhino.DocObjects;
 using SkiaSharp;
 using Wacton.Unicolour;
 
@@ -64,11 +63,11 @@ internal sealed record StripLayout(float Width, float Scale, float Height, float
 
     public CollectionView<T> Framed<T>(CollectionView<T> collection, bool ends) where T : notnull {
         Seq<T> items = collection.Items.Value.IfNone([]);
-        const float spacing = 3f;
+        const float Spacing = 3f;
         bool selected = collection.Chosen.Bind(static choice => choice.Value).Bind(static selection => selection.Lead)
             .Exists(key => items.Exists(item => collection.Identity(item) == key));
         float room = ends
-            ? float.Min(Available - 2f * End, items.IsEmpty ? 0f : (selected ? Chosen : Rest + Hovered) + (items.Count - 1) * (Rest + spacing))
+            ? float.Min(Available - 2f * End, items.IsEmpty ? 0f : (selected ? Chosen : Rest + Hovered) + (items.Count - 1) * (Rest + Spacing))
             : Available;
         return collection with {
             Arrangement = new Arrangement.Frames {
@@ -78,7 +77,7 @@ internal sealed record StripLayout(float Width, float Scale, float Height, float
                 Hovered = new Metric.Points(Hovered),
                 Magnified = new Metric.Points(63f),
                 Neighbours = [new Metric.Points(35f), new Metric.Points(20f)],
-                Spacing = new Metric.Points(spacing),
+                Spacing = new Metric.Points(Spacing),
                 DenseGap = new Metric.Points(1f),
                 CaptionMin = new Metric.Points(44f),
             },
@@ -240,13 +239,13 @@ internal static class DarkroomStrip {
         Option<Guid> active = SelectedLook(room);
         Key original = new Key.Named(nameof(PictureReading.Frame));
         Seq<Option<Looks.Look.Stack>> saved = room.Looks.Stacks.Map(static look => Some(look));
-        Seq<Option<Looks.Look.Stack>> cards = active.IsSome ? saved : saved.Insert(0, Option<Looks.Look.Stack>.None);
+        Seq<Option<Looks.Look.Stack>> cards = active.IsSome ? saved : [None, .. saved];
         Key Identity(Option<Looks.Look.Stack> item) => item.Map(static look => DarkroomInterface.KeyOf(look.Id)).IfNone(original);
         return Frames(
             new Key.Named(nameof(StripContent.Looks)), cards, Identity, active.Map(DarkroomInterface.KeyOf) || Some(original), hover,
             item => new Item<Option<Looks.Look.Stack>>(item.Map(static look => look.Name).IfNone(() => DarkroomWords.Write(culture, "Light.AsRendered"))) {
                 Picture = Some<ItemPicture>(new ItemPicture.Live((room.Picture.Frame, room.Picture.Revision, room.Stack, item, active, room.Walled), size => RenderPicture.Frame(
-                    PictureCache.Of(room.Document), room, item.Filter(look => room.Walled || active != Some(look.Id)).Map(look => look.On(room.Stack)).IfNone(Fin.Succ(room.Stack)),
+                    PictureCache.Of(room.Document), room, item.Filter(look => room.Walled || active != Some(look.Id)).Map(look => look.On(room.Stack)).IfNone(room.Stack),
                     None, layout.Rendered(room, cards.Count).IfNone(size)))),
                 Actions = item.Map(Actions).IfNone([]),
             },
@@ -659,7 +658,7 @@ internal static class DarkroomStrip {
         ScalarPoint Rail(double x, double y) => ScalarPoint.On(sheet.Plane with { Origin = middle }, x, (baseline + y) * point);
         bool hot = hover == Some(band.Index);
         WidgetStyle lettering = new() {
-            FontSize = Some<Scalar>(size), Weight = band.Current ? Font.FontWeight.Semibold : Font.FontWeight.Normal,
+            FontSize = Some<Scalar>(size), Weight = band.Current ? Rhino.DocObjects.Font.FontWeight.Semibold : Rhino.DocObjects.Font.FontWeight.Normal,
             Ink = band.Current ? Some<WidgetPaint>(WidgetStyleSheet.Captured) : None,
         };
         double labelWidth = room.Width(band.Label, size, lettering);

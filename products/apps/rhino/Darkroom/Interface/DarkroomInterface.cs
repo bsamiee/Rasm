@@ -90,7 +90,31 @@ internal static class DarkroomInterface {
         Cancel = static (room, session, unhide) => room.Cancelled(session, unhide, change => DarkroomState.Write(room.Document, change)),
         Dropped = Some<Func<DarkroomState, Seq<FileSystemInfo>, Fin<IO<Unit>>>>(static (room, files) =>
             files.Traverse(static file => FilePath.From(file.FullName)).As().Bind(room.Taking)),
-        Theme = Over,
+        Theme = static host => host with {
+            Palette = host.Palette with { Accent = host.Palette.Ink },
+            Rules = host.Rules.Combine(StyleSheet.Hueless).Combine(Rules),
+            Metrics = host.Metrics with { Control = 30f, Stated = [(Gap.Row, 0f), (Gap.Inner, 3f), (Gap.Group, 10f), (Gap.Float, 8f), (Gap.Inset, 6f)] },
+            TypeScale = host.TypeScale with {
+                Stated = host.TypeScale.Stated
+                    .AddOrUpdate(TypeRole.Title, new TypeStyle(4, (int)SKFontStyleWeight.Normal, Ink.Strong))
+                    .AddOrUpdate(TypeRole.Heading, TypeRole.Heading.Default with { Weight = (int)SKFontStyleWeight.Medium })
+                    .AddOrUpdate(TypeRole.Figure, TypeRole.Figure.Default with { Step = 11, Weight = (int)SKFontStyleWeight.ExtraLight }),
+            },
+            Rounding = host.Rounding with { Share = 0.1f, Most = new Metric.Points(3f) },
+            Timing = host.Timing with {
+                Tone = new TimingCurve.Eased(NodaTime.Duration.FromMilliseconds(160), Move.Easing),
+                Move = Move,
+            },
+            Tiers = host.Tiers.Map(static (tier, style) => tier == Tier.Strip || tier == Tier.Tag || tier == Tier.Card
+                ? new TierStyle(DarkroomPanes.Glass, style.Inset) {
+                    Surface = new Unicolour("#181718"),
+                    LightSurface = new Unicolour("#FCFCFC"),
+                    LightOpacity = Fraction.Create(0.695f),
+                    Most = Fraction.Create(0.875f),
+                    Least = Fraction.Create(0.535f),
+                }
+                : style),
+        },
     };
 
     // --- [PANEL]
@@ -116,7 +140,7 @@ internal static class DarkroomInterface {
             Align = UnitPoint.Center,
             BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new Metric.Controls(1f))),
         };
-        Seq<View> header = tabs.Map(view => (View)new View.Flex(PhysicalAxis.Vertical,
+        Seq<View> header = tabs.Map(view => new View.Flex(PhysicalAxis.Vertical,
             view with { BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new Metric.Controls(1f))) },
             Rule(PhysicalAxis.Horizontal)) { Gap = Gap.Row }.Stretched(PhysicalAxis.Horizontal)).ToSeq();
         Seq<View> controls = field ? header.Add(entry) : header;
@@ -230,33 +254,6 @@ internal static class DarkroomInterface {
             ]);
         }
     }
-
-    private static Theme Over(Theme host)
-        => host with {
-            Palette = host.Palette with { Accent = host.Palette.Ink },
-            Rules = host.Rules.Combine(StyleSheet.Hueless).Combine(Rules),
-            Metrics = host.Metrics with { Control = 30f, Stated = [(Gap.Row, 0f), (Gap.Inner, 3f), (Gap.Group, 10f), (Gap.Float, 8f), (Gap.Inset, 6f)] },
-            TypeScale = host.TypeScale with {
-                Stated = host.TypeScale.Stated
-                    .AddOrUpdate(TypeRole.Title, new TypeStyle(4, (int)SKFontStyleWeight.Normal, Ink.Strong))
-                    .AddOrUpdate(TypeRole.Heading, TypeRole.Heading.Default with { Weight = (int)SKFontStyleWeight.Medium })
-                    .AddOrUpdate(TypeRole.Figure, TypeRole.Figure.Default with { Step = 11, Weight = (int)SKFontStyleWeight.ExtraLight }),
-            },
-            Rounding = host.Rounding with { Share = 0.1f, Most = new Metric.Points(3f) },
-            Timing = host.Timing with {
-                Tone = new TimingCurve.Eased(NodaTime.Duration.FromMilliseconds(160), Move.Easing),
-                Move = Move,
-            },
-            Tiers = host.Tiers.Map(static (tier, style) => tier == Tier.Strip || tier == Tier.Tag || tier == Tier.Card
-                ? new TierStyle(DarkroomPanes.Glass, style.Inset) {
-                    Surface = new Unicolour("#181718"),
-                    LightSurface = new Unicolour("#FCFCFC"),
-                    LightOpacity = Fraction.Create(0.695f),
-                    Most = Fraction.Create(0.875f),
-                    Least = Fraction.Create(0.535f),
-                }
-                : style),
-        };
 }
 
 [Guid("4ec27339-5b71-4c7e-91f0-86a34cf050d3")]

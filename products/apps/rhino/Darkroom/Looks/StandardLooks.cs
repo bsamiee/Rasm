@@ -61,7 +61,7 @@ internal static class StandardLooks {
 
     private static Effect<SceneExposure> Light(float stops) => Stock(new SceneExposure(stops));
 
-    private static Effect<WhiteBalance> Warmth(double kelvins) => Stock(new WhiteBalance(new Temperature(kelvins)));
+    private static Effect<WhiteBalance> Warmth(double kelvins) => Stock(new WhiteBalance(new(kelvins)));
 
     private static Effect<T> Stock<T>(T state, float mix = 1f) where T : class, IEffect<T> {
         EffectKind<T> kind = EffectCatalog.Standard.Kinds.OfType<EffectKind<T>>().Single();
