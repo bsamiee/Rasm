@@ -196,12 +196,18 @@ public sealed class TopologyTests {
     [Fact]
     public void DodgingPreservesAlongAxisPositionsAndSeparatesCoincidentMarks() {
         const float Diameter = 12f;
-        PlotFrame frame = PlotPlane.Cartesian.Unit.In(SKRect.Create(200f, 200f));
+        Axis cross = Axis.Log.Validated(AxisRange.Validated(1f, 16f).ThrowIfFail(), 2f).ThrowIfFail();
+        PlotPlane plane = PlotPlane.Mapped.Validated(PlotPlane.Cartesian.Unit.X, cross,
+            static point => new Vector2(point.X + 0.75f * float.Log2(point.Y), float.Log2(point.Y)),
+            static point => new Vector2(point.X - 0.75f * point.Y, float.Exp2(point.Y)),
+            static (_, _) => SKRect.Create(4f, 4f)).ThrowIfFail();
+        PlotFrame frame = plane.In(SKRect.Create(200f, 200f));
         Seq<float> values = [0.75f, 0.5f, 0.5f, 0.51f, 0.5f, 0.25f];
 
         Seq<SKPoint> placed = frame.Points(Distributions.Dodged(frame, PhysicalAxis.Horizontal, values, Factor.Validated(Diameter / 2f).ThrowIfFail()).At);
 
-        Expect.Close(values.Map(static value => 200f * value).ToArray(), placed.Map(static point => point.X).ToArray(), 1e-4f);
+        float middle = cross.Value((float)Fraction.Half);
+        Expect.Close(values.Map(value => frame.Point(new Vector2(value, middle)).X).ToArray(), placed.Map(static point => point.X).ToArray(), 1e-4f);
         Assert.All(from i in Enumerable.Range(0, placed.Count)
                    from j in Enumerable.Range(i + 1, placed.Count - i - 1)
                    select SKPoint.Distance(placed[i], placed[j]),

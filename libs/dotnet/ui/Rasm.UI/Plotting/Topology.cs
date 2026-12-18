@@ -26,7 +26,8 @@ public sealed record Arranged(Key Key, Vector2 At, float Weight, Figure Figure) 
         => from low in frame.Valued(new SKPoint(rect.Left, rect.Bottom))
            from high in frame.Valued(new SKPoint(rect.Right, rect.Top))
            from region in Figure.Region.Spanning(low.X, high.X, low.Y, high.Y)
-           select new Arranged(key, Vector2.Lerp(low, high, 0.5f), weight, region);
+           from at in frame.Valued(new SKPoint(rect.MidX, rect.MidY))
+           select new Arranged(key, at, weight, region);
 
     internal static Option<Arranged> Outlined(PlotFrame frame, Key key, float weight, SKPoint center, Figure.Path outline)
         => from at in frame.Valued(center)
@@ -129,8 +130,11 @@ public static class Distributions {
         return new Figure.Points(frame.Valued([.. placed.Zip(offsets, (at, offset) => (SKPoint)along.With(along.Cross.With(Vector2.Zero, middle + offset), at))]).IfNone([]));
     }
 
-    private static float[] Positions(PlotFrame frame, PhysicalAxis along, Seq<float> values)
-        => System.Array.ConvertAll(frame.Placed(values.Map(value => along.With(Vector2.Zero, value))), at => along.Of(at));
+    private static float[] Positions(PlotFrame frame, PhysicalAxis along, Seq<float> values) {
+        PhysicalAxis cross = along.Cross;
+        Vector2 middle = cross.With(Vector2.Zero, frame.Plane.Value(cross, (float)Fraction.Half));
+        return System.Array.ConvertAll(frame.Placed(values.Map(value => along.With(middle, value))), at => along.Of(at));
+    }
 }
 
 file sealed class Relief(PlotPlane plane, Figure.Field field) {
