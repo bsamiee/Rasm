@@ -1,5 +1,5 @@
 import { Specifier } from '@rasm/object-model/specifier';
-import { UxpHostFixture } from '@rasm/testing/adobe/uxp-host';
+import { Uxp } from '@rasm/testing/adobe/uxp';
 import { type Cause, Deferred, Effect, Option } from 'effect';
 import type { ActionDescriptor, HistoryStateInfo, HistorySuspension } from 'photoshop/dom/CoreModules';
 import { vi } from 'vitest';
@@ -106,7 +106,7 @@ const Host = {
         };
         const core = { getActiveTool: vi.fn<() => Promise<unknown>>(() => Promise.resolve({ classId: 'marqueeRectTool', key: 'rect', title: 'Rectangular Marquee' })), executeAsModal: vi.fn((body: (held: typeof context) => Promise<unknown>, _options: { readonly commandName: string }) => body(context)) };
         const module = { app, action, core };
-        yield* UxpHostFixture.stubHostRequire({ photoshop: module });
+        yield* Uxp.stubRequire({ photoshop: module });
         return { ...module, doc, context, ready, cancelled, listeners, emit: (event: string, descriptor: unknown) => listeners.forEach((listen) => listen(event, descriptor)) };
     }),
     requested: Specifier.parse,

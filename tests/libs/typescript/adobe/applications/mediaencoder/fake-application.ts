@@ -1,6 +1,6 @@
 import { MediaEncoder } from '@rasm/mediaencoder/scripting/application';
 import { Specifier } from '@rasm/object-model/specifier';
-import { UxpHostFixture } from '@rasm/testing/adobe/uxp-host';
+import { Uxp } from '@rasm/testing/adobe/uxp';
 import { Deferred, Effect, Record, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -41,7 +41,7 @@ const Fixture = {
         const preset = { getID: () => 'pr2', getFormatName: () => 'QuickTime', getSummaryJSON: () => '{}' };
         const queueReady = Deferred.makeUnsafe<void>();
         const folderReady = Deferred.makeUnsafe<void>();
-        const queue: ObservedEmitter = UxpHostFixture.makeEmitter({
+        const queue: ObservedEmitter = Uxp.makeEmitter({
             accepts,
             onAdd: () => {
                 if (QUEUE_EVENTS.every((name) => queue.listenerCount(name) > 0)) {
@@ -49,7 +49,7 @@ const Fixture = {
                 }
             },
         });
-        const folder: ObservedEmitter = UxpHostFixture.makeEmitter({
+        const folder: ObservedEmitter = Uxp.makeEmitter({
             accepts,
             onAdd: () => {
                 Deferred.doneUnsafe(folderReady, Effect.void);
@@ -75,7 +75,7 @@ const Fixture = {
             job,
             progressItem,
             preset,
-            run: <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provideServiceEffect(MediaEncoder, MediaEncoder.make), UxpHostFixture.withHostRequire({ mediaencoder: module })),
+            run: <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provideServiceEffect(MediaEncoder, MediaEncoder.make), Uxp.withRequire({ mediaencoder: module })),
         };
     },
     JOB: '/renderJobGroup[@id="g1"]/renderJob[@batchItemID="j1"]',

@@ -1,5 +1,6 @@
 import { expect, type Frame, type Page } from '@playwright/test';
-import { FixtureServer } from '@rasm/testing/playwright/fixture-server';
+import { PageActions } from '@rasm/testing/playwright/extension/page-actions';
+import { Origins } from '@rasm/testing/playwright/origins';
 import { Schema } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -8,7 +9,7 @@ const decodeMonolith = Schema.decodeUnknownSync(Schema.Struct({ backgroundColor:
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = FixtureServer.test.extend<{
+const it = Origins.test.extend<{
     readonly openSite: (url: string, title: string) => Promise<Page>;
     readonly waitOverlay: (page: Page) => Promise<Frame>;
     readonly actionPopup: () => Promise<string>;
@@ -45,8 +46,8 @@ const it = FixtureServer.test.extend<{
                 ? expect
                       .poll(actionPopup)
                       .toBe('')
-                      .then(() => extension.act(page))
-                : extension.command('cycle-forward', page));
+                      .then(() => PageActions.act(extension, page))
+                : PageActions.command(extension, 'cycle-forward', page));
             const frame = await waitOverlay(page);
             await expect(frame.locator('.query-input')).toBeFocused();
             return frame;
@@ -56,7 +57,7 @@ const it = FixtureServer.test.extend<{
             expect
                 .poll(actionPopup)
                 .toBe(`chrome-extension://${extension.id}/popup.html`)
-                .then(() => extension.popup(page)),
+                .then(() => PageActions.popup(extension, page)),
         ),
     waitClosed: ({}, use) => use((page) => expect(page.locator('varaq-switcher')).toHaveCount(0)),
     dismissOverlay: ({ waitOverlay, waitClosed }, use) =>
@@ -72,12 +73,11 @@ const it = FixtureServer.test.extend<{
         }),
     monolith: ({ extension }, use) =>
         use((page) =>
-            extension
-                .evaluate(
-                    page,
-                    "(() => { const host = document.querySelector('varaq-switcher'); const popover = (host && browser.dom.openOrClosedShadowRoot(host))?.querySelector(':popover-open'); const style = popover && getComputedStyle(popover, '::before'); return style && { backgroundColor: style.backgroundColor, backdropFilter: style.backdropFilter, borderStyle: style.borderTopStyle }; })()",
-                )
-                .then(decodeMonolith),
+            PageActions.evaluate(
+                extension,
+                page,
+                "(() => { const host = document.querySelector('varaq-switcher'); const popover = (host && browser.dom.openOrClosedShadowRoot(host))?.querySelector(':popover-open'); const style = popover && getComputedStyle(popover, '::before'); return style && { backgroundColor: style.backgroundColor, backdropFilter: style.backdropFilter, borderStyle: style.borderTopStyle }; })()",
+            ).then(decodeMonolith),
         ),
 });
 

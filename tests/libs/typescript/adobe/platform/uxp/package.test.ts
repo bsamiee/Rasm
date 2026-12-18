@@ -1,9 +1,7 @@
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { assert, describe, it } from '@effect/vitest';
 import { assertInstanceOf } from '@effect/vitest/utils';
 import { ObjectModelError } from '@rasm/object-model/errors';
-import { findUxpLogs } from '@rasm/uxp/logs.node';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPackage } from '@rasm/uxp/package.node';
 import { ByteSize, Effect, FileSystem, Option, Path, Record, Schema, Stream, Struct } from 'effect';
@@ -14,7 +12,6 @@ const MACHINE = { platform: 'darwin', home: '/Users/fixture' } as const;
 const ADOBE = join(MACHINE.home, 'Library', 'Application Support', 'Adobe');
 const REGISTRY = join(ADOBE, 'UXP', 'PluginsInfo', 'v1');
 const EXTERNAL = join(ADOBE, 'UXP', 'Plugins', 'External');
-const LOGS = join(MACHINE.home, 'Library', 'Logs', 'Adobe');
 const ID = 'app.rasm.fixture';
 const MANIFEST = '{"manifestVersion":4,"id":"app.rasm.fixture","name":"Fixture","version":"2.3.4","host":[{"app":"PS","minVersion":"26.1.0"},{"app":"PS","minVersion":"28.0.0"},{"app":"ID","minVersion":"20.0.0"},{"app":"AI","minVersion":"29.0.0"}]}';
 const LEGACY = join(ADOBE, 'CEP', 'extensions', ID);
@@ -118,31 +115,6 @@ describe('UXP install plan and installed registries', () => {
             const failure = yield* Effect.flip(UxpPackage.listInstalled('PS').pipe(Effect.provideService(FileSystem.FileSystem, filesystem({ [file]: '{"plugins":[{"pluginId":""}]}' })), Effect.provideService(UxpPackage.Machine, MACHINE), Effect.provide(Path.layer)));
             assertInstanceOf(failure, ObjectModelError);
             assert.deepStrictEqual([failure._tag, failure.reason, failure.subject], ['ObjectModelError', { _tag: 'Refused' }, `plugins array of ${file}`]);
-        }),
-    );
-});
-
-describe(findUxpLogs, () => {
-    it.effect.each([
-        { versionFolder: '27.11', expected: 'Adobe Photoshop/27.11' },
-        { versionFolder: '27.10', expected: 'Adobe Photoshop' },
-    ])(
-        'selects the longest whole-word folder and resolves the available version: $expected',
-        Effect.fnUntraced(function* ({ versionFolder, expected }) {
-            const directories = { [LOGS]: ['Adobe', 'Photoshop', 'Adobe Photoshop', 'Adobe Photos', 'Adobe Photoshop Legacy', '---'], [join(LOGS, 'Adobe Photoshop')]: [versionFolder], [join(LOGS, 'Adobe Photoshop', versionFolder)]: [] };
-            const found = yield* findUxpLogs({ name: 'Adobe Photoshop 2026', version: Option.some('27.11.3') }).pipe(Effect.provideService(FileSystem.FileSystem, filesystem({}, directories)), Effect.provideService(UxpPackage.Machine, MACHINE));
-            assert.deepStrictEqual(found, [{ url: pathToFileURL(join(LOGS, expected)), glob: 'UXPLogs_*.log' }]);
-        }),
-    );
-
-    it.effect.each([
-        { partition: 'missing log directory', directories: {} },
-        { partition: 'no whole-word match', directories: { [LOGS]: ['Photoshop', 'Adobe AfterEffects', '---'] } },
-    ])(
-        'returns no glob for $partition',
-        Effect.fnUntraced(function* ({ directories }) {
-            const found = yield* findUxpLogs({ name: 'AdobeIllustrator', version: Option.some('29.2.0') }).pipe(Effect.provideService(FileSystem.FileSystem, filesystem({}, directories)), Effect.provideService(UxpPackage.Machine, MACHINE));
-            assert.deepStrictEqual(found, []);
         }),
     );
 });

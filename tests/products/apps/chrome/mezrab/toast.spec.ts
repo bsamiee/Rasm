@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect } from '@playwright/test';
 import { Color } from '@rasm/color/color';
+import { PageActions } from '@rasm/testing/playwright/extension/page-actions';
 import { Array, Effect, Function, Order, Schema } from 'effect';
 import { it } from '#/fixtures';
 
@@ -43,7 +44,7 @@ it('keeps its on-screen size when page zoom is 200% as the action runs and when 
     const zoom = (level: number) => extension.worker.evaluate(([id, at]) => browser.tabs.setZoomSettings(id, { scope: 'per-tab' }).then(() => browser.tabs.setZoom(id, at)), [tab?.id ?? -1, level] as const);
     await zoom(2);
     await expect.poll(() => page.evaluate('devicePixelRatio')).toBe(2);
-    await extension.act(page);
+    await PageActions.act(extension, page);
     await expect(toast).toBeVisible();
     await hold.freeze();
     const zoomed = await toast.evaluate(onScreen);
@@ -57,14 +58,14 @@ it('keeps its on-screen size when page zoom is 200% as the action runs and when 
 it("draws the pill of a plain page on a page whose CSS unsets every element, sets every font to 5px, and hides and uppercases the root, under Chrome's 40px font size setting", async ({ page, context, open, extension, toast }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await open('/plain', '<p>Plain</p>', REFUSED);
-    await extension.act(page);
+    await PageActions.act(extension, page);
     await expect(toast).toBeVisible();
     const plain = await toast.evaluate(drawn);
     await open('/hostile', '<style>* { all: unset !important; font-size: 5px !important } :root { visibility: hidden !important; text-transform: uppercase !important }</style><p>Hostile</p>', REFUSED);
     const session = await context.newCDPSession(page);
     await session.send('Page.setFontSizes', { fontSizes: { standard: 40 } });
 
-    await extension.act(page);
+    await PageActions.act(extension, page);
 
     await expect(toast).toHaveText(messages.copied.message, { useInnerText: true });
     expect(await toast.evaluate(drawn)).toStrictEqual(plain);
@@ -75,7 +76,7 @@ it("raises its type to Chrome's 24px minimum font size and keeps its text inside
     await setting('webkit.webprefs.minimum_font_size', 24);
     await open('/minimum', '<p>Minimum</p>', REFUSED);
 
-    await extension.act(page);
+    await PageActions.act(extension, page);
 
     await expect(toast).toBeVisible();
     const { size, overflow } = await toast.evaluate((element) => {
@@ -95,7 +96,7 @@ it('centres its pill in a viewport too narrow for it, with a whole share button 
     await open('/narrow', '<p>Narrow</p>');
     await armed('offered');
 
-    await extension.act(page);
+    await PageActions.act(extension, page);
 
     await expect(button).toBeVisible();
     const { clipped, start, end, cut, target } = await toast.evaluate((element) => {
@@ -123,7 +124,7 @@ it("paints the toast background and foreground of chrome://theme in the browser'
     await theme.close();
     await open('/themed', '<p>Themed</p>', REFUSED);
 
-    await extension.act(page);
+    await PageActions.act(extension, page);
 
     await expect(toast).toBeVisible();
     await settled();
@@ -135,7 +136,7 @@ it("paints the toast background and foreground of chrome://theme in the browser'
         await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
         await open(`/contrast-${scheme}`, '<input aria-label="Draft">');
         await armed('offered');
-        await extension.act(page);
+        await PageActions.act(extension, page);
         await expect(button).toBeVisible();
         await page.getByRole('textbox', { name: 'Draft' }).focus();
 
@@ -154,7 +155,7 @@ it("paints the toast background and foreground of chrome://theme in the browser'
 it('paints in an Incognito window under a light colour scheme the fill and text it paints under a dark one', async ({ page, context, built, open, extension, toast, settled }) => {
     await page.emulateMedia({ colorScheme: 'light' });
     await open('/schemes', '<p>Schemes</p>');
-    await extension.act(page);
+    await PageActions.act(extension, page);
     await expect(toast).toBeVisible();
     await settled();
     const light = await toast.evaluate(hexes, FILL);
@@ -173,7 +174,7 @@ it('paints in an Incognito window under a light colour scheme the fill and text 
     await incognito.emulateMedia({ colorScheme: 'light' });
     await incognito.goto('https://page.test/private');
 
-    await extension.act(incognito);
+    await PageActions.act(extension, incognito);
 
     await expect(incognito.getByRole('status')).toBeVisible();
     await settled(incognito.getByRole('status'));
@@ -185,7 +186,7 @@ it('paints the CanvasText system colour under Canvas text under prefers-contrast
     await open('/contrast', '<p style="color: CanvasText; background-color: Canvas">System</p>');
     const system = await page.getByText('System').evaluate((element) => [getComputedStyle(element).color, getComputedStyle(element).backgroundColor] as const);
 
-    await extension.act(page);
+    await PageActions.act(extension, page);
 
     await expect(toast).toHaveCSS('background-color', system[0]);
     await expect(toast).toHaveCSS('color', system[1]);
@@ -194,7 +195,7 @@ it('paints the CanvasText system colour under Canvas text under prefers-contrast
 it('draws a border, its link icon in CanvasText, and its share glyph in ButtonText under forced colours, and no border without them', async ({ page, open, armed, extension, toast, button }) => {
     await open('/forced', '<p style="color: CanvasText">Link</p><p style="color: ButtonText">Share</p>');
     await armed('offered');
-    await extension.act(page);
+    await PageActions.act(extension, page);
     await expect(button).toBeVisible();
     await expect(toast).toHaveCSS('border-block-start-style', 'none');
 
@@ -215,7 +216,7 @@ it('moves as it enters and again as it leaves', async ({ page, context, open, ex
         }
     });
     await session.send('Animation.enable');
-    await extension.act(page);
+    await PageActions.act(extension, page);
     await toast.evaluate((element) => element.getAnimations().forEach((animation) => (animation instanceof CSSAnimation ? animation.pause() : undefined)));
     await settled();
     const entered = moved.items.length;
@@ -238,7 +239,7 @@ it('runs no transition under prefers-reduced-motion and still leaves the page wh
         }
     });
     await session.send('Animation.enable');
-    await extension.act(page);
+    await PageActions.act(extension, page);
     await expect(toast).toBeVisible();
 
     await hold.seek(1);
@@ -249,7 +250,7 @@ it('runs no transition under prefers-reduced-motion and still leaves the page wh
 
 it('leaves the page when Chrome cancels its exit motion', async ({ page, context, open, extension, toast, hold, settled }) => {
     await open('/cancelled', '<p>Cancelled</p>', REFUSED);
-    await extension.act(page);
+    await PageActions.act(extension, page);
     await expect(toast).toBeVisible();
     await settled();
     const session = await context.newCDPSession(page);
@@ -265,12 +266,12 @@ it('leaves the page when Chrome cancels its exit motion', async ({ page, context
 
 it('keeps one toast and restarts its hold when a second action finds it halfway through the hold', async ({ page, open, extension, toast, hold }) => {
     await open('/twice', '<p>Twice</p>', REFUSED);
-    await extension.act(page);
+    await PageActions.act(extension, page);
     await expect(toast).toBeVisible();
     await hold.freeze();
     await hold.seek(0.5);
 
-    await extension.act(page);
+    await PageActions.act(extension, page);
 
     await expect.poll(() => hold.state()).toStrictEqual([{ state: 'paused', at: 0 }]);
     await expect(page.locator('mezrab-toast')).toHaveCount(1);
@@ -279,11 +280,11 @@ it('keeps one toast and restarts its hold when a second action finds it halfway 
 it('announces Link copied on each action', async ({ page, open, extension, isolated }) => {
     await open('/announced', '<p>Announced</p>');
     await isolated('globalThis.notified = []; Document.prototype.ariaNotify = Element.prototype.ariaNotify = function (text) { globalThis.notified.push(text); };');
-    const notified = () => extension.evaluate(page, 'globalThis.notified');
+    const notified = () => PageActions.evaluate(extension, page, 'globalThis.notified');
 
-    await extension.act(page);
+    await PageActions.act(extension, page);
     await expect.poll(notified).toStrictEqual([messages.copied.message]);
-    await extension.act(page);
+    await PageActions.act(extension, page);
 
     await expect.poll(notified).toStrictEqual([messages.copied.message, messages.copied.message]);
 });
@@ -291,7 +292,7 @@ it('announces Link copied on each action', async ({ page, open, extension, isola
 it('passes a click on its pill to the page beneath', async ({ page, open, extension, toast }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await open('/through', '<button style="position: fixed; inset: 0 0 auto; block-size: 96px" onclick="this.dataset.hits = Number(this.dataset.hits ?? 0) + 1">Under</button>', REFUSED);
-    await extension.act(page);
+    await PageActions.act(extension, page);
     await expect(toast).toBeVisible();
     const [x, y] = await toast.evaluate((element) => [element.getBoundingClientRect().left + element.getBoundingClientRect().width / 2, element.getBoundingClientRect().top + element.getBoundingClientRect().height / 2] as const);
 
@@ -306,7 +307,7 @@ it('shows on a page that painted and still parses behind a script that has not l
     await page.goto('https://page.test/loading', { waitUntil: 'commit' });
     await page.waitForFunction(() => performance.getEntriesByName('first-contentful-paint').length === 1);
 
-    await extension.act(page);
+    await PageActions.act(extension, page);
 
     await expect(toast).toBeVisible();
     await expect(toast).toHaveText(messages.copied.message);

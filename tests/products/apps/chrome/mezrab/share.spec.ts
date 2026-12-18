@@ -1,6 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { expect, type Locator, type Page } from '@playwright/test';
+import { PageActions } from '@rasm/testing/playwright/extension/page-actions';
 import { it } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -22,7 +23,7 @@ const PAGE = { path: '/articles/ledger?sort=desc#totals', url: 'https://page.tes
         await open(path, PAGE.fields);
         await armed(stub);
 
-        await extension.act(page);
+        await PageActions.act(extension, page);
 
         await expect(toast).toBeVisible();
         await expect(button).toHaveCount(buttons);
@@ -39,7 +40,7 @@ it('shows no share button on a file: tab even where canShare is true', async ({ 
     await page.goto(pathToFileURL(file).href);
     await armed('offered');
 
-    await extension.act(page);
+    await PageActions.act(extension, page);
 
     await expect(toast).toBeVisible();
     await expect(button).toHaveCount(0);
@@ -48,7 +49,7 @@ it('shows no share button on a file: tab even where canShare is true', async ({ 
 it('shares the tab URL and title once on a click on the Share link button', async ({ page, open, armed, extension, toast, shares }) => {
     await open(PAGE.path, PAGE.fields);
     await armed('offered');
-    await extension.act(page);
+    await PageActions.act(extension, page);
 
     await toast.getByRole('button', { name: 'Share link' }).click();
 
@@ -59,7 +60,7 @@ it('shares only the link from a page that sets no title', async ({ page, context
     await context.route('https://page.test/untitled', (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><input aria-label="Draft">' }));
     await page.goto('https://page.test/untitled');
     await armed('offered');
-    await extension.act(page);
+    await PageActions.act(extension, page);
 
     await toast.getByRole('button', { name: 'Share link' }).click();
 
@@ -76,7 +77,7 @@ it('shares only the link from a page that sets no title', async ({ page, context
         await open(PAGE.path, PAGE.fields);
         await armed('offered');
         await page.getByRole('textbox', { name: 'Draft' }).focus();
-        await extension.act(page);
+        await PageActions.act(extension, page);
         await expect(button).toBeVisible();
         await expect.poll(() => hold.state()).toMatchObject([{ state: 'running' }]);
 
@@ -93,7 +94,7 @@ it('runs its hold on under the hover a tap leaves on a screen with no hovering p
     await armed('offered');
     const session = await context.newCDPSession(page);
     await session.send('Emulation.setTouchEmulationEnabled', { enabled: true });
-    await extension.act(page);
+    await PageActions.act(extension, page);
     await expect(button).toBeVisible();
 
     await button.hover();
@@ -105,7 +106,7 @@ it('runs its hold on under the hover a tap leaves on a screen with no hovering p
 it('stays open with its hold paused while a share it started is pending, then closes once the share resolves', async ({ page, open, armed, extension, toast, button, hold, shares, settle }) => {
     await open(PAGE.path, PAGE.fields);
     await armed('offered');
-    await extension.act(page);
+    await PageActions.act(extension, page);
 
     await button.click();
     await page.mouse.move(0, 400);
@@ -120,7 +121,7 @@ it('stays open with its hold paused while a share it started is pending, then cl
 it('leaves the toast open and Escape to the page while focus rests outside the toast', async ({ page, open, armed, extension, toast, button }) => {
     await open(PAGE.path, `${PAGE.fields}<script>addEventListener('keydown', ({ key }) => { document.body.dataset.key = key; })</script>`);
     await armed('offered');
-    await extension.act(page);
+    await PageActions.act(extension, page);
     await expect(button).toBeVisible();
 
     await page.getByRole('textbox', { name: 'Draft' }).press('Escape');
@@ -139,7 +140,7 @@ it('leaves the toast open and Escape to the page while focus rests outside the t
     it(`closes and returns focus to the field focused before the share button on ${dismissal}`, async ({ page, open, armed, extension, toast, button, settle }) => {
         await open(PAGE.path, PAGE.fields);
         await armed('offered');
-        await extension.act(page);
+        await PageActions.act(extension, page);
         await page.getByRole('textbox', { name: 'Draft' }).focus();
         await page.keyboard.press('Tab');
         await expect(button).toBeFocused();
@@ -154,7 +155,7 @@ it('leaves the toast open and Escape to the page while focus rests outside the t
 it('leaves focus on the page itself when focus reached the share button from outside the page and the toast closes on Escape', async ({ page, open, armed, extension, toast, button }) => {
     await open(PAGE.path, PAGE.fields);
     await armed('offered');
-    await extension.act(page);
+    await PageActions.act(extension, page);
     await button.focus();
 
     await page.keyboard.press('Escape');
@@ -166,7 +167,7 @@ it('leaves focus on the page itself when focus reached the share button from out
 it('leaves focus where it is when its hold ends with focus outside the toast', async ({ page, open, armed, extension, toast, button, hold }) => {
     await open(PAGE.path, PAGE.fields);
     await armed('offered');
-    await extension.act(page);
+    await PageActions.act(extension, page);
     await page.getByRole('textbox', { name: 'Draft' }).focus();
     await page.keyboard.press('Tab');
     await expect(button).toBeFocused();

@@ -1,6 +1,6 @@
 import { assert, it } from '@effect/vitest';
 import { Rank } from '@rasm/varaq/rank';
-import { Array, Boolean, Number, Order, Record, Schema, Struct } from 'effect';
+import { Array, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -8,7 +8,6 @@ const SmallInt = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 })
 const Timestamp = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 10_000 }));
 const WindowId = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 4 }));
 const ShortText = Schema.String.check(Schema.isMaxLength(24));
-const RECENT_PAIR_ORDER = Order.Tuple([Order.flip(Boolean.Order), Order.flip(Number.Order), Order.flip(Number.Order), Number.Order]);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -24,7 +23,6 @@ class TabSpec extends Schema.Opaque<TabSpec>()(
         asleep: Schema.Boolean,
         grouped: Schema.Boolean,
         lastAccessed: Timestamp,
-        visits: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 5 })),
     }),
 ) {}
 
@@ -52,20 +50,12 @@ const makeTab = (id: number, overrides: Partial<Omit<typeof Rank.Tab.Type, 'id' 
     });
 };
 
-const makeClosed = (sessionId: string, title: string, url: string, lastModified = 1000): typeof Rank.Closed.Type => Rank.Closed.make({ sessionId, title, url, ...Rank.parseUrl(url), lastModified });
-
 const uniqueById = (specs: readonly TabSpec[]) => Array.dedupeWith(specs, (left, right) => left.id === right.id);
 
 const buildTabs = (specs: readonly TabSpec[]) =>
     uniqueById(specs).map((spec, index) =>
         makeTab(spec.id, { windowId: spec.windowId, index, title: spec.title, url: spec.url, pinned: spec.pinned, audible: spec.audible, muted: spec.muted, asleep: spec.asleep, groupId: spec.grouped ? 7 : Rank.TAB_GROUP_ID_NONE, groupTitle: spec.grouped ? 'Work' : '', lastAccessed: spec.lastAccessed }),
     );
-
-const expectedOpenIds = (tabs: readonly (typeof Rank.Tab.Type)[], hostWindowId: number, predicate: (entry: typeof Rank.Entry.cases.Open.Type) => boolean) =>
-    Rank.decorate(tabs, hostWindowId)
-        .filter((entry): entry is typeof Rank.Entry.cases.Open.Type => Rank.Entry.guards.Open(entry) && predicate(entry))
-        .map(({ tab }) => tab.id)
-        .toSorted(Number.Order);
 
 const openSearchIds = (source: { readonly open: readonly (typeof Rank.Tab.Type)[]; readonly closed?: readonly (typeof Rank.Closed.Type)[] | undefined; readonly hostWindowId: number }, input: string) => Rank.search(source, input).flatMap(({ entry }) => (Rank.Entry.guards.Open(entry) ? [entry.tab.id] : []));
 
@@ -112,31 +102,6 @@ it('records a visit for each activation in the focused window and each window fo
 });
 
 it.prop(
-    'satisfies total MRU ordering, hostTabId pinning, id tie-breaking, and permutation determinism in Rank.recent',
-    { specs: Schema.Array(TabSpec), hostIndex: SmallInt, shift: SmallInt },
-    ({ specs, hostIndex, shift }) => {
-        const tabs = buildTabs(specs);
-        const visits = Record.fromEntries(uniqueById(specs).flatMap((spec) => (spec.visits > 0 ? [[`${spec.id}`, spec.visits] as const] : [])));
-        const hostTabId = Array.match(tabs, { onEmpty: () => -1, onNonEmpty: (present) => present[hostIndex % present.length]?.id ?? -1 });
-        const ordered = Rank.recent(tabs, visits, hostTabId);
-
-        assert.strictEqual(ordered.length, tabs.length);
-        if (tabs.length > 0) {
-            assert.strictEqual(ordered[0]?.id, hostTabId);
-        }
-        Array.window(ordered, 2).forEach(([left, right]) => {
-            const leftKey = [left.id === hostTabId, visits[`${left.id}`] ?? 0, left.lastAccessed, left.id] as const;
-            const rightKey = [right.id === hostTabId, visits[`${right.id}`] ?? 0, right.lastAccessed, right.id] as const;
-            assert.isTrue(RECENT_PAIR_ORDER(leftKey, rightKey) <= 0);
-        });
-
-        const rotated = tabs.length === 0 ? tabs : [...tabs.slice(shift % tabs.length), ...tabs.slice(0, shift % tabs.length)].toReversed();
-        assert.deepStrictEqual(Rank.recent(rotated, visits, hostTabId).map(Struct.get('id')), ordered.map(Struct.get('id')));
-    },
-    { arbitrary: { seed: 42 } },
-);
-
-it.prop(
     'computes exact duplicateCount (treating empty URLs as non-duplicates) and otherWindow in Rank.decorate',
     { specs: Schema.Array(TabSpec), hostWindowId: WindowId },
     ({ specs, hostWindowId }) => {
@@ -152,52 +117,6 @@ it.prop(
         });
     },
     { arbitrary: { seed: 107 } },
-);
-
-it.prop(
-    'enforces all 7 grammar scopes and index/search parity across arbitrary tab pools',
-    { specs: Schema.Array(TabSpec), hostWindowId: WindowId },
-    ({ specs, hostWindowId }) => {
-        const open = buildTabs(specs);
-        const closed = [makeClosed('s-1', 'Closed Spec', 'https://closed.example/spec'), makeClosed('s-2', 'Closed Notes', 'https://closed.example/notes')];
-        const source = { open, closed, hostWindowId };
-        const indexed = Rank.index(source);
-
-        const openScopes = [
-            ['/w', (entry: typeof Rank.Entry.cases.Open.Type) => !entry.otherWindow],
-            ['/a', ({ tab }: typeof Rank.Entry.cases.Open.Type) => tab.audible || tab.muted],
-            ['/p', ({ tab }: typeof Rank.Entry.cases.Open.Type) => tab.pinned],
-            ['/g', ({ tab }: typeof Rank.Entry.cases.Open.Type) => tab.groupId !== Rank.TAB_GROUP_ID_NONE],
-            ['/dup', ({ duplicateCount }: typeof Rank.Entry.cases.Open.Type) => duplicateCount > 1],
-            ['/z', ({ tab }: typeof Rank.Entry.cases.Open.Type) => tab.asleep],
-        ] as const;
-
-        openScopes.forEach(([prefix, predicate]) => {
-            const fromQuery = Rank.query(indexed, prefix);
-            const fromSearch = Rank.search(source, prefix);
-            assert.deepStrictEqual(
-                fromQuery.map(({ entry }) => Rank.entryKey(entry)),
-                fromSearch.map(({ entry }) => Rank.entryKey(entry)),
-            );
-            const matchedIds = fromQuery.flatMap(({ entry }) => (Rank.Entry.guards.Open(entry) ? [entry.tab.id] : [])).toSorted(Number.Order);
-            assert.deepStrictEqual(matchedIds, expectedOpenIds(open, hostWindowId, predicate));
-        });
-
-        const intersected = Rank.query(indexed, '/w /p')
-            .flatMap(({ entry }) => (Rank.Entry.guards.Open(entry) ? [entry.tab.id] : []))
-            .toSorted(Number.Order);
-        assert.deepStrictEqual(
-            intersected,
-            expectedOpenIds(open, hostWindowId, (entry) => !entry.otherWindow && entry.tab.pinned),
-        );
-
-        const closedHits = Rank.query(indexed, '/c');
-        assert.deepStrictEqual(
-            closedHits.map(({ entry }) => Rank.entryKey(entry)),
-            ['closed:s-1', 'closed:s-2'],
-        );
-    },
-    { arbitrary: { seed: 314 } },
 );
 
 it('matches field aliases (t:, h:, site:, domain:, g:, group:, u:, url:) and folds diacritics', () => {

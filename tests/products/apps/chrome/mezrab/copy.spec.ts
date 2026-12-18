@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { type BrowserContext, expect, type Page } from '@playwright/test';
-import type { Extension } from '@rasm/testing/playwright/extension';
+import type { ChromeExtension } from '@rasm/testing/playwright/extension/chrome-extension';
+import { PageActions } from '@rasm/testing/playwright/extension/page-actions';
 import { Schema } from 'effect';
 import { it } from '#/fixtures';
 
@@ -10,7 +11,7 @@ import { it } from '#/fixtures';
 interface Reached {
     readonly tab: Page;
     readonly context: BrowserContext;
-    readonly extension: Extension;
+    readonly extension: ChromeExtension;
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -26,7 +27,7 @@ const CLEARED = { badge: '', title: messages.action.message } as const;
 it('copies the URL of the tab with its query, fragment, and non-ASCII characters as the URL standard serializes them', async ({ page, open, copied, extension }) => {
     await open('/café/naïve?q=ü&r=a b#ß', '<p>Article</p>');
 
-    await extension.act(page);
+    await PageActions.act(extension, page);
 
     await expect.poll(copied).toBe('https://page.test/caf%C3%A9/na%C3%AFve?q=%C3%BC&r=a%20b#%C3%9F');
 });
@@ -35,7 +36,7 @@ it('copies on the first action after its service worker stopped', async ({ page,
     await open('/after-idle', '<p>Idle</p>');
     await extension.stop();
 
-    await extension.act(page);
+    await PageActions.act(extension, page);
 
     await expect.poll(copied).toBe('https://page.test/after-idle');
 });
@@ -66,17 +67,17 @@ it('copies on the first action after its service worker stopped', async ({ page,
 ).forEach(({ where, reason, badge, clipboard, reach }) =>
     it(`leaves ${clipboard} on the clipboard and marks the toolbar button with ${badge} and the ${reason} reason until the tab loads another page on ${where}`, async ({ page, context, open, copied, extension }) => {
         await open('/before', '<p>Before</p>');
-        await extension.act(page);
+        await PageActions.act(extension, page);
         await expect.poll(copied).toBe(BEFORE);
         const tab = await context.newPage();
         await reach({ tab, context, extension });
 
-        await extension.act(tab);
+        await PageActions.act(extension, tab);
 
-        await expect.poll(() => extension.toolbar(tab)).toStrictEqual({ badge, title: messages[reason].message });
+        await expect.poll(() => PageActions.toolbar(extension, tab)).toStrictEqual({ badge, title: messages[reason].message });
         await expect(tab.locator('mezrab-toast')).toHaveCount(0);
         await tab.goto('https://page.test/after');
-        await expect.poll(() => extension.toolbar(tab)).toStrictEqual(CLEARED);
+        await expect.poll(() => PageActions.toolbar(extension, tab)).toStrictEqual(CLEARED);
         await page.bringToFront();
         expect(await copied()).toBe(clipboard);
     }),

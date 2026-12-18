@@ -288,6 +288,7 @@ Improving, pruning, or grading a suite runs in order, and a grade ends at step 3
 2. Tally: one mutation run over `<crate>` with `-- --no-fail-fast`, its missed mutants and the mutants each test catches kept
 3. Judge: each test by its oracle source, partition, caught mutants, and kind, each partition no test holds listed beside them
 4. Delete: tests of a Delete kind or with no partition or catch of their own, with each fixture, snapshot, override, and helper only they read
-5. Rebuild: Weak and Blind negative tests on the exact value or variant, Ignored tests in a profile that runs them, Coupled and Costly tests at an interface callers use, Flaky tests with their uncontrolled input as a parameter or controlled double
-6. Raise: each form a `[FOUND]` column names to the form beside it, and tests differing in data alone to rows
-7. Strengthen: a test from its source for each Vacuous test and unheld partition, then a case or a verdict for each missed mutant
+5. Rebuild: Weak and Blind negative tests on the exact value or variant, Ignored tests in a profile that runs them
+6. Isolate: Coupled and Costly tests at an interface callers use, Flaky tests with their uncontrolled input as a parameter or controlled double
+7. Raise: each form a `[FOUND]` column names to the form beside it, and tests differing in data alone to rows
+8. Strengthen: a test from its source for each Vacuous test and unheld partition, then a case or a verdict for each missed mutant

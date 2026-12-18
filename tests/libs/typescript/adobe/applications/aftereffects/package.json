@@ -3,6 +3,9 @@
     "private": true,
     "description": "@rasm/aftereffects suites over declarations and scoped host behavior",
     "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "devDependencies": {
         "@adobe-uxp-types/uxp": "catalog:",
         "@effect/vitest": "catalog:",

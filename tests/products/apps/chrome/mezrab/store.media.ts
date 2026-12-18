@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import mezrab from '@rasm/mezrab/package.json' with { type: 'json' };
-import type { Extension } from '@rasm/testing/playwright/extension';
+import type { ChromeExtension } from '@rasm/testing/playwright/extension/chrome-extension';
+import { PageActions } from '@rasm/testing/playwright/extension/page-actions';
 import { StoreMedia } from '@rasm/testing/playwright/store-media';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -15,7 +16,7 @@ const JOURNAL = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const shareable = ({ page, extension }: { readonly page: Page; readonly extension: Extension }) => extension.evaluate(page, 'navigator.canShare = () => true; navigator.share = () => Promise.resolve();').then(() => extension.act(page));
+const shareable = ({ page, extension }: { readonly page: Page; readonly extension: ChromeExtension }) => PageActions.evaluate(extension, page, 'navigator.canShare = () => true; navigator.share = () => Promise.resolve();').then(() => PageActions.act(extension, page));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

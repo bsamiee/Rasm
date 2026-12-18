@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test';
-import { Extension } from '@rasm/testing/playwright/extension';
+import { ChromeExtension } from '@rasm/testing/playwright/extension/chrome-extension';
+import { PageActions } from '@rasm/testing/playwright/extension/page-actions';
 import { Effect, Exit, Formatter, Scope } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -16,12 +17,12 @@ const SETTLE = { resolved: 'globalThis.pending.at(-1).resolve()', rejected: "glo
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isolate = ({ page, extension }: { readonly page: Page; readonly extension: Extension }, expression: string) =>
-    Effect.all([Effect.promise(() => extension.act(page)), Effect.promise(() => expect(page.getByRole('status')).toBeVisible()), Effect.promise(() => extension.evaluate(page, expression))], { discard: true });
+const isolate = ({ page, extension }: { readonly page: Page; readonly extension: ChromeExtension }, expression: string) =>
+    Effect.all([Effect.promise(() => PageActions.act(extension, page)), Effect.promise(() => expect(page.getByRole('status')).toBeVisible()), Effect.promise(() => PageActions.evaluate(extension, page, expression))], { discard: true });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = Extension.test.extend<{
+const it = ChromeExtension.test.extend<{
     readonly open: (path: string, body: string, headers?: Record<string, string>) => Promise<void>;
     readonly copied: () => Promise<string>;
     readonly toast: Locator;
@@ -60,8 +61,8 @@ const it = Extension.test.extend<{
     isolated: ({ page, extension }, use) => use((expression) => Effect.runPromise(isolate({ page, extension }, expression))),
     armed: ({ page, extension, toast }, use) =>
         use((stub) => isolate({ page, extension }, STUB[stub]).pipe(Effect.andThen(Effect.promise(() => toast.evaluate((element) => (element instanceof HTMLElement ? element.hidePopover() : undefined)))), Effect.andThen(Effect.promise(() => expect(page.locator('mezrab-toast')).toHaveCount(0))), Effect.runPromise)),
-    shares: ({ page, extension }, use) => use(() => extension.evaluate(page, 'globalThis.shares')),
-    settle: ({ page, extension }, use) => use((outcome) => Effect.promise(() => expect.poll(() => extension.evaluate(page, 'globalThis.pending.length')).toBe(1)).pipe(Effect.andThen(Effect.promise(() => extension.evaluate(page, SETTLE[outcome]))), Effect.runPromise)),
+    shares: ({ page, extension }, use) => use(() => PageActions.evaluate(extension, page, 'globalThis.shares')),
+    settle: ({ page, extension }, use) => use((outcome) => Effect.promise(() => expect.poll(() => PageActions.evaluate(extension, page, 'globalThis.pending.length')).toBe(1)).pipe(Effect.andThen(Effect.promise(() => PageActions.evaluate(extension, page, SETTLE[outcome]))), Effect.runPromise)),
     setting: ({ context, page }, use) => {
         const scope = Scope.makeUnsafe();
         const settings = context.newPage().then((tab) => tab.goto('chrome://settings').then(() => tab));

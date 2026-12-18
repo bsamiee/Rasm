@@ -2,7 +2,7 @@ import { assert, it } from '@effect/vitest';
 import { Completion } from '@rasm/extendscript/completion';
 import { bundleScript } from '@rasm/extendscript/vite';
 import { DoScriptEnvelope } from '@rasm/indesign/scripting/do-script';
-import { UxpHostFixture } from '@rasm/testing/adobe/uxp-host';
+import { ScriptVm } from '@rasm/testing/adobe/script-vm';
 import { Cause, Context, Effect, Formatter, Function, Layer, Option, Record, Result, Schema } from 'effect';
 import { vi } from 'vitest';
 
@@ -38,7 +38,7 @@ const scripted = Effect.fnUntraced(function* (body: string, ran: (step: () => vo
         UserInteractionLevels: { NEVER_INTERACT: 'NEVER_INTERACT' },
     };
     const uxp = { script: { setResult } };
-    const { result } = yield* UxpHostFixture.runVm(`const original = () => 'previous stack'; Error.prepareStackTrace = original;\n${DoScriptEnvelope.wrap(`(function body() {\n${body}\n})`, host, LABEL)}\nError.prepareStackTrace === original;`, {
+    const { result } = yield* ScriptVm.run(`const original = () => 'previous stack'; Error.prepareStackTrace = original;\n${DoScriptEnvelope.wrap(`(function body() {\n${body}\n})`, host, LABEL)}\nError.prepareStackTrace === original;`, {
         sandbox: { require: (id: string) => Record.get<string, unknown>(denied ? { uxp } : { uxp, indesign }, id).pipe(Option.getOrThrowWith(() => new Error(`Cannot find module '${id}'`))) },
     });
     const answers = yield* Effect.forEach(setResult.mock.calls, ([reply]) => decodeReply(reply));

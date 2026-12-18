@@ -4,7 +4,7 @@ import { it } from '#/fixtures';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it('filters across all 7 grammar scopes, ranks multi-field matches, and folds diacritics', async ({ page, context, fixtures, extension, openSite, openOverlay }) => {
+it('filters across all 7 grammar scopes, ranks multi-field matches, and folds diacritics', async ({ page, context, origins, extension, openSite, openOverlay }) => {
     const doomed = await openSite('https://archive.example/report', 'Archived Report');
     await doomed.close();
 
@@ -32,7 +32,7 @@ it('filters across all 7 grammar scopes, ranks multi-field matches, and folds di
     const [otherPage] = await Promise.all([context.waitForEvent('page'), worker.evaluate(() => browser.windows.create({ url: 'https://other-win.example/', focused: false }))]);
     await expect(otherPage).toHaveTitle('Other Window');
 
-    await page.goto(fixtures.url('/'));
+    await page.goto(origins.url('/'));
     await page.bringToFront();
 
     const panel = await openOverlay(page, 'action');
@@ -61,9 +61,9 @@ it('filters across all 7 grammar scopes, ranks multi-field matches, and folds di
     await checkScope('/w cafe', 'Café Espresso Guide');
 });
 
-it('shows zero-shift overflow counters and pages cleanly across more than 5 tabs', async ({ page, fixtures, openSite, openOverlay }) => {
+it('shows zero-shift overflow counters and pages cleanly across more than 5 tabs', async ({ page, origins, openSite, openOverlay }) => {
     await Effect.forEach(Array.range(1, 7), (index) => Effect.promise(() => openSite(`https://slot-${index}.example/`, `Slot ${index}`)), { discard: true }).pipe(Effect.runPromise);
-    await page.goto(fixtures.url('/'));
+    await page.goto(origins.url('/'));
     await page.bringToFront();
 
     const panel = await openOverlay(page, 'action');

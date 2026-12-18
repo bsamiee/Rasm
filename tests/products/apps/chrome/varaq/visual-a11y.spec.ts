@@ -1,6 +1,7 @@
 import { AxeBuilder } from '@axe-core/playwright';
 import { expect, type Frame, type Page } from '@playwright/test';
 import { Color } from '@rasm/color/color';
+import { PageActions } from '@rasm/testing/playwright/extension/page-actions';
 import { Accessibility } from '@rasm/testing/web/accessibility';
 import { Result, Schema, Struct } from 'effect';
 import { it } from '#/fixtures';
@@ -51,10 +52,10 @@ const auditOverlayAndFrame = async (page: Page, frame: Frame, translucent: reado
         { colorScheme: 'light', backdrop: '#000000' },
     ] as const
 ).forEach(({ colorScheme, backdrop }) =>
-    it(`has accessible ${colorScheme} glass over ${backdrop} and an accessible toolbar popup`, async ({ page, fixtures, openSite, openOverlay, openPopup, dismissOverlay, monolith }) => {
+    it(`has accessible ${colorScheme} glass over ${backdrop} and an accessible toolbar popup`, async ({ page, origins, openSite, openOverlay, openPopup, dismissOverlay, monolith }) => {
         await openSite('https://docs.example/a11y', 'Accessibility Guide');
         await page.emulateMedia({ colorScheme });
-        await page.goto(fixtures.url('/'));
+        await page.goto(origins.url('/'));
         await page.evaluate((color) => {
             document.documentElement.style.backgroundColor = color;
         }, backdrop);
@@ -125,9 +126,9 @@ const auditOverlayAndFrame = async (page: Page, frame: Frame, translucent: reado
     }),
 );
 
-it('honors reduced-motion, reduced-transparency, prefers-contrast, forced-colors, and RTL without axe violations', async ({ page, fixtures, extension, openSite, openOverlay, monolith }) => {
+it('honors reduced-motion, reduced-transparency, prefers-contrast, forced-colors, and RTL without axe violations', async ({ page, origins, openSite, openOverlay, monolith }) => {
     await openSite('https://rtl.example/ar', 'Arabic Layout Sample');
-    await page.goto(fixtures.url('/'));
+    await page.goto(origins.url('/'));
     await page.bringToFront();
 
     const panel = await openOverlay(page, 'action');
@@ -136,7 +137,7 @@ it('honors reduced-motion, reduced-transparency, prefers-contrast, forced-colors
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await expect(panel.locator('.card').first()).toHaveCSS('transition-duration', '0s');
 
-    await extension.emulateReducedTransparency(page, true);
+    await PageActions.emulateReducedTransparency(page, true);
     await expect.poll(appearance).toMatchObject({ opaque: true, backdropFilter: 'none' });
     await expect
         .poll(() =>
@@ -146,7 +147,7 @@ it('honors reduced-motion, reduced-transparency, prefers-contrast, forced-colors
                 .evaluate((el) => getComputedStyle(el, '::before').backdropFilter),
         )
         .toBe('none');
-    await extension.emulateReducedTransparency(page, false);
+    await PageActions.emulateReducedTransparency(page, false);
 
     await page.emulateMedia({ contrast: 'more' });
     await expect.poll(appearance).toMatchObject({ opaque: true, borderStyle: 'solid', backdropFilter: 'none' });

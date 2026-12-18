@@ -1,5 +1,6 @@
 import { expect, type Frame, type Page } from '@playwright/test';
-import type { Extension } from '@rasm/testing/playwright/extension';
+import type { ChromeExtension } from '@rasm/testing/playwright/extension/chrome-extension';
+import { PageActions } from '@rasm/testing/playwright/extension/page-actions';
 import { StoreMedia } from '@rasm/testing/playwright/store-media';
 import varaq from '@rasm/varaq/package.json' with { type: 'json' };
 import { Array, Effect } from 'effect';
@@ -78,7 +79,7 @@ const markup = ({ title, color, css, body }: (typeof SITES)[number]) =>
 
 // --- [PANEL]
 
-const staged = (drive: (stage: { readonly page: Page; readonly extension: Extension }, panel: Frame) => Effect.Effect<unknown>) => (stage: { readonly page: Page; readonly extension: Extension }) =>
+const staged = (drive: (stage: { readonly page: Page; readonly extension: ChromeExtension }, panel: Frame) => Effect.Effect<unknown>) => (stage: { readonly page: Page; readonly extension: ChromeExtension }) =>
     Effect.gen(function* () {
         const { page, extension } = stage;
         const context = page.context();
@@ -120,11 +121,11 @@ const staged = (drive: (stage: { readonly page: Page; readonly extension: Extens
                 }),
             { discard: true },
         );
-        const [panel] = yield* Effect.all([Effect.promise(() => page.waitForEvent('framenavigated', (frame) => frame.url().startsWith(`chrome-extension://${extension.id}/`))), Effect.promise(() => extension.command('cycle-forward', page))], { concurrency: 'unbounded' });
+        const [panel] = yield* Effect.all([Effect.promise(() => page.waitForEvent('framenavigated', (frame) => frame.url().startsWith(`chrome-extension://${extension.id}/`))), Effect.promise(() => PageActions.command(extension, 'cycle-forward', page))], { concurrency: 'unbounded' });
         yield* Effect.promise(() => expect(panel.locator('.query-input')).toBeFocused());
         yield* Effect.promise(() => expect(panel.locator('.telemetry-count')).toContainText(`/${SITES.length}`));
         yield* drive(stage, panel);
-        yield* Effect.all([Effect.promise(() => expect.poll(() => panel.evaluate('document.getAnimations().length')).toBe(0)), Effect.promise(() => expect.poll(() => extension.evaluate(page, "browser.dom.openOrClosedShadowRoot(document.querySelector('varaq-switcher')).getAnimations().length")).toBe(0))]);
+        yield* Effect.all([Effect.promise(() => expect.poll(() => panel.evaluate('document.getAnimations().length')).toBe(0)), Effect.promise(() => expect.poll(() => PageActions.evaluate(extension, page, "browser.dom.openOrClosedShadowRoot(document.querySelector('varaq-switcher')).getAnimations().length")).toBe(0))]);
         yield* Effect.promise(() => expect(panel.locator('.card[aria-selected="true"] canvas[data-status="loaded"]')).toBeVisible());
         yield* Effect.promise(() => expect(panel.locator('.card:not(:has(canvas[data-status="loaded"]))')).toHaveCount(0));
         yield* Effect.promise(() => StoreMedia.ready(panel));

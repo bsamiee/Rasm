@@ -1,6 +1,6 @@
 import { Specifier } from '@rasm/object-model/specifier';
 import { PremierePro } from '@rasm/premierepro/scripting/application';
-import { UxpHostFixture } from '@rasm/testing/adobe/uxp-host';
+import { Uxp } from '@rasm/testing/adobe/uxp';
 import { Deferred, Effect, Function, Layer, Path, Record } from 'effect';
 import { vi } from 'vitest';
 
@@ -74,7 +74,7 @@ const Fixture = {
         const ready = Deferred.makeUnsafe<void>();
         const constants = options.constants ?? Constants;
         const names = [...Record.values(constants.ProjectEvent), ...Record.values(constants.SequenceEvent)];
-        const emitter: EventTarget & { readonly listenerCount: (name?: string) => number } = UxpHostFixture.makeEmitter({
+        const emitter: EventTarget & { readonly listenerCount: (name?: string) => number } = Uxp.makeEmitter({
             onAdd: () => {
                 if (names.every((name) => emitter.listenerCount(String(name)) > 0)) {
                     Deferred.doneUnsafe(ready, Effect.void);
@@ -90,14 +90,7 @@ const Fixture = {
         };
         const getActiveProject = options.activeProject ?? (() => Promise.resolve(project));
         const module = { Project: { getActiveProject }, Exporter: { exportSequenceFrame }, EventManager, Constants: constants };
-        return {
-            sequences,
-            exportSequenceFrame,
-            emitter,
-            ready: Deferred.await(ready),
-            listeners: EventManager,
-            run: <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provide(PremierePro.make.pipe(Layer.effect(PremierePro), Layer.merge(Path.layer))), UxpHostFixture.withHostRequire({ premierepro: module })),
-        };
+        return { sequences, exportSequenceFrame, emitter, ready: Deferred.await(ready), listeners: EventManager, run: <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provide(PremierePro.make.pipe(Layer.effect(PremierePro), Layer.merge(Path.layer))), Uxp.withRequire({ premierepro: module })) };
     },
     requested: Specifier.parse,
     WRITTEN: { name: 'rendered.png', nativePath: '/private/var/folders/plugin-temp/rendered.png' } as const,

@@ -1,11 +1,13 @@
 import { expect } from '@playwright/test';
+import { Messages } from '@rasm/testing/playwright/extension/messages';
+import { PageActions } from '@rasm/testing/playwright/extension/page-actions';
 import { it } from '#/fixtures';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it('opens cold after service-worker stop and opens warm after cancel', async ({ page, fixtures, extension, openSite, openOverlay, dismissOverlay }) => {
+it('opens cold after service-worker stop and opens warm after cancel', async ({ page, origins, extension, openSite, openOverlay, dismissOverlay }) => {
     await openSite('https://alpha.example/one', 'Alpha One');
-    await page.goto(fixtures.url('/'));
+    await page.goto(origins.url('/'));
     await page.bringToFront();
     await page.getByRole('textbox', { name: 'Input' }).focus();
     await extension.stop();
@@ -19,9 +21,9 @@ it('opens cold after service-worker stop and opens warm after cancel', async ({ 
     await expect(warm.locator('.card[aria-selected="true"] .card-title')).toHaveText('Alpha One');
 });
 
-it('keeps the active overlay when a port without a session sends cancel', async ({ page, fixtures, openSite, openOverlay, dismissOverlay }) => {
+it('keeps the active overlay when a port without a session sends cancel', async ({ page, origins, openSite, openOverlay, dismissOverlay }) => {
     await openSite('https://atlas.example/', 'Atlas Map');
-    await page.goto(fixtures.url('/'));
+    await page.goto(origins.url('/'));
     await page.bringToFront();
     const panel = await openOverlay(page, 'action');
 
@@ -38,14 +40,14 @@ it('keeps the active overlay when a port without a session sends cancel', async 
     await dismissOverlay(page);
 });
 
-it('opens latched when the toolbar action wakes a stopped service worker and again while it runs', async ({ page, fixtures, extension, openSite, actionPopup, waitOverlay, openOverlay, dismissOverlay }) => {
+it('opens latched when the toolbar action wakes a stopped service worker and again while it runs', async ({ page, origins, extension, openSite, actionPopup, waitOverlay, openOverlay, dismissOverlay }) => {
     await openSite('https://wake.example/', 'Wake Peer');
-    await page.goto(fixtures.url('/'));
+    await page.goto(origins.url('/'));
     await page.bringToFront();
     await expect.poll(actionPopup).toBe('');
     await extension.stop();
 
-    await extension.act(page);
+    await PageActions.act(extension, page);
     const woken = await waitOverlay(page);
     await expect(woken.locator('.monolith')).toHaveAttribute('data-latched', 'true');
     await expect(woken.locator('.card[aria-selected="true"] .card-title')).toHaveText('Wake Peer');
@@ -57,11 +59,11 @@ it('opens latched when the toolbar action wakes a stopped service worker and aga
     await dismissOverlay(page);
 });
 
-it('steps once per press through tabs in visit order when tab switches and presses arrive back-to-back', async ({ page, fixtures, extension, openSite, waitOverlay, dismissOverlay }) => {
+it('steps once per press through tabs in visit order when tab switches and presses arrive back-to-back', async ({ page, origins, extension, openSite, waitOverlay, dismissOverlay }) => {
     await openSite('https://one.example/', 'Tab One');
     await openSite('https://two.example/', 'Tab Two');
     await openSite('https://three.example/', 'Tab Three');
-    await page.goto(fixtures.url('/'));
+    await page.goto(origins.url('/'));
 
     const worker = await extension.liveWorker();
     await worker.evaluate(
@@ -73,25 +75,25 @@ it('steps once per press through tabs in visit order when tab switches and press
                 ? Promise.all([Reflect.apply(dispatch, browser.commands.onCommand, ['cycle-forward', switched.at(-1)]), Reflect.apply(dispatch, browser.commands.onCommand, ['cycle-forward', switched.at(-1)])])
                 : Promise.reject(new TypeError('browser.commands.onCommand.dispatch is unavailable'));
         },
-        ['https://one.example/', 'https://two.example/', fixtures.url('/')],
+        ['https://one.example/', 'https://two.example/', origins.url('/')],
     );
 
     const panel = await waitOverlay(page);
-    await expect(panel.locator('.card-title').filter({ hasNotText: 'about:blank' })).toHaveText(['Fixture', 'Tab Two', 'Tab One', 'Tab Three']);
+    await expect(panel.locator('.card-title').filter({ hasNotText: 'about:blank' })).toHaveText(['Origin', 'Tab Two', 'Tab One', 'Tab Three']);
     await expect(panel.locator('.card[aria-selected="true"] .card-title')).toHaveText('Tab One');
 
-    await extension.command('cycle-forward', page);
+    await PageActions.command(extension, 'cycle-forward', page);
     await expect(panel.locator('.card[aria-selected="true"] .card-title')).toHaveText('Tab Three');
     await dismissOverlay(page);
 });
 
-it('switches straight to the previous tab without revealing the panel when the modifier is released before it draws', async ({ page, fixtures, extension, openSite, activeTabUrl }) => {
+it('switches straight to the previous tab without revealing the panel when the modifier is released before it draws', async ({ page, origins, extension, openSite, activeTabUrl }) => {
     await openSite('https://previous.example/', 'Previous Tab');
-    await page.goto(fixtures.url('/'));
+    await page.goto(origins.url('/'));
     await page.bringToFront();
 
-    await extension.messages.watch();
-    await extension.messages.clear();
+    await Messages.watch(extension);
+    await Messages.clear(extension);
     await page.evaluate(() => {
         const mounted = new MutationObserver(() => {
             if (document.querySelector('varaq-switcher') !== null) {
@@ -101,17 +103,17 @@ it('switches straight to the previous tab without revealing the panel when the m
         });
         mounted.observe(document.documentElement, { childList: true });
     });
-    await extension.command('cycle-forward', page);
+    await PageActions.command(extension, 'cycle-forward', page);
 
     await expect.poll(activeTabUrl).toBe('https://previous.example/');
-    const told = await extension.messages.list();
+    const told = await Messages.list(extension);
     expect(told.flatMap(({ kind, channel, payload }) => (kind === 'port-out' && channel === 'varaq-host' ? [payload] : []))).toStrictEqual([expect.objectContaining({ _tag: 'Open', reveal: false }), expect.objectContaining({ _tag: 'Close' })]);
 });
 
-it('transitions Hold to Latched on typing, stays Latched with focus on delete-all, cancels on 1 Escape, and unlatches on Alt+Tab', async ({ page, fixtures, openSite, openOverlay, dismissOverlay, waitClosed, activeTabUrl }) => {
+it('transitions Hold to Latched on typing, stays Latched with focus on delete-all, cancels on 1 Escape, and unlatches on Alt+Tab', async ({ page, origins, openSite, openOverlay, dismissOverlay, waitClosed, activeTabUrl }) => {
     await openSite('https://atlas.example/', 'Atlas Map');
     await openSite('https://beacon.example/', 'Beacon Log');
-    await page.goto(fixtures.url('/'));
+    await page.goto(origins.url('/'));
     await page.bringToFront();
 
     const panel = await openOverlay(page);
@@ -128,7 +130,7 @@ it('transitions Hold to Latched on typing, stays Latched with focus on delete-al
     await expect(panel.locator('.query-input')).toBeFocused();
 
     await dismissOverlay(page);
-    expect(await activeTabUrl()).toBe(fixtures.url('/'));
+    expect(await activeTabUrl()).toBe(origins.url('/'));
 
     const latched = await openOverlay(page, 'action');
     await expect(latched.locator('.monolith')).toHaveAttribute('data-latched', 'true');
@@ -141,9 +143,9 @@ it('transitions Hold to Latched on typing, stays Latched with focus on delete-al
     await expect.poll(activeTabUrl).toBe('https://atlas.example/');
 });
 
-it('relays keyup release from a cross-origin subframe to commit the selected tab', async ({ page, fixtures, openSite, openOverlay, waitClosed, activeTabUrl }) => {
+it('relays keyup release from a cross-origin subframe to commit the selected tab', async ({ page, origins, openSite, openOverlay, waitClosed, activeTabUrl }) => {
     await openSite('https://peer.example/', 'Peer Destination');
-    await page.goto(fixtures.url('/cross-origin-frame'));
+    await page.goto(origins.url('/cross-origin-frame'));
     await page.bringToFront();
     const input = page.frameLocator('#cross-origin').getByRole('textbox', { name: 'Inner' });
     await input.click();
@@ -155,12 +157,12 @@ it('relays keyup release from a cross-origin subframe to commit the selected tab
     await expect.poll(activeTabUrl).toBe('https://peer.example/');
 });
 
-it('handles Backspace and Ctrl+W heir-on-remove, Ctrl+M/P/D/S tab actions, Cmd/Ctrl+1..9 jump, and Cmd/Ctrl+K Action Sheet', async ({ page, fixtures, extension, openSite, openOverlay, waitClosed, activeTabUrl }) => {
+it('handles Backspace and Ctrl+W heir-on-remove, Ctrl+M/P/D/S tab actions, Cmd/Ctrl+1..9 jump, and Cmd/Ctrl+K Action Sheet', async ({ page, origins, extension, openSite, openOverlay, waitClosed, activeTabUrl }) => {
     const t1 = await openSite('https://first.example/', 'First Tab');
     await openSite('https://second.example/', 'Second Tab');
     const t3 = await openSite('https://third.example/', 'Third Tab');
     const t4 = await openSite('https://fourth.example/', 'Fourth Tab');
-    await page.goto(fixtures.url('/'));
+    await page.goto(origins.url('/'));
     await page.bringToFront();
 
     const panel = await openOverlay(page);
@@ -195,7 +197,7 @@ it('handles Backspace and Ctrl+W heir-on-remove, Ctrl+M/P/D/S tab actions, Cmd/C
 
     await panel.locator('.query-input').dispatchEvent('keydown', { key: '1', ctrlKey: true });
     await waitClosed(page);
-    expect(await activeTabUrl()).toBe(fixtures.url('/'));
+    expect(await activeTabUrl()).toBe(origins.url('/'));
 
     const worker = await extension.liveWorker();
     expect(t1.isClosed()).toBe(false);
@@ -204,10 +206,10 @@ it('handles Backspace and Ctrl+W heir-on-remove, Ctrl+M/P/D/S tab actions, Cmd/C
     expect(total).toBeGreaterThanOrEqual(4);
 });
 
-it('keeps the selection on a tab Chrome replaces while the switcher is open', async ({ page, fixtures, extension, openSite, openOverlay }) => {
+it('keeps the selection on a tab Chrome replaces while the switcher is open', async ({ page, origins, extension, openSite, openOverlay }) => {
     await openSite('https://kept.example/', 'Kept Tab');
     await openSite('https://swapped.example/', 'Swapped Tab');
-    await page.goto(fixtures.url('/'));
+    await page.goto(origins.url('/'));
     await page.bringToFront();
 
     const panel = await openOverlay(page, 'action');
@@ -221,11 +223,11 @@ it('keeps the selection on a tab Chrome replaces while the switcher is open', as
     await expect(selected).not.toHaveAttribute('id', `card-tab:${removed}`);
 });
 
-it('toggles Split View with Alt+Enter and restores recently closed tabs via /c', async ({ page, fixtures, extension, openSite, openOverlay, waitClosed, activeTabUrl }) => {
+it('toggles Split View with Alt+Enter and restores recently closed tabs via /c', async ({ page, origins, extension, openSite, openOverlay, waitClosed, activeTabUrl }) => {
     const closedTab = await openSite('https://closed-doc.example/notes', 'Closed Notes');
     await closedTab.close();
     await openSite('https://split-peer.example/', 'Split Peer');
-    await page.goto(fixtures.url('/'));
+    await page.goto(origins.url('/'));
     await page.bringToFront();
 
     const worker = await extension.liveWorker();
