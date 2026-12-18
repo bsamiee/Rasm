@@ -542,8 +542,10 @@ class LayerStackExtension(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 reach=Some(lambda context: root_in(bpy.types.Scene, context).bind(lambda scene: stacking.head(scene).to_option()).map(lambda held: held[1])),
             ),
             active=Some(Member(root=bpy.types.Screen, path=(stacking.view.name, "active"), reach=Some(lambda context: option.of_optional(context.screen)))),
-            cells=tuple(Property(target=Member(root=LayerRow, path=(member,)), keywords={"text": ""}) for member in ("visible", "solo", "matte")),
-            enabled=Some(lambda context, _ui, row: stacking.selected(context).map(lambda found: any(shown.key == row.key for shown, _ in found.record.composited()))),
+            cells=tuple(
+                Property(target=Member(root=LayerRow, path=(member,)), keywords={"text": "", "icon": icon, "toggle": 1})
+                for member, icon in (("visible", "HIDE_OFF"), ("solo", "SOLO_ON"), ("matte", "MOD_MASK"))
+            ),
             keywords={"sort_reverse": True},
             side=(
                 Opens(target=PopupTarget(_ADD_LAYER, PopupKind.MENU), keywords={"text": ""}, icon=Some("ADD")),

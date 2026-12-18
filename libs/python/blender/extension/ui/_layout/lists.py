@@ -356,6 +356,7 @@ def _written(collection: ResolvedMember[bpy.types.CollectionProperty], active: R
     seq.iter(lambda assign: assign())(
         partial(setattr, holder, key, members[index] if index >= 0 else None)
         for members in collection.at(owner, bpy.context).starmap(getattr).to_list()
+        if index < len(members)
         for holder, key in active.at(owner, bpy.context).to_list()
     )
 

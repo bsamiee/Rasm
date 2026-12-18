@@ -30,7 +30,7 @@ from ...data._ids.store import Handle
 from ...data._lifecycle.events import updated
 from ...data._lifecycle.identity import Identity, Key
 from ...data._lifecycle.registration import Acquisitions, Handler
-from ...data._rna.conditions import Setting
+from ...data._rna.conditions import Present, Setting
 from ...data._rna.descriptors import Descriptor, written
 from ...data._rna.paths import rooted
 from ...data._rna.snapshots import Snapshot
@@ -38,7 +38,7 @@ from ...nodes._desired import Graph
 from ...ui._drawing.handlers import Drawing, Overlay, Signal
 from ...ui._elements.menus import Append
 from ...ui._layout.members import Member
-from ...ui._layout.rows import OperatorButton, Property, Row
+from ...ui._layout.rows import Layout, OperatorButton, Property, Row
 from ...ui._layout.sections import Section
 from ...ui._layout.values import Store
 from ...ui._resources.theme import Metrics
@@ -56,6 +56,7 @@ from .thumbnails import Cell, NODE_STATES, NODE_TEXTURES, NodeThumbnails, Thumbn
 
 _SUFFIX: Final = ".exr"
 _SUFFIXES: Final[tuple[str, *tuple[str, ...]]] = (_SUFFIX, *(suffix for row in Format.writable() for suffix in row.suffixes))
+_ACTIVE_NODE: Final = Member(root=bpy.types.SpaceNodeEditor, path=("edit_tree", "nodes", "active"))
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -88,27 +89,28 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def toggle(self) -> Operator[Empty]:
         """Command toggling node editor thumbnails."""
-        return Operator(form=Empty, options=frozenset(), run=self.toggle_node_previews)
+        return Operator(form=Empty, options=frozenset(), condition=Some(self.condition), run=self.toggle_node_previews)
 
     @cached_property
     def enlarge(self) -> Operator[Empty]:
         """Command toggling the larger active node thumbnail."""
-        return Operator(form=Empty, options=frozenset(), run=self.enlarge_node_preview)
+        return Operator(form=Empty, options=frozenset(), condition=Some(self.condition), run=self.enlarge_node_preview)
 
     @cached_property
     def refresh(self) -> Operator[Empty]:
         """Command rendering every thumbnail again."""
-        return Operator(form=Empty, options=frozenset(), run=self.refresh_node_previews)
+        return Operator(form=Empty, options=frozenset(), condition=Some(self.condition), run=self.refresh_node_previews)
 
     @cached_property
     def clear(self) -> Operator[Empty]:
         """Command removing cached and stored thumbnails."""
-        return Operator(form=Empty, options=frozenset(), run=self.clear_node_previews)
+        return Operator(form=Empty, options=frozenset(), condition=Some(self.condition), run=self.clear_node_previews)
 
     @cached_property
     def export(self) -> Operator[ThumbnailExport]:
         """Command writing the active node thumbnail to an image file."""
-        return Operator(form=ThumbnailExport, options=frozenset(), invoke=Some(Save(extensions=lambda _: _SUFFIXES)), run=self.export_node_preview)
+        active = Present(descriptor=Descriptor.of(_ACTIVE_NODE.root, _ACTIVE_NODE.path, bpy.types.PointerProperty))
+        return Operator(form=ThumbnailExport, options=frozenset(), condition=Some(self.condition & active), invoke=Some(Save(extensions=lambda _: _SUFFIXES)), run=self.export_node_preview)
 
     def flipped(self, call: Call[Empty], change: Callable[[NodePreviews], Outcome[object]]) -> Outcome[Answer]:
         """Writes the change into the preference and refreshes thumbnails."""
@@ -400,21 +402,26 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def section(self, header: tuple[Row, ...] = ()) -> Section:
         """Returns node previews section: the commands and the active node settings."""
-        active = ("edit_tree", "nodes", "active")
+        def enabled(identity: Identity) -> Outcome[tuple[Property, ...]]:
+            member = Member(root=NodePreviews, path=("enabled",), reach=Some(lambda _context: NODE_PREVIEWS.read(identity).to_option()))
+            return Ok((Property(target=member),))
+
         return Section(
             key=self.key,
             header=header,
+            opened=True,
             rows=(
-                *(OperatorButton(target=row) for row in (self.toggle, self.refresh, self.clear, self.export)),
+                Layout(builder=Some(enabled)),
+                *(OperatorButton(target=row) for row in (self.refresh, self.clear, self.export)),
                 Section(
                     key=f"{self.key}_active",
                     title=Some("Active Node"),
+                    holder=Some(_ACTIVE_NODE),
                     store=Some(
                         Store(
                             attachment=SETTING,
-                            host=Some(Member(root=bpy.types.SpaceNodeEditor, path=active)),
                             retention=self.retention,
-                            fields={"output": lambda member: Property(target=member, search=Some(Member(root=bpy.types.SpaceNodeEditor, path=(*active, "outputs"))))},
+                            fields={"output": lambda member: Property(target=member, search=Some(Member(root=bpy.types.Node, path=("outputs",))))},
                         )
                     ),
                 ),
@@ -504,7 +511,7 @@ def _thumbnail(identity: Identity, key: ContentHash) -> Path:
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 
-@Operator.of(Empty, condition=Some(Setting(descriptor=Descriptor(root=bpy.types.SpaceNodeEditor, owner=("edit_tree",), prop=bpy.types.ID.bl_rna.properties["is_editable"]), accepted=(True,))))
+@Operator.of(Empty, condition=Some(NodePreview.condition & Setting(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, ("edit_tree", "is_editable"), bpy.types.BoolProperty))))
 def mark_node_previews(call: Call[Empty]) -> Outcome[Answer]:
     """Toggle the node preview each selected node shows under the Marked scope."""
     match tuple(call.context.selected_nodes):
