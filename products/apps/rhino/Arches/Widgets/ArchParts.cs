@@ -24,7 +24,9 @@ internal static class ArchParts {
         => new(value, (bound, state) => placed(bound, state.Value.Arch, state).Map(static handle => handle.Gripped(static grip => grip with {
             Readout = grip.Readout.Map(readout => {
                 Scalar size = grip.In(WidgetStyleState.Pressed).Max(grip.In(WidgetStyleState.Faulted)).Choose(20d, 17.5d);
-                return new Readout(readout.Runs.Map(run => run is ReadoutRun.Value or ReadoutRun.Field ? run with { Size = Some(size) } : run));
+                return new Readout(readout.Runs.Map(run => run is ReadoutRun.Value or ReadoutRun.Field
+                    ? run with { Size = Some(size), Weight = run.Weight | Some(Font.FontWeight.Medium) }
+                    : run));
             }),
         }) with { Appearance = handle.Appearance with { Feedback = (GuideDrawing.Caught, GuideDrawing.Fault) } }));
 
@@ -236,6 +238,7 @@ internal static class ArchParts {
                         Scaling = new ScaleCurve.Power(-1d), ByLength = false,
                     }, row.Bed, 7, section.Ring.Crown * arch.Length)
                         .Gripped(grip => grip with {
+                            HoverInstance = new Key.Ordinal((uint)row.Index),
                             Shown = Some(grip.Shown.IfNone(1d) * Fits(grip, arch, section.Length / section.Ring.Count, 10d)),
                             Readout = Some(new Readout(new ReadoutRun.Field(count, Scale.Count.Notation), new ReadoutRun.Text(" stones   "),
                                 new ReadoutRun.Field(joint, Scale.Length.Notation) { Accelerator = Some('J') }, new ReadoutRun.Text(" joint"))),
@@ -414,7 +417,7 @@ internal static class ArchParts {
         ((WidgetRole.Readout, Option<uint>.None), new WidgetStyle {
             Ink = Some<WidgetPaint>(GuideDrawing.Ink), Stroke = Some<WidgetPaint>(GuideDrawing.Caught), Width = Some<Scalar>(0d), Reveal = WidgetReveal.Engaged,
             Fill = GuideDrawing.Wash(new ColorBinding.Inherit(new ThemeKey.Ground(), []), 0.72d, 0.58d),
-            FontSize = Some<Scalar>(12d), Inset = new Vector2d(5d, 3d), Gap = 24d, Shadow = new WidgetShadow(Vector2d.Zero, 0d, 0d),
+            FontSize = Some<Scalar>(12d), Weight = Font.FontWeight.Normal, Inset = new Vector2d(5d, 3d), Gap = 24d, Shadow = new WidgetShadow(Vector2d.Zero, 0d, 0d),
             States = HashMap((WidgetStyleState.Faulted, new WidgetStyle { Width = Some<Scalar>(0d), Stroke = Some<WidgetPaint>(GuideDrawing.Fault) })),
         }),
         ((WidgetRole.Caught, Option<uint>.None), new WidgetStyle { Ink = Some<WidgetPaint>(GuideDrawing.Caught), Stroke = Some<WidgetPaint>(GuideDrawing.Caught) })));
@@ -427,11 +430,10 @@ internal static class ArchParts {
                 : Widget.Empty);
             Widget menu = !state.Held && state.Value.Draft.IsNone && state.Document.Views.ActiveView is { } view
                 ? ArchMenu.At(state, view.ActiveViewport) : Widget.Empty;
-            Widget inset = (state.Held || state.Hovered.IsSome) && state.Document.Views.ActiveView is { } active
-                ? new ArchDetail(state.Value, active.ActiveViewport).Inspect(state) : Widget.Empty;
             return state.Value.Relatives.IsSome && !state.Held
                 ? menu
-                : parts.Of(state).Styled(s_figures) + menu + outline + Pressure(state) + inset;
+                : parts.Of(state).Styled(s_figures) + menu + outline + Pressure(state)
+                    + (state.Held || state.Hovered.IsSome ? ArchDetail.Inspect(state) : Widget.Empty);
         });
     }
 
