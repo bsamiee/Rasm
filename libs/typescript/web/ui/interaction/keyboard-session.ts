@@ -75,12 +75,10 @@ const KeyboardSession = {
             Effect.map((at) => Event.cases.ArmElapsed.make({ at })),
         ),
     layout: (source: ReadonlyMap<string, string> | Pick<Keyboard, 'getLayoutMap'> = (typeof navigator === 'undefined' ? undefined : navigator.keyboard) ?? ASCII_LAYOUT) => {
-        const map = 'getLayoutMap' in source
-            ? Effect.tryPromise(() => source.getLayoutMap()).pipe(
-                Effect.map((held) => (held.size === 0 ? ASCII_LAYOUT : held)),
-                Effect.orElseSucceed(() => ASCII_LAYOUT),
-            )
-            : Effect.succeed(source);
+        const map =
+            'getLayoutMap' in source
+                ? Effect.promise(() => Promise.try(() => source.getLayoutMap()).then((held) => (held.size === 0 ? ASCII_LAYOUT : held), () => ASCII_LAYOUT))
+                : Effect.succeed(source);
         return Effect.succeed({ map, character: (code: string) => Effect.map(map, (resolved) => Option.fromUndefinedOr(resolved.get(code) ?? ASCII_LAYOUT.get(code))) });
     },
 } as const;
