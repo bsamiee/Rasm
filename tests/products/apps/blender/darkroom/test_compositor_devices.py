@@ -33,7 +33,7 @@ def test_gpu_compositor_matches_cpu_compositor(
     reference = sampler(entries, plate)
     cpu_device = sampler.runtime.render.compositor_device
     gpu.init()
-    assert gpu.capabilities.compute_shader_support_get(), gpu.platform.renderer_get()
+    assert (backend := gpu.platform.backend_type_get()) not in {"NONE", "UNKNOWN"}, backend
     sampler.device("GPU")
     hardware = sampler(entries, plate)
     assert (cpu_device, sampler.runtime.render.compositor_device) == ("CPU", "GPU")
