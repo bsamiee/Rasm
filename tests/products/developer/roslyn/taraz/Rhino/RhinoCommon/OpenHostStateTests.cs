@@ -39,7 +39,7 @@ public sealed class OpenHostStateTests : CodeFixVerifier<OpenHostStateRule, Rhin
         Diagnostic().WithLocation(0).WithArguments("DisplayPipeline.PushModelTransform", "DisplayPipeline.PopModelTransform"));
 
     [Fact]
-    public Task ViewportPushesAndDynamicViewChangesCloseOnTheSameViewOnEveryPath()
+    public Task DynamicViewChangesCloseOnEveryPathWhileViewportPushesRecordUndo()
         => VerifyAnalyzerAsync("""
         using System;
         using Rhino.Display;
@@ -47,9 +47,8 @@ public sealed class OpenHostStateTests : CodeFixVerifier<OpenHostStateRule, Rhin
 
         internal static class Views {
             internal static void Zoomed(RhinoViewport viewport, Action zoom) {
-                {|#0:viewport.PushViewProjection()|};
+                viewport.PushViewProjection();
                 zoom();
-                viewport.PopViewProjection();
             }
 
             internal static void Restored(RhinoViewport viewport, Action zoom) {
@@ -61,18 +60,16 @@ public sealed class OpenHostStateTests : CodeFixVerifier<OpenHostStateRule, Rhin
                 }
             }
 
-            internal static void Planed(RhinoViewport viewport, ConstructionPlane plane) => {|#1:viewport.PushConstructionPlane(plane)|};
+            internal static void Planed(RhinoViewport viewport, ConstructionPlane plane) => viewport.PushConstructionPlane(plane);
 
             internal static void Dragged(RhinoView view, Action drag) {
-                {|#2:view.BeginDynamicViewChange()|};
+                {|#0:view.BeginDynamicViewChange()|};
                 drag();
                 view.EndDynamicViewChange();
             }
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("RhinoViewport.PushViewProjection", "RhinoViewport.PopViewProjection"),
-        Diagnostic().WithLocation(1).WithArguments("RhinoViewport.PushConstructionPlane", "RhinoViewport.PopConstructionPlane"),
-        Diagnostic().WithLocation(2).WithArguments("RhinoView.BeginDynamicViewChange", "RhinoView.EndDynamicViewChange"));
+        Diagnostic().WithLocation(0).WithArguments("RhinoView.BeginDynamicViewChange", "RhinoView.EndDynamicViewChange"));
 
     [Fact]
     public Task ObjectEffectsExpireWithTheObjectWhileADepthPushSurvivesIt()

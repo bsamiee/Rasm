@@ -453,7 +453,6 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
             "O:Rhino.Render.PostEffects.PostEffect.BeginChange", "O:Rhino.Render.RenderMaterialTable.BeginChange", "O:Rhino.Render.RenderEnvironmentTable.BeginChange",
             "O:Rhino.Render.RenderTextureTable.BeginChange", "O:Rhino.RhinoDoc.BeginUndoRecord", "O:Rhino.FileIO.BinaryArchiveWriter.BeginWrite3dmChunk",
             "O:Rhino.FileIO.BinaryArchiveReader.BeginRead3dmChunk", "P:Rhino.DocObjects.Tables.ViewTable.RedrawEnabled", "P:Rhino.RhinoDoc.UndoRecordingEnabled",
-            "O:Rhino.Display.RhinoViewport.PushViewProjection", "O:Rhino.Display.RhinoViewport.PushConstructionPlane",
             "O:Rhino.Display.RhinoView.BeginDynamicViewChange", "P:Grasshopper2.Doc.SolutionServer.EnableSolutions")
         let name = open.Name switch {
             "Push2dProjection" => "PopProjection",

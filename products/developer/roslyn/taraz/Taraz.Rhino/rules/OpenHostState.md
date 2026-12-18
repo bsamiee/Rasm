@@ -1,6 +1,6 @@
 # [TRZ2020]
 
-Pair each display stack push, viewport projection and construction plane push, dynamic view change, render change, dynamic field edit, archive chunk, log indent, Metal encoder and undo record with the corresponding close on the same receiver. Pass the serial from a successful `BeginUndoRecord` back to the document that issued it. A zero serial means Rhino opened no record.
+Pair each display stack push, dynamic view change, render change, dynamic field edit, archive chunk, log indent, Metal encoder and undo record with the corresponding close on the same receiver. Pass the serial from a successful `BeginUndoRecord` back to the document that issued it. A zero serial means Rhino opened no record. Viewport projection and construction plane pushes stay open: they record the view for Rhino's view and construction plane undo, and the pop is that undo.
 
 Restore redraw, undo recording and Grasshopper solution switches to their earlier values. Capture the value before disabling the switch. Operations that can overlap need a shared count, as each one can capture a value another has already disabled. Use `finally` when intermediate work can throw. Archive chunks and log indents require a close on explicit exits, since an exception during writing can abandon the stream.
 
