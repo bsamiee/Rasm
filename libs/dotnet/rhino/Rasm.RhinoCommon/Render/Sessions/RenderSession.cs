@@ -37,11 +37,11 @@ public enum RenderSetting {
     CustomSkylightEnvironment = (int)rhino_rendering_info.custom_skylight_environment,
     GammaLinearWorkflow = (int)rhino_rendering_info.gamma_linear_workflow,
     PostEffects = (int)rhino_rendering_info.post_effects,
-    RenderChannels,
-    SafeFrame,
-    GroundPlane,
-    Skylight,
-    Sun,
+    RenderChannels = (int)rhino_rendering_info.render_channels,
+    SafeFrame = (int)rhino_rendering_info.safe_frame,
+    GroundPlane = (int)rhino_rendering_info.ground_plane,
+    Skylight = (int)rhino_rendering_info.skylight,
+    Sun = (int)rhino_rendering_info.sun,
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -79,7 +79,14 @@ public closed record RenderingEvent {
             EngineStateChanged or BakingCompleted or PostEffectParameterChanged or Cloned or ImageFileChanged => Option<uint>.None,
         },
         EventRow.Of<RenderingEvent, SettingsChanged>(rhino_event_kind.rendering_settings_changed,
-            static raised => raised.Document.Map(document => new SettingsChanged(document, (RenderSetting)raised.Value))),
+            static raised => raised.Document.Map(document => new SettingsChanged(document, (RenderSetting)raised.Value))) with {
+            Fallback = Some(
+                Changed(static handler => RenderChannels.Changed += handler, static handler => RenderChannels.Changed -= handler, RenderSetting.RenderChannels)
+                + Changed(static handler => SafeFrame.Changed += handler, static handler => SafeFrame.Changed -= handler, RenderSetting.SafeFrame)
+                + Changed(static handler => GroundPlane.Changed += handler, static handler => GroundPlane.Changed -= handler, RenderSetting.GroundPlane)
+                + Changed(static handler => Skylight.Changed += handler, static handler => Skylight.Changed -= handler, RenderSetting.Skylight)
+                + Changed(static handler => Sun.Changed += handler, static handler => Sun.Changed -= handler, RenderSetting.Sun)),
+        },
         EventRow.Of<RenderingEvent, RhinoSettingsChanged>(rhino_event_kind.rhino_settings_changed,
             static raised => raised.Document.Map(static document => new RhinoSettingsChanged(document))),
         EventRow.Of<RenderingEvent, Finished>(rhino_event_kind.rendering_finished, static raised => Some(new Finished(raised.Id, raised.Document, raised.Flag))),
@@ -90,11 +97,6 @@ public closed record RenderingEvent {
             static raised => raised.Document.Map(static document => new PostEffectSettingsChanged(document))),
         EventRow.Of<RenderingEvent, TextureMappingsChanged>(rhino_event_kind.texture_mapping_table_changed,
             static raised => raised.Document.Map(document => new TextureMappingsChanged(document, raised.Id))),
-        Changed(static handler => RenderChannels.Changed += handler, static handler => RenderChannels.Changed -= handler, RenderSetting.RenderChannels),
-        Changed(static handler => SafeFrame.Changed += handler, static handler => SafeFrame.Changed -= handler, RenderSetting.SafeFrame),
-        Changed(static handler => GroundPlane.Changed += handler, static handler => GroundPlane.Changed -= handler, RenderSetting.GroundPlane),
-        Changed(static handler => Skylight.Changed += handler, static handler => Skylight.Changed -= handler, RenderSetting.Skylight),
-        Changed(static handler => Sun.Changed += handler, static handler => Sun.Changed -= handler, RenderSetting.Sun),
         EventRow.Of<RenderingEvent, Cloned>(
             HostEvent.Of<RenderWindowClonedEventArgs>(static handler => RenderWindow.Cloned += handler, static handler => RenderWindow.Cloned -= handler)
                 .Choose(static args => Some(new Cloned(args.OldSessionId, args.NewSessionId)))),
@@ -104,11 +106,10 @@ public closed record RenderingEvent {
              + HostEvent.Of<ImageFileEventArgs>(static handler => ImageFile.Deleted += handler, static handler => ImageFile.Deleted -= handler))
             .Choose(static args => Some(new ImageFileChanged(args)))));
 
-    private static EventRow<RenderingEvent> Changed(
+    private static HostEvent<RenderingEvent> Changed(
         Action<EventHandler<RenderPropertyChangedEvent>> add, Action<EventHandler<RenderPropertyChangedEvent>> remove, RenderSetting setting,
         [CallerArgumentExpression(nameof(add))] string label = "")
-        => EventRow.Of<RenderingEvent, SettingsChanged>(
-            HostEvent.Of(add, remove, label).Choose(args => Optional(args.Document).Map(document => new SettingsChanged(document, setting))));
+        => HostEvent.Of(add, remove, label).Choose(args => Optional(args.Document).Map<RenderingEvent>(document => new SettingsChanged(document, setting)));
 }
 
 public closed record RenderWindowEvent {

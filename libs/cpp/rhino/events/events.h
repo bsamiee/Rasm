@@ -88,7 +88,12 @@ typedef enum rhino_rendering_info : uint32_t {
     rhino_rendering_info_background_environment,
     rhino_rendering_info_custom_skylight_environment,
     rhino_rendering_info_gamma_linear_workflow,
-    rhino_rendering_info_post_effects
+    rhino_rendering_info_post_effects,
+    rhino_rendering_info_render_channels,
+    rhino_rendering_info_safe_frame,
+    rhino_rendering_info_ground_plane,
+    rhino_rendering_info_skylight,
+    rhino_rendering_info_sun
 } rhino_rendering_info;
 
 typedef enum rhino_render_mesh_change : uint32_t {
