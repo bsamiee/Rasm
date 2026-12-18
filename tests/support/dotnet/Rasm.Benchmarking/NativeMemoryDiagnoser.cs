@@ -102,7 +102,8 @@ public sealed class NativeMemoryHandler : IInProcessDiagnoserHandler {
                 >= 0 and var at when line.AsSpan(0, at) is "VmRSS" => (Kibibytes(line.AsSpan(at + 1)), held.Peak),
                 >= 0 and var at when line.AsSpan(0, at) is "VmHWM" => (held.Current, Kibibytes(line.AsSpan(at + 1))),
                 _ => held,
-            }) switch {
+            }))
+            .Map(static held => held switch {
                 (long current, long peak) => new Footprint(current, peak),
                 _ => throw new InvalidDataException($"Missing VmRSS or VmHWM in {Status}."),
             }).Run();

@@ -73,9 +73,9 @@ internal static class Program {
                     .RunSafe()
                     .Match<(string Code, string Message)[]>(
                         Succ: static _ => [],
-                        Fail: static error => [.. error.AsIterable().Map(static leaf => (
-                            leaf.Filter<Fault<RuiReason>>().Head is Fault<RuiReason> fault ? fault.Reason.IfNone(RuiReason.Failed).Key : RuiReason.Failed.Key,
-                            Described(leaf)))]);
+                        Fail: static error => [.. error.FoldM(static leaf => Seq((
+                            leaf is Fault<RuiReason> fault ? fault.Reason.IfNone(RuiReason.Failed).Key : RuiReason.Failed.Key,
+                            Described(leaf)))).As()]);
         }
 
         private Assembly? Answered(AssemblyLoadContext _, AssemblyName assemblyName) => assemblyName.Name is { } name && _located.ContainsKey(name) ? LoadFromAssemblyName(assemblyName) : null;

@@ -45,7 +45,7 @@ public sealed class MasonryRingTests {
             MasonryRing ring = MasonryRing.Validated(
                 [new(new(0d, -1d), new(0d, 1d)), new(new(run, rise - 1d), new(run, rise + 1d)), new(new(2d * run, -1d), new(2d * run, 1d))],
                 [[new(new(run / 2d, 0d), new(0d, -weight))], [new(new(3d * run / 2d, 0d), new(0d, -weight))]], 1e-9).ThrowIfFail();
-            double crownMoment = weight * run / 2d;
+            double crownMoment = (double)weight * run / 2d;
 
             (Option<ThrustLine> least, Option<ThrustLine> greatest) = ring.Range(token, ThrustBand.MiddleThird).ThrowIfFail();
 

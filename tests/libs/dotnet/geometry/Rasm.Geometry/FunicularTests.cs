@@ -23,7 +23,7 @@ public sealed class FunicularTests {
             Seq<Complex> triangle = [new(-4, 5), new(-4 + width, 5), new(-4, 5 + height)];
             Load load = Load.Region(reverse ? triangle.Rev() : triangle, 2d).ThrowIfFail();
 
-            Assert.Equal(new Complex(0, -width * height), load.Force);
+            Assert.Equal(new Complex(0, -(double)width * height), load.Force);
             Expect.Close(new Complex(-4 + width / 3d, 5 + height / 3d), load.At, 1e-12, static (a, b) => Complex.Abs(a - b));
         });
 
@@ -36,7 +36,7 @@ public sealed class FunicularTests {
             Funicular polygon = Funicular.Through(forces, Complex.Zero, new(panels, 0), thrust).ThrowIfFail();
 
             Assert.All(Enumerable.Range(1, panels - 1), at =>
-                Assert.Equal(load * at * (panels - at) / (2d * thrust), (polygon.Vertices[at].Imaginary + polygon.Vertices[at + 1].Imaginary) / 2, 1e-10));
+                Assert.Equal((double)load * at * (panels - at) / (2d * thrust), (polygon.Vertices[at].Imaginary + polygon.Vertices[at + 1].Imaginary) / 2, 1e-10));
         });
 
     [Fact]

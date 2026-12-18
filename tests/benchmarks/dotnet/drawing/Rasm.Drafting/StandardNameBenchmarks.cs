@@ -59,8 +59,7 @@ public class StandardNameBenchmarks {
         DigestValidator.RequireEqual(nameof(Renumber), _expected, Renumber());
         DigestValidator.Require(nameof(Conflicts), Conflicts().Match(
             Succ: static _ => false,
-            Fail: error => error.Count == Series && error.AsIterable()
-                .Choose(static leaf => leaf is DraftingReason.NumberTaken fault ? Some((fault.Index, fault.Number.Text)) : None).ToSeq() == _conflicts));
+            Fail: error => error.Count == Series && error.FoldM(static leaf => leaf is DraftingReason.NumberTaken fault ? Seq((fault.Index, fault.Number.Text)) : []).As() == _conflicts));
         Seq<(int Sheet, int Ordinal, int Count)> positions = Positions();
         DigestValidator.Require(nameof(Positions), positions.Count == Sheets && positions.Map(static entry => entry.Sheet).ToImmutableHashSet().Count == Sheets
             && positions.ForAll(entry => entry.Sheet >= 0 && entry.Sheet < Sheets && entry.Ordinal == entry.Sheet / Series + 1 && entry.Count == Sheets / Series));

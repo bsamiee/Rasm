@@ -84,7 +84,7 @@ public sealed class FieldsTests {
             AffineMap map = AffineMap.Validated(new(0, -scale, 0), new(-scale, 0, 0), new(0, 0, scale), new(13, 5, -7)).ThrowIfFail();
             ScalarField placed = ScalarField.Moved.Of(shell, map, 1e-9).ThrowIfFail();
             Bounds bounds = placed.Bounds.ToFin().ThrowIfFail();
-            double outer = scale * (radius + halfThickness);
+            double outer = (double)scale * (radius + halfThickness);
 
             Assert.Equal(13d - outer, bounds.Min.X, 1e-10);
             Assert.Equal(13d + outer, bounds.Max.X, 1e-10);
