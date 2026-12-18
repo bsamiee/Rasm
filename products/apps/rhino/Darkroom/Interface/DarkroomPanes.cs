@@ -112,13 +112,13 @@ internal static class DarkroomPanes {
     public static Pane<DarkroomState> Title { get; } = new(nameof(Title), new Place.Floating(UnitPoint.Start) { Region = Region.Active },
         new Group<DarkroomState> {
             Content = static (state, _, _, _) => [
-                new Display<DarkroomState>((room, _) => ViewportNote(room, state.Hovered.Filter(_ => state.Held.IsNone), state.Format.Culture)
+                new Display<DarkroomState>((room, _) => ViewportNote(room, state.Format.Culture)
                     .Map<View>(static note => new View.Text(note))),
             ],
         }) {
         Tier = Tier.Tag,
         Shown = static (room, session) => session.Panel != PanelState.Closed && !session.Hidden
-            && (room.View.Held<PictureTool.Frame>().IsSome || room.CanPreview || room.View.Plain || room.StoppedBanner || (room.Run.Running && room.Now.Frames > 1)),
+            && (room.View.Held<PictureTool.Frame>().IsSome || room.View.Plain || room.StoppedBanner || (room.Run.Running && room.Now.Frames > 1)),
     };
 
     public static Pane<DarkroomState> Focus { get; } = new(nameof(Focus), new Place.Floating(UnitPoint.Center) { Overlaps = true },
@@ -245,9 +245,8 @@ internal static class DarkroomPanes {
         => (pointed || room.Chosen).Filter(static entry => entry.Name.IsSome || entry.View is not RenderView.Active)
             .Map(static entry => entry.Label).IfNone(() => room.Document.Views.ActiveView?.ActiveViewport.Name ?? room.Now.Label);
 
-    private static Option<string> ViewportNote(DarkroomState room, Option<Key> pointed, CultureInfo culture) {
-        Option<Key> hover = pointed.Filter(_ => room.CanPreview);
-        return room.View switch {
+    private static Option<string> ViewportNote(DarkroomState room, CultureInfo culture)
+        => room.View switch {
             _ when room.View.Held<PictureTool.Frame>().IsSome => room.Picture.Frame.Map(frame => {
                 using RenderSettings settings = room.Document.RenderSettings;
                 using SafeFrame safe = settings.SafeFrame;
@@ -268,16 +267,13 @@ internal static class DarkroomPanes {
                         ("unit", Localization.UnitSystemName(unit, capitalize: false, singular: true, abbreviate: true)), ("dpi", density))
                     : DarkroomWords.Write(culture, "Frame.Pixels", ("w", pixels.Width), ("h", pixels.Height));
             }),
-            _ when room.View.Plain || hover == Some(EffectRows.RenderSourceKey)
-                => Some(DarkroomWords.Write(culture, "Picture.AsRhinoMadeIt")),
+            { Plain: true } => Some(DarkroomWords.Write(culture, "Picture.AsRhinoMadeIt")),
             _ when room.StoppedBanner => room.Picture.Stopped.Map(stopped => DarkroomWords.Write(culture,
                 "Picture.StoppedElapsed", ("span", DarkroomWords.FormatSpan(stopped.State.Elapsed, culture)))),
             _ when room.Run.Running && room.Now is { Frames: > 1 } current => room.Run.TakeOf(current.Id)
                 .Map(take => DarkroomWords.Write(culture, "Run.RowFrame", ("current", int.Min(take.Frames.Count + 1, current.Frames)), ("total", current.Frames))),
-            _ => EffectRows.Pointed(room, hover).Map(effect => DarkroomWords.Write(culture,
-                effect.On ? "Picture.WithoutEffect" : "Picture.EffectOff", ("effect", effect.Kind.Name))),
+            _ => None,
         };
-    }
 
     private static View.Layers CornerPrint(DarkroomState room, GradedFrame frame, EffectChain stack, CultureInfo culture) {
         string caption = CameraName(room);

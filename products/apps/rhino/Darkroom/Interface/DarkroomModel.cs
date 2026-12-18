@@ -55,18 +55,14 @@ internal static class DarkroomModel {
         DarkroomView view = state.View;
         bool walking = state.Walking && !view.CornerHeld;
         bool editing = !session.Hidden && !view.CornerHeld && !walking && !view.Plain && session.Tool == DarkroomInterface.Picture;
-        Option<Key> hover = room.Hovered.Filter(_ => editing && !room.Held && state.CanPreview);
-        Option<Effect> omitted = EffectRows.Pointed(state, hover).Filter(static effect => effect.On);
         Option<PictureTool> tool = view.Tool.Filter(_ => editing);
         (Widget handles, Option<PictureKind> preview) = tool.Exists(static active => active is PictureTool.Part or PictureTool.Vary)
             ? PicturePart.Of(room, frame) : (Widget.Empty, None);
-        Option<PictureKind> pointed = hover == Some(EffectRows.RenderSourceKey) ? Some<PictureKind>(new PictureKind.Plain())
-            : omitted.Bind(effect => EffectRows.Without(state.Stack, effect).ToOption()).Map<PictureKind>(static stack => new PictureKind.Graded(stack));
-        PictureKind kind = (view.Proof.Filter(_ => editing).Map(held => held switch {
+        PictureKind kind = view.Proof.Filter(_ => editing).Map(held => held switch {
             PicturePreview.Chain chain => chain.Difference.Map<PictureKind>(effect => new PictureKind.Film(chain.Stack, effect,
                 DarkroomWords.FilmGain(hovered: true), room.Theme.Exists(static theme => !theme.Dark))).IfNone(() => new PictureKind.Graded(chain.Stack)),
             PicturePreview.Look => new PictureKind.Graded(state.EffectiveStack),
-        }) || pointed).IfNone(() => preview.IfNone(() => state.Shown(session)));
+        }).IfNone(() => preview.IfNone(() => state.Shown(session)));
         PictureCache cache = PictureCache.Of(room.Document);
         Option<PictureProjection> screen = session.Stage.Regions.Head.Filter(_ => view.CornerHeld).Bind(static region =>
             region.Key is Key.Ordinal seat ? Some<PictureProjection>(new PictureProjection.Screen(seat.Index)) : None);
