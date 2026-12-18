@@ -146,7 +146,11 @@ internal sealed record KeyPlanSnapshot(Option<byte[]> Lines, Seq<KeyPlanCamera> 
             => new((float)(Vector3d.Multiply(point - corner, sheet.Plane.XAxis) / sheet.Width * Points.Width),
                 (float)((1d - Vector3d.Multiply(point - corner, sheet.Plane.YAxis) / sheet.Height) * Points.Height));
         return new(lines, views.Map(row => new KeyPlanCamera(row.Entry, At(row.Camera.Pose.Frame.Origin), row.Footprint.Map(At).Strict(), row.Camera) {
-            Focal = row.Camera.Pose.Lens.Focal(row.Camera.Window.Aspect).ToOption().Flatten(),
+            Focal = row.Camera.Pose.Lens is CameraLens.Parallel ? None : row.Camera.Projection().ToOption().Bind(static projection => {
+                using (projection)
+                    return Conversions.Present(projection.Camera35mmLensLength).Filter(static amount => amount > 0d)
+                        .Map(static millimeters => UnitsNet.Length.FromMillimeters(millimeters));
+            }),
         }).Strict(), units);
     }
 }
