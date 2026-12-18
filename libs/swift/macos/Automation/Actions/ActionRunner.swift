@@ -230,7 +230,8 @@ extension ApplicationSession {
     ) async throws(AutomationError) -> PerformedAction {
         try await requireOpen()
         let limits: [Double] = [
-            Double(policy.stepLimit), Double(policy.rowSearchBudget), Double(policy.menuDepth), Double(policy.hostDepth), Double(policy.landingTolerance), Double(policy.frameTolerance)
+            Double(policy.stepLimit), Double(policy.rowSearchBudget), Double(policy.menuDepth), Double(policy.hostDepth), Double(policy.landingTolerance), Double(policy.frameTolerance),
+            Double(policy.resizeMargin)
         ]
         switch (limits.first(where: { value in !value.isFinite || value < 0 }), policy.through) {
         case (let value?, _): throw .init(.invalidValue(.number(value)))
