@@ -95,7 +95,11 @@ struct Waiting : std::variant<Dragging, Committing, Raising> {
 struct Pressing {
     Part part;
     gestures::Pointer down;
-    std::uint64_t defined{};
+
+    auto definition(const scene::List& list) const noexcept -> std::optional<std::uint64_t> {
+        const auto& pressed = list.interaction.pressed;
+        return !list.pending && pressed && pressed->part == part.part ? std::optional{list.defined} : std::nullopt;
+    }
 };
 
 struct Running {};

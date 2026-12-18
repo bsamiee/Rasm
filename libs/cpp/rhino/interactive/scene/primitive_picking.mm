@@ -446,8 +446,9 @@ auto pick_point(List& list, Evaluation& evaluation, const CRhinoViewport& viewpo
     return nearest_of(parts | std::views::chunk_by([](const Reach& left, const Reach& right) static { return identical(left.pixels, right.pixels); }), near_parts);
 }
 
-auto pick_point(List& list, const CRhinoViewport& viewport, ON_2dPoint pointer, const Selection& selection, const CRhinoPickContext& original) -> std::optional<Hit> {
-    return (pointer.IsValid() ? shown_in(list, viewport) : std::nullopt).and_then([&](Evaluation& evaluation) {
+auto pick_point(List& list, const CRhinoViewport& viewport, ON_2dPoint pointer, const Selection& selection, const CRhinoPickContext& original, std::optional<Clock::time_point> unseen = std::nullopt)
+    -> std::optional<Hit> {
+    return (pointer.IsValid() ? shown_in(list, viewport, unseen) : std::nullopt).and_then([&](Evaluation& evaluation) {
         return ON_IsValidPositiveNumber(evaluation.dpi) ? pick_point(list, evaluation, viewport, pointer, selection, original) : std::nullopt;
     });
 }
@@ -514,7 +515,7 @@ auto pick(List& list, const CRhinoViewport& viewport, ON_2dPoint pointer, const 
     context.m_view = viewport.ParentView();
     context.m_pick_mode = viewport.DisplayModeIsShaded() ? CRhinoPickContext::shaded_pick : CRhinoPickContext::wireframe_pick;
     context.UpdateClippingPlanes();
-    return pick_point(list, viewport, pointer, selection, context);
+    return pick_point(list, viewport, pointer, selection, context, Clock::now());
 }
 
 auto pick(List& list, const CRhinoPickContext& context, const Selection& selection) -> std::optional<Hit> {

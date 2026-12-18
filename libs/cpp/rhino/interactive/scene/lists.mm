@@ -65,7 +65,8 @@ auto keeps(const List& live, const Rows& next) -> bool {
     const auto edit = live.editing.lock();
     const auto pressed = live.interaction.held();
     const bool kept = !edit || (live.values.size() == next.values.size() && std::ranges::all_of(edit->parts, compatible) && std::ranges::all_of(edit->components, compatible_component));
-    return kept && (!pressed || (edit && edit->parts.contains(*pressed)) || compatible(*pressed));
+    const auto stable = [&](std::uint32_t held) { return compatible(held) && live.rows->facts[held].drawn == next.facts[held].drawn; };
+    return kept && (!pressed || (edit && edit->parts.contains(*pressed)) || stable(*pressed));
 }
 
 auto successor_of(const List& live, const std::shared_ptr<const Rows>& rows) -> List_snapshot {

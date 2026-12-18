@@ -496,7 +496,7 @@ auto handle_mouse_down(Overlay& overlay, CRhinoDoc& document, const CRhinoViewpo
                 .value_or(std::expected<void, values::Rhino_error>{});
         };
         const auto press = [&] -> std::expected<void, values::Rhino_error> {
-            overlay.gesture = Pressing{.part = target, .down = gestures::pointer_of(mouse, mouse.MousePosition3d(), now), .defined = list.defined};
+            overlay.gesture = Pressing{.part = target, .down = gestures::pointer_of(mouse, mouse.MousePosition3d(), now)};
             gestures::interact(list, now, [&](scene::Interaction& next) { next.pressed = scene::Press{.part = target.part, .faulted = false}; });
             std::ranges::for_each(values::borrowed(overlay.canvas.get()), [&](Canvas& canvas) { canvas.capture_mouse(document); });
             return {};
@@ -565,7 +565,7 @@ auto handle_mouse_move(Overlay& overlay, std::optional<Part>& hovered, const CRh
     const auto directed = [&](const Pressing& held) -> std::optional<Solving> {
         const auto list = overlay.list_of(held.part.list);
         const auto* viewport = mouse.Viewport();
-        const auto frame = viewport && mouse.Document() && list && list->current(held.defined) ? list->evaluation(viewport->RuntimeSerialNumber()) : std::nullopt;
+        const auto frame = viewport && mouse.Document() && list && held.definition(*list) ? list->evaluation(viewport->RuntimeSerialNumber()) : std::nullopt;
         const ON_2dVector travel = ON_2dPoint{mouse.MousePositionDP()} - held.down.screen;
         const bool transverse = frame && magic_enum::enum_flags_test(list->rows->parts[held.part.part].flags, rhino_part_flags_transverse);
         const double threshold = frame.transform([](const scene::Evaluation& view) { return RhinoApp().AppSettings().MouseSettings().m_mouse_move_grip_tol * view.dpi; }).value_or(0.0);
@@ -623,9 +623,10 @@ auto handle_mouse_up(Overlay& overlay, const CRhinoMouseEventArgs& mouse, scene:
         return solving.moved ? keep() : release_in_place();
     });
     std::ranges::for_each(pressed, [&](const Pressing& held) {
-        release(overlay, held, now);
         const auto list = overlay.list_of(held.part.list);
-        const bool released = list != nullptr && list->current(held.defined) && locate_in(overlay, mouse) == held.part;
+        const auto definition = list ? held.definition(*list) : std::nullopt;
+        release(overlay, held, now);
+        const bool released = definition && list->current(*definition) && locate_in(overlay, mouse) == held.part;
         const rhino_input input = released ? list->rows->parts[held.part.part].input : rhino_input{};
         const auto perform = [&] {
             switch (input.kind) {
@@ -646,7 +647,7 @@ auto handle_mouse_up(Overlay& overlay, const CRhinoMouseEventArgs& mouse, scene:
                         });
                     });
                 });
-                return run(overlay, mouse, Raising{.edits = {Raised{.defined = held.defined, .list = held.part.list, .edit = input.edit, .point = point.value_or(ON_3dPoint::Origin)}}}, now);
+                return run(overlay, mouse, Raising{.edits = {Raised{.defined = *definition, .list = held.part.list, .edit = input.edit, .point = point.value_or(ON_3dPoint::Origin)}}}, now);
             }
             case rhino_input_kind_choose:
                 return commit(overlay, mouse, held.part.list, held.part.part, input.component, input.choice, now);
