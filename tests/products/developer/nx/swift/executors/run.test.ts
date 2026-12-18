@@ -23,12 +23,10 @@ it('writes each declared output of a build where swift build puts the product, w
     expect({ success, declared: declared.length, missing: declared.filter((output) => !existsSync(join(fileWorkspace.root, output))), files: fileWorkspace.files('tmp', ...written) }).toStrictEqual({ success: true, declared: 1, missing: [], files: before });
 });
 
-it('runs the tests a workspace scheme built after that scheme leaves the workspace', async ({ graph, fileWorkspace }) => {
+it('runs the tests of a package directly through its workspace scheme', async ({ graph, fileWorkspace }) => {
     vi.stubEnv('CFFIXED_USER_HOME', fileWorkspace.root);
     vi.stubEnv('XDG_CONFIG_HOME', join(fileWorkspace.root, '.config'));
-    const build = await fileWorkspace.execute(run, { graph, project: 'Fixture-Package', target: 'build' });
-    fileWorkspace.write({ 'Fixture.xcworkspace/contents.xcworkspacedata': null, 'Fixture.xcworkspace/xcshareddata/xcschemes/Fixture-Package.xcscheme': null });
     const tested = await fileWorkspace.execute(run, { graph, project: 'Fixture-Package', target: 'test' });
 
-    expect([build.success, tested.success]).toStrictEqual([true, true]);
+    expect(tested.success).toBe(true);
 });

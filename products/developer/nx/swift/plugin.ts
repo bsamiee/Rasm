@@ -422,7 +422,7 @@ const plugin = Plugin({
                                         }),
                                         ...(analyzedContainers.some((c) => c.root === root) ? [] : [runTarget('swift', 'check', { dependsOn: [buildTarget], inputs: buildInputs, options: { runs: [] }, metadata: { description: `Checks ${title} by building its SwiftPM targets` } })]),
                                         ...Array.fromNullishOr(targets.find(({ type }) => type === 'test')).map(({ name: tested }) =>
-                                            runTarget('swift', 'test', { dependsOn: [buildTarget], inputs: testInputs, options: { runs: [['swift', 'test', '--parallel', ...pin(scratch)]] }, metadata: { help: Plugin.help('swift test --help', '--filter', tested) } }),
+                                            runTarget('swift', 'test', { inputs: testInputs, options: { runs: [['swift', 'test', '--parallel', ...pin(scratch)]] }, metadata: { help: Plugin.help('swift test --help', '--filter', tested) } }),
                                         ),
                                     ]),
                               upgrade({
@@ -487,7 +487,6 @@ const plugin = Plugin({
                                                 runTarget('swift', 'test-host', {
                                                     cache: false,
                                                     parallelism: false,
-                                                    dependsOn: [{ projects: [name], target: buildTarget }],
                                                     inputs: testInputs,
                                                     options: { runs: [['swift', 'test', ...pin(scratch), '--filter', `^${hostedName}\\.`]] },
                                                     metadata: { description: `Runs ${host} host tests of ${hostedName} through ${title}`, help: Plugin.help('swift test --help', '--verbose') },
@@ -667,17 +666,12 @@ const plugin = Plugin({
                               archives.flatMap(({ scheme, launch }) => Array.fromNullishOr(launch).map((configuration) => ({ configuration, installed: { run: invoke('install', scheme, ...destination, '-configuration', configuration), folder: join(installation, scheme, configuration) } }))),
                               ({ configuration }) => configuration.toLowerCase(),
                           );
-                          const testRowsFor = (action: 'test' | 'test-without-building') =>
-                              schemes
-                                  .filter(Struct.get('tests'))
-                                  .flatMap(({ name: scheme, plans }) => Array.match(plans, { onEmpty: () => [{ default: true, scheme, plan: Array.empty<string>() }], onNonEmpty: Array.map((p) => ({ default: p.default, scheme, plan: [p.name] })) }))
-                                  .map((row) => ({ ...row, bundle: [row.scheme, ...row.plan], run: invoke(action, row.scheme, ...destination, ...row.plan.flatMap((p) => ['-testPlan', p])) }));
-                          const tests = testRowsFor('test');
+                          const tests = schemes
+                              .filter(Struct.get('tests'))
+                              .flatMap(({ name: scheme, plans }) => Array.match(plans, { onEmpty: () => [{ default: true, scheme, plan: Array.empty<string>() }], onNonEmpty: Array.map((p) => ({ default: p.default, scheme, plan: [p.name] })) }))
+                              .map(({ default: selected, scheme, plan }) => ({ default: selected, plan, bundle: [scheme, ...plan], run: invoke('test', scheme, ...destination, ...plan.flatMap((p) => ['-testPlan', p])) }));
                           const [defaults, others] = Array.partition(tests, (row) => (row.default ? Result.succeed(row) : Result.fail(row)));
-                          const defaultPrebuilt = testRowsFor('test-without-building').filter(Struct.get('default'));
-                          const buildsForTesting = defaults.length > 0;
-                          const testStamp = buildsForTesting && archived.length === 0 && resolvedOutput !== undefined ? join(resolvedOutput, 'test-products.stamp') : undefined;
-                          const builds = buildsForTesting ? defaults.map(({ scheme, plan }) => invoke('build-for-testing', scheme, ...destination, ...plan.flatMap((e) => ['-testPlan', e]))) : schemes.map((s) => invoke('build', s.name, ...destination));
+                          const builds = schemes.map(({ name: scheme }) => invoke('build', scheme, ...destination));
                           const plans = Array.groupBy(others, ({ plan }) => plan.join('').toLowerCase());
                           const configureTests = (rows: readonly { readonly run: Array.NonEmptyReadonlyArray<string>; readonly bundle: readonly string[] }[], added: readonly string[] = [], ...variant: readonly string[]) => ({
                               runs: rows.map((row) => [...row.run, ...added]),
@@ -699,7 +693,7 @@ const plugin = Plugin({
                                   { runtime: 'xcodebuild -version' },
                               ];
                           };
-                          const buildInputs = buildsForTesting ? actionInputs('test', archived.length > 0 ? [buildScope, testScope, archiveScope] : [buildScope, testScope]) : actionInputs('build', archived.length > 0 ? [buildScope, archiveScope] : [buildScope]);
+                          const buildInputs = actionInputs('build', archived.length > 0 ? [buildScope, archiveScope] : [buildScope]);
                           const testInputs = actionInputs('test', [testScope]);
                           const packInputs = actionInputs('archive', [archiveScope]);
                           const syncGenerators = schemes.some((s) => s.containers.every(isPackagePath)) ? [executor('package-schemes')] : undefined;
@@ -721,7 +715,6 @@ const plugin = Plugin({
                           }));
                           const generating = masters.map(() => codegenTarget);
                           const compiling = [...(released ? [`^${buildTarget}`] : []), ...generating];
-                          const testDependsOn = Array.dedupe([...(buildsForTesting ? [buildTarget] : []), ...compiling]);
                           const sparklePublish: readonly TargetRow[] =
                               released && Array.isReadonlyArrayNonEmpty(feeds)
                                   ? [
@@ -760,9 +753,9 @@ const plugin = Plugin({
                                         runTarget('xcode', 'build', {
                                             ...xcodeRun,
                                             inputs: buildInputs,
-                                            ...UndefinedOr.match(testStamp, { onDefined: (stamp) => ({ outputs: [NxWorkspace.fileset(stamp)] }), onUndefined: () => (archived.length === 0 ? { outputs: [] } : {}) }),
+                                            ...(archived.length === 0 && { outputs: [] }),
                                             ...(Array.isReadonlyArrayNonEmpty(compiling) && { dependsOn: compiling }),
-                                            options: { runs: builds, ...(testStamp !== undefined && { testStamp }) },
+                                            options: { runs: builds },
                                             configurations: {
                                                 ...Record.mapEntries(configured, (added, variant) => [variant.toLowerCase(), { runs: builds.map((argv) => [...argv, ...added]) }]),
                                                 ...(archived.length > 0 && { release: { runs: archived.map(Struct.get('archiveRun')), outputs: archived.map(Struct.get('archiveOutput')) } }),
@@ -807,8 +800,8 @@ const plugin = Plugin({
                                         runTarget('xcode', 'test', {
                                             ...xcodeRun,
                                             inputs: testInputs,
-                                            ...(Array.isReadonlyArrayNonEmpty(testDependsOn) && { dependsOn: testDependsOn }),
-                                            options: { ...configureTests(buildsForTesting ? defaultPrebuilt : defaults), ...(testStamp !== undefined && { testStamp }) },
+                                            ...(Array.isReadonlyArrayNonEmpty(compiling) && { dependsOn: compiling }),
+                                            options: configureTests(defaults),
                                             ...(resolvedOutput !== undefined && maxTestResults > 0 && { outputs: Array.makeBy(maxTestResults, (i) => `{options.results.${i}}`) }),
                                             configurations: { ...Record.mapEntries({ ...configured, ...SANITIZERS }, (added, variant) => [variant.toLowerCase(), configureTests(defaults, added, variant)]), ...Record.map(plans, (rows) => configureTests(rows)) },
                                             ...launched,

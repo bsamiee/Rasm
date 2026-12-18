@@ -12,7 +12,6 @@
         },
         "results": { "type": "array", "description": "Result bundle path of each invocation by index over runs then checks, replaced by each run", "items": { "type": "string" } },
         "sdk": { "type": "string", "minLength": 1, "description": "Apple SDK name used to resolve the compiler sysroot and resource directory via xcrun for clang-tidy invocations" },
-        "testStamp": { "type": "string", "minLength": 1, "description": "Workspace-relative stamp path pairing cached build-for-testing outputs with local DerivedData" },
         "log": { "type": "string", "minLength": 1, "description": "Workspace-relative file receiving the standard output of every xcodebuild invocation beside the terminal, emptied before the first run" },
         "outputs": { "type": "array", "description": "Paths declared as task outputs via {options.outputs.<n>}", "items": { "type": "string" } },
         "dryRun": { "type": "boolean", "description": "Default from NX_DRY_RUN" },

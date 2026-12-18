@@ -133,15 +133,15 @@ describe('targets of Xcode applications', () => {
 });
 
 describe('targets of a package a workspace scheme builds', () => {
-    it('builds and tests the package through its workspace scheme in place of swift build and swift test, testing after the build', async ({ graph, fileWorkspace }) => {
+    it('lets Xcode build and test a package directly through its workspace scheme', async ({ graph, fileWorkspace }) => {
         const [built, tested] = await Promise.all([fileWorkspace.targetOptions(run.options, { graph, project: 'Fixture-Package', target: 'build' }), fileWorkspace.targetOptions(run.options, { graph, project: 'Fixture-Package', target: 'test' })]);
 
         expect({ actions: [...built.runs, ...tested.runs].map(([tool, action]) => [tool, action]), dependencies: createTaskGraph(graph, {}, ['Fixture-Package'], ['test'], undefined, {}).dependencies['Fixture-Package:test'] }).toStrictEqual({
             actions: [
-                ['xcodebuild', 'build-for-testing'],
-                ['xcodebuild', 'test-without-building'],
+                ['xcodebuild', 'build'],
+                ['xcodebuild', 'test'],
             ],
-            dependencies: ['Fixture-Package:build'],
+            dependencies: [],
         });
     });
 
