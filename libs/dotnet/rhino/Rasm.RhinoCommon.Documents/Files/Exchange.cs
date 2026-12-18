@@ -221,7 +221,8 @@ public static class Exchange {
         => items.FoldWhileM(
             Seq<Fin<Seq<FileWritten>>>(),
             (done, item) =>
-                from turned in MainLoop.Turn
+                from unattended in IO.lift(static () => RhinoApp.IsRunningUnattended)
+                from turned in unless(unattended, MainLoop.Turn).As()
                 from started in report(new ConversionProgress.Started(done.Count, items.Count, item))
                 from result in item.Source.Use(IO<Seq<FileWritten>> (RhinoDoc doc) => item.Prepare(doc)
                         .Bind(IO<Seq<FileWritten>> (Unit _) => item.Outputs.MapM(IO<FileWritten> (ConversionOutput output) =>
