@@ -1,33 +1,37 @@
 import { layer } from '@effect/platform-node/NodeCrypto';
 import { assert, it } from '@effect/vitest';
-import { Egress } from '@rasm/http/policy/egress';
+import { assertInstanceOf, assertSome } from '@effect/vitest/utils';
+import { HttpSecurityError } from '@rasm/http/errors';
 import { Vercel } from '@rasm/webhooks/providers/vercel';
 import { Receiver } from '@rasm/webhooks/receiver';
-import { Sender } from '@rasm/webhooks/sender';
 import { DateTime, Effect, Redacted } from 'effect';
-import { HttpServerRequest } from 'effect/http';
+import { HttpClientRequest, HttpServerRequest } from 'effect/http';
 import { TestClock } from 'effect/testing';
-import { Fixture } from '#/signed-request';
-import { DeliveryFixture } from '#/typed-delivery';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
-const { url } = DeliveryFixture;
-const providerSecret = Redacted.make('provider-secret');
-const now = 1_700_000_000_000;
+const receiving = Receiver.make({ endpoint: Vercel, secrets: [Redacted.make('vercel-secret')] });
+const signed = HttpClientRequest.post('https://hooks.test/vercel', { headers: { 'x-vercel-signature': '9c3b099dfa5c6bf2141978e1c2f48429f2c2c30f' } }).pipe(HttpClientRequest.bodyText('{"id":"uev_1","type":"deployment.created","createdAt":1700000000000,"payload":{"deploymentId":"dpl_1"}}', 'application/json'));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.effect(
-    'uses Vercel event id and rejects stale payload timestamps',
+    'accepts an event under its signature (independent Python hmac) and keys the delivery by event id',
     Effect.fnUntraced(function* () {
-        yield* TestClock.setTime(now);
-        const [vercelSender, vercelReceiver] = yield* Effect.all([Sender.make({ endpoint: Vercel, secrets: [providerSecret], egress: Egress.permissive }), Receiver.make({ endpoint: Vercel, secrets: [providerSecret] })]);
-        const vercelEvent = { id: 'uev_1', type: 'deployment.created', createdAt: DateTime.makeUnsafe(now), payload: { deploymentId: 'dpl_1' } };
-        const vercelBytes = yield* Vercel.encode(vercelEvent);
-        const vercelVerified = yield* vercelReceiver.verify(HttpServerRequest.fromClientRequest(yield* vercelSender.sign(Fixture.post(vercelBytes, url), 'ignored')));
-        const staleVercelBytes = yield* Vercel.encode({ ...vercelEvent, createdAt: DateTime.makeUnsafe(now - 400_000) });
-        assert.strictEqual(vercelVerified.id, 'uev_1');
-        assert.strictEqual(yield* Fixture.verdict(vercelReceiver, yield* vercelSender.sign(Fixture.post(staleVercelBytes, url), 'ignored')), 'Stale');
+        yield* TestClock.setTime(1_700_000_000_000);
+        const { id, event } = yield* (yield* receiving).verify(HttpServerRequest.fromClientRequest(signed));
+        assert.strictEqual(id, 'uev_1');
+        assertSome(Vercel.eventTypeOf(event), 'deployment.created');
+        assert.deepStrictEqual(event, { id: 'uev_1', type: 'deployment.created', createdAt: DateTime.makeUnsafe('2023-11-14T22:13:20.000Z'), payload: { deploymentId: 'dpl_1' } });
+    }, Effect.provide(layer)),
+);
+
+it.effect(
+    'refuses an event created more than 5 minutes ago although its signature carries no time',
+    Effect.fnUntraced(function* () {
+        yield* TestClock.setTime(1_700_000_301_000);
+        const failure = yield* Effect.flip((yield* receiving).verify(HttpServerRequest.fromClientRequest(signed)));
+        assertInstanceOf(failure, HttpSecurityError);
+        assert.strictEqual(failure.reason._tag, 'Stale');
     }, Effect.provide(layer)),
 );

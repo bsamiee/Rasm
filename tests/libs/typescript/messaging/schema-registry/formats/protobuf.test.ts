@@ -7,8 +7,8 @@ import { PROTOBUF_TYPE, ProtobufDeserializer, SchemaId, SerdeType, SubjectNameSt
 import { assert, expect, it, layer } from '@effect/vitest';
 import { SchemaRegistry } from '@rasm/schema-registry/client';
 import { ProtobufFormat } from '@rasm/schema-registry/formats/protobuf';
-import { Effect, Layer, Option, Result, Schema, SchemaIssue } from 'effect';
-import { HttpClient } from 'effect/http';
+import { Effect, Option, Result, Schema, SchemaIssue } from 'effect';
+import { memoryRegistry } from '#/memory-registry';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -54,7 +54,7 @@ const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1();
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.effect(
-    'protobuf message schema rejects a structurally similar message with a different descriptor',
+    'refuses a message of another type whose fields look the same',
     Effect.fnUntraced(function* () {
         const value = create(DurationSchema, { seconds: 7n, nanos: 125_000_000 });
         const failure = yield* Schema.decodeUnknownEffect(ProtobufFormat.message(TimestampSchema))(value).pipe(Effect.flip);
@@ -68,7 +68,7 @@ it.effect.each([
     { label: 'repeated element', json: { labels: ['valid', 'ab'] }, path: ['labels', 1] },
     { label: 'map value', json: { bins: { east: 'valid', west: 'ab' } }, path: ['bins', 'west'] },
 ])(
-    'protovalidate maps $label violations to the corresponding JS object path',
+    'reports a broken $label rule at the path of its JavaScript value',
     Effect.fnUntraced(function* ({ json, path }) {
         const validator = createValidator({ registry: validatedFile });
         const invalid = fromJson(Inventory, json);
@@ -89,7 +89,32 @@ it.effect.each([
 );
 
 it.effect(
-    'protobuf validator options construct a working registry for the descriptor and accept valid entries',
+    'reads and writes the wire bytes of a message that satisfies its rules',
+    Effect.fnUntraced(function* () {
+        const codec = ProtobufFormat.schema(Inventory, { validator: {} });
+        const valid = fromJson(Inventory, { warehouseCode: 'abc', labels: ['valid'], bins: { west: 'xyz' } });
+        const wire = toBinary(Inventory, valid);
+        assert.deepStrictEqual(yield* Schema.decodeEffect(codec)(wire), valid);
+        assert.deepStrictEqual(yield* Schema.encodeEffect(codec)(valid), wire);
+    }),
+);
+
+it.effect.each([
+    { label: 'a message that breaks a rule', wire: toBinary(Inventory, fromJson(Inventory, { warehouseCode: 'x' })), path: ['selector', 'value'] },
+    { label: 'a truncated message', wire: Uint8Array.of(0x0a, 0x05, 0x61), path: [] },
+])(
+    'refuses $label at path $path',
+    Effect.fnUntraced(function* ({ wire, path }) {
+        const failure = yield* Schema.decodeEffect(ProtobufFormat.schema(Inventory, { validator: {} }))(wire).pipe(Effect.flip);
+        assert.deepStrictEqual(
+            formatIssue(failure.issue).issues.map((issue) => issue.path),
+            [path],
+        );
+    }),
+);
+
+it.effect(
+    'applies validation rules to messages read from JSON',
     Effect.fnUntraced(function* () {
         const codec = ProtobufFormat.json(Inventory, { validator: {} });
         const json = { warehouseCode: 'abc', labels: ['valid'], bins: { west: 'xyz' } };
@@ -103,7 +128,7 @@ it.effect(
 );
 
 it.effect(
-    'file descriptor set decoding and encoding preserve all descriptor protos and permit independent message resolution',
+    'reads a descriptor set into a registry and writes every file back',
     Effect.fnUntraced(function* () {
         const set = create(FileDescriptorSetSchema, { file: [file_google_protobuf_timestamp.proto, file_google_protobuf_duration.proto] });
         const registry = yield* Schema.decodeEffect(ProtobufFormat.fileRegistry)(toBinary(FileDescriptorSetSchema, set));
@@ -114,26 +139,15 @@ it.effect(
     }),
 );
 
-it('protobuf schema info contains a base64 FileDescriptorProto, not a FileDescriptorSet', () => {
+it('describes a file for the registry as one base64 FileDescriptorProto', () => {
     const info = Result.getOrThrow(ProtobufFormat.toSchemaInfo(file_google_protobuf_timestamp));
     assert.strictEqual(info.schemaType, PROTOBUF_TYPE);
     assert.deepStrictEqual(fromBinary(FileDescriptorProtoSchema, Buffer.from(info.schema, 'base64')), file_google_protobuf_timestamp.proto);
 });
 
-layer(
-    Layer.effect(
-        SchemaRegistry,
-        SchemaRegistry.make({ baseURLs: ['mock://'] }).pipe(
-            Effect.provideService(
-                HttpClient.HttpClient,
-                HttpClient.make(() => Effect.die('Mock registry made an HTTP request')),
-            ),
-        ),
-    ),
-    { buildPerTest: true },
-)('registry codecs', (test) => {
-    test.effect(
-        'protobuf registry codec accepts canonical external binary and preserves message indexes',
+layer(memoryRegistry, { buildPerTest: true })('ProtobufFormat.codec', (methods) => {
+    methods.effect(
+        'registers its schema and writes a message that the Confluent deserializer reads',
         Effect.fnUntraced(function* () {
             const { client } = yield* SchemaRegistry;
             const codec = yield* ProtobufFormat.codec(TimestampSchema, { autoRegisterSchemas: true, subjectNameStrategyType: SubjectNameStrategyType.TOPIC });
@@ -141,10 +155,18 @@ layer(
             const encoded = yield* codec.encode('timers', value);
             const reference = new ProtobufDeserializer(client, SerdeType.VALUE, { subjectNameStrategyType: SubjectNameStrategyType.TOPIC });
             assert.deepStrictEqual(yield* Effect.promise(() => reference.deserialize('timers', encoded.payload, encoded.headers)), value);
-            const definition = yield* Effect.promise(() => client.getLatestSchemaMetadata('timers-value'));
-            const other = create(TimestampSchema, { seconds: 19n, nanos: 250_000_000 });
-            const external = Buffer.concat([new SchemaId(PROTOBUF_TYPE, definition.id, undefined, [0]).idToBytes(), toBinary(TimestampSchema, other)]);
-            assert.deepStrictEqual(yield* codec.decode('timers', external), other);
+        }),
+    );
+
+    methods.effect(
+        'reads a message framed with its message index',
+        Effect.fnUntraced(function* () {
+            const { call } = yield* SchemaRegistry;
+            const info = yield* Effect.fromResult(ProtobufFormat.toSchemaInfo(file_google_protobuf_timestamp));
+            const id = yield* call('timers-value', (client) => client.register('timers-value', info, false));
+            const codec = yield* ProtobufFormat.codec(TimestampSchema, { subjectNameStrategyType: SubjectNameStrategyType.TOPIC });
+            const framed = Buffer.concat([new SchemaId(PROTOBUF_TYPE, id, undefined, [0]).idToBytes(), Buffer.from('08131080e59a77', 'hex')]);
+            assert.deepStrictEqual(yield* codec.decode('timers', framed), create(TimestampSchema, { seconds: 19n, nanos: 250_000_000 }));
         }),
     );
 });

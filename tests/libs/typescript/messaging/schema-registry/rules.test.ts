@@ -1,112 +1,138 @@
-import { EncryptionExecutor, FieldEncryptionExecutor, getKmsDriver, JsonataExecutor, LocalKmsDriver, NoneAction } from '@confluentinc/schemaregistry';
-import { assert, expect, it } from '@effect/vitest';
+import { EncryptionExecutor, FieldEncryptionExecutor, getKmsDriver, LocalKmsDriver, type RuleExecutor } from '@confluentinc/schemaregistry';
+import { assert, it } from '@effect/vitest';
 import { assertInstanceOf } from '@effect/vitest/utils';
+import { JsonFormat } from '@rasm/schema-registry/formats/json';
 import { Rules } from '@rasm/schema-registry/rules';
-import { Effect, ErrorReporter, Redacted } from 'effect';
+import { Chunk, Effect, Layer, MutableRef, Redacted, Schema } from 'effect';
 import { TestClock } from 'effect/testing';
-import { vi } from 'vitest';
+import { memoryRegistry } from '#/memory-registry';
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const passThrough = (type: string): RuleExecutor => ({ configure: () => undefined, type: () => type, transform: (_context, message) => Promise.resolve(message), close: () => undefined });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.effect(
-    'rules scope registers local executors, actions, overrides and closes owned resources',
+    'unwraps redacted rule configuration for the Confluent client',
     Effect.fnUntraced(function* () {
-        const executor = new JsonataExecutor();
-        const action = new NoneAction();
-        using executorClose = vi.spyOn(executor, 'close');
-        using actionClose = vi.spyOn(action, 'close');
-        const override = { type: executor.type(), onFailure: action.type(), disabled: true };
-        const opened = yield* Effect.scoped(
-            Effect.gen(function* () {
-                const { registry, ruleConfig } = yield* Rules.make({ executors: [executor], actions: [action], overrides: [override], ruleConfig: { ordinary: 'visible', credential: Redacted.make('concealed') } });
-                assert.strictEqual(registry.getExecutor(executor.type()), executor);
-                assert.strictEqual(registry.getAction(action.type()), action);
-                assert.deepStrictEqual(registry.getOverride(executor.type()), override);
-                assert.deepStrictEqual(ruleConfig, { ordinary: 'visible', credential: 'concealed' });
+        const { ruleConfig } = yield* Rules.make({ ruleConfig: { ordinary: 'visible', credential: Redacted.make('concealed') } });
+        assert.deepStrictEqual(ruleConfig, { ordinary: 'visible', credential: 'concealed' });
+    }),
+);
 
-                expect(executorClose).not.toHaveBeenCalled();
-                expect(actionClose).not.toHaveBeenCalled();
-
-                return registry;
-            }),
+it.effect(
+    'closes every executor and action when its scope ends, even after one close throws',
+    Effect.fnUntraced(function* () {
+        const closed = MutableRef.make(Chunk.empty<string>());
+        const close = (type: string) => () => {
+            MutableRef.update(closed, Chunk.append(type));
+        };
+        const failing = {
+            ...passThrough('FAILING'),
+            close: () => {
+                close('FAILING')();
+                throw new Error('close failed');
+            },
+        };
+        const registry = yield* Effect.scoped(
+            Rules.make({ executors: [failing, { ...passThrough('SURVIVING'), close: close('SURVIVING') }], actions: [{ configure: () => undefined, type: () => 'ACTION', run: () => Promise.resolve(), close: close('ACTION') }], overrides: [{ type: 'SURVIVING', onFailure: 'ACTION', disabled: true }] }).pipe(
+                Effect.tap(() => Effect.sync(() => assert.isTrue(closed.pipe(MutableRef.get, Chunk.isEmpty)))),
+                Effect.map((rules) => rules.registry),
+            ),
         );
-
-        expect(executorClose).toHaveBeenCalledOnce();
-        expect(actionClose).toHaveBeenCalledOnce();
-
-        assert.deepStrictEqual(opened.getExecutors(), []);
-        assert.deepStrictEqual(opened.getActions(), []);
-        assert.deepStrictEqual(opened.getOverrides(), []);
+        assert.sameMembers(closed.pipe(MutableRef.get, Chunk.toArray), ['FAILING', 'SURVIVING', 'ACTION']);
+        assert.deepStrictEqual([registry.getExecutors(), registry.getActions(), registry.getOverrides()], [[], [], []]);
     }),
 );
 
 it.effect(
-    'failed rule registration closes executors already registered in the open scope',
+    'closes the executors it registered before a later registration throws',
     Effect.fnUntraced(function* () {
-        const registered = new JsonataExecutor();
-        const rejected = new JsonataExecutor();
+        const closed = MutableRef.make(Chunk.empty<string>());
         const original = new TypeError('executor rejected setup');
-        using closed = vi.spyOn(registered, 'close');
-        using rejection = vi.spyOn(rejected, 'type').mockImplementation(() => {
-            throw original;
-        });
-        const failure = yield* Rules.make({ executors: [registered, rejected] }).pipe(Effect.flip);
-        assert.deepStrictEqual(failure.reason, { _tag: 'Configuration' });
-        assert.strictEqual(failure.cause, original);
-
-        expect(rejection).toHaveBeenCalledOnce();
-        expect(closed).toHaveBeenCalledOnce();
+        const registered = {
+            ...passThrough('FIRST'),
+            close: () => {
+                MutableRef.update(closed, Chunk.append('FIRST'));
+            },
+        };
+        const rejected = {
+            ...passThrough('SECOND'),
+            type: () => {
+                throw original;
+            },
+        };
+        const failure = yield* Effect.flip(Rules.make({ executors: [registered, rejected] }));
+        assert.deepStrictEqual([failure.reason, failure.cause], [{ _tag: 'Configuration' }, original]);
+        assert.deepStrictEqual(closed.pipe(MutableRef.get, Chunk.toReadonlyArray), ['FIRST']);
     }),
 );
 
 it.effect(
-    'a pre-registered KMS driver is reused instead of being registered again',
+    'configures executors with shared rule configuration under the options of each codec',
+    Effect.fnUntraced(function* () {
+        const configured = MutableRef.make<Readonly<Record<string, string>>>({});
+        const executor: RuleExecutor = {
+            ...passThrough('CUSTOM'),
+            configure: (_client, config) => {
+                MutableRef.set(configured, Object.fromEntries(config));
+            },
+        };
+        const rules = Layer.effect(Rules, Rules.make({ executors: [executor], ruleConfig: { shared: Redacted.make('from-rules'), override: 'from-rules' } }));
+        yield* JsonFormat.codec(Schema.Struct({ id: Schema.String }), { ruleConfig: { override: 'from-codec', local: 'only-codec' } }).pipe(Effect.provide(Layer.merge(memoryRegistry, rules)));
+        assert.deepStrictEqual(MutableRef.get(configured), { shared: 'from-rules', override: 'from-codec', local: 'only-codec' });
+    }),
+);
+
+it.effect(
+    'keeps a KMS driver that is already registered for its prefix',
     Effect.fnUntraced(function* () {
         yield* Effect.scoped(Rules.make({ kms: [LocalKmsDriver] }));
-        const existing = getKmsDriver(LocalKmsDriver.PREFIX);
-        const register = vi.fn<typeof LocalKmsDriver.register>(LocalKmsDriver.register);
-        yield* Effect.scoped(Rules.make({ kms: [{ PREFIX: LocalKmsDriver.PREFIX, register }] }));
-
-        expect(register).not.toHaveBeenCalled();
-
-        assert.strictEqual(getKmsDriver(LocalKmsDriver.PREFIX), existing);
+        const registered = getKmsDriver(LocalKmsDriver.PREFIX);
+        yield* Effect.scoped(
+            Rules.make({
+                kms: [
+                    {
+                        PREFIX: LocalKmsDriver.PREFIX,
+                        register: () => {
+                            throw new Error('driver registered twice');
+                        },
+                    },
+                ],
+            }),
+        );
+        assert.strictEqual(getKmsDriver(LocalKmsDriver.PREFIX), registered);
     }),
 );
 
 it.effect(
-    'KMS registration exceptions retain the driver subject and Configuration reason',
+    'names the KMS driver whose registration throws',
     Effect.fnUntraced(function* () {
         const original = new TypeError('driver rejected setup');
         const failure = yield* Rules.make({
             kms: [
                 {
-                    PREFIX: 'test-never-register://',
+                    PREFIX: 'unregistered-kms://',
                     register: () => {
                         throw original;
                     },
                 },
             ],
         }).pipe(Effect.flip);
-        assert.deepStrictEqual(failure.reason, { _tag: 'Configuration' });
-        assert.strictEqual(failure.subject, 'test-never-register://');
-        assert.strictEqual(failure.cause, original);
-        assert.strictEqual(failure[ErrorReporter.severity], 'Error');
+        assert.deepStrictEqual([failure.reason, failure.subject, failure.cause], [{ _tag: 'Configuration' }, 'unregistered-kms://', original]);
     }),
 );
 
 it.effect(
-    'both encryption executors read the live Effect test clock rather than a host timestamp or frozen startup time',
+    'runs both encryption executors on the Effect clock',
     Effect.fnUntraced(function* () {
-        yield* TestClock.setTime(1_700_000_000_000);
         const { registry } = yield* Rules.make({ encryption: [EncryptionExecutor, FieldEncryptionExecutor] });
-        const encryption = registry.getExecutor('ENCRYPT_PAYLOAD');
-        const fieldEncryption = registry.getExecutor('ENCRYPT');
-        assertInstanceOf(encryption, EncryptionExecutor);
-        assertInstanceOf(fieldEncryption, FieldEncryptionExecutor);
-        assert.strictEqual(encryption.clock.now(), 1_700_000_000_000);
-        assert.strictEqual(fieldEncryption.executor.clock.now(), 1_700_000_000_000);
-        yield* TestClock.adjust('2 minutes');
-        assert.strictEqual(encryption.clock.now(), 1_700_000_120_000);
-        assert.strictEqual(fieldEncryption.executor.clock.now(), 1_700_000_120_000);
+        const payload = registry.getExecutor('ENCRYPT_PAYLOAD');
+        const field = registry.getExecutor('ENCRYPT');
+        assertInstanceOf(payload, EncryptionExecutor);
+        assertInstanceOf(field, FieldEncryptionExecutor);
+        yield* TestClock.setTime(1_700_000_120_000);
+        assert.deepStrictEqual([payload.clock.now(), field.executor.clock.now()], [1_700_000_120_000, 1_700_000_120_000]);
     }),
 );

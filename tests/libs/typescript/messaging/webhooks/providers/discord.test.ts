@@ -1,47 +1,55 @@
 import { layer } from '@effect/platform-node/NodeCrypto';
 import { assert, it } from '@effect/vitest';
+import { assertNone, assertSome } from '@effect/vitest/utils';
 import { Egress } from '@rasm/http/policy/egress';
 import { Discord } from '@rasm/webhooks/providers/discord';
 import { Receiver } from '@rasm/webhooks/receiver';
 import { Sender } from '@rasm/webhooks/sender';
-import { DateTime, Effect, Option, Schema } from 'effect';
+import { DateTime, Effect, Schema } from 'effect';
 import { Signature } from 'effect/crypto';
-import { HttpClientRequest } from 'effect/http';
-import { Fixture } from '#/signed-request';
-import { DeliveryFixture } from '#/typed-delivery';
+import { HttpClient } from 'effect/http';
+import { webHandlerClient } from '#/web-handler-client';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const { url } = DeliveryFixture;
-const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Json));
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+const pingWire = '{"version":1,"application_id":"app-1","type":0}';
+const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Json));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.effect(
-    'answers Discord ping without dispatching an event',
+    'answers a signed ping with 204 without dispatching',
     Effect.fnUntraced(function* () {
-        const sigService = yield* Signature.Signature;
-        const discordPair = yield* sigService.generateKeyPair(Signature.ed25519);
-        const [discordSender, discordReceiver] = yield* Effect.all([Sender.make({ endpoint: Discord, secrets: [discordPair.privateKey], egress: Egress.permissive }), Receiver.make({ endpoint: Discord, secrets: [discordPair.publicKey] })]);
-        const discordHandler = yield* discordReceiver.toWebHandler(() => Effect.die('ping must bypass handler'));
-        const discordReq = yield* discordSender.buildRequest(url, { event: { _tag: 'Ping', version: 1, application_id: 'app-1', type: 0 } });
-        const discordRes = yield* HttpClientRequest.toWeb(discordReq).pipe(Effect.flatMap((request) => Effect.promise(() => discordHandler(request))));
-        assert.strictEqual(discordRes.status, 204);
+        const pair = yield* Signature.Signature.use((signer) => signer.generateKeyPair(Signature.ed25519));
+        const [sender, receiver] = yield* Effect.all([Sender.make({ endpoint: Discord, secrets: [pair.privateKey], egress: Egress.permissive }), Receiver.make({ endpoint: Discord, secrets: [pair.publicKey] })]);
+        const ping = yield* sender.buildRequest('https://hooks.test/discord', { event: yield* Discord.decode(encoder.encode(pingWire)) });
+        const response = yield* HttpClient.execute(ping).pipe(Effect.provide(webHandlerClient(receiver.receive(() => Effect.die('ping reached the handler')))));
+        assert.strictEqual(response.status, 204);
     }, Effect.provide(layer)),
 );
 
+it.effect(
+    'reads a ping without an event type and writes it back without its tag',
+    Effect.fnUntraced(function* () {
+        const ping = yield* Discord.decode(encoder.encode(pingWire));
+        assert.deepStrictEqual(ping, { _tag: 'Ping', version: 1, application_id: 'app-1', type: 0 });
+        assertNone(Discord.eventTypeOf(ping));
+        assert.deepStrictEqual(yield* decodeJson(decoder.decode(yield* Discord.encode(ping))), yield* decodeJson(pingWire));
+    }),
+);
+
 it.effect.each([
-    { type: 'APPLICATION_AUTHORIZED', data: { data: { user: 'u1' } } },
-    { type: 'APPLICATION_AUTHORIZED', data: { data: null } },
-    { type: 'APPLICATION_DEAUTHORIZED', data: {} },
+    { label: 'object data', type: 'APPLICATION_AUTHORIZED', wire: '{"version":1,"application_id":"app-1","type":1,"event":{"type":"APPLICATION_AUTHORIZED","timestamp":"2026-01-01T00:00:00.000Z","data":{"user":"u1"}}}', expectedData: { data: { user: 'u1' } } },
+    { label: 'null data', type: 'APPLICATION_AUTHORIZED', wire: '{"version":1,"application_id":"app-1","type":1,"event":{"type":"APPLICATION_AUTHORIZED","timestamp":"2026-01-01T00:00:00.000Z","data":null}}', expectedData: { data: null } },
+    { label: 'omitted data', type: 'APPLICATION_DEAUTHORIZED', wire: '{"version":1,"application_id":"app-1","type":1,"event":{"type":"APPLICATION_DEAUTHORIZED","timestamp":"2026-01-01T00:00:00.000Z"}}', expectedData: {} },
 ])(
-    'preserves the Discord $type event with data $data',
-    Effect.fnUntraced(function* ({ type, data }) {
-        const discordEnvelope = { version: 1, application_id: 'app-1', type: 1 } as const;
-        const timestamp = '2026-01-01T00:00:00.000Z';
-        const decoded = yield* Discord.decode(Fixture.encoder.encode(yield* encodeJson({ ...discordEnvelope, event: { type, timestamp, ...data } })));
-        assert.deepStrictEqual(decoded, { ...discordEnvelope, _tag: 'Event', event: { type, timestamp: DateTime.makeUnsafe(timestamp), ...data } });
-        assert.deepStrictEqual(Discord.eventTypeOf(decoded), Option.some(type));
-        assert.deepStrictEqual(Discord.handshakeOf(decoded), Option.none());
+    'reads $type with $label',
+    Effect.fnUntraced(function* ({ type, wire, expectedData }) {
+        const event = yield* Discord.decode(encoder.encode(wire));
+        assert.deepStrictEqual(event, { _tag: 'Event', version: 1, application_id: 'app-1', type: 1, event: { type, timestamp: DateTime.makeUnsafe('2026-01-01T00:00:00.000Z'), ...expectedData } });
+        assertSome(Discord.eventTypeOf(event), type);
+        assertNone(Discord.handshakeOf(event));
     }),
 );

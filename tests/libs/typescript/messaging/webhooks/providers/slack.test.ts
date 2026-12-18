@@ -1,45 +1,52 @@
 import { layer } from '@effect/platform-node/NodeCrypto';
 import { assert, it } from '@effect/vitest';
-import { Egress } from '@rasm/http/policy/egress';
 import { Slack } from '@rasm/webhooks/providers/slack';
 import { Receiver } from '@rasm/webhooks/receiver';
-import { Sender } from '@rasm/webhooks/sender';
-import { DateTime, Effect, Option, Redacted } from 'effect';
-import { HttpClientRequest, HttpServerRequest } from 'effect/http';
+import { DateTime, Effect, Option, Redacted, Schema } from 'effect';
+import { HttpClient, HttpClientRequest } from 'effect/http';
 import { TestClock } from 'effect/testing';
-import { Fixture } from '#/signed-request';
-import { DeliveryFixture } from '#/typed-delivery';
+import { webHandlerClient } from '#/web-handler-client';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const { url } = DeliveryFixture;
-const providerSecret = Redacted.make('provider-secret');
-const now = 1_700_000_000_000;
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Json));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.effect(
-    'answers Slack URL verification without dispatching an event',
+    'answers a signed url_verification (independent Python hmac) with its challenge without dispatching',
     Effect.fnUntraced(function* () {
-        yield* TestClock.setTime(now);
-        const [slackSender, slackReceiver] = yield* Effect.all([Sender.make({ endpoint: Slack, secrets: [providerSecret], egress: Egress.permissive }), Receiver.make({ endpoint: Slack, secrets: [providerSecret] })]);
-        const slackHandler = yield* slackReceiver.toWebHandler(() => Effect.die('handshake must bypass handler'));
-        const slackReq = yield* slackSender.buildRequest(url, { event: { type: 'url_verification', token: 'tok', challenge: 'slack-challenge-99' } });
-        const slackRes = yield* HttpClientRequest.toWeb(slackReq).pipe(Effect.flatMap((request) => Effect.promise(() => slackHandler(request))));
-        assert.strictEqual(slackRes.status, 200);
-        assert.deepStrictEqual(yield* Effect.promise(() => slackRes.json()), { challenge: 'slack-challenge-99' });
+        yield* TestClock.setTime(1_700_000_000_000);
+        const receiver = yield* Receiver.make({ endpoint: Slack, secrets: [Redacted.make('slack-secret')] });
+        const request = HttpClientRequest.post('https://hooks.test/slack', { headers: { 'x-slack-request-timestamp': '1700000000', 'x-slack-signature': 'v0=694351ef955b2cc2b543cade5191cf7e9dccabeaf0a219bf02b178b3fcf8823b' } }).pipe(
+            HttpClientRequest.bodyText('{"type":"url_verification","token":"tok","challenge":"slack-challenge-99"}', 'application/json'),
+        );
+        const response = yield* request.pipe(HttpClient.execute, Effect.provide(webHandlerClient(receiver.receive(() => Effect.die('handshake reached the handler')))));
+        assert.deepStrictEqual([response.status, yield* response.json], [200, { challenge: 'slack-challenge-99' }]);
     }, Effect.provide(layer)),
 );
 
-it.effect(
-    'uses Slack event id and nested event type for callbacks',
-    Effect.fnUntraced(function* () {
-        yield* TestClock.setTime(now);
-        const [slackSender, slackReceiver] = yield* Effect.all([Sender.make({ endpoint: Slack, secrets: [providerSecret], egress: Egress.permissive }), Receiver.make({ endpoint: Slack, secrets: [providerSecret] })]);
-        const slackCallbackBytes = yield* Slack.encode({ type: 'event_callback', token: 'tok', api_app_id: 'A1', event_id: 'Ev1', event_time: DateTime.makeUnsafe(now), event: { type: 'app_mention', user: 'U1' }, team_id: null, enterprise_id: 'E123' });
-        const slackRateLimitedBytes = yield* Slack.encode({ type: 'app_rate_limited', token: 'tok', team_id: 'T1', api_app_id: 'A1', minute_rate_limited: DateTime.makeUnsafe(now) });
-        const [callbackSigned, rateLimitedSigned] = yield* Effect.all([slackSender.sign(Fixture.post(slackCallbackBytes, url), 'ignored'), slackSender.sign(Fixture.post(slackRateLimitedBytes, url), 'ignored')]);
-        const [slackCallback, slackRateLimited] = yield* Effect.all([slackReceiver.verify(HttpServerRequest.fromClientRequest(callbackSigned)), slackReceiver.verify(HttpServerRequest.fromClientRequest(rateLimitedSigned))]);
-        assert.deepStrictEqual([slackCallback.id, Slack.eventTypeOf(slackCallback.event), Slack.handshakeOf(slackCallback.event), Slack.eventTypeOf(slackRateLimited.event)], ['Ev1', Option.some('app_mention'), Option.none(), Option.some('app_rate_limited')]);
-    }, Effect.provide(layer)),
+it.effect.each([
+    {
+        type: 'app_mention',
+        id: Option.some('Ev1'),
+        wire: '{"type":"event_callback","token":"tok","api_app_id":"A1","event_id":"Ev1","event_time":1700000000,"event":{"type":"app_mention","user":"U1"},"team_id":null,"enterprise_id":"E123"}',
+        expected: { type: 'event_callback', token: 'tok', api_app_id: 'A1', event_id: 'Ev1', event_time: DateTime.makeUnsafe('2023-11-14T22:13:20.000Z'), event: { type: 'app_mention', user: 'U1' }, team_id: null, enterprise_id: 'E123' },
+    },
+    {
+        type: 'app_rate_limited',
+        id: Option.none(),
+        wire: '{"type":"app_rate_limited","token":"tok","team_id":"T1","api_app_id":"A1","minute_rate_limited":1700000000}',
+        expected: { type: 'app_rate_limited', token: 'tok', team_id: 'T1', api_app_id: 'A1', minute_rate_limited: DateTime.makeUnsafe('2023-11-14T22:13:20.000Z') },
+    },
+])(
+    'reads $type with its delivery id and writes it back in Unix seconds',
+    Effect.fnUntraced(function* ({ type, id, wire, expected }) {
+        const event = yield* Slack.decode(encoder.encode(wire));
+        assert.deepStrictEqual<unknown>(event, expected);
+        assert.deepStrictEqual([Slack.eventTypeOf(event), Slack.deliveryIdOf(event), Slack.handshakeOf(event)], [Option.some(type), id, Option.none()]);
+        assert.deepStrictEqual(yield* decodeJson(decoder.decode(yield* Slack.encode(event))), yield* decodeJson(wire));
+    }),
 );

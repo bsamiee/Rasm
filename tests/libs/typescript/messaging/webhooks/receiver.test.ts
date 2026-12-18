@@ -1,5 +1,7 @@
 import { layer } from '@effect/platform-node/NodeCrypto';
 import { assert, it } from '@effect/vitest';
+import { assertInstanceOf, assertSome } from '@effect/vitest/utils';
+import { HttpSecurityError } from '@rasm/http/errors';
 import { Egress } from '@rasm/http/policy/egress';
 import { Endpoint } from '@rasm/webhooks/endpoint';
 import { CloudEvents } from '@rasm/webhooks/providers/cloudevents';
@@ -7,92 +9,129 @@ import { Tailscale } from '@rasm/webhooks/providers/tailscale';
 import { Receiver } from '@rasm/webhooks/receiver';
 import { Sender } from '@rasm/webhooks/sender';
 import { Scheme } from '@rasm/webhooks/signing/scheme';
-import { Array, Clock, Context, Duration, Effect, Function, Layer, Metric, Option, Record, Redacted, Ref, Result, Schema, Struct } from 'effect';
-import { FetchHttpClient, Headers, HttpClient, HttpClientError, HttpClientRequest, type HttpClientResponse, HttpRouter, HttpServerRequest, ProblemDetails } from 'effect/http';
+import { Array, Clock, Context, Duration, Effect, Function, Layer, Metric, Option, Record, Redacted, Ref, Schema, Struct } from 'effect';
+import { Headers, HttpClient, HttpClientRequest, HttpRouter, HttpServerRequest, HttpServerResponse, ProblemDetails } from 'effect/http';
 import { TestClock } from 'effect/testing';
-import { Fixture } from '#/signed-request';
-import { DeliveryFixture } from '#/typed-delivery';
+import { webHandlerClient } from '#/web-handler-client';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const { url, transport, send } = DeliveryFixture;
+const encoder = new TextEncoder();
+const url = 'https://hooks.test/in';
+const primarySecret = Redacted.make('whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw');
+const secondarySecret = Redacted.make('whsec_C2FVsBQIhrscChlQIMV+b5sSYspob7oD');
+const thirdSecret = Redacted.make('whsec_plJ3nmyCDGBKInavdOK15jsl');
+const ed25519Private = Redacted.make('whsk_nWGxne/9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A=');
+const ed25519Public = Redacted.make('whpk_11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=');
+const jsonBody = encoder.encode('{"test": 2432232314}');
+const bodySha256 = 'ae858931f67887e8150d6f96c9fe03062c1df36b4464c4ddc8e002c084d5d198';
+const tailscaleBody = encoder.encode('[{"timestamp":"2022-09-21T13:37:51.658918-04:00","version":1,"type":"test","tailnet":"example.com","message":"This is a test event","data":null}]');
+const tailscaleSecret = Redacted.make('tskey-webhook-kExample1CNTRL-0123456789abcdef');
 const second = Duration.toMillis('1 second');
-const bodyDigest = 'ae858931f67887e8150d6f96c9fe03062c1df36b4464c4ddc8e002c084d5d198';
-const clocks = { early: -Duration.toMillis(Fixture.tolerance) - second, soon: -Duration.toMillis(Fixture.tolerance), edge: Duration.toMillis(Fixture.tolerance), late: Duration.toMillis(Fixture.tolerance) + second };
+const fiveMinutes = Duration.toMillis('5 minutes');
+const toleranceOffsets = { early: -fiveMinutes - second, soon: -fiveMinutes, edge: fiveMinutes, late: fiveMinutes + second };
 const origin = 'events.sender.example';
 const token = Redacted.make('ce-bearer-token');
-const cloudEventPayload = Fixture.encoder.encode('{"specversion":"1.0","id":"ce-1","source":"https://events.sender.example/orders","type":"com.example.order.created","data":{"total":42}}');
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Counted = Schema.Struct({ count: Schema.Int });
+const cloudEventPayload = encoder.encode('{"specversion":"1.0","id":"ce-1","source":"https://events.sender.example/orders","type":"com.example.order.created","data":{"total":42}}');
+const tenantSecrets: Readonly<Record<string, readonly [Redacted.Redacted<string>]>> = { t1: [primarySecret], t2: [secondarySecret] };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const tenantSecrets: Readonly<Record<string, readonly [Redacted.Redacted<string>]>> = { t1: [Redacted.make(Fixture.vectors.standard.secret)], t2: [Redacted.make(Fixture.vectors.standard.foreign)] };
-
-const deliveryOutcome = <E>(result: Result.Result<HttpClientResponse.HttpClientResponse, E>) => Result.match(result, { onSuccess: ({ status }) => ['Delivered', status], onFailure: (error) => (HttpClientError.isHttpClientError(error) ? [error.reason._tag, error.response?.status] : error) });
+const postJson = (bytes: Uint8Array) => HttpClientRequest.post(url).pipe(HttpClientRequest.bodyUint8Array(bytes, 'application/json'));
+const plainText = Sender.make({ endpoint: Tailscale, secrets: [tailscaleSecret], egress: Egress.permissive }).pipe(Effect.flatMap((sender) => sender.sign(HttpClientRequest.post(url).pipe(HttpClientRequest.bodyUint8Array(tailscaleBody, 'text/plain')), 'id')));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.effect.each(['standard', 'binary', 'tailscale', 'github'] as const)(
-    'accepts the timestamp of scheme row %s at the tolerance in either direction and refuses one a second past it',
-    Effect.fnUntraced(function* (row) {
-        const { scheme, secret, id, at, bytes, accepted, late } = Fixture.vectors[row];
-        const { sender, receiver } = yield* Fixture.makePair(scheme, secret);
-        const signedAt = Duration.toMillis(Duration.seconds(at));
-        const signed = yield* Effect.andThen(TestClock.setTime(signedAt), sender.sign(Fixture.post(bytes), id));
-        const results = yield* Effect.all(Record.map(clocks, (offset) => Effect.andThen(TestClock.setTime(signedAt + offset), Fixture.verdict(receiver, signed))));
-        assert.deepStrictEqual(results, { early: late, soon: accepted, edge: accepted, late });
+it.effect.each([
+    { label: 'standard header timestamp', scheme: Scheme.standard },
+    { label: 'tailscale entry timestamp', scheme: Scheme.tailscale },
+])(
+    'accepts $label at the tolerance in either direction and refuses one second past it as Stale',
+    Effect.fnUntraced(function* ({ scheme }) {
+        const endpoint = Endpoint.make({ protocol: scheme, payload: Schema.Json });
+        const [sender, receiver] = yield* Effect.all([Sender.make({ endpoint, secrets: [primarySecret], egress: Egress.permissive }), Receiver.make({ endpoint, secrets: [primarySecret] })]);
+        const signedAt = 1_614_265_330_000;
+        const signed = yield* Effect.andThen(TestClock.setTime(signedAt), sender.sign(postJson(jsonBody), 'msg_edge'));
+        const results = yield* Effect.all(
+            Record.map(toleranceOffsets, (offset) =>
+                Effect.andThen(
+                    TestClock.setTime(signedAt + offset),
+                    receiver.verify(HttpServerRequest.fromClientRequest(signed)).pipe(
+                        Effect.map(Function.constant('verified')),
+                        Effect.catchTag('HttpSecurityError', ({ reason }) => Effect.succeed(reason._tag)),
+                    ),
+                ),
+            ),
+        );
+        assert.deepStrictEqual(results, { early: 'Stale', soon: 'verified', edge: 'verified', late: 'Stale' });
+    }, Effect.provide(layer)),
+);
+
+it.effect(
+    'accepts a timestamp-free scheme regardless of clock skew',
+    Effect.fnUntraced(function* () {
+        const endpoint = Endpoint.make({ protocol: Scheme.github, payload: Schema.Json });
+        const [sender, receiver] = yield* Effect.all([Sender.make({ endpoint, secrets: [primarySecret], egress: Egress.permissive }), Receiver.make({ endpoint, secrets: Effect.succeed([primarySecret] as const) })]);
+        yield* TestClock.setTime(1_614_265_330_000);
+        const signed = yield* sender.sign(postJson(jsonBody), 'msg_gh');
+        yield* TestClock.adjust('1 hour');
+        const verified = yield* receiver.verify(HttpServerRequest.fromClientRequest(signed));
+        assert.deepStrictEqual(verified.event, { test: 2_432_232_314 });
     }, Effect.provide(layer)),
 );
 
 it.effect.each([Scheme.standard, Scheme.stripe])(
     'accepts either secret of a sender signing with two in the $signatureHeader header syntax',
     Effect.fnUntraced(function* (scheme) {
-        const { id, bytes, secret, foreign } = Fixture.vectors.standard;
+        const endpoint = Endpoint.make({ protocol: scheme, payload: Schema.Json });
         const [bothSender, singleSender, bothReceiver, former, latter, mixed, stranger] = yield* Effect.all([
-            Fixture.makeSender(scheme, secret, foreign),
-            Fixture.makeSender(scheme, secret),
-            Fixture.makeReceiver(scheme, secret, foreign),
-            Fixture.makeReceiver(scheme, secret),
-            Fixture.makeReceiver(scheme, foreign),
-            Fixture.makeReceiver(scheme, Fixture.vectors.svix.secret, foreign),
-            Fixture.makeReceiver(scheme, Fixture.vectors.svix.secret),
+            Sender.make({ endpoint, secrets: [primarySecret, secondarySecret], egress: Egress.permissive }),
+            Sender.make({ endpoint, secrets: [primarySecret], egress: Egress.permissive }),
+            Receiver.make({ endpoint, secrets: [primarySecret, secondarySecret] }),
+            Receiver.make({ endpoint, secrets: [primarySecret] }),
+            Receiver.make({ endpoint, secrets: [secondarySecret] }),
+            Receiver.make({ endpoint, secrets: [thirdSecret, secondarySecret] }),
+            Receiver.make({ endpoint, secrets: [thirdSecret] }),
         ]);
-        const [doubled, single] = yield* Effect.all([bothSender.sign(Fixture.post(bytes), id), singleSender.sign(Fixture.post(bytes), id)]);
-        const results = yield* Effect.all([Fixture.verdict(former, doubled), Fixture.verdict(latter, doubled), Fixture.verdict(mixed, doubled), Fixture.verdict(bothReceiver, single), Fixture.verdict(stranger, doubled), Fixture.verdict(latter, single)]);
-        assert.deepStrictEqual(results, ['verified', 'verified', 'verified', 'verified', 'Mismatch', 'Mismatch']);
+        const [doubled, single] = yield* Effect.all([bothSender.sign(postJson(jsonBody), 'msg_rot'), singleSender.sign(postJson(jsonBody), 'msg_rot')]);
+        yield* Effect.all([former.verify(HttpServerRequest.fromClientRequest(doubled)), latter.verify(HttpServerRequest.fromClientRequest(doubled)), mixed.verify(HttpServerRequest.fromClientRequest(doubled)), bothReceiver.verify(HttpServerRequest.fromClientRequest(single))]);
+        const refusals = yield* Effect.all([Effect.flip(stranger.verify(HttpServerRequest.fromClientRequest(doubled))), Effect.flip(latter.verify(HttpServerRequest.fromClientRequest(single)))]);
+        assert.deepStrictEqual(
+            refusals.map((error) => (error._tag === 'HttpSecurityError' ? error.reason._tag : error._tag)),
+            ['Mismatch', 'Mismatch'],
+        );
     }, Effect.provide(layer)),
 );
 
 it.effect(
-    'verifies with a public key and refuses constructing a Sender with a verify-only public key',
+    'verifies with a public key what its private key signed and refuses it under a shared secret',
     Effect.fnUntraced(function* () {
-        const { id, bytes, secret } = Fixture.vectors.standard;
-        const [signer, verifier, shared, refusedSender] = yield* Effect.all([
-            Fixture.makeSender(Scheme.standard, Fixture.vectors.ed25519.secret),
-            Fixture.makeReceiver(Scheme.standard, Fixture.vectors.ed25519.public),
-            Fixture.makeReceiver(Scheme.standard, secret),
-            Effect.match(Fixture.makeSender(Scheme.standard, Fixture.vectors.ed25519.public), { onSuccess: Function.constant('built'), onFailure: ({ _tag }) => _tag }),
-        ]);
-        const signed = yield* signer.sign(Fixture.post(bytes), id);
-        const [verified, mismatched] = yield* Effect.all([Fixture.verdict(verifier, signed), Fixture.verdict(shared, signed)]);
-        assert.deepStrictEqual([verified, refusedSender, mismatched], ['verified', 'IllegalArgumentError', 'Mismatch']);
+        const endpoint = Endpoint.make({ protocol: Scheme.standard, payload: Schema.Json });
+        const [signer, verifier, shared] = yield* Effect.all([Sender.make({ endpoint, secrets: [ed25519Private], egress: Egress.permissive }), Receiver.make({ endpoint, secrets: [ed25519Public] }), Receiver.make({ endpoint, secrets: [primarySecret] })]);
+        const signed = HttpServerRequest.fromClientRequest(yield* signer.sign(postJson(jsonBody), 'msg_ed'));
+        assert.strictEqual((yield* verifier.verify(signed)).id, 'msg_ed');
+        const mismatch = yield* Effect.flip(shared.verify(signed));
+        assertInstanceOf(mismatch, HttpSecurityError);
+        assert.strictEqual(mismatch.reason._tag, 'Mismatch');
     }, Effect.provide(layer)),
 );
 
 it.effect.each([
-    { label: 'standard', scheme: Scheme.standard, change: HttpClientRequest.setHeader('webhook-id', 'replayed'), expected: [Fixture.vectors.standard.id, Fixture.vectors.standard.id, 'Mismatch'] },
-    { label: 'github', scheme: Scheme.github, change: HttpClientRequest.setHeader('x-github-delivery', 'replayed'), expected: [bodyDigest, bodyDigest, bodyDigest] },
-    { label: 'tailscale', scheme: Scheme.tailscale, change: Function.identity, expected: [bodyDigest, bodyDigest, bodyDigest] },
+    { label: 'standard', scheme: Scheme.standard, change: HttpClientRequest.setHeader('webhook-id', 'replayed'), expected: ['msg_key', 'msg_key', 'Mismatch'] },
+    { label: 'github', scheme: Scheme.github, change: HttpClientRequest.setHeader('x-github-delivery', 'replayed'), expected: [bodySha256, bodySha256, bodySha256] },
+    { label: 'tailscale', scheme: Scheme.tailscale, change: Function.identity, expected: [bodySha256, bodySha256, bodySha256] },
 ])(
     'keys a $label delivery by its signed id or body SHA-256',
     Effect.fnUntraced(function* ({ scheme, change, expected }) {
-        const { id, bytes, secret } = Fixture.vectors.standard;
-        const { sender, receiver } = yield* Fixture.makePair(scheme, secret);
-        const [initial, repeated] = yield* Effect.all([sender.sign(Fixture.post(bytes), id), Effect.andThen(TestClock.adjust('1 minute'), sender.sign(Fixture.post(bytes), id))]);
-        const keys = yield* Effect.forEach([initial, repeated, change(initial)], (signed) => receiver.verify(HttpServerRequest.fromClientRequest(signed)).pipe(Effect.unwrapReason('HttpSecurityError'), Effect.match({ onSuccess: Struct.get('id'), onFailure: Struct.get('_tag') })));
+        const endpoint = Endpoint.make({ protocol: scheme, payload: Schema.Json });
+        const [sender, receiver] = yield* Effect.all([Sender.make({ endpoint, secrets: [primarySecret], egress: Egress.permissive }), Receiver.make({ endpoint, secrets: [primarySecret] })]);
+        const [initial, repeated] = yield* Effect.all([sender.sign(postJson(jsonBody), 'msg_key'), Effect.andThen(TestClock.adjust('1 minute'), sender.sign(postJson(jsonBody), 'msg_key'))]);
+        const keys = yield* Effect.forEach([initial, repeated, change(initial)], (signed) =>
+            receiver.verify(HttpServerRequest.fromClientRequest(signed)).pipe(
+                Effect.map(Struct.get('id')),
+                Effect.catchTag('HttpSecurityError', ({ reason }) => Effect.succeed(reason._tag)),
+            ),
+        );
         assert.deepStrictEqual(keys, expected);
     }, Effect.provide(layer)),
 );
@@ -104,10 +143,8 @@ it.effect.each([
     'prefers the $label over the body digest when identifying a delivery',
     Effect.fnUntraced(function* ({ scheme, expected }) {
         const endpoint = Endpoint.make({ protocol: scheme, payload: Schema.Struct({ id: Schema.String }), deliveryId: Struct.get('id') });
-        const secret = Redacted.make(Fixture.vectors.standard.secret);
-        const sender = yield* Sender.make({ endpoint, secrets: [secret], egress: Egress.permissive });
-        const receiver = yield* Receiver.make({ endpoint, secrets: [secret] });
-        const request = yield* sender.buildRequest(Fixture.url, { id: 'signed-id', event: { id: 'payload-id' } });
+        const [sender, receiver] = yield* Effect.all([Sender.make({ endpoint, secrets: [primarySecret], egress: Egress.permissive }), Receiver.make({ endpoint, secrets: [primarySecret] })]);
+        const request = yield* sender.buildRequest(url, { id: 'signed-id', event: { id: 'payload-id' } });
         const delivery = yield* receiver.verify(HttpServerRequest.fromClientRequest(request));
         assert.strictEqual(delivery.id, expected);
     }, Effect.provide(layer)),
@@ -116,38 +153,43 @@ it.effect.each([
 it.effect(
     'returns an RFC 9457 Unauthorized problem for an unsigned Tailscale delivery without dispatch',
     Effect.fnUntraced(function* () {
-        const receiver = yield* Receiver.make({ endpoint: Tailscale, secrets: [Redacted.make(Fixture.vectors.tailscale.secret)] });
-        const client = transport(receiver.receive(() => Effect.die('unsigned requests must not dispatch')));
-        const response = yield* Fixture.post(Fixture.vectors.tailscale.bytes, url).pipe(HttpClient.execute, Effect.provide(client));
+        const receiver = yield* Receiver.make({ endpoint: Tailscale, secrets: [tailscaleSecret] });
+        const client = webHandlerClient(receiver.receive(() => Effect.die('unsigned requests must not dispatch')));
+        const response = yield* postJson(tailscaleBody).pipe(HttpClient.execute, Effect.provide(client));
         assert.deepStrictEqual([response.status, Headers.get(response.headers, 'content-type'), yield* response.json], [401, Option.some(ProblemDetails.contentType), { type: ProblemDetails.blankType, status: 401, title: 'Unauthorized' }]);
     }, Effect.provide(layer)),
 );
 
 it.effect.each([
-    { label: 'malformed JSON', bytes: Fixture.encoder.encode('not JSON'), limit: '1 MiB', media: 'application/json', status: 400 },
-    { label: 'body over limit', bytes: Fixture.vectors.tailscale.bytes, limit: '64 B', media: 'application/json', status: 413 },
+    { label: 'malformed JSON', bytes: encoder.encode('not JSON'), limit: '1 MiB', status: 400 },
+    { label: 'body over limit', bytes: tailscaleBody, limit: '64 B', status: 413 },
 ] as const)(
     'rejects Tailscale $label with $status before invoking the handler',
-    Effect.fnUntraced(function* ({ bytes, limit, media, status }) {
-        const secret = Redacted.make(Fixture.vectors.tailscale.secret);
-        const [sender, receiver] = yield* Effect.all([Sender.make({ endpoint: Tailscale, secrets: [secret], egress: Egress.permissive }), Receiver.make({ endpoint: Tailscale.with({ maxBodySize: limit }), secrets: [secret] })]);
-        const client = transport(receiver.receive(() => Effect.die('refused request reached the handler')));
-        const request = HttpClientRequest.post(url).pipe(HttpClientRequest.bodyUint8Array(bytes, media));
-        const outgoing = yield* sender.sign(request, 'derived');
+    Effect.fnUntraced(function* ({ bytes, limit, status }) {
+        const [sender, receiver] = yield* Effect.all([Sender.make({ endpoint: Tailscale, secrets: [tailscaleSecret], egress: Egress.permissive }), Receiver.make({ endpoint: Tailscale.with({ maxBodySize: limit }), secrets: [tailscaleSecret] })]);
+        const client = webHandlerClient(receiver.receive(() => Effect.die('refused request reached the handler')));
+        const outgoing = yield* sender.sign(postJson(bytes), 'derived');
         const response = yield* outgoing.pipe(HttpClient.execute, Effect.provide(client));
         assert.strictEqual(response.status, status);
     }, Effect.provide(layer)),
 );
 
 it.effect(
-    'reports unsupported media as an RFC 9457 problem',
+    'refuses a signed delivery of another media type with a 415 problem',
     Effect.fnUntraced(function* () {
-        const receiver = yield* Receiver.make({ endpoint: Tailscale, secrets: [Redacted.make(Fixture.vectors.tailscale.secret)] });
-        const request = HttpClientRequest.post(url).pipe(HttpClientRequest.bodyUint8Array(Fixture.vectors.tailscale.bytes, 'text/plain'));
-        const response = yield* request.pipe(HttpClient.execute, Effect.provide(transport(receiver.receive(() => Effect.die('unsupported media must not dispatch')))));
-        assert.strictEqual(response.status, 415);
-        assert.strictEqual(Option.getOrUndefined(Headers.get(response.headers, 'content-type')), ProblemDetails.contentType);
+        const receiver = yield* Receiver.make({ endpoint: Tailscale, secrets: [tailscaleSecret] });
+        const response = yield* HttpClient.execute(yield* plainText).pipe(Effect.provide(webHandlerClient(receiver.receive(() => Effect.die('unsupported media reached the handler')))));
+        assert.deepStrictEqual([response.status, Headers.get(response.headers, 'content-type')], [415, Option.some(ProblemDetails.contentType)]);
         assert.deepInclude(yield* response.json, { type: ProblemDetails.blankType, status: 415 });
+    }, Effect.provide(layer)),
+);
+
+it.effect(
+    'answers any media type with the response of its handler when content types are not required',
+    Effect.fnUntraced(function* () {
+        const receiver = yield* Receiver.make({ endpoint: Tailscale, secrets: [tailscaleSecret], requireContentType: false });
+        const response = yield* HttpClient.execute(yield* plainText).pipe(Effect.provide(webHandlerClient(receiver.receive(() => Effect.succeed(HttpServerResponse.text('accepted', { status: 202 }))))));
+        assert.deepStrictEqual([response.status, yield* response.text], [202, 'accepted']);
     }, Effect.provide(layer)),
 );
 
@@ -159,9 +201,9 @@ it.effect.each([
     Effect.fnUntraced(function* ({ requested, status }) {
         const callbacks = yield* Schema.decodeEffect(Egress)({ hosts: ['callbacks.example'] });
         const receiver = yield* Receiver.make({ endpoint: CloudEvents, secrets: [token], abuseProtection: { allowedOrigins: [origin], callbacks } });
-        const client = transport(receiver.receive(() => Effect.die('preflight must not dispatch')));
+        const client = webHandlerClient(receiver.receive(() => Effect.die('preflight must not dispatch')));
         const request = HttpClientRequest.options(url, { headers: { 'webhook-request-origin': origin, 'webhook-request-callback': requested } });
-        assert.strictEqual(yield* request.pipe(send, Effect.provide(client)), status);
+        assert.strictEqual((yield* request.pipe(HttpClient.execute, Effect.provide(client))).status, status);
     }, Effect.provide(layer)),
 );
 
@@ -170,47 +212,62 @@ it.effect.each([
     { required: false, originHeader: {}, status: 204 },
     { required: false, originHeader: { 'webhook-request-origin': 'unlisted.example' }, status: 403 },
     { required: true, originHeader: { 'webhook-request-origin': origin }, status: 204 },
+    { required: true, originHeader: { 'webhook-request-origin': 'EVENTS.SENDER.EXAMPLE.' }, status: 204 },
 ])(
     'applies required=$required origin policy to $originHeader',
     Effect.fnUntraced(function* ({ required, originHeader, status }) {
         const receiver = yield* Receiver.make({ endpoint: CloudEvents, secrets: [token], abuseProtection: { allowedOrigins: [origin], requireOriginHeader: required } });
-        const client = transport(receiver.receive(() => Effect.void));
+        const client = webHandlerClient(receiver.receive(() => Effect.void));
         const request = HttpClientRequest.post(url, { headers: { authorization: `Bearer ${Redacted.value(token)}`, ...originHeader } }).pipe(HttpClientRequest.bodyUint8Array(cloudEventPayload, 'application/cloudevents+json'));
-        assert.strictEqual(yield* request.pipe(send, Effect.provide(client)), status);
+        assert.strictEqual((yield* request.pipe(HttpClient.execute, Effect.provide(client))).status, status);
     }, Effect.provide(layer)),
 );
 
 it.effect(
-    'advertises POST and OPTIONS when a different HTTP method is used',
+    'answers wildcard abuse protection preflight with wildcard origin and rate',
     Effect.fnUntraced(function* () {
-        const receiver = yield* Receiver.make({ endpoint: CloudEvents, secrets: [token], abuseProtection: { allowedOrigins: [origin] } });
-        const response = yield* HttpClientRequest.get(url).pipe(HttpClient.execute, Effect.provide(transport(receiver.receive(() => Effect.die('unsupported method must not dispatch')))));
-        assert.deepStrictEqual([response.status, Headers.get(response.headers, 'allow')], [405, Option.some('POST, OPTIONS')]);
+        const receiver = yield* Receiver.make({ endpoint: CloudEvents, secrets: [token], abuseProtection: { allowedOrigins: '*', allowedRate: '*' } });
+        const client = webHandlerClient(receiver.receive(() => Effect.die('preflight must not dispatch')));
+        const response = yield* HttpClientRequest.options(url, { headers: { 'webhook-request-origin': 'any.example', 'webhook-request-rate': '100' } }).pipe(HttpClient.execute, Effect.provide(client));
+        assert.strictEqual(response.status, 200);
+        assertSome(Headers.get(response.headers, 'webhook-allowed-origin'), '*');
+        assertSome(Headers.get(response.headers, 'webhook-allowed-rate'), '*');
+        assertSome(Headers.get(response.headers, 'allow'), 'POST, OPTIONS');
+    }, Effect.provide(layer)),
+);
+
+it.effect.each([
+    { label: 'with abuseProtection', abuseProtection: { allowedOrigins: [origin] } as const, allow: 'POST, OPTIONS' },
+    { label: 'without abuseProtection', abuseProtection: undefined, allow: 'POST' },
+])(
+    'answers GET $label with 405 and Allow: $allow',
+    Effect.fnUntraced(function* ({ abuseProtection, allow }) {
+        const receiver = yield* Receiver.make({ endpoint: CloudEvents, secrets: [token], ...(abuseProtection !== undefined && { abuseProtection }) });
+        const response = yield* HttpClientRequest.get(url).pipe(HttpClient.execute, Effect.provide(webHandlerClient(receiver.receive(() => Effect.die('unsupported method must not dispatch')))));
+        assert.deepStrictEqual([response.status, Headers.get(response.headers, 'allow')], [405, Option.some(allow)]);
+    }, Effect.provide(layer)),
+);
+
+it.effect.each([
+    { status: 204, cacheControl: Option.some('private') },
+    { status: 400, cacheControl: Option.none() },
+])(
+    'answers $status to a query-authenticated delivery with Cache-Control $cacheControl',
+    Effect.fnUntraced(function* ({ status, cacheControl }) {
+        const receiver = yield* Receiver.make({ endpoint: CloudEvents, secrets: [token] });
+        const request = HttpClientRequest.post(`${url}?access_token=${Redacted.value(token)}`).pipe(HttpClientRequest.bodyUint8Array(cloudEventPayload, 'application/cloudevents+json'));
+        const response = yield* HttpClient.execute(request).pipe(Effect.provide(webHandlerClient(receiver.receive(() => Effect.succeed(HttpServerResponse.empty({ status }))))));
+        assert.deepStrictEqual([response.status, Headers.get(response.headers, 'cache-control')], [status, cacheControl]);
     }, Effect.provide(layer)),
 );
 
 it.effect(
-    'marks a valid query-authenticated delivery private and dispatches its event',
+    'verifies each mounted delivery with the secrets its headers select',
     Effect.fnUntraced(function* () {
-        const receiver = yield* Receiver.make({ endpoint: CloudEvents, secrets: [token], abuseProtection: { allowedOrigins: [origin] } });
-        const request = HttpClientRequest.post(`${url}?access_token=${Redacted.value(token)}`, { headers: { 'webhook-request-origin': origin } }).pipe(HttpClientRequest.bodyUint8Array(cloudEventPayload, 'application/cloudevents+json'));
-        const seen = yield* Ref.make(Array.empty<readonly [string, string]>());
-        const response = yield* request.pipe(HttpClient.execute, Effect.provide(transport(receiver.receive(({ id, event }) => Ref.update(seen, Array.append([id, event.type] as const))))));
-        assert.deepStrictEqual([response.status, Headers.get(response.headers, 'cache-control'), yield* Ref.get(seen)], [204, Option.some('private'), [['ce-1', 'com.example.order.created']]]);
-    }, Effect.provide(layer)),
-);
-
-it.effect(
-    'supports dynamic resolveSecrets, Receiver.router, and OTel metrics',
-    Effect.fnUntraced(function* () {
-        const metricsLayer = Layer.succeed(Metric.MetricRegistry, new Map());
-        const endpoint = Endpoint.make({ protocol: Scheme.standard, payload: Counted, tolerance: Fixture.tolerance });
-        const [sender1, sender2, seen] = yield* Effect.all([
-            Sender.make({ endpoint, secrets: [Redacted.make(Fixture.vectors.standard.secret)], egress: Egress.permissive }),
-            Sender.make({ endpoint, secrets: [Redacted.make(Fixture.vectors.standard.foreign)], egress: Egress.permissive }),
-            Ref.make(Array.empty<string>()),
-        ]);
-        const routerLayer = Receiver.layerRouter(
+        const endpoint = Endpoint.make({ protocol: Scheme.standard, payload: Schema.Json });
+        const senders = yield* Effect.all({ first: Sender.make({ endpoint, secrets: [primarySecret], egress: Egress.permissive }), second: Sender.make({ endpoint, secrets: [secondarySecret], egress: Egress.permissive }) });
+        const seen = yield* Ref.make(Array.empty<string>());
+        const routes = Receiver.layerRouter(
             [
                 Receiver.mount(endpoint, {
                     path: '/events',
@@ -219,36 +276,54 @@ it.effect(
                             Option.flatMap((tenant) => Record.get(tenantSecrets, tenant)),
                             Effect.fromOption,
                         ),
-                    handle: ({ id, event }) => (event.count < 0 ? Effect.fail('boom') : Ref.update(seen, Array.append(`${id}:${event.count}`))),
+                    handle: ({ id }) => Ref.update(seen, Array.append(id)),
                 }),
             ],
             { prefix: '/webhooks' },
         );
         const requestContext = Context.make(Clock.Clock, yield* Clock.Clock);
-        const served = HttpRouter.toWebHandler(routerLayer.pipe(Layer.provideMerge(Layer.mergeAll(layer, metricsLayer))));
-        yield* Effect.addFinalizer(() => Effect.promise(served.dispose));
-        const client = FetchHttpClient.layer.pipe(Layer.provide(Layer.succeed(FetchHttpClient.Fetch, (input, init) => served.handler(new Request(input, init), requestContext))));
+        const served = yield* Effect.acquireRelease(
+            Effect.sync(() => HttpRouter.toWebHandler(routes.pipe(Layer.provideMerge(layer)), { disableLogger: true })),
+            ({ dispose }) => Effect.promise(dispose),
+        );
         const statuses = yield* Effect.forEach(
             [
-                { sender: sender1, tenant: 't1', id: 'msg_1', count: 10 },
-                { sender: sender1, tenant: 't1', id: 'msg_1', count: 10 },
-                { sender: sender2, tenant: 't2', id: 'msg_2', count: -1 },
-                { sender: sender2, tenant: 't2', id: 'msg_2', count: 20 },
+                { sender: senders.first, tenant: 't1', id: 'msg_1' },
+                { sender: senders.second, tenant: 't2', id: 'msg_2' },
+                { sender: senders.first, tenant: 't2', id: 'msg_3' },
             ],
-            ({ sender, tenant, id, count }) => sender.deliver('https://hooks.test/webhooks/events', { id, event: { count } }).pipe(Effect.updateService(HttpClient.HttpClient, HttpClient.mapRequest(HttpClientRequest.setHeader('x-tenant', tenant))), Effect.provide(client), Effect.result, Effect.map(deliveryOutcome)),
-        ).pipe(Effect.provide(metricsLayer));
-        const [consumed, sentOk, sentFailed] = yield* Effect.all([
-            Receiver.metrics.count.pipe(Metric.withAttributes({ 'messaging.system.name': 'webhook', 'messaging.operation.name': 'receive' }), Metric.value),
-            Sender.metrics.count.pipe(Metric.withAttributes({ 'messaging.system.name': 'webhook', 'messaging.operation.name': 'send' }), Metric.value),
-            Sender.metrics.count.pipe(Metric.withAttributes({ 'messaging.system.name': 'webhook', 'messaging.operation.name': 'send', 'error.type': 'HttpClientError' }), Metric.value),
-        ]).pipe(Effect.provide(metricsLayer));
-        assert.deepStrictEqual(statuses, [
-            ['Delivered', 204],
-            ['Delivered', 204],
-            ['StatusCodeError', 500],
-            ['Delivered', 204],
-        ]);
-        assert.deepStrictEqual(yield* Ref.get(seen), ['msg_1:10', 'msg_1:10', 'msg_2:20']);
-        assert.deepStrictEqual([consumed.count, sentOk.count, sentFailed.count], [4, 3, 1]);
+            ({ sender, tenant, id }) =>
+                sender.buildRequest('https://hooks.test/webhooks/events', { id, event: null }).pipe(
+                    Effect.map(HttpClientRequest.setHeader('x-tenant', tenant)),
+                    Effect.flatMap(HttpClientRequest.toWeb),
+                    Effect.flatMap((request) => Effect.promise(() => served.handler(request, requestContext))),
+                    Effect.map(({ status }) => status),
+                ),
+        );
+        assert.deepStrictEqual(statuses, [204, 204, 401]);
+        assert.deepStrictEqual(yield* Ref.get(seen), ['msg_1', 'msg_2']);
     }, Effect.provide(layer)),
+);
+
+it.effect(
+    'counts each received and sent message, failed sends under their error type',
+    Effect.fnUntraced(
+        function* () {
+            const endpoint = Endpoint.make({ protocol: Scheme.standard, payload: Schema.Int });
+            const [sender, receiver] = yield* Effect.all([Sender.make({ endpoint, secrets: [primarySecret], egress: Egress.permissive }), Receiver.make({ endpoint, secrets: [primarySecret] })]);
+            const client = webHandlerClient(receiver.receive(({ event }) => Effect.succeed(HttpServerResponse.empty({ status: event }))));
+            yield* Effect.forEach([204, 204, 500], (status) => sender.deliver(url, { event: status }).pipe(Effect.result), { discard: true }).pipe(Effect.provide(client));
+            const counts = yield* Effect.all({
+                received: Receiver.metrics.count.pipe(Metric.withAttributes({ 'messaging.system.name': 'webhook', 'messaging.operation.name': 'receive' }), Metric.value),
+                sent: Sender.metrics.count.pipe(Metric.withAttributes({ 'messaging.system.name': 'webhook', 'messaging.operation.name': 'send' }), Metric.value),
+                failed: Sender.metrics.count.pipe(Metric.withAttributes({ 'messaging.system.name': 'webhook', 'messaging.operation.name': 'send', 'error.type': 'HttpClientError' }), Metric.value),
+            });
+            assert.deepStrictEqual(
+                Record.map(counts, ({ count }) => count),
+                { received: 3, sent: 2, failed: 1 },
+            );
+        },
+        Effect.provide(layer),
+        Effect.provideService(Metric.MetricRegistry, new Map()),
+    ),
 );

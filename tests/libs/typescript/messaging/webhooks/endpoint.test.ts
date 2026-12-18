@@ -2,31 +2,67 @@ import { layer } from '@effect/platform-node/NodeCrypto';
 import { assert, it } from '@effect/vitest';
 import { Endpoint } from '@rasm/webhooks/endpoint';
 import { Scheme } from '@rasm/webhooks/signing/scheme';
-import { Duration, Effect, Schema } from 'effect';
+import { ByteSize, Duration, Effect, Option, Schema, Struct } from 'effect';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const encoder = new TextEncoder();
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it('matches the media type by its essence, independently of parameters', () => {
+it.each([
+    { header: 'application/json; charset=utf-8', expected: true },
+    { header: 'Application/JSON', expected: true },
+    { header: 'text/plain', expected: false },
+    { header: 'not a media type', expected: false },
+])('matches media type $header by essence as $expected', ({ header, expected }) => {
     const endpoint = Endpoint.make({ protocol: Scheme.standard, payload: Schema.Json });
-    assert.strictEqual(endpoint.matchesContentType('application/json; charset=utf-8'), true);
-    assert.strictEqual(endpoint.matchesContentType('text/plain'), false);
+    assert.strictEqual(endpoint.matchesContentType(header), expected);
+});
+
+it.each([
+    { event: { id: 'evt-1', type: 'order.created' }, id: Option.some('evt-1'), type: Option.some('order.created') },
+    { event: { id: '', type: '' }, id: Option.none(), type: Option.none() },
+])('reads delivery id $id and event type $type from $event', ({ event, id, type }) => {
+    const endpoint = Endpoint.make({ protocol: Scheme.standard, payload: Schema.Struct({ id: Schema.String, type: Schema.String }), deliveryId: Struct.get('id'), eventType: Struct.get('type') });
+    assert.deepStrictEqual([endpoint.deliveryIdOf(event), endpoint.eventTypeOf(event)], [id, type]);
 });
 
 it.effect(
-    'generates prefixed RFC 9562 UUIDv7 delivery ids and preserves the original endpoint when deriving settings',
+    'reads JSON behind a byte order mark',
+    Effect.fnUntraced(function* () {
+        const endpoint = Endpoint.make({ protocol: Scheme.standard, payload: Schema.Struct({ count: Schema.Int }) });
+        assert.deepStrictEqual(yield* endpoint.decode(encoder.encode('\uFEFF{"count":7}')), { count: 7 });
+    }),
+);
+
+it.effect(
+    'refuses a JSON string holding an invalid UTF-8 byte',
+    Effect.fnUntraced(function* () {
+        const endpoint = Endpoint.make({ protocol: Scheme.standard, payload: Schema.Json });
+        const failure = yield* Effect.flip(endpoint.decode(Uint8Array.from([0x22, 0xff, 0x22])));
+        assert.include(failure.message, 'UTF-8 byte sequence');
+    }),
+);
+
+it.effect(
+    'generates version 7 UUID delivery ids under its prefix',
     Effect.fnUntraced(function* () {
         const endpoint = Endpoint.make({ protocol: Scheme.standard, payload: Schema.Json, idPrefix: 'evt_' });
-        const derived = endpoint.with({ idPrefix: 'custom_', tolerance: Duration.minutes(10) });
-        const version7 = Schema.is(Schema.String.check(Schema.isUUID(7)));
-        const [originalId, derivedId] = yield* Effect.all([endpoint.generateId(), derived.generateId()]);
-        assert.strictEqual(originalId.startsWith('evt_'), true);
-        assert.strictEqual(version7(originalId.slice('evt_'.length)), true);
-        assert.strictEqual(derivedId.startsWith('custom_'), true);
-        assert.strictEqual(version7(derivedId.slice('custom_'.length)), true);
-        assert.strictEqual(Duration.equals(endpoint.tolerance, Duration.minutes(5)), true);
-        assert.strictEqual(Duration.equals(derived.tolerance, Duration.minutes(10)), true);
+        assert.match(yield* endpoint.generateId(), /^evt_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/v);
     }, Effect.provide(layer)),
 );
+
+it('derives an endpoint with new settings, keeping the rest and the original', () => {
+    const endpoint = Endpoint.make({ protocol: Scheme.standard, payload: Schema.Json, idPrefix: 'evt_', maxBodySize: '64 B' });
+    assert.deepStrictEqual(
+        [endpoint.with({ tolerance: Duration.minutes(10) }), endpoint].map(({ idPrefix, tolerance, maxBodySize }) => ({ idPrefix, tolerance, maxBodySize })),
+        [
+            { idPrefix: 'evt_', tolerance: Duration.minutes(10), maxBodySize: ByteSize.bytes(64) },
+            { idPrefix: 'evt_', tolerance: Duration.minutes(5), maxBodySize: ByteSize.bytes(64) },
+        ],
+    );
+});
 
 it.each([
     { label: 'negative tolerance', invalid: { tolerance: Duration.millis(-1) } },

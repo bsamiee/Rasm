@@ -1,8 +1,12 @@
-import { AVRO_TYPE } from '@confluentinc/schemaregistry';
-import { assert, it } from '@effect/vitest';
+import { Buffer } from 'node:buffer';
+import { AVRO_TYPE, AvroDeserializer, SchemaId, SerdeType, SubjectNameStrategyType } from '@confluentinc/schemaregistry';
+import { assert, it, layer } from '@effect/vitest';
+import { assertInstanceOf } from '@effect/vitest/utils';
+import { SchemaRegistry } from '@rasm/schema-registry/client';
 import { AvroFormat } from '@rasm/schema-registry/formats/avro';
 import avro from 'avsc';
 import { Effect, Result, Schema, SchemaIssue } from 'effect';
+import { memoryRegistry } from '#/memory-registry';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -33,7 +37,7 @@ const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1();
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it('format schema info preserves the registry metadata and Avro record declaration', () => {
+it('describes a record for the registry with its metadata and references', () => {
     const metadata = { properties: { retention: 'monthly' }, tags: { 'Stock.sku': ['internal'] } };
     const info = Result.getOrThrow(AvroFormat.toSchemaInfo(AvroReader, { metadata, references: [{ name: 'Money', subject: 'money-value', version: 2 }] }));
     assert.strictEqual(info.schemaType, AVRO_TYPE);
@@ -43,7 +47,7 @@ it('format schema info preserves the registry metadata and Avro record declarati
 });
 
 it.effect(
-    'avro reader resolves a reordered record, dropped writer-only field, int-to-long promotion, and reader default',
+    'resolves a writer record into reader order, types, fields and defaults',
     Effect.fnUntraced(function* () {
         const writer = avro.Type.forSchema(AvroWriter);
         const wire = writer.toBuffer({ sku: 'w-9', count: -27, retired: true });
@@ -53,7 +57,7 @@ it.effect(
 );
 
 it.effect(
-    'avro binary encoding preserves reader field order and zigzag-encodes the negative integer',
+    'writes fields in schema order with zigzag integers',
     Effect.fnUntraced(function* () {
         const value = { count: -27, sku: 'w-9', warehouse: 'south' };
         const encoded = yield* Schema.encodeEffect(AvroFormat.schema(AvroReader, { domainSchema: AvroDomain }))(value);
@@ -62,10 +66,9 @@ it.effect(
 );
 
 it.effect(
-    'avro refuses invalid fields and reports both independent property paths',
+    'refuses a record at every field of the wrong type',
     Effect.fnUntraced(function* () {
-        const encoding = AvroFormat.schema(AvroReader);
-        const failure = yield* Schema.encodeEffect(encoding)({ count: 'wrong', sku: 22, warehouse: 'south' }, { errors: 'all' }).pipe(Effect.flip);
+        const failure = yield* Schema.encodeEffect(AvroFormat.schema(AvroReader))({ count: 'wrong', sku: 22, warehouse: 'south' }, { errors: 'all' }).pipe(Effect.flip);
         assert.sameDeepMembers(
             formatIssue(failure.issue).issues.map(({ path }) => path),
             [['count'], ['sku']],
@@ -74,7 +77,7 @@ it.effect(
 );
 
 it.effect(
-    'avro refuses truncated external binary rather than returning a partial record',
+    'refuses truncated binary rather than returning a partial record',
     Effect.fnUntraced(function* () {
         const codec = AvroFormat.schema(AvroReader, { domainSchema: AvroDomain });
         const failure = yield* Schema.decodeEffect(codec)(Uint8Array.of(0x36, 0x06, 0x61)).pipe(Effect.flip);
@@ -84,3 +87,44 @@ it.effect(
         );
     }),
 );
+
+layer(memoryRegistry, { buildPerTest: true })('AvroFormat.codec', (methods) => {
+    const receive = Effect.fnUntraced(function* (hex: string) {
+        const { call } = yield* SchemaRegistry;
+        const info = yield* Effect.fromResult(AvroFormat.toSchemaInfo(AvroReader));
+        const id = yield* call('stock-value', (client) => client.register('stock-value', info, false));
+        const codec = yield* AvroFormat.codec(AvroReader, { subjectNameStrategyType: SubjectNameStrategyType.TOPIC, domainSchema: Schema.Struct({ ...AvroDomain.fields, count: Schema.Int.check(Schema.isGreaterThan(0)) }) });
+        return yield* codec.decode('stock', Buffer.concat([new SchemaId(AVRO_TYPE, id).idToBytes(), Buffer.from(hex, 'hex')]));
+    });
+
+    methods.effect(
+        'registers its schema and writes a record that the Confluent deserializer reads',
+        Effect.fnUntraced(function* () {
+            const { client } = yield* SchemaRegistry;
+            const codec = yield* AvroFormat.codec(AvroReader, { autoRegisterSchemas: true, subjectNameStrategyType: SubjectNameStrategyType.TOPIC, domainSchema: AvroDomain });
+            const encoded = yield* codec.encode('stock', { count: 9, sku: 'w-9', warehouse: 'south' });
+            const reference = new AvroDeserializer(client, SerdeType.VALUE, { subjectNameStrategyType: SubjectNameStrategyType.TOPIC });
+            assert.deepStrictEqual({ ...(yield* Effect.promise(() => reference.deserialize('stock', encoded.payload, encoded.headers))) }, { count: 9, sku: 'w-9', warehouse: 'south' });
+            assert.strictEqual((yield* Effect.promise(() => client.getLatestSchemaMetadata('stock-value'))).schemaType, AVRO_TYPE);
+        }),
+    );
+
+    methods.effect(
+        'reads a framed record into its domain schema',
+        Effect.fnUntraced(function* () {
+            assert.deepStrictEqual(yield* receive('0806772d390a736f757468'), { count: 4, sku: 'w-9', warehouse: 'south' });
+        }),
+    );
+
+    methods.effect(
+        'refuses a framed record that breaks its domain schema at the field',
+        Effect.fnUntraced(function* () {
+            const failure = yield* Effect.flip(receive('3506772d390a736f757468'));
+            assertInstanceOf(failure, Schema.SchemaError);
+            assert.deepStrictEqual(
+                formatIssue(failure.issue).issues.map(({ path }) => path),
+                [['count']],
+            );
+        }),
+    );
+});

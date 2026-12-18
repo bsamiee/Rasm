@@ -1,56 +1,58 @@
 import { layer } from '@effect/platform-node/NodeCrypto';
 import { assert, it } from '@effect/vitest';
+import { assertSome } from '@effect/vitest/utils';
 import { Egress } from '@rasm/http/policy/egress';
 import { CloudEvents } from '@rasm/webhooks/providers/cloudevents';
+import { Receiver } from '@rasm/webhooks/receiver';
 import { Sender } from '@rasm/webhooks/sender';
-import { Effect, Option, Redacted, Schema, Struct } from 'effect';
-import { Headers, HttpClientRequest } from 'effect/http';
-import { Fixture } from '#/signed-request';
-import { DeliveryFixture } from '#/typed-delivery';
+import { DateTime, Effect, Option, Redacted, Schema } from 'effect';
+import { Headers, HttpClient, HttpClientRequest, HttpServerRequest } from 'effect/http';
+import { webHandlerClient } from '#/web-handler-client';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const { url } = DeliveryFixture;
-const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Json));
-const decodeStructured = Schema.decodeUnknownEffect(
-    Schema.fromJsonString(Schema.Struct({ specversion: Schema.Literal('1.0'), id: Schema.String, source: Schema.String, type: Schema.String, time: Schema.optionalKey(Schema.String), data: Schema.optionalKey(Schema.Json), data_base64: Schema.optionalKey(Schema.String) })),
-);
+const encoder = new TextEncoder();
+const url = 'https://hooks.test/cloudevents';
+const token = Redacted.make('ce-token');
+const wire = '{"specversion":"1.0","id":"ce-2","source":"https://events.example/orders","type":"com.example.order.shipped","time":"2026-01-01T00:00:00.000Z","data":{"tracking":"TRK-1"}}';
+const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Json));
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const post = (contentType: string) => HttpClientRequest.post(url, { headers: { authorization: 'Bearer ce-token' } }).pipe(HttpClientRequest.bodyText(wire, contentType));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.effect(
-    'round-trips a binary CloudEvent through the structured JSON format data_base64 member',
+    'reads a structured event under a bearer token and keys the delivery by event id',
     Effect.fnUntraced(function* () {
-        const wire = yield* encodeJson({ specversion: '1.0', id: 'ce-bin', source: 'https://events.example/orders', type: 'com.example.binary', datacontenttype: 'application/octet-stream', data_base64: 'AQIDBA==' });
-        const decoded = yield* CloudEvents.decode(Fixture.encoder.encode(wire));
-        assert.deepStrictEqual(decoded.data, Option.some(Uint8Array.from([1, 2, 3, 4])));
-        const parsed = yield* decodeStructured(new TextDecoder().decode(yield* CloudEvents.encode(decoded)));
-        assert.deepStrictEqual(Struct.pick(parsed, ['id', 'source', 'type', 'data_base64']), { id: 'ce-bin', source: 'https://events.example/orders', type: 'com.example.binary', data_base64: 'AQIDBA==' });
-    }),
+        const receiver = yield* Receiver.make({ endpoint: CloudEvents, secrets: [token] });
+        const { id, event } = yield* receiver.verify(HttpServerRequest.fromClientRequest(post('application/cloudevents+json')));
+        assert.strictEqual(id, 'ce-2');
+        assertSome(CloudEvents.eventTypeOf(event), 'com.example.order.shipped');
+        assert.deepStrictEqual(event.attributes, { specversion: '1.0', id: 'ce-2', source: 'https://events.example/orders', type: 'com.example.order.shipped', time: DateTime.makeUnsafe('2026-01-01T00:00:00.000Z') });
+        assertSome(event.data, { tracking: 'TRK-1' });
+    }, Effect.provide(layer)),
+);
+
+it.effect.each([
+    { contentType: 'application/cloudevents+json', status: 204 },
+    { contentType: 'application/json', status: 415 },
+])(
+    'answers $contentType with $status',
+    Effect.fnUntraced(function* ({ contentType, status }) {
+        const receiver = yield* Receiver.make({ endpoint: CloudEvents, secrets: [token] });
+        const response = yield* HttpClient.execute(post(contentType)).pipe(Effect.provide(webHandlerClient(receiver.receive(() => Effect.void))));
+        assert.strictEqual(response.status, status);
+    }, Effect.provide(layer)),
 );
 
 it.effect(
-    'omits null CloudEvents optional attributes and rejects two data representations',
+    'sends an event in structured JSON mode under a bearer token',
     Effect.fnUntraced(function* () {
-        const base = { specversion: '1.0', id: 'ce-null', source: 'https://events.example', type: 'com.example.event' };
-        const withNulls = yield* CloudEvents.decode(Fixture.encoder.encode(yield* encodeJson({ ...base, datacontenttype: null, dataschema: null, subject: null, time: null })));
-        const bare = yield* CloudEvents.decode(Fixture.encoder.encode(yield* encodeJson(base)));
-        assert.deepStrictEqual(withNulls, bare);
-        const error = yield* CloudEvents.decode(Fixture.encoder.encode(yield* encodeJson({ ...base, data: { ok: true }, data_base64: 'AQID' }))).pipe(Effect.flip);
-        assert.strictEqual(error._tag, 'SchemaError');
-    }),
-);
-
-it.effect(
-    'emits a CloudEvents webhook request in HTTP structured mode with the JSON event format',
-    Effect.fnUntraced(function* () {
-        const sender = yield* Sender.make({ endpoint: CloudEvents, secrets: [Redacted.make('ce-token')], egress: Egress.permissive });
-        const wire = { specversion: '1.0', id: 'ce-2', source: 'https://events.example/orders', type: 'com.example.order.shipped', time: '2026-01-01T00:00:00.000Z', data: { tracking: 'TRK-1' } };
-        const event = yield* Schema.decodeEffect(CloudEvents.payload)(wire);
-        const request = yield* sender.buildRequest(url, { event });
-        const body = yield* HttpClientRequest.toWeb(request).pipe(Effect.flatMap((web) => Effect.promise(() => web.text())));
-        assert.match(Option.getOrThrow(Headers.get(request.headers, 'content-type')), /^application\/cloudevents\+json(?:;|$)/v);
-        const parsed = yield* decodeStructured(body);
-        assert.deepStrictEqual(Struct.pick(parsed, ['id', 'source', 'type', 'time', 'data']), Struct.pick(wire, ['id', 'source', 'type', 'time', 'data']));
+        const sender = yield* Sender.make({ endpoint: CloudEvents, secrets: [token], egress: Egress.permissive });
+        const request = yield* sender.buildRequest(url, { event: yield* CloudEvents.decode(encoder.encode(wire)) });
+        assert.deepStrictEqual([Headers.get(request.headers, 'authorization'), Headers.get(request.headers, 'content-type')], [Option.some('Bearer ce-token'), Option.some('application/cloudevents+json')]);
+        assert.deepStrictEqual(yield* decodeJson(yield* HttpServerRequest.fromClientRequest(request).text), yield* decodeJson(wire));
     }, Effect.provide(layer)),
 );

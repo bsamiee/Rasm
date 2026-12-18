@@ -111,7 +111,7 @@ const Discord = {
             ),
             Layer.effect(ShardStateStore),
         ),
-    syncCommands: Effect.fn('Discord.syncCommands')(function* (group: ChatInteraction.Group<ChatInteraction.Definition>) {
+    syncCommands: Effect.fn('Discord.syncCommands')(function* <D extends ChatInteraction.Definition>(group: ChatInteraction.Group<D>) {
         const rest = yield* DiscordREST;
         yield* rest.bulkSetApplicationCommands((yield* rest.getMyApplication()).id, [...DiscordChat.commandRequests(group)]);
     }),

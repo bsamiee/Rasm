@@ -11,7 +11,7 @@ const TOPIC = 'ledger';
 const PAYLOAD = Buffer.from('deadbeef', 'hex');
 const GUID = '01234567-89ab-4cde-8f01-23456789abcd';
 
-// --- [TESTS] ---------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 it('confluent V0: protobuf nested indexes travel between the network-byte-order ID and the payload', () => {
     const indexes = [1, 64];
@@ -83,6 +83,7 @@ it.each([
 
 it.each([
     { name: 'binary global ID with nonzero view offset', serdeType: SerdeType.VALUE, headers: { 'apicurio.value.globalId': Buffer.from('ff00000102ee', 'hex').subarray(1, -1) }, id: 258n, idKind: 'globalId' },
+    { name: 'globalId taking precedence over contentId', serdeType: SerdeType.VALUE, headers: { 'apicurio.value.globalId': '11', 'apicurio.value.contentId': '22' }, id: 11n, idKind: 'globalId' },
     { name: 'last repeated content ID', serdeType: SerdeType.KEY, headers: { 'apicurio.key.contentId': ['1', '9007199254740993'] }, id: 9_007_199_254_740_993n, idKind: 'contentId' },
     { name: 'eight-byte global ID', serdeType: SerdeType.KEY, headers: { 'apicurio.key.globalId': Buffer.from('0020000000000001', 'hex') }, id: 9_007_199_254_740_993n, idKind: 'globalId' },
     { name: 'decimal text in a binary header', serdeType: SerdeType.VALUE, headers: { 'apicurio.value.contentId': Buffer.from('258', 'utf-8') }, id: 258n, idKind: 'contentId' },
@@ -104,6 +105,7 @@ it.each([
     { name: 'short payload prefix', wire: '00010203', headers: {} },
     { name: 'wrong magic', wire: '0100000001', headers: {} },
     { name: 'negative binary ID', wire: '00ffffffff', headers: {} },
+    { name: 'negative binary header ID', wire: 'deadbeef', headers: { 'apicurio.value.globalId': Buffer.from('ffffffff', 'hex') } },
     { name: 'malformed header', wire: 'deadbeef', headers: { 'apicurio.value.globalId': 'garbage' } },
     { name: 'overflowing header', wire: 'deadbeef', headers: { 'apicurio.value.globalId': '9223372036854775808' } },
 ])('apicurio rejects $name', ({ wire, headers }) => {

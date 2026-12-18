@@ -1,4 +1,5 @@
 import { assert, it } from '@effect/vitest';
+import { assertNone, assertSome } from '@effect/vitest/utils';
 import { CloudEvent } from '@rasm/cloudevents/event';
 import { AvroFormat } from '@rasm/cloudevents/formats/avro';
 import { Option, Result } from 'effect';
@@ -7,13 +8,13 @@ import { Option, Result } from 'effect';
 
 const minimal = { specversion: '1.0', id: 'i', source: '/', type: 't' } as const;
 
-// --- [TESTS] ---------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 it('reads the Avro spec map-of-unions and data union from an independent binary vector', () => {
     const bytes = Uint8Array.fromHex('08046964060269167370656376657273696f6e0606312e300c736f7572636506022f0874797065060274000c0278');
     const event = Result.getOrThrow(AvroFormat.decode(bytes));
     assert.deepStrictEqual(event.attributes, minimal);
-    assert.deepStrictEqual(event.data, Option.some('x'));
+    assertSome(event.data, 'x');
 });
 
 it('decodes a native nested Avro CloudEventData map entry from its distinct union tag', () => {
@@ -23,6 +24,7 @@ it('decodes a native nested Avro CloudEventData map entry from its distinct unio
 });
 
 it.each([
+    { label: 'bytes', data: Uint8Array.of(0xab, 0xcd), suffix: '0004abcd' },
     { label: 'boolean', data: true, suffix: '0401' },
     { label: 'double', data: 0.25, suffix: '0a000000000000d03f' },
     { label: 'string', data: 'x', suffix: '0c0278' },
@@ -30,7 +32,19 @@ it.each([
     const event = CloudEvent.make({ ...minimal, data: Option.some(data) });
     const encoded = Result.getOrThrow(AvroFormat.encode(event));
     assert.strictEqual(encoded.toHex().endsWith(suffix), true);
-    assert.deepStrictEqual(Result.getOrThrow(AvroFormat.decode(encoded)).data, Option.some(data));
+    assertSome(Result.getOrThrow(AvroFormat.decode(encoded)).data, data);
+});
+
+it('writes absent data under the Avro null branch', () => {
+    const absent = Result.getOrThrow(AvroFormat.encode(CloudEvent.make(minimal)));
+    assert.strictEqual(absent.toHex().endsWith('02'), true);
+    assertNone(Result.getOrThrow(AvroFormat.decode(absent)).data);
+});
+
+it('carries a primitive array, which the Avro data union lacks, as JSON bytes', () => {
+    const decoded = AvroFormat.encode(CloudEvent.make({ ...minimal, data: Option.some([1, 2, 3]) })).pipe(Result.flatMap(AvroFormat.decode), Result.getOrThrow);
+    assert.strictEqual(decoded.datacontenttype, 'application/json');
+    assertSome(decoded.data, [1, 2, 3]);
 });
 
 it('rejects a non-binary representation in Avro format', () => {

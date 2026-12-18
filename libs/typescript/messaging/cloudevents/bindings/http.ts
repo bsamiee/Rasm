@@ -1,7 +1,7 @@
 import { EventSource } from '@rasm/http/event-source';
 import { CacheControl } from '@rasm/http/message/cache-control';
 import { Problem } from '@rasm/http/message/problem';
-import { Array, ByteSize, Effect, Filter, Function, Match, Option, Predicate, type Record, Result, type Schedule, Schema, SchemaTransformation, Stream, String, UndefinedOr } from 'effect';
+import { Array, BigInt, ByteSize, Effect, Filter, Function, Match, Option, Predicate, type Record, Result, type Schedule, Schema, SchemaTransformation, Stream, String, UndefinedOr } from 'effect';
 import { Sse } from 'effect/encoding';
 import { Headers, HttpBody, HttpClient, type HttpClientError, HttpClientRequest, type HttpClientResponse, HttpIncomingMessage, HttpMethod, HttpRouter, HttpServerError, type HttpServerRequest, HttpServerResponse, type HttpStatus } from 'effect/http';
 import { Host } from 'effect/net';
@@ -55,7 +55,8 @@ const readBody = <E>(message: HttpIncomingMessage.HttpIncomingMessage<E>, maxBod
             const refuse = (size: ByteSize.ByteSize) => (ByteSize.isGreaterThan(size, limit) ? CloudEventError.of({ _tag: 'PayloadTooLarge', size: Option.some(size), limit }, 'body') : Effect.void);
             yield* refuse(
                 Headers.get(message.headers, 'content-length').pipe(
-                    Option.flatMap(ByteSize.fromString),
+                    Option.flatMap(BigInt.fromString),
+                    Option.flatMap(ByteSize.fromInput),
                     Option.getOrElse(() => ByteSize.zero),
                 ),
             );

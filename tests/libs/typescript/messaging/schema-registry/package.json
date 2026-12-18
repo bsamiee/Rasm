@@ -3,6 +3,9 @@
     "private": true,
     "description": "@rasm/schema-registry wire framing, registry service, rule lifecycle, and format conformance suites",
     "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "devDependencies": {
         "@bufbuild/protobuf": "catalog:",
         "@bufbuild/protovalidate": "catalog:",
