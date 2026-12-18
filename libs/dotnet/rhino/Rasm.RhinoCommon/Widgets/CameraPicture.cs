@@ -57,13 +57,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
 
     internal bool Stands(RhinoViewport viewport, Tolerances tolerances) {
         using ViewportInfo current = new(viewport);
-        FrustumWindow window = Camera.Window;
-        bool Close(double a, double b) => double.Abs(a - b) <= tolerances.Absolute;
-        return (from pose in CameraPose.Of(current)
-                from frame in FrustumWindow.Read(current)
-                select Camera.Pose.Matches(pose, tolerances)
-                    && Close(window.Left, frame.Left) && Close(window.Right, frame.Right)
-                    && Close(window.Top, frame.Top) && Close(window.Bottom, frame.Bottom)).IfFail(alternative: false);
+        return CameraPose.Of(current).Map(pose => Camera.Pose.Matches(pose, tolerances)).IfFail(alternative: false);
     }
 
     internal Seq<Point3d> Outline {
