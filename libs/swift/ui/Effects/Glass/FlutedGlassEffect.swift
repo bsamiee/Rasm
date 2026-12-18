@@ -16,10 +16,16 @@ public struct FlutedGlassEffect: DrawnEffect {
     public var strength: Float
     public var phase: Double
     public var lighting: MaterialLighting
+    public var crossBlur: Float
+    public var valleyTransmittance: Float
+    public var flatShoulder: Float
+    public var textContrast: ClosedRange<Float>
+    public var reflectance: SIMD2<Float>
 
     public init(
         pitch: CGFloat = 14, depth: CGFloat = 8, profile: RibProfile = .rounded, angle: Angle = .zero, blur: CGFloat = 1.5, highlight: Float = 0.48, refractiveIndex: Float = 1.52,
-        preservesText: Float = 0.7, strength: Float = 1, phase: Double = 0, lighting: MaterialLighting = MaterialLighting(roughness: 0.24)
+        preservesText: Float = 0.7, strength: Float = 1, phase: Double = 0, lighting: MaterialLighting = MaterialLighting(roughness: 0.24), crossBlur: Float = 0.25, valleyTransmittance: Float = 0.86,
+        flatShoulder: Float = 0.28, textContrast: ClosedRange<Float> = 0.06...0.44, reflectance: SIMD2<Float> = SIMD2(0.28, 1.45)
     ) {
         self.profile = profile
         self.pitch = pitch
@@ -32,6 +38,11 @@ public struct FlutedGlassEffect: DrawnEffect {
         self.strength = strength
         self.phase = phase
         self.lighting = lighting
+        self.crossBlur = crossBlur
+        self.valleyTransmittance = valleyTransmittance
+        self.flatShoulder = flatShoulder
+        self.textContrast = textContrast
+        self.reflectance = reflectance
     }
 
     public var authoredColors: Set<Color> { Set(lighting.lights.prefix(1).map(\.color)) }
@@ -42,10 +53,11 @@ public struct FlutedGlassEffect: DrawnEffect {
         let scale = Float(budget.sampleScale)
         let reflection = lighting.glassReflection(in: context)
         let record = FlutedGlassRecord(
-            reflection: reflection.lobe, across: SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))), profile: profile, pitch: Float(max(pitch, context.pixelLength)),
-            depth: Float(max(depth, 0)) * scale, diffusion: Float(max(blur, 0)) * scale, phase: Float(phase.truncatingRemainder(dividingBy: 1)), rim: min(max(highlight, 0), 1),
-            index: max(refractiveIndex, 1), legibility: min(max(preservesText, 0), 1), opacity: min(max(strength, 0), 1))
-        let reach = max(Float(context.pixelLength), record.depth + record.diffusion)
+            reflection: reflection.lobe, across: SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))), contrast: SIMD2(textContrast.lowerBound, textContrast.upperBound),
+            reflectance: pointwiseMax(reflectance, .zero), profile: profile, pitch: Float(max(pitch, context.pixelLength)), depth: Float(max(depth, 0)) * scale, diffusion: Float(max(blur, 0)) * scale,
+            phase: Float(phase.truncatingRemainder(dividingBy: 1)), rim: min(max(highlight, 0), 1), index: max(refractiveIndex, 1), legibility: min(max(preservesText, 0), 1),
+            opacity: min(max(strength, 0), 1), cross_blur: max(0, crossBlur), valley: min(max(valleyTransmittance, 0), 1), shoulder: min(max(flatShoulder, 0), 1))
+        let reach = max(Float(context.pixelLength), record.depth + record.diffusion * max(1, record.cross_blur))
         return EffectDraw(GlassFunction.fluted, record, colors: [reflection.color], reach: GlassEffect.reach(reach))
     }
 }

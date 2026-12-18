@@ -19,7 +19,7 @@ static inline auto glass_frost(const Site at, const float2 texel, const float ra
     return wide_gamut(at.encoding) ? float4(display_p3_to_srgb * color.rgb, color.a) : color;
 }
 
-static inline auto rib_height(const float phase, const shader_rib_profile profile) -> float {
+static inline auto rib_height(const float phase, const shader_rib_profile profile, const float shoulder) -> float {
     const float rib = 2.0F * metal::fract(phase) - 1.0F;
     switch (profile) {
     case shader_rib_profile_round:
@@ -27,7 +27,7 @@ static inline auto rib_height(const float phase, const shader_rib_profile profil
     case shader_rib_profile_parabolic:
         return 1.0F - rib * rib;
     case shader_rib_profile_flat:
-        return metal::smoothstep(0.0F, 0.28F, 1.0F - metal::abs(rib));
+        return shoulder > 0.0F ? metal::smoothstep(0.0F, shoulder, 1.0F - metal::abs(rib)) : 1.0F;
     }
 }
 
@@ -171,25 +171,26 @@ struct Fluted_glass {
         const float resolved = 1.0F - metal::smoothstep(1.0F / 3.0F, 1.0F / 2.0F, footprint);
         const auto tap = glass_sampler(at);
         const auto refracted = [&] {
-            const float rib_h = rib_height(phase, record.profile);
-            const float slope = (rib_height(phase + footprint * 0.5F, record.profile) - rib_height(phase - footprint * 0.5F, record.profile)) / footprint;
+            const auto profile = [&](const float point) { return rib_height(point, record.profile, record.shoulder); };
+            const float rib_h = profile(phase);
+            const float slope = (profile(phase + footprint * 0.5F) - profile(phase - footprint * 0.5F)) / footprint;
             const float3 normal = safe_normalize(float3(-across * slope * resolved * (record.depth / record.pitch), 1.0F));
             const auto lettered = [&] {
                 const float4 first = tap(position + across * pixel);
                 const float4 last = tap(position - across * pixel);
                 const float edge = metal::fast::length(unpremultiply(first).rgb - unpremultiply(last).rgb) + metal::abs(first.a - last.a);
-                return metal::smoothstep(0.06F, 0.44F, edge);
+                return record.contrast.x < record.contrast.y ? metal::smoothstep(record.contrast.x, record.contrast.y, edge) : metal::step(record.contrast.x, edge);
             };
             const float legibility = record.legibility > 0.0F ? 1.0F - record.legibility * lettered() : 1.0F;
             const Optical_refraction optics{packed_float3(normal), record.depth * legibility, record.index, 0.0F, metal_optical_material_crown};
             const float2 displaced = optical_refraction_position(position, optics, record.index);
             const float2 smear = along * record.diffusion * legibility;
-            const float2 cross = across * (record.diffusion * 0.25F * legibility);
+            const float2 cross = across * (record.diffusion * record.cross_blur * legibility);
             const float4 blurred =
                 record.diffusion > 0.0F ? (2.0F * tap(displaced) + tap(displaced + smear) + tap(displaced - smear) + 0.5F * (tap(displaced + cross) + tap(displaced - cross))) * 0.2F : tap(displaced);
-            const float valley = metal::mix(0.86F, 1.0F, rib_h);
+            const float valley = metal::mix(record.valley, 1.0F, rib_h);
             const float4 shaded = float4(blurred.rgb * valley, blurred.a);
-            const float reflectance = record.rim * (0.28F + 1.45F * dielectric_fresnel(normal.z, record.index));
+            const float reflectance = record.rim * metal::fma(record.reflectance.y, dielectric_fresnel(normal.z, record.index), record.reflectance.x);
             return glass_reflected(shaded, normal, record.reflection, at.site.linear(at.site.colors[0]).rgb, reflectance);
         };
         const half4 base = at.center();
@@ -197,7 +198,9 @@ struct Fluted_glass {
             const float4 original = at.site.linear(base);
             const auto flat = [&] {
                 const float2 smear = along * record.diffusion;
-                const float2 bend = across * (record.depth * (1.0F - 1.0F / record.index));
+                const float ray = record.depth * (1.0F - 1.0F / record.index);
+                const float blur = record.diffusion * record.cross_blur;
+                const float2 bend = across * metal::length(float2(ray, blur));
                 const auto pair = [&](const float2 offset) { return tap(position + offset) + tap(position - offset); };
                 return (4.0F * original + pair(smear) + pair(bend)) * 0.125F;
             };

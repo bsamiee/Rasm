@@ -69,6 +69,8 @@ typedef struct shader_glass_relief {
 typedef struct shader_fluted_glass {
     simd_float4 reflection;
     simd_float2 across;
+    simd_float2 contrast;
+    simd_float2 reflectance;
     shader_rib_profile profile;
     float pitch;
     float depth;
@@ -78,6 +80,9 @@ typedef struct shader_fluted_glass {
     float index;
     float legibility;
     float opacity;
+    float cross_blur;
+    float valley;
+    float shoulder;
 } shader_fluted_glass;
 
 // --- [LIQUIDS]
@@ -138,7 +143,7 @@ static_assert(sizeof(shader_clear_glass) == 96U && alignof(shader_clear_glass) =
 static_assert(sizeof(shader_liquid_lens) == 80U && alignof(shader_liquid_lens) == 16U);
 static_assert(sizeof(shader_glass_bevel) == 32U && alignof(shader_glass_bevel) == 16U);
 static_assert(sizeof(shader_glass_relief) == 80U && alignof(shader_glass_relief) == 16U);
-static_assert(sizeof(shader_fluted_glass) == 64U && alignof(shader_fluted_glass) == 16U);
+static_assert(sizeof(shader_fluted_glass) == 96U && alignof(shader_fluted_glass) == 16U);
 static_assert(sizeof(shader_organic_glass) == 48U && alignof(shader_organic_glass) == 16U);
 static_assert(sizeof(shader_liquid_drops) == 112U && alignof(shader_liquid_drops) == 16U);
 static_assert(sizeof(shader_glass_drops) == 304U && alignof(shader_glass_drops) == 16U);
