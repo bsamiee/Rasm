@@ -128,7 +128,8 @@ private func buildAutomationReasons(searchMissing: SearchError) -> [AutomationEr
         .noChangeSeen, .refused, .undelivered(routes: [.init(route: .focused, failure: .init(.refused))])
     ]
     let interaction: [AutomationError.Reason] = [
-        .covered(by: "Modal"), .closedToCapture, .invalidValue(.text("bad")), .pastReplyDeadline(.seconds(5)), .frontListHeld(entries: 3), .outsideWindow, .absent, .noBackingStore
+        .covered(by: "Modal"), .closedToCapture, .invalidValue(.text("bad")), .pastReplyDeadline(.seconds(5)), .frontListHeld(entries: 3), .outsideWindow, .absent, .noBackingStore,
+        .startsWindowDrag, .hardwareButtonHeld, .foregroundRequired
     ]
     let display: [AutomationError.Reason] = [
         .spansDisplays, .outsideDisplays, .noEncoder(URL(filePath: "/tmp/capture.mov"), supportedTypes: [.quickTimeMovie]), .notOnConsole, .screenLocked, .displayAsleep,
@@ -223,6 +224,11 @@ struct ProtocolTests {
                 "_tag": .string("AutomationError"), "reason": .string("undelivered"), "values": .array([.string("window covered Dock, focused refused")]),
                 "message": .string("undelivered window covered Dock, focused refused")
             ]))
+    }
+
+    @Test func encodesADisturbedInvariantWithWhetherItWasRepaired() throws {
+        let encoded = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(ActionStep.StepOutcome.Disturbance(invariant: .keyWindow, repaired: false)))
+        expectNoDifference(encoded, .object(["invariant": .string("keyWindow"), "repaired": .bool(false)]))
     }
 
     // --- [PROTOCOL]
@@ -324,7 +330,8 @@ struct ProtocolTests {
             }
         }
         let actionableSuggestions: [AutomationError.Reason] = [
-            .noBackingStore, .noChangeSeen, .outsideWindow, .alreadyRunning, .notOnConsole, .screenLocked, .displayAsleep, .closedToCapture, .spansDisplays
+            .noBackingStore, .noChangeSeen, .outsideWindow, .alreadyRunning, .notOnConsole, .screenLocked, .displayAsleep, .closedToCapture, .spansDisplays, .startsWindowDrag,
+            .hardwareButtonHeld, .foregroundRequired
         ]
         #expect(actionableSuggestions.allSatisfy { reason in AutomationError(reason).recoverySuggestion != nil })
 

@@ -19,6 +19,23 @@ private let dragCases: [(record: WindowRecord, draggingFrame: CGRect?)] = [
     (record: WindowRecord(id: 41, ownerPID: 501, bounds: CGRect(x: 10, y: 30, width: 800, height: 600), level: CGWindowLevelForKey(.normalWindow), alpha: 1), draggingFrame: nil),
     (record: WindowRecord(id: 41, ownerPID: 501, bounds: CGRect(x: 100, y: 200, width: 64, height: 48), level: DesktopCursor.draggingWindowLevel, alpha: 0), draggingFrame: nil)
 ]
+private let frame = CGRect(x: 100, y: 200, width: 800, height: 600)
+private let toolbar = CGRect(x: 100, y: 228, width: 800, height: 40)
+private let margin: CGFloat = 4
+private let surfaces: [(surface: ActionStep.PressSurface, starts: Bool)] = [
+    (ActionStep.PressSurface(point: CGPoint(x: 500, y: 227), window: frame, band: 28, bars: [], resizable: false, responsive: false), true),
+    (ActionStep.PressSurface(point: CGPoint(x: 500, y: 228), window: frame, band: 28, bars: [], resizable: false, responsive: false), false),
+    (ActionStep.PressSurface(point: CGPoint(x: 500, y: 228), window: frame, band: 28, bars: [toolbar], resizable: false, responsive: false), true),
+    (ActionStep.PressSurface(point: CGPoint(x: 500, y: 268), window: frame, band: 28, bars: [toolbar], resizable: false, responsive: false), false),
+    (ActionStep.PressSurface(point: CGPoint(x: 500, y: 210), window: frame, band: 28, bars: [toolbar], resizable: false, responsive: true), false),
+    (ActionStep.PressSurface(point: CGPoint(x: 500, y: 240), window: frame, band: 28, bars: [toolbar], resizable: false, responsive: true), false),
+    (ActionStep.PressSurface(point: CGPoint(x: 103, y: 500), window: frame, band: 28, bars: [], resizable: true, responsive: true), true),
+    (ActionStep.PressSurface(point: CGPoint(x: 104, y: 500), window: frame, band: 28, bars: [], resizable: true, responsive: true), false),
+    (ActionStep.PressSurface(point: CGPoint(x: 896, y: 500), window: frame, band: 28, bars: [], resizable: true, responsive: false), true),
+    (ActionStep.PressSurface(point: CGPoint(x: 895, y: 500), window: frame, band: 28, bars: [], resizable: true, responsive: false), false),
+    (ActionStep.PressSurface(point: CGPoint(x: 103, y: 500), window: frame, band: 28, bars: [], resizable: false, responsive: false), false),
+    (ActionStep.PressSurface(point: CGPoint(x: 500, y: 200), window: frame, band: 0, bars: [], resizable: false, responsive: false), false)
+]
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -59,15 +76,23 @@ struct PointerTests {
         expectNoDifference(ActionStep.Sample.aimed(within: frame, at: activation)?.at, aimed)
     }
 
-    @Test func refusesAPointOutsideItsWindowBeforeSendingAnything() async throws {
+    @Test(arguments: surfaces) func startsAWindowSessionOnlyOnUnansweredChromeOrAResizeEdge(surface: ActionStep.PressSurface, starts: Bool) {
+        expectNoDifference(surface.startsWindowSession(within: margin), starts)
+    }
+
+    @Test(arguments: [
+        (at: SIMD2<Double>(300, 300), down: CGMouseButton?.none, refusal: AutomationError(.outsideWindow)),
+        (at: SIMD2<Double>(120, 210), down: CGMouseButton?.some(.right), refusal: AutomationError(.hardwareButtonHeld))
+    ]) func refusesAPressBeforeSendingAnything(at point: SIMD2<Double>, down: CGMouseButton?, refusal: AutomationError) async throws {
         let posted = Mutex<[CGEventType]>([])
         let window = WindowRecord(id: 41, ownerPID: 501, bounds: CGRect(x: 100, y: 200, width: 64, height: 48))
         let connection = try ServerConnection(
             transport: ServerTransport(
-                postEvent: { event, _ in posted.withLock { held in held.append(event.type) } }, windows: { _, ids, _ in [window].filter { record in ids.contains(record.id) } }))
-        let refusal = await Result { () async throws(AutomationError) in
+                postEvent: { event, _ in posted.withLock { held in held.append(event.type) } }, hardwareButtonHeld: { button in button == down },
+                windows: { _, ids, _ in [window].filter { record in ids.contains(record.id) } }))
+        let refused = await Result { () async throws(AutomationError) in
             let click = Input(
-                contact: .button(.left), path: [ActionStep.Sample(at: SIMD2(300, 300))], hold: .zero, modifiers: [], schedule: Input.Schedule(count: 1, every: nil, jitter: .zero),
+                contact: .button(.left), path: [ActionStep.Sample(at: point)], hold: .zero, modifiers: [], schedule: Input.Schedule(count: 1, every: nil, jitter: .zero),
                 edges: Set(ActionStep.Edge.allCases))
             var generator = SystemRandomNumberGenerator()
             let events = try click.timeline(doubleClick: .milliseconds(500), keyRepeat: nil, frame: { _ in .milliseconds(8) }, layout: { _, _ in nil }, clickState: 1, using: &generator)
@@ -80,7 +105,7 @@ struct PointerTests {
                 Input.Timeline(source: source, events: events, partials: []), for: 501, connection: connection, clock: ContinuousClock(), matching: { _ in }
             ).posted
         }
-        expectNoDifference(refusal[case: \.failure]?.reason, .outsideWindow)
+        expectNoDifference(refused[case: \.failure]?.reason, refusal.reason)
         expectNoDifference(posted.withLock(\.self), [])
     }
 }
