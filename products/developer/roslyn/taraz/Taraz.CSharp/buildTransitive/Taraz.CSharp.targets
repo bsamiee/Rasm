@@ -1,10 +1,6 @@
 <Project>
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Test Access"> <!-- A project names the assembly testing it, whose reads of an internal member count as no reader -->
-        <CompilerVisibleProperty Include="TestAssemblyName" />
-    </ItemGroup>
-
     <ItemGroup Label="Source Ownership">
         <CompilerVisibleItemMetadata Include="Compile" MetadataName="Link" />
     </ItemGroup>

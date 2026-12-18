@@ -6,7 +6,7 @@ Member with one reader in its assembly, fold it into the reader.
 
 User conversions can execute code. Analysis distinguishes them from built-in conversions and reads each element of a constant membership test once.
 
-Internal members stay when their assembly grants internals to a friend, unless MSBuild property `TestAssemblyName` names that friend.
+Members accessible to a friend assembly stay.
 
 Members stay when their fold puts a lambda or query, query clauses included, inside a lambda argument of an overloaded generic call, as compilers bind an outer lambda once per candidate overload and enclosing binding, then refuse the result (CS9236). Analysis reads the bound call and its overloads in scope, never a name list.
 

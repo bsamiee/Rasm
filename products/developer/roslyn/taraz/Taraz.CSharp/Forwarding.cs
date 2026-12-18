@@ -111,7 +111,7 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
                 ];
                 return (value is not IDelegateCreationOperation && property.DeclaredAccessibility is not Accessibility.Private && !IsExternallyVisible(property) && parameters.IsEmpty
                         && references.All(reference => IsPublic(reference.Member, property.ContainingType)))
-                    || (folding.IsAssemblyLocal(property) && !accesses.IsEmpty && accesses.All(row => row.Reader is { } reader
+                    || (!accesses.IsEmpty && accesses.All(row => row.Reader is { } reader
                         && IsReachable(property, row.Access, reader, references, parameters, end.Compilation)
                         && (value is not IDelegateCreationOperation { Target: IMethodReferenceOperation method } || IsInvokedAs(row.Access, method))));
             }
@@ -131,6 +131,7 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
                 .. forwarders.Select(static forwarder
                     => Diagnostic.Create(Descriptors.ForwardingMethod, forwarder.Method.Locations[0], DisplayName(forwarder.Method), DisplayName(forwarder.Target))),
                 .. from property in members.OfType<IPropertySymbol>()
+                   where folding.IsAssemblyLocal(property)
                    from returned in folding.ReturnedValue(property, token)
                    where folding.IsForwarding(property, returned.Value, token) && IsReplaceable(property, returned.Value)
                    select Diagnostic.Create(Descriptors.ForwardingProperty, property.Locations[0], property.Name, returned.Value.Syntax),

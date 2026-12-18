@@ -54,10 +54,8 @@ internal static class SymbolFacts {
     internal static bool IsInSource(ISymbol symbol) => symbol.Locations.Any(static location => location.IsInSource);
 
     internal static bool HasFriendAssembly(CompilationStart host)
-        => host.Type(typeof(InternalsVisibleToAttribute)) is var friend
-        && (host.Options.AnalyzerConfigOptionsProvider.GlobalOptions.TryGetValue("build_property.TestAssemblyName", out string? name) ? name : null) is var tests
-        && host.Compilation.Assembly.GetAttributes().Any(attribute => IsSame(attribute.AttributeClass, friend) && attribute.ConstructorArguments is [{ Value: string assembly }]
-            && !(AssemblyIdentity.TryParseDisplayName(assembly, out AssemblyIdentity? identity) && string.Equals(identity.Name, tests, StringComparison.OrdinalIgnoreCase)));
+        => host.Type(typeof(InternalsVisibleToAttribute)) is { } friend
+        && host.Compilation.Assembly.GetAttributes().Any(attribute => IsSame(attribute.AttributeClass, friend));
 
     internal static bool IsNonVirtual(IMethodSymbol method) => method.IsSealed || method.ContainingType.IsSealed || method is { IsVirtual: false, IsOverride: false, IsAbstract: false };
 

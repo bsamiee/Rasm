@@ -288,17 +288,25 @@ public sealed class FoldedMemberTests : CodeFixVerifier<SingleReaderRule, CSharp
         """);
 
     [Fact]
-    public Task KeepsEveryMemberWhenInternalsAreVisibleToAnotherAssembly()
-        => VerifyAnalyzerAsync(
-            """
-        using System.Runtime.CompilerServices;
+    public Task KeepsMembersASeparateAssemblyCanRead()
+        => new CSharpCodeFixTest<SingleReaderRule, CSharpCodeFix> {
+            GlobalConfig = """
+                is_global = true
+                build_property.TestAssemblyName = Friend
+                """,
+            TestCode = """
+                using System;
+                using System.Runtime.CompilerServices;
 
-        [assembly: InternalsVisibleTo("Friend")]
+                [assembly: InternalsVisibleTo("Friend")]
 
-        internal static class Visible {
-            internal static int Once() => 1;
+                internal static class Visible {
+                    internal static int Once() => 1;
 
-            internal static int Reader() => Once();
-        }
-        """);
+                    internal static int Reader() => Once();
+
+                    internal static DateTime Current => DateTime.UtcNow;
+                }
+                """,
+        }.RunAsync(TestContext.Current.CancellationToken);
 }
