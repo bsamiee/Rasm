@@ -5,7 +5,7 @@ import { matchOutputPaths } from 'nx/src/native';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const exportTargets = (value: unknown): readonly string[] => (Predicate.isString(value) ? (value.startsWith('./') && !value.includes('*') ? [value] : []) : Predicate.isReadonlyObject(value) ? Object.values(value).flatMap(exportTargets) : []);
+const exportTargets = (value: unknown): readonly string[] => (Array.isArray(value) ? value.flatMap(exportTargets) : Predicate.isReadonlyObject(value) ? Object.values(value).flatMap(exportTargets) : Predicate.isString(value) && value.startsWith('./') && !value.includes('*') ? [value] : []);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
