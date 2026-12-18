@@ -32,15 +32,22 @@ public closed record Material {
     // --- [CASES]
 
     public sealed record Solid(ColorValue Color) : Material {
-        private static readonly SKColorSpace s_srgb = SKColorSpace.CreateSrgb();
-
-        internal override Option<SKShader> Shader(PaintTarget target) => target.Resolve(Color).Map(static color => SKShader.CreateColor(color, s_srgb));
+        internal override Option<SKShader> Shader(PaintTarget target) => target.Resolve(Color).Map(static color => SKShader.CreateColor(color, SkiaColors.Srgb));
     }
 
     public sealed record Gradient(ColorRamp Ramp, GradientShape Shape) : Material {
+        public SKShaderTileMode Tile { get; init; } = SKShaderTileMode.Clamp;
+        public Matrix3x2 UnitTransform { get; init; } = Matrix3x2.Identity;
+
         internal override Option<SKShader> Shader(PaintTarget target)
-            => Ramp.Dense(target.Resolve, ColourSpace.Rgb).Map(dense => Shape.Shader(target.Frame,
-                [.. dense.Map(static stop => stop.Color)], [.. dense.Map(static stop => (float)stop.At)]));
+            => Ramp.Dense(target.Resolve, ColourSpace.Rgb).Filter(static dense => !dense.IsEmpty).Map(dense => {
+                SKRect frame = target.Frame;
+                SKMatrix unit = SKMatrix.CreateScaleTranslation(frame.Width, frame.Height, frame.Left, frame.Top);
+                SKMatrix local = UnitTransform.IsIdentity
+                    ? SKMatrix.Identity
+                    : unit.Invert().PostConcat(((SKMatrix44)new Matrix4x4(UnitTransform)).Matrix).PostConcat(unit);
+                return Shape.Shader(frame, [.. dense.Map(static stop => stop.Color)], [.. dense.Map(static stop => (float)stop.At)], Tile, local);
+            });
     }
 
     public sealed record Drawn : Material {
@@ -52,7 +59,8 @@ public closed record Material {
 
         [MethodShape]
         public static Fin<Drawn> Validated(string sksl, HashMap<string, ColorValue> colors = default, HashMap<string, StyleLength> lengths = default,
-            HashMap<string, Material> children = default) => RuntimeEffect.Validated(SKRuntimeEffect.CreateShader, sksl, colors, lengths, children).Map(static effect => new Drawn(effect));
+            HashMap<string, Material> children = default, HashMap<string, Func<SKRuntimeEffectUniform>> uniforms = default)
+            => RuntimeEffect.Validated(SKRuntimeEffect.CreateShader, sksl, colors, lengths, children, uniforms).Map(static effect => new Drawn(effect));
 
         internal override Option<SKShader> Shader(PaintTarget target)
             => _effect.Bound(target, SKMatrix.CreateTranslation(-target.Frame.Left, -target.Frame.Top),
@@ -117,7 +125,7 @@ public closed record GradientShape {
 
     // --- [SHADER]
 
-    internal abstract SKShader Shader(SKRect frame, SKColorF[] colors, float[] positions);
+    internal abstract SKShader Shader(SKRect frame, SKColorF[] colors, float[] positions, SKShaderTileMode tile, SKMatrix local);
 
     private static SKPoint Point(SKRect frame, UnitPoint at) => new(frame.Left + frame.Width * (float)at.X, frame.Top + frame.Height * (float)at.Y);
 
@@ -126,27 +134,29 @@ public closed record GradientShape {
     // --- [CASES]
 
     public sealed record Linear(float Angle) : GradientShape {
-        internal override SKShader Shader(SKRect frame, SKColorF[] colors, float[] positions) {
+        internal override SKShader Shader(SKRect frame, SKColorF[] colors, float[] positions, SKShaderTileMode tile, SKMatrix local) {
             SKMatrix turn = SKMatrix.CreateRotationDegrees(Angle);
-            return SKShader.CreateLinearGradient(new SKPoint(-0.5f, 0f), new SKPoint(0.5f, 0f), colors, colorspace: null, positions, SKShaderTileMode.Clamp,
-                SKMatrix.CreateScale(turn.MapRect(frame).Width, 1f).PostConcat(turn).PostConcat(SKMatrix.CreateTranslation(frame.MidX, frame.MidY)));
+            return SKShader.CreateLinearGradient(new SKPoint(-0.5f, 0f), new SKPoint(0.5f, 0f), colors, SkiaColors.Srgb, positions, tile,
+                SKMatrix.CreateScale(turn.MapRect(frame).Width, 1f).PostConcat(turn).PostConcat(SKMatrix.CreateTranslation(frame.MidX, frame.MidY)).PostConcat(local));
         }
     }
 
     public sealed record Radial(UnitPoint Center) : GradientShape {
-        internal override SKShader Shader(SKRect frame, SKColorF[] colors, float[] positions)
-            => SKShader.CreateRadialGradient(Point(frame, Center), Reach(frame, Center), colors, colorspace: null, positions, SKShaderTileMode.Clamp);
+        internal override SKShader Shader(SKRect frame, SKColorF[] colors, float[] positions, SKShaderTileMode tile, SKMatrix local)
+            => SKShader.CreateRadialGradient(Point(frame, Center), Reach(frame, Center), colors, SkiaColors.Srgb, positions, tile, local);
     }
 
     public sealed record Sweep(UnitPoint Center, float Start) : GradientShape {
-        internal override SKShader Shader(SKRect frame, SKColorF[] colors, float[] positions)
-            => SKShader.CreateSweepGradient(Point(frame, Center), colors, colorspace: null, positions, SKShaderTileMode.Clamp, Start, Start + 360f);
+        public float Span { get; init; } = 360f;
+
+        internal override SKShader Shader(SKRect frame, SKColorF[] colors, float[] positions, SKShaderTileMode tile, SKMatrix local)
+            => SKShader.CreateSweepGradient(Point(frame, Center), colors, SkiaColors.Srgb, positions, tile, Start, Start + Span, local);
     }
 
     public sealed record Conical(UnitPoint From, Fraction FromRadius, UnitPoint To, Fraction ToRadius) : GradientShape {
-        internal override SKShader Shader(SKRect frame, SKColorF[] colors, float[] positions)
+        internal override SKShader Shader(SKRect frame, SKColorF[] colors, float[] positions, SKShaderTileMode tile, SKMatrix local)
             => SKShader.CreateTwoPointConicalGradient(Point(frame, From), (float)FromRadius * Reach(frame, From), Point(frame, To), (float)ToRadius * Reach(frame, To),
-                colors, colorspace: null, positions, SKShaderTileMode.Clamp);
+                colors, SkiaColors.Srgb, positions, tile, local);
     }
 }
 
@@ -180,8 +190,9 @@ internal sealed record RuntimeEffect {
 
     // --- [STATE]
 
-    private RuntimeEffect(SKRuntimeEffect program, Seq<Uniform> reads, HashMap<string, ColorValue> colors, HashMap<string, StyleLength> lengths, HashMap<string, Material> children)
-        => (Program, Reads, Colors, Lengths, Children, Inputs) = (program, reads, colors, lengths, children,
+    private RuntimeEffect(SKRuntimeEffect program, Seq<Uniform> reads, HashMap<string, ColorValue> colors, HashMap<string, StyleLength> lengths, HashMap<string, Material> children,
+        HashMap<string, Func<SKRuntimeEffectUniform>> uniforms)
+        => (Program, Reads, Colors, Lengths, Children, Uniforms, Inputs) = (program, reads, colors, lengths, children, uniforms,
             PaintInputs.Of(children.Values.ToSeq().Map(static child => child.Inputs)
                 .Add(new(reads.Exists(static read => read == Uniform.Clock), reads.Exists(static read => read == Uniform.Pointer), []))));
 
@@ -190,30 +201,37 @@ internal sealed record RuntimeEffect {
     private HashMap<string, ColorValue> Colors { get; }
     private HashMap<string, StyleLength> Lengths { get; }
     private HashMap<string, Material> Children { get; }
+    private HashMap<string, Func<SKRuntimeEffectUniform>> Uniforms { get; }
     internal PaintInputs Inputs { get; }
 
     // --- [VALIDATION]
 
     internal static Fin<RuntimeEffect> Validated(Compiler compile, string sksl, HashMap<string, ColorValue> colors, HashMap<string, StyleLength> lengths,
-        HashMap<string, Material> children)
+        HashMap<string, Material> children, HashMap<string, Func<SKRuntimeEffectUniform>> uniforms)
         => compile(sksl, out string errors) switch {
             null => Fault.Of(UIReason.Refused, errors),
             var program => new RuntimeEffect(program, toSeq(program.Uniforms)
-                .Choose(static name => Uniform.TryGet(name, out Uniform? read) ? Some(read) : None).Strict(), colors, lengths, children).Checked,
+                .Choose(static name => Uniform.TryGet(name, out Uniform? read) ? Some(read) : None).Strict(), colors, lengths, children, uniforms).Checked,
         };
 
-    private Seq<string> Stated => Colors.Keys.ToSeq() + Lengths.Keys.ToSeq();
-
-    private Fin<RuntimeEffect> Checked
-        => (Absent(Stated.Filter(name => !Program.Uniforms.Contains(name, StringComparer.Ordinal))
-                    + Children.Keys.ToSeq().Filter(name => !Program.Children.Contains(name, StringComparer.Ordinal))),
-                Absent(toSeq(Program.Uniforms).Filter(name => !Uniform.TryGet(name, out _) && !Colors.ContainsKey(name) && !Lengths.ContainsKey(name))
-                    + toSeq(Program.Children).Filter(name => !Children.ContainsKey(name))),
-                use(() => new SKRuntimeEffectUniforms(Program)).Map(probed => Written(probed, PaintTarget.s_probe, Colors.Keys.ToSeq().Map(static name => (name, new SKColorF()))))
-                    .Bracket().RunSafe()
-                    .MapFail(error => Fault.Of(UIReason.Refused, Stated, inner: error)))
-            .Apply((_, _, _) => this).As()
-            .MapFail(refused => Program.Using(_ => refused));
+    private Fin<RuntimeEffect> Checked {
+        get {
+            Seq<string> stated = Colors.Keys.ToSeq() + Lengths.Keys.ToSeq() + Uniforms.Keys.ToSeq();
+            Seq<string> duplicates = toSeq((stated + Reads.Map(static read => read.Key)).CountBy(static name => name, StringComparer.Ordinal)
+                .Where(static count => count.Value > 1)
+                .Select(static count => count.Key));
+            return (Absent(stated.Filter(name => !Program.Uniforms.Contains(name, StringComparer.Ordinal))
+                        + Children.Keys.ToSeq().Filter(name => !Program.Children.Contains(name, StringComparer.Ordinal))),
+                    Absent(toSeq(Program.Uniforms).Filter(name => !Uniform.TryGet(name, out _) && !stated.Contains(name, StringComparer.Ordinal))
+                        + toSeq(Program.Children).Filter(name => !Children.ContainsKey(name))),
+                    Fault.Unless(duplicates.IsEmpty, UIReason.Refused, duplicates),
+                    use(() => new SKRuntimeEffectUniforms(Program)).Map(probed => Written(probed, PaintTarget.s_probe, Colors.Keys.ToSeq().Map(static name => (name, new SKColorF()))))
+                        .Bracket().RunSafe()
+                        .MapFail(error => Fault.Of(UIReason.Refused, stated, inner: error)))
+                .Apply((_, _, _, _) => this).As()
+                .MapFail(refused => Program.Using(_ => refused));
+        }
+    }
 
     private static Fin<Unit> Absent(Seq<string> names) => Fault.Unless(names.IsEmpty, UIReason.Missing, names);
 
@@ -243,6 +261,7 @@ internal sealed record RuntimeEffect {
     private Unit Written(SKRuntimeEffectUniforms uniforms, PaintTarget target, Seq<(string Name, SKColorF Color)> colors) {
         Reads.Iter(uniform => uniforms[uniform.Key] = uniform.Value(target));
         colors.Iter(color => uniforms[color.Name] = color.Color);
+        Uniforms.Iter((name, value) => uniforms[name] = value());
         return Lengths.Iter((name, length) => uniforms[name] = target.Length(length));
     }
 }

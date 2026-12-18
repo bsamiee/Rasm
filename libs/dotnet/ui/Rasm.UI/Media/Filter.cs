@@ -154,7 +154,8 @@ public closed record Filter {
 
         [MethodShape]
         public static Fin<Effect> Validated(string sksl, HashMap<string, ColorValue> colors = default, HashMap<string, StyleLength> lengths = default,
-            HashMap<string, Material> children = default) => RuntimeEffect.Validated(SKRuntimeEffect.CreateColorFilter, sksl, colors, lengths, children).Map(static effect => new Effect(effect));
+            HashMap<string, Material> children = default, HashMap<string, Func<SKRuntimeEffectUniform>> uniforms = default)
+            => RuntimeEffect.Validated(SKRuntimeEffect.CreateColorFilter, sksl, colors, lengths, children, uniforms).Map(static effect => new Effect(effect));
 
         private protected override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input)
             => _effect.Bound(target, SKMatrix.Identity, static (program, uniforms, children) => program.ToColorFilter(uniforms, children))

@@ -78,6 +78,8 @@ public sealed record Stop(ColorValue Color, Fraction At);
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class SkiaColors {
+    internal static SKColorSpace Srgb { get; } = SKColorSpace.CreateSrgb();
+
     private static readonly SKRuntimeColorFilterBuilder s_tint = SKRuntimeEffect.BuildColorFilter("""
         layout(color) uniform half4 tint;
         half4 main(half4 drawn) {
