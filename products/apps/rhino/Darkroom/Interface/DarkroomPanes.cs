@@ -278,8 +278,8 @@ internal static class DarkroomPanes {
 
     private static IO<Unit> ToggleBare(RhinoDoc doc) => DarkroomPanel.Interface.Show(doc).Bind(static shown => shown.Session.Show(static state => state with { Hidden = !state.Hidden }));
 
-    private static View.Layers Button(string symbol, string label, Option<IO<Unit>> run, HashSet<StyleState> states, Seq<Command<Unit>> menu = default)
-        => new(IconFor(symbol).Map<View>(static icon => new View.Glyph(icon)).IfNone(() => new View.Text(label))) {
+    private static View.Flex Button(string symbol, string label, Option<IO<Unit>> run, HashSet<StyleState> states, Seq<Command<Unit>> menu = default)
+        => new(PhysicalAxis.Horizontal, IconFor(symbol).Map<View>(static icon => new View.Glyph(icon)).IfNone(() => new View.Text(label))) {
             Key = new Key.Named(symbol),
             Align = UnitPoint.Center,
             BoxSizing = new BoxSizing(new Sizing.Fixed(new Metric.Controls(1f)), new Sizing.Fixed(new Metric.Controls(1f))),
