@@ -93,7 +93,7 @@
                     "layers": {
                         "libs": { "dependsOn": [".config/cmake/ports", "libs"] },
                         "tools": { "dependsOn": ["libs"] },
-                        "products": { "dependsOn": ["libs"], "scoped": true },
+                        "products": { "dependsOn": ["libs", "products"] },
                         "plugins": { "dependsOn": ["libs"], "scoped": true },
                         "infra": { "dependsOn": ["libs"] },
                         "tests/support": { "dependsOn": [".config/cmake/ports", "libs", "tests/support"] },
