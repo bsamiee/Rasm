@@ -433,14 +433,17 @@ internal static class FileRows {
     internal static IO<Unit> Inspect(DarkroomState room, FilePath path)
         => room.View.Inspecting == Some(path)
                ? Close(room.Document, change => DarkroomState.Write(room.Document, change))
-               : from metadata in ImageDecoding.Metadata(path.To())
-                 from camera in IO.lift(metadata.Fields.Find(nameof(CameraView)).Traverse(text =>
-                     s_camera.Decode(new EncodedBytes(CodecKind.Json, Encoding.UTF8.GetBytes(text)))).As())
-                 from sheets in ReadSheets(path)
-                 from moved in camera.Traverse(view => ViewRows.Stand(room.Document, view)).As()
-                 from stored in Slot(room.Document).SwapIO(_ => Some(new Inspection(path, camera, sheets)))
-                 from opened in DarkroomState.Write(room.Document, view => view with { Inspecting = Some(path) })
-                 select unit;
+               : IO.lift(() => ignore(Session.StartAsync(Opened(room.Document, path).Bracket(), nameof(Inspect))));
+
+    private static IO<Unit> Opened(RhinoDoc doc, FilePath path)
+        => from metadata in ImageDecoding.Metadata(path.To())
+           from camera in IO.lift(metadata.Fields.Find(nameof(CameraView)).Traverse(text =>
+               s_camera.Decode(new EncodedBytes(CodecKind.Json, Encoding.UTF8.GetBytes(text)))).As())
+           from sheets in ReadSheets(path)
+           from moved in camera.Traverse(view => ViewRows.Stand(doc, view)).As()
+           from stored in Slot(doc).SwapIO(_ => Some(new Inspection(path, camera, sheets)))
+           from opened in DarkroomState.Write(doc, view => view with { Inspecting = Some(path) })
+           select unit;
 
     internal static IO<Unit> Close(RhinoDoc doc, Func<Func<DarkroomView, DarkroomView>, IO<Unit>> write)
         => write(static view => view with { Inspecting = None }) >> Slot(doc).SwapIO(static _ => None).Map(unit);

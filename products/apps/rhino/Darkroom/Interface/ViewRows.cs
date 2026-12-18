@@ -328,10 +328,8 @@ internal static class ViewRows {
             }) { Face = (_, item) => face(item), Control = ControlForm.Menu })) { Accept = Some(DarkroomWords.Write(LocalText.Culture, "Views.Apply")) });
 
     internal static IO<Unit> Stand(DarkroomState room, QueuedRender entry)
-        => from camera in new CameraSource.Rendered(Some(entry.View)).Read(room.Document)
-           from moved in Stand(room.Document, camera)
-           from selected in Select(room, entry)
-           select unit;
+        => IO.lift(() => ignore(Session.StartAsync(new CameraSource.Rendered(Some(entry.View)).Read(room.Document)
+            .Bind(camera => Stand(room.Document, camera) >> Select(room, entry)).Bracket(), nameof(Stand))));
 
     internal static IO<Unit> Stand(RhinoDoc doc, CameraView camera) {
         ViewportTarget.Active target = new();
