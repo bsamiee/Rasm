@@ -231,7 +231,9 @@ internal static class DarkroomPanes {
 
     // --- [PICTURES]
 
-    internal static string CameraName(DarkroomState room) => room.Chosen.Map(static entry => entry.Label).IfNone(() => room.Document.Views.ActiveView?.ActiveViewport.Name ?? room.Now.Label);
+    internal static string CameraName(DarkroomState room, Option<QueuedRender> pointed = default)
+        => (pointed || room.Chosen).Filter(static entry => entry.Name.IsSome || entry.View is not RenderView.Active)
+            .Map(static entry => entry.Label).IfNone(() => room.Document.Views.ActiveView?.ActiveViewport.Name ?? room.Now.Label);
 
     private static Option<string> ViewportNote(DarkroomState room, Option<Key> pointed, CultureInfo culture) {
         Option<Key> hover = pointed.Filter(_ => room.CanPreview);

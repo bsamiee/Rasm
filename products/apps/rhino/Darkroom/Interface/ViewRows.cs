@@ -528,15 +528,14 @@ internal static class ViewRows {
         int count = chosen.Count;
         string estimate = count is 0 ? DarkroomWords.Write(LocalText.Culture, "Views.AllOff")
             : end.Map(at => Span(at - start)).IfNone(() => DarkroomWords.Write(LocalText.Culture, "Night.NoTime"));
-        Option<QueuedRender> selected = room.Chosen || entries.Head;
-        Option<Guid> linked = form.State.Hovered.Bind(key => entries.Find(entry => DarkroomInterface.KeyOf(entry.Id) == key)).Map(static entry => entry.Id)
-            || selected.Map(static entry => entry.Id);
+        Option<QueuedRender> At(Key key) => entries.Find(entry => DarkroomInterface.KeyOf(entry.Id) == key);
+        Option<QueuedRender> indicated = form.State.Hovered.Bind(At) || form.State.Focused.Bind(At) || room.Chosen || entries.Head;
+        Option<Guid> linked = indicated.Map(static entry => entry.Id);
         View time = Timeline(room, form.State, spans, linked, estimate, start, end);
         bool wide = layout.Axis == PhysicalAxis.Horizontal;
         View camera = new View.Flex(PhysicalAxis.Vertical,
             new Plan(room) { Linked = linked },
-            new View.Text(selected.Filter(static entry => entry.View is not RenderView.Active).Map(static entry => entry.Label)
-                .IfNone(() => DarkroomPanes.CameraName(room))) { Role = TypeRole.Note, MaxLines = 1 }) {
+            new View.Text(DarkroomPanes.CameraName(room, indicated)) { Role = TypeRole.Note, MaxLines = 1 }) {
             Gap = Gap.Row,
             BoxSizing = new BoxSizing(new Sizing.Fixed(new Metric.Controls(3f)), Sizing.Content),
         };
@@ -1075,6 +1074,7 @@ internal static class ViewRows {
                 Style = new(s_station) { Rules = new([(s_station, dot)]) },
             };
             return new(camera.Position, entry.Filter(_ => interactive).Map<View>(queued => {
+                string caption = DarkroomPanes.CameraName(Room, entry);
                 QuantityFormat format = RhinoQuantities.Of(Room.Document);
                 LengthUnit unit = camera.Camera.Unit;
                 double scale = LengthUnit.IsNone(in unit) ? 1d : LengthUnit.Scale(in unit, in LengthUnit.Meters);
@@ -1094,9 +1094,9 @@ internal static class ViewRows {
                     Key = DarkroomInterface.KeyOf(queued.Id),
                     Align = UnitPoint.Center,
                     Behavior = Behavior.None with { Part = new Part.Press(_ => Stand(Room, queued)), Help = new Flex(PhysicalAxis.Vertical, [
-                        new Text(queued.Label) { Role = TypeRole.Label }, .. details.Map<View>(Note),
+                        new Text(caption) { Role = TypeRole.Label }, .. details.Map<View>(Note),
                     ]) },
-                    Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = queued.Label, Help = string.Join(". ", details) },
+                    Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = caption, Help = string.Join(". ", details) },
                 };
             }).IfNone(marker)) { Align = UnitPoint.Center };
         }
