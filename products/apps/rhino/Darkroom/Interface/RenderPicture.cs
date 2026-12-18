@@ -233,13 +233,11 @@ internal static class RenderPicture {
     public static IO<Rasm.UI.Media.ImageSource> GalleryTile(PictureCache cache, DarkroomState room, EffectKind kind, SKSizeI size)
         => from frame in IO.lift(room.Picture.Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(PictureReading.Frame))))
            from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
-           from stack in IO.lift(EffectRows.Tried(room.EffectiveStack, kind))
-           from spot in stack.Effects.Find(effect => effect.Kind == kind).Match(
-               Some: effect => Differenced(cache, room.Picture, frame,
-                   new PictureKind.Film(stack, effect.Id, DarkroomWords.FilmGain(hovered: false), LightTheme: false), extent,
-                   static (_, reach) => IO.pure(reach.Place)),
-               None: () => IO.pure(room.View.Spot))
-           from image in Patch(cache, room, stack, kind.Scale, spot, size)
+           from trial in IO.lift(EffectRows.Tried(room.Stack, kind))
+           from spot in Differenced(cache, room.Picture, frame,
+               new PictureKind.Film(trial.Stack, trial.Edit.Effect.Id, DarkroomWords.FilmGain(hovered: false), LightTheme: false), extent,
+               (_, reach) => IO.pure(reach.Peak > 0f ? reach.Place : room.View.Spot))
+           from image in Patch(cache, room, trial.Stack, kind.Scale, spot, size)
            select image;
 
     public static IO<Rasm.UI.Media.ImageSource> Frame(PictureCache cache, DarkroomState room, Fin<EffectChain> stack, Option<UnitRect> crop, SKSizeI size)

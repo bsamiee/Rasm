@@ -127,8 +127,8 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0,
                 }).Somes()),
             StripSource.Family family => new TestBand(0, DarkroomWords.Write(format.Culture, "Strip.AsItIs"), Current: true, Some(room.Stack), static _ => unitIO)
                 .Cons(EffectRows.Available(room.Stack).Filter(kind => kind.Family == family.Kind).Map((kind, index) =>
-                    EffectRows.Tried(room.Stack, kind).ToOption().Map(stack =>
-                        new TestBand(index + 1, kind.Name, Current: false, Some(stack), state => state.Apply(EffectRows.Insertion(kind))))).Somes()),
+                    EffectRows.Tried(room.Stack, kind).ToOption().Map(trial =>
+                        new TestBand(index + 1, kind.Name, Current: false, Some(trial.Stack), state => state.Apply(trial.Edit)))).Somes()),
             StripSource.Strengths strengths => room.Stack.Find(strengths.Effect)
                 .Map(effect => effect.Read(new Strengths(this, strengths.Setting, room.Stack, format))).IfNone([]),
         };

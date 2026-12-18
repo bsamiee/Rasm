@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Numerics;
 using Darkroom.Looks;
 using Darkroom.Queue;
+using Rasm.Data;
 using Rasm.Imaging;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Grade;
@@ -876,21 +877,25 @@ internal static class EffectRows {
 
     // --- [GALLERY]
 
-    public static Fin<EffectChain> Tried(EffectChain stack, EffectKind kind)
-        => stack.Effects.Exists(effect => effect.Kind == kind) ? stack : stack.Applied(new EffectEdit.Insert(kind.First switch {
-            Effect<SceneExposure> exposure => exposure with { State = new SceneExposure(1f) },
-            Effect<Defocus> blur => blur with { State = blur.State with { Radius = ShortSideLength.Create(0.5f) } },
-            var effect => effect,
-        }));
+    public static Fin<(EffectEdit.Insert Edit, EffectChain Stack)> Tried(EffectChain stack, EffectKind kind) {
+        EffectEdit.Insert insert = Insertion(stack, kind);
+        return stack.Applied(insert).Map(next => (insert, next));
+    }
 
     internal static Seq<EffectKind> Available(EffectChain stack)
         => stack.Effects.Exists(static effect => effect is Effect<ImageFormation>)
             ? EffectCatalog.Standard.Kinds.Filter(static kind => kind is not EffectKind<ImageFormation>)
             : EffectCatalog.Standard.Kinds;
 
-    internal static EffectEdit.Insert Insertion(EffectKind kind) => new(kind.First with { Id = Guid.CreateVersion7() });
+    private static EffectEdit.Insert Insertion(EffectChain stack, EffectKind kind) {
+        HashSet<Guid> used = toHashSet(stack.Effects.Map(static effect => effect.Id) + stack.Unread.Map(static effect => effect.Id));
+        Guid id = Enumerable.InfiniteSequence(0, 1)
+            .Select(at => ContentKeys.Of(nameof(EffectEdit.Insert), hash => hash.Id(kind.Id).Integer(at)).Id)
+            .First(candidate => candidate != Guid.Empty && !used.Contains(candidate));
+        return new(kind.First with { Id = id });
+    }
 
-    public static Fin<EffectChain> Inserted(EffectChain stack, EffectKind kind) => stack.Applied(Insertion(kind));
+    public static Fin<EffectChain> Inserted(EffectChain stack, EffectKind kind) => stack.Applied(Insertion(stack, kind));
 
     private static Seq<Row<DarkroomState>> Gallery(DarkroomState room, Bound<string> query, string text) {
         Search search = Search.Of(text);
@@ -913,10 +918,10 @@ internal static class EffectRows {
                         Ordered = false, Removable = false,
                         Identity = Some<Func<EffectKind, Key>>(static kind => DarkroomInterface.KeyOf(kind.Id)),
                         Hovered = Some<Func<DarkroomState, Option<EffectKind>, IO<Unit>>>(static (state, choice) => DarkroomState.Write(state.Document, view => view with {
-                            Preview = choice.Bind(kind => Tried(state.Stack, kind).ToOption()).Map<PicturePreview>(static stack => new PicturePreview.Chain(stack)),
+                            Preview = choice.Bind(kind => Tried(state.Stack, kind).ToOption()).Map<PicturePreview>(static trial => new PicturePreview.Chain(trial.Stack)),
                         })),
                         Activated = Some<Func<DarkroomState, EffectKind, IO<Unit>>>((state, kind) => {
-                            EffectEdit.Insert insert = Insertion(kind);
+                            EffectEdit.Insert insert = Insertion(state.Stack, kind);
                             return state.Apply(insert) >> DarkroomState.Write(state.Document, view => view with { Open = view.Open.Add(insert.Effect.Id) }) >> Close();
                         }),
                         Face = static (state, kind) => new Item<EffectKind>(kind.Name) {
