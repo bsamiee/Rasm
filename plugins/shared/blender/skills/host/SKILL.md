@@ -66,7 +66,8 @@ Sessions open in order:
 Quitting saves preferences, the last GUI to quit overwriting what others saved. Restore preferences a task GUI changed before quitting it. Blender draws menus and dialogs inside its windows, its Accessibility menu bar holding the Blender and Window menus alone. Quitting an edited file raises a save prompt only a window capture shows, and `bpy.ops.wm.read_homefile()` before the quit discards a task GUI's edits.
 
 Script-driven task GUIs run a runner script:
-- `blender --no-window-focus --python-use-system-env --python <runner.py>` on a fresh profile ([09]) runs one and returns its exit status at quit
+- `blender --no-window-focus --python <runner.py>` opens a window behind other windows. Use a fresh profile for the runner
+- Run window tests under headless Weston for Wayland or in a desktop guest for native macOS and Windows
 - Runners register a persistent `bpy.app.timers` function that runs one step per call, modal jobs and drawing advancing between steps
 - `--enable-event-simulate` enables `window.event_simulate` and discards real keyboard and mouse input, the call otherwise raising `RuntimeError`
 - Runners end with `bpy.ops.wm.quit_blender()` under a `temp_override` naming the first window
@@ -116,7 +117,8 @@ blender --python-use-system-env --background <file.blend> -o <absolute path> -E 
 ```
 
 Background runs follow host rules:
-- Runs using installed extensions start `blender` on the user's profile, every other run on a fresh profile ([09])
+- Run tests on a fresh profile, with extension archives installed into that profile
+- Background mode keeps Blender out of the macOS Dock. `--command` selects background mode
 - Tracebacks exit 0 without `--python-exit-code`, and `sys.exit(<n>)` exits `<n>`
 - Background runs hold no event loop, and `bpy.app.timers` and msgbus callbacks never run
 - Modal operators return `RUNNING_MODAL` without stepping, and invoke-only operators return `PASS_THROUGH`
@@ -177,10 +179,10 @@ Log reads follow host rules:
 
 ## [09]-[EVALUATION]
 
-Blender resolves user folders through `BLENDER_USER_CONFIG|SCRIPTS|EXTENSIONS|DATAFILES`, then `BLENDER_USER_RESOURCES`, each naming an existing folder, as a missing one loads the user's own preferences while `bpy.utils.user_resource` answers the missing path. An empty folder is a fresh profile, loading Blender's bundled interpreter alone:
+Set `BLENDER_USER_RESOURCES` to an existing empty directory. Inherited `BLENDER_USER_CONFIG`, `BLENDER_USER_SCRIPTS`, `BLENDER_USER_EXTENSIONS`, and `BLENDER_USER_DATAFILES` take precedence and must be unset for a fresh profile. Set `HOME` and `TMPDIR` inside the scratch directory, and on Linux set `XDG_CACHE_HOME` there for the thumbnail cache.
 
 ```bash
-folder=${ mktemp -d;} && BLENDER_USER_RESOURCES=${folder} TMPDIR=${folder} blender --python-use-system-env <arguments>
+folder=${ mktemp -d;} &&
+  env -u BLENDER_USER_CONFIG -u BLENDER_USER_SCRIPTS -u BLENDER_USER_EXTENSIONS -u BLENDER_USER_DATAFILES \
+    BLENDER_USER_RESOURCES="${folder}" HOME="${folder}" TMPDIR="${folder}" XDG_CACHE_HOME="${folder}" blender <arguments>
 ```
-
-Project packages reach a run as an extension installed on the user's profile ([07]).
