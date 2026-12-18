@@ -536,7 +536,7 @@ struct Capture {
         return matched && slot.texture != nil && slot.texture.device == target.GetMetalDevice() ? slot.texture : load();
     }
 
-    auto model(const Reader& reader, const rhino_inset& inset, CRhinoDisplayPipeline& parent, const ON_3dPoint& center, double scale, int side, std::uint32_t run, std::uint32_t copies)
+    auto model(const Reader& reader, const rhino_inset& inset, CRhinoDisplayPipeline& parent, const ON_3dPoint& center, double zoom, int side, std::uint32_t run, std::uint32_t copies)
         -> id<MTLTexture> {
         Slot& slot = slot_at(frames, run, copies);
         const auto target = std::bit_cast<ON_UUID>(inset.viewport);
@@ -546,21 +546,21 @@ struct Capture {
             side > 0 && source != nullptr && current && current->view.viewport && current->view.document && source->DocumentRuntimeSerialNumber() == current->view.document->RuntimeSerialNumber();
         const auto framed = [&] -> std::optional<ON_Viewport> {
             ON_Viewport camera = ON_UuidIsNil(target) ? *current->view.viewport : source->VP();
-            const ON_3dVector offset = center - camera.CameraLocation();
-            const double depth = -(offset * camera.CameraZ());
-            const double ratio = camera.IsPerspectiveProjection() ? (depth > 0.0 ? camera.FrustumNear() / depth : 0.0) : 1.0;
-            const double x = ratio * (offset * camera.CameraX());
-            const double y = ratio * (offset * camera.CameraY());
-            const double half = 0.5 * side * ratio / scale;
-            double horizontal{};
-            double vertical{};
-            camera.GetViewScale(&horizontal, &vertical);
-            const double extent = half * std::abs(horizontal);
-            camera.UnlockFrustumSymmetry();
-            return ON_IsValidPositiveNumber(extent) && camera.SetFrustum(x - extent, x + extent, y - extent, y + extent, camera.FrustumNear(), camera.FrustumFar())
-                           && camera.SetScreenPort(0, side, side, 0)
-                       ? std::optional{camera}
-                       : std::nullopt;
+            ON_Xform clip;
+            const int width = camera.ScreenPortWidth();
+            const int height = camera.ScreenPortHeight();
+            const auto focus = width > 0 && height > 0 && camera.GetXform(ON::world_cs, ON::clip_cs, clip) ? screen_point(clip, center) : std::nullopt;
+            return focus.and_then([&](const ON_2dPoint& point) {
+                const double half = 0.5 * side / zoom;
+                const double across = half * camera.FrustumWidth() / width;
+                const double up = half * camera.FrustumHeight() / height;
+                const double x = std::lerp(camera.FrustumLeft(), camera.FrustumRight(), 0.5 * (point.x + 1.0));
+                const double y = std::lerp(camera.FrustumBottom(), camera.FrustumTop(), 0.5 * (point.y + 1.0));
+                camera.UnlockFrustumSymmetry();
+                return camera.SetFrustum(x - across, x + across, y - up, y + up, camera.FrustumNear(), camera.FrustumFar()) && camera.SetScreenPort(0, side, side, 0)
+                           ? std::optional{camera}
+                           : std::nullopt;
+            });
         };
         const auto sectioned = [&] -> std::optional<ON_PlaneEquation> {
             const auto points = places_of(reader, inset.section);
@@ -888,7 +888,7 @@ auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, c
     const bool available = active && (!clip || !outline.empty());
     const id<MTLTexture> bitmap = available && picture ? captured().pixels(pipeline, *picture, inset.image, candidate.run, reader.placement().copies) : nil;
     const id<MTLTexture> scene = available && ON_IsValidPositiveNumber(scale)
-                                    ? captured().model(reader, inset, pipeline, center, scale, ON_Round(diameter), candidate.run, reader.placement().copies)
+                                    ? captured().model(reader, inset, pipeline, center, candidate.zoom, ON_Round(diameter), candidate.run, reader.placement().copies)
                                     : nil;
     const id<MTLTexture> image = !available                 ? nil
                                  : inset.texture != nullptr ? (__bridge id<MTLTexture>)inset.texture
