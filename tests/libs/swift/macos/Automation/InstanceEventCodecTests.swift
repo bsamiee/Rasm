@@ -23,9 +23,10 @@ struct InstanceEventCodecTests {
         let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])
         let decoder = JSONDecoder()
         let terminations: [InstanceState.Termination] = [
-            InstanceState.Termination(exit: .statusWithheld(detail: [.memory]), report: nil), InstanceState.Termination(exit: .unobserved(nil), report: nil),
-            InstanceState.Termination(exit: .exited(.exited(42), detail: []), report: nil), InstanceState.Termination(exit: .exited(.signaled(15), detail: []), report: nil),
-            InstanceState.Termination(exit: .unobserved(.exited(7)), report: nil), InstanceState.Termination(exit: .unobserved(.signaled(9)), report: nil)
+            InstanceState.Termination(exit: .statusWithheld(detail: [.memory]), report: .pending), InstanceState.Termination(exit: .unobserved(nil), report: .pending),
+            InstanceState.Termination(exit: .exited(.exited(42), detail: []), report: .completed(nil)),
+            InstanceState.Termination(exit: .exited(.signaled(15), detail: []), report: .completed(nil)),
+            InstanceState.Termination(exit: .unobserved(.exited(7)), report: .completed(nil)), InstanceState.Termination(exit: .unobserved(.signaled(9)), report: .pending)
         ]
         let decoded = try terminations.map { termination in try decoder.decode([String: JSONValue].self, from: encoder.encode(termination)) }
         expectNoDifference(decoded.count, 6)

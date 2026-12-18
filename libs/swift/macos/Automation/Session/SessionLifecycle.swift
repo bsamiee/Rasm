@@ -64,13 +64,14 @@ extension ApplicationSession {
     private nonisolated func follow(
         windows: @escaping @Sendable (@escaping @Sendable (Result<SessionRegistry.Notice, AutomationError>) async -> Void) async -> Void, started: @escaping @Sendable () async -> Void
     ) async {
+        let lifetime = instance.lifetime(clock: SuspendingClock(), reportBackoff: policy.crashReportBackoff)
         await prepareObservation()
         await withDiscardingTaskGroup { group in
             group.addTask { await self.updates.stream.forEach { _ in _ = await self.update() } }
             group.addTask { await windows { notice in await self.note(notice) } }
             group.addTask { await self.windowUpdates.stream.forEach { _ in await self.refresh() } }
             await (Task.isCancelled ? nil : started)?()
-            await instance.lifetime(clock: SuspendingClock(), reportBackoff: policy.crashReportBackoff).forEach { next in
+            await lifetime.forEach { next in
                 group.cancelAll()
                 await self.publish(next)
             }
@@ -78,9 +79,8 @@ extension ApplicationSession {
         }
     }
 
-    private func prepareObservation() async {
+    private func prepareObservation() {
         observations = [\NSRunningApplication.isActive, \.isHidden, \.isFinishedLaunching].map { property in instance.application.observe(property) { [updates] _, _ in updates.continuation.yield() } }
-        await register()
         refresh()
         updates.continuation.yield()
     }
@@ -218,7 +218,7 @@ extension ApplicationSession {
         let wanted: Set<NSAccessibility.Notification> =
             switch tracking {
             case .active: Set(sessionNotifications).subtracting(supportsEventReceipts == true ? [] : [.eventProcessed])
-            case .passive: passiveSessionNotifications
+            case .passive: passiveSessionNotifications.union([.uiElementDestroyed])
             }
         let pending = rejected.filter { _, answer in answer == .cannotComplete }.keys
         let unsupported = rejected.filter { _, answer in answer == .notificationUnsupported }.keys
@@ -361,20 +361,28 @@ extension ApplicationSession {
                 let pending = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try currentSerial?.pendingEventAge() }
                 let asked = [reconciliation.unanswered, sampling?.began].compactMap(\.self).min().map { began in began.duration(to: .now) }
                 let paused = [.stopped, .traced].contains(thread.state)
-                switch paused {
-                case true: ()
+                let held = paused || pending != nil
+                let stalled = pending.map { age in asked.map { elapsed in elapsed < age } ?? true || state.running?.status.is(\.unresponsive) == true } ?? false
+                let usage: Result<ResourceUsage.Interval, Errno>? =
+                    stalled
+                    ? (state.running?.usage?[case: \.success]?.start.map(Result.success) ?? Result { () throws(Errno) in try ResourceUsage(of: instance.process) }).flatMap { start in
+                        Result { () throws(Errno) in try ResourceUsage.Interval(since: start) }
+                    } : nil
+                switch held {
+                case true:
+                    reconciliation.deferredNotifications = marked
+                    return activity(.init(unresponsive: stalled ? thread.state : nil, ready: instance.isFinishedLaunching || open.values.contains(where: \.prompting)), usage: usage)
                 case false: await register()
                 }
-                let held = paused || pending != nil
                 let (deferred, again): ([AXUIElement: (names: Set<NSAccessibility.Notification>, since: ContinuousClock.Instant)], Bool) =
                     switch await Result(catching: { () async throws(AutomationError) -> ([AXUIElement: (names: Set<NSAccessibility.Notification>, since: ContinuousClock.Instant)], Bool) in
                         let left: [AXUIElement: (names: Set<NSAccessibility.Notification>, since: ContinuousClock.Instant)] =
-                            switch held || (instance.activationPolicy == .prohibited && marked.isEmpty) ? nil : marked {
+                            switch instance.activationPolicy == .prohibited && marked.isEmpty ? nil : marked {
                             case let active?: try await reconcile(active)
                             case nil: [:]
                             }
                         let trial: Result<Assistance, AutomationError>? =
-                            assistance == .undecided && !held && (mode == .active || steps > 0)
+                            assistance == .undecided && (mode == .active || steps > 0)
                             ? (try await isManuallyAccessibleSettable() ? await manuallyAccessible(true) : .success(.unmanaged)) : nil
                         assistance =
                             switch trial {
@@ -387,7 +395,7 @@ extension ApplicationSession {
                         case .failure(let refused)?: send(.failure(refused))
                         case .success?, nil: ()
                         }
-                        return held ? (marked, false) : (left, !left.isEmpty)
+                        return (left, !left.isEmpty)
                     }) {
                     case .success(let next): next
                     case .failure(let error) where [.unanswered, .unansweredMayHaveRun].contains(error.reason): (marked, false)
@@ -395,13 +403,7 @@ extension ApplicationSession {
                     }
                 reconciliation.deferredNotifications = deferred
                 _ = again ? updates.continuation.yield() : nil
-                let stalled = pending.map { age in asked.map { elapsed in elapsed < age } ?? true || state.running?.status.is(\.unresponsive) == true } ?? false
-                let usage: Result<ResourceUsage.Interval, Errno>? =
-                    stalled
-                    ? (state.running?.usage?[case: \.success]?.start.map(Result.success) ?? Result { () throws(Errno) in try ResourceUsage(of: instance.process) }).flatMap { start in
-                        Result { () throws(Errno) in try ResourceUsage.Interval(since: start) }
-                    } : nil
-                return activity(.init(unresponsive: stalled ? thread.state : nil, ready: instance.isFinishedLaunching || open.values.contains(where: \.prompting)), usage: usage)
+                return activity(.init(unresponsive: nil, ready: instance.isFinishedLaunching || open.values.contains(where: \.prompting)), usage: nil)
             }
         let next: InstanceState? =
             switch (state, read) {

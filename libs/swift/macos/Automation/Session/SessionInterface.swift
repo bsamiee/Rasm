@@ -358,7 +358,7 @@ extension ApplicationSession {
                 return switch read {
                 case .success(true): nil
                 case .success(false): (check.container, InstanceEvent.Answer(ref: check.field.ref, label: check.field.label?.text))
-                case .failure(let failure) where failure.reason.is(\.notOpen): nil
+                case .failure(let failure) where failure.reason.is(\.notOpen) || [.unanswered, .unansweredMayHaveRun].contains(failure.reason): nil
                 case .failure(let failure): throw failure
                 }
             }

@@ -23,8 +23,8 @@ struct LifetimeTests {
         exitSink.yield(.success(.statusWithheld(detail: [.memory])))
         exitSink.finish()
         let states = await Array(lifetime)
-        let ends: [ProcessExit?] = states.map { state in state[case: \.exited]?.exit }
-        expectNoDifference(ends, [.statusWithheld(detail: [.memory])])
+        let ends = states.compactMap { state in state[case: \.exited] }
+        expectNoDifference(ends, [.init(exit: .statusWithheld(detail: [.memory]), report: .pending), .init(exit: .statusWithheld(detail: [.memory]), report: .completed(nil))])
         expectNoDifference(started.duration(to: clock.now), .milliseconds(1_750))
     }
 
@@ -50,9 +50,8 @@ struct LifetimeTests {
         exitSink.yield(.success(.statusWithheld(detail: [])))
         exitSink.finish()
         let states = await Array(lifetime)
-        let reports: [Result<CrashReport, HostingError>] = states.compactMap { state in state[case: \.exited]?.report }
-        let matched = try #require(reports.first)
-        expectNoDifference(try matched.get(), report)
+        let ends = states.compactMap { state in state[case: \.exited] }
+        expectNoDifference(ends, [.init(exit: .statusWithheld(detail: []), report: .pending), .init(exit: .statusWithheld(detail: []), report: .completed(.success(report)))])
         expectNoDifference(started.duration(to: clock.now), .milliseconds(250))
     }
 
@@ -73,7 +72,7 @@ struct LifetimeTests {
         termSink.yield(true)
         termSink.finish()
         let states = await Array(lifetime)
-        let ends: [ProcessExit?] = states.map { state in state[case: \.exited]?.exit }
-        expectNoDifference(ends, [.unobserved(nil)])
+        let ends = states.compactMap { state in state[case: \.exited] }
+        expectNoDifference(ends, [.init(exit: .unobserved(nil), report: .pending), .init(exit: .unobserved(nil), report: .completed(nil))])
     }
 }

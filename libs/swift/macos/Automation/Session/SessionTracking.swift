@@ -252,7 +252,9 @@ extension ApplicationSession {
     ) async throws(AutomationError) -> [AXUIElement: (names: Set<NSAccessibility.Notification>, since: ContinuousClock.Instant)] {
         let noticed = { (names: Set<NSAccessibility.Notification>) -> [AXUIElement] in marked.filter { _, held in !held.names.isDisjoint(with: names) }.map(\.key) }
         let referenced = { (names: Set<NSAccessibility.Notification>) in noticed(names).compactMap { element in self.reference(of: element).map { ref in (element: element, ref: ref) } } }
-        await register()
+        let destroyed: Set<AXUIElement> = Set(noticed([.uiElementDestroyed]))
+        let gone: Set<Int> = Set(destroyed.compactMap { element in reference(of: element).flatMap { ref in open[ref].flatMap { held in held.kind == .menu ? nil : ref } } })
+        shut(open.values.filter { container in !gone.isDisjoint(with: enclosing(container.ref)) })
         reconciliation.notifiedWindows.removeAll { _, element in marked[element]?.names.contains(.uiElementDestroyed) == true }
         let candidateWindows: [AXUIElement] = noticed(windowNamingNotifications).filter { element in !reconciliation.notifiedWindows.values.contains(element) }
         let roles = await axWorkers.readAttributes(of: candidateWindows, attributes: [.role])
@@ -286,9 +288,6 @@ extension ApplicationSession {
         try await noticed([.menuOpened]).async.forEach { menu async throws(AutomationError) in _ = try await track(menu) }
         referenced([.selectedTextChanged]).compactMap { _, ref in handleStore.controls[ref].map { held in InstanceEvent.Change.selection(control: ref, kind: held.control.kind, evidence: .attribute) }
         }.forEach(emit)
-        let destroyed: Set<AXUIElement> = Set(noticed([.uiElementDestroyed]))
-        let gone: Set<Int> = Set(destroyed.compactMap { element in reference(of: element).flatMap { ref in open[ref].flatMap { held in held.kind == .menu ? nil : ref } } })
-        shut(open.values.filter { container in !gone.isDisjoint(with: enclosing(container.ref)) })
         let changed: [AXUIElement] = marked.filter { (_: AXUIElement, held: (names: Set<NSAccessibility.Notification>, since: ContinuousClock.Instant)) -> Bool in
             held.names.contains(.valueChanged) && held.names.isDisjoint(with: invalidatingNotifications)
         }.map(\.key)

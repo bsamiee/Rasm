@@ -84,16 +84,26 @@ public struct SpaceSnapshot: Encodable, Hashable, Sendable {
     }
 
     public struct Termination: Equatable, Sendable {
-        public let exit: ProcessExit
-        let report: Result<CrashReport, HostingError>?
+        enum Report: Sendable {
+            case pending
+            case completed(Result<CrashReport, HostingError>?)
+        }
 
-        public var reportPending: Bool { report == nil && exit.producesReport != false }
+        public let exit: ProcessExit
+        let report: Report
+
+        public var reportPending: Bool {
+            switch report {
+            case .pending: true
+            case .completed: false
+            }
+        }
 
         public static func == (lhs: Self, rhs: Self) -> Bool {
             switch (lhs.exit == rhs.exit, lhs.report, rhs.report) {
-            case (true, .success(let first)?, .success(let second)?): first == second
-            case (true, .failure(let first)?, .failure(let second)?): first.reason.wireCase == second.reason.wireCase
-            case (true, nil, nil): true
+            case (true, .completed(.success(let first)?), .completed(.success(let second)?)): first == second
+            case (true, .completed(.failure(let first)?), .completed(.failure(let second)?)): first.reason.wireCase == second.reason.wireCase
+            case (true, .pending, .pending), (true, .completed(nil), .completed(nil)): true
             default: false
             }
         }
@@ -122,14 +132,17 @@ extension InstanceState {
             }
         }.prefix(while: \.self).map { _ in () }
         let attempts = chain([()].async, delayed)
-        let report = attempts.compactMap { _ in reportLookup() }.prefix(1)
         return merge(exits, terminated.filter(\.self).map { _ in Result<ProcessExit, Errno>.success(.unobserved(nil)) }).prefix(1).flatMap { outcome in
-            let (state, exited): (Self, [ProcessExit]) =
+            let (state, pending): (Self, ProcessExit?) =
                 switch outcome {
-                case .success(let exit): (.exited(termination: Termination(exit: exit, report: nil)), [exit])
-                case .failure(let error): (.failed(failure: .init(.system(error))), [])
+                case .success(let exit) where exit.producesReport != false: (.exited(termination: Termination(exit: exit, report: .pending)), exit)
+                case .success(let exit): (.exited(termination: Termination(exit: exit, report: .completed(nil))), nil)
+                case .failure(let error): (.failed(failure: .init(.system(error))), nil)
                 }
-            return chain([state].async, exited.async.flatMap { exit in report.map { found in Self.exited(termination: Termination(exit: exit, report: found)) } })
+            return chain([state].async, [pending].compactMap(\.self).async.flatMap { exit in
+                let matched = attempts.compactMap { _ in reportLookup() }.map(Optional.some)
+                return chain(matched, [nil].async).prefix(1).map { found in Self.exited(termination: Termination(exit: exit, report: .completed(found))) }
+            })
         }
     }
 }
@@ -161,7 +174,10 @@ extension InstanceState.Termination: Encodable {
             try status.encode(to: encoder)
             var fields = encoder.container(keyedBy: CodingKeys.self)
             try fields.encodeIfPresent(detail.isEmpty ? nil : detail, forKey: .detail)
-            try fields.encodeIfPresent(report.map(EncodedResult.init), forKey: .report)
+            switch report {
+            case .pending: ()
+            case .completed(let read): try fields.encodeIfPresent(read.map(EncodedResult.init), forKey: .report)
+            }
             try fields.encodeIfPresent(reportPending ? true : nil, forKey: .reportPending)
         }
     }
@@ -337,8 +353,9 @@ extension RunningApplication {
         return InstanceState.lifetime(
             exits: process.exits(), terminated: terminated,
             reportLookup: { [process] in
-                let read = CrashReport.reports(limit: 1) { report in report.isWritten(by: process) }
-                return read.failures.first.map(Result.failure) ?? read.reports.first.map(Result.success)
+                CrashReport.reports(since: Date(timeIntervalSince1970: TimeInterval(process.started / USEC_PER_SEC)), limit: 1) { report in
+                    report.kind == .crash && report.isWritten(by: process)
+                }.reports.first.map(Result.success)
             }, clock: clock, reportBackoff: reportBackoff)
     }
 }

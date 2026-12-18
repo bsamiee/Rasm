@@ -284,7 +284,7 @@ struct ProtocolTests {
         let reportURL = directory.appending(component: "protocol.ips")
         try CrashReportFixture(pid: process.pid, executable: "/Applications/Worker.app/Contents/MacOS/Worker").write(to: reportURL)
         let report = try #require(try CrashReport(reportURL))
-        let termination = InstanceState.Termination(exit: .statusWithheld(detail: [.memory]), report: nil)
+        let termination = InstanceState.Termination(exit: .statusWithheld(detail: [.memory]), report: .pending)
         let changes: [InstanceEvent.Change] = buildInstanceChanges(sampleURL: sampleURL, window: window, report: report, termination: termination)
         let pushedCount: Int = changes.count(where: { change in InstanceEvent(instance: process, sequence: 1, at: date, change: change).isPushed })
         expectNoDifference(pushedCount, 16)
