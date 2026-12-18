@@ -22,16 +22,17 @@ const generate = (tree: Tree, raw: typeof Options.Encoded = {}) =>
             const read = (file: string) => Effect.fromNullishOr(tree.read(file, 'utf-8'));
             const held = yield* Effect.flatMap(read(marketplace), NxWorkspace.decode(Manifest.Marketplace.Json, marketplace));
             const manifests = yield* Effect.tryPromise({ try: () => globAsync(tree, [posix.join(escapeGlob(pluginsDir), '**', '{.claude-plugin,.codex-plugin}', 'plugin.json')]), catch: NxError.from({ _tag: 'Unavailable' }, pluginsDir) });
-            const discovered = yield* Effect.forEach(
-                Array.dedupeWith(manifests.map(normalizePath).toSorted(Order.String), (left, right) => Manifest.root(left) === Manifest.root(right)),
-                (file) =>
-                    read(file).pipe(
-                        Effect.flatMap(NxWorkspace.decode(Manifest.Json, file)),
-                        Effect.map(({ name }) => {
-                            const folder = Manifest.root(file);
-                            return { folder, row: held.plugins.find((plugin) => plugin.name === name && !Predicate.isString(plugin.source)) ?? { name, source: Manifest.Marketplace.source(folder) } };
-                        }),
-                    ),
+            const archived = new Map(
+                held.plugins
+                    .filter(({ source }) => !Predicate.isString(source))
+                    .map((plugin) => [plugin.name, plugin] as const)
+                    .toReversed(),
+            );
+            const discovered = yield* Effect.forEach(Record.toEntries(Array.groupBy(manifests.map(normalizePath).toSorted(Order.String), Manifest.root)), ([folder, [file]]) =>
+                read(file).pipe(
+                    Effect.flatMap(NxWorkspace.decode(Manifest.Json, file)),
+                    Effect.map(({ name }) => ({ folder, row: archived.get(name) ?? { name, source: Manifest.Marketplace.source(folder) } })),
+                ),
             );
             yield* Effect.validate(Record.values(Array.groupBy(discovered, ({ row }) => row.name)), (entries) => (Predicate.isTupleOf(entries, 1) ? Effect.void : Effect.fail(NxError.of({ _tag: 'Ambiguous', candidates: Array.map(entries, Struct.get('folder')) }, entries[0].row.name))));
             const document = { ...held, plugins: discovered.map(Struct.get('row')).toSorted(Order.mapInput(Order.String, Struct.get('name'))) };

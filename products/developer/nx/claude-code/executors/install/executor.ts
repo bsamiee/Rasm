@@ -4,7 +4,7 @@ import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Console, Effect, FileSystem, Order, Path, Schema, String } from 'effect';
+import { Array, Console, Effect, FileSystem, Path, Schema, String } from 'effect';
 import { Manifest } from '#/manifest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -24,14 +24,10 @@ const claude = (cwd: string, ...args: readonly string[]) => Effect.map(run(['cla
 
 const install = executor(
     Schema.Struct({ marketplace: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Workspace-relative marketplace file listing the plugin' })) }).annotate({ description: 'Installs a Claude Code plugin through claude plugin install, then replaces the installed files with the build' }),
-    function* ({ marketplace, __unparsed__ }, { project, root, sources, targetName = 'install' }) {
+    function* ({ marketplace, __unparsed__ }, { project, root, sources }) {
         const [fs, path, files] = yield* Effect.all([FileSystem.FileSystem, Path.Path, sources]);
-        const manifest = yield* Effect.fromOption(
-            Array.findFirst(Array.sort(files, Order.mapInput(Order.Number, String.length)), (file) => file.endsWith(Manifest.file)),
-            () => NxError.of({ _tag: 'Missing', expected: Manifest.file }, `${project.name}:${targetName}`),
-        );
-        const folder = Manifest.root(manifest);
-        const [{ name }, staged] = yield* Effect.all([NxWorkspace.decodeFile(Manifest.Json, manifest, { root }), deliver.stage(files.map((file) => [posix.relative(folder, file), path.join(root, file)] as const).filter(([entry]) => NxWorkspace.isContained(entry)))]);
+        const folder = project.data.root;
+        const [{ name }, staged] = yield* Effect.all([NxWorkspace.decodeFile(Manifest.Json, posix.join(folder, Manifest.file), { root }), deliver.stage(files.map((file) => [posix.relative(folder, file), path.join(root, file)] as const).filter(([entry]) => NxWorkspace.isContained(entry)))]);
         const selection = marketplace === undefined ? [name] : [name, '--marketplace', path.resolve(root, Manifest.Marketplace.origin(marketplace))];
         const { pluginId, scope } = yield* Effect.flatMap(claude(root, 'install', ...selection, ...__unparsed__), (stdout) => Installed(Array.lastNonEmpty(String.split(stdout.trimEnd(), '\n'))));
         const held = (yield* Effect.flatMap(claude(root, 'list'), Plugins)).find((row) => row.id === pluginId && row.scope === scope && (scope === 'user' || (row.projectPath !== undefined && path.resolve(row.projectPath) === path.resolve(root))));
