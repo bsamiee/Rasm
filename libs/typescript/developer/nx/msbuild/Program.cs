@@ -48,7 +48,9 @@ internal static class Program {
 
     private static BatchOutcome Results(string log) {
         using BuildEventArgsReader reader = BinaryLogReplayEventSource.OpenBuildEventsReader(log);
-        Seq<BuildEventArgs> raised = toSeq(LanguageExt.List.unfold(reader, static held => Optional(held.Read()).Map(read => (read, held)))).Strict();
+        Seq<BuildEventArgs> raised = toSeq(LanguageExt.List.unfold(reader, static held => Optional(held.Read()).Map(read => (read, held))))
+            .Filter(static read => read is ProjectStartedEventArgs or ProjectFinishedEventArgs or TargetStartedEventArgs or TargetSkippedEventArgs or BuildErrorEventArgs or BuildWarningEventArgs)
+            .Strict();
         FrozenDictionary<int, ProjectStartedEventArgs> started = raised
             .Choose(static read => read switch { ProjectStartedEventArgs { BuildEventContext: { } at } begun => Some((at.ProjectContextId, Event: begun)), _ => None })
             .AsEnumerable()

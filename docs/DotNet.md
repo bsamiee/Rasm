@@ -254,7 +254,7 @@ Facts the files cannot show:
 Graph evaluation:
 - `MsbuildAnalyzer` evaluates every project in one process, registering the MSBuild of the SDK on `PATH`
 - Checkouts holding the analyzer project publish it once per SDK and source digest under `msbuild/dist/editable/`, and packages run their packaged DLL
-- Analyzer publishes hold a file lock every process shares and run with build servers off
+- Analyzer publishes share a build directory per SDK and take Nx’s file lock while writing it
 - `RunAnalyzers=false` drops the source-built `Taraz.CSharp` references from that build, so a broken analyzer leaves the graph intact
 - `NX_DOTNET_PROJECT_GRAPH_TIMEOUT` sets one deadline in seconds for the lock wait, publish, and graph evaluation
 - Edits to an ancestor `*.props`, `*.targets`, `global.json`, or `NuGet.config` of a project rebuild its graph node

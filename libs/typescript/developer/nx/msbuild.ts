@@ -29,10 +29,10 @@ const Report = Schema.fromJsonString(
                 ...Struct.Record(['version', 'testHost', 'benchHost'], Schema.NullOr(Schema.String)),
                 ...Struct.Record(['frameworks', 'inputs', 'testInputs', 'imports', 'bases', 'locks', 'restored', 'implicit', 'testPackages', 'environment', 'runtime', 'checks'], Schema.Array(Schema.String)),
                 platforms: Schema.Array(Schema.String).pipe(
-                    Schema.decodeTo(
-                        Schema.Array(NxWorkspace.Platform),
-                        { decode: SchemaGetter.transform((values: readonly string[]) => Option.all(values.map(NxWorkspace.platform)).pipe(Option.match({ onNone: Array.empty<typeof NxWorkspace.Platform.Type>, onSome: Array.dedupe }))), encode: SchemaGetter.passthroughSubtype() },
-                    ),
+                    Schema.decodeTo(Schema.Array(NxWorkspace.Platform), {
+                        decode: SchemaGetter.transform((values: readonly string[]) => Option.all(values.map(NxWorkspace.platform)).pipe(Option.match({ onNone: Array.empty<typeof NxWorkspace.Platform.Type>, onSome: Array.dedupe }))),
+                        encode: SchemaGetter.passthroughSubtype(),
+                    }),
                 ),
                 projectType: Schema.Literals(['application', 'library']),
                 benchmarks: Schema.Array(Schema.Struct({ ...Struct.Record(['configuration', 'framework', 'platform', 'suite'], Schema.String), arguments: Schema.Array(Schema.String) })),
@@ -68,12 +68,15 @@ const launch = Effect.fnUntraced(function* (workspaceRoot: string, { dotnet, edi
     const remaining = (subject: string) =>
         Clock.monotonicTimeNanos.pipe(
             Effect.map((now) => deadline - now),
-            Effect.filterOrFail((left) => left > 0n, () => expired(subject)),
+            Effect.filterOrFail(
+                (left) => left > 0n,
+                () => expired(subject),
+            ),
             Effect.map(Duration.nanos),
         );
     const invoke = (args: readonly string[], options: Parameters<typeof run>[1], subject: string, within: Effect.Effect<Duration.Duration, NxError> = remaining(subject)) =>
         within.pipe(
-            Effect.flatMap((left) => run(['dotnet', ...args], { env: ENVIRONMENT, ...options, within: left })),
+            Effect.flatMap((left) => run([dotnet, ...args], { env: ENVIRONMENT, ...options, within: left })),
             Effect.catchTag('TimeoutError', () => expired(subject)),
         );
     const host = yield* fs.realPath(dotnet).pipe(Effect.orElseSucceed(() => dotnet));
@@ -85,7 +88,7 @@ const launch = Effect.fnUntraced(function* (workspaceRoot: string, { dotnet, edi
               const [sources, version] = yield* Effect.all([fs.glob([SOURCES, '!{bin,obj,dist}/**'], { root: project }), invoke(['--version'], { cwd: project }, PROJECT)], { concurrency: 'unbounded' });
               const sdk = yield* NxWorkspace.decode(Schema.SemVerFromString, version.subject)(String.trim(version.stdout));
               const store = join(dirname(PACKAGED), 'editable', SemVer.format(sdk));
-              const digest = hashArray(sources.flatMap((file) => [file, hashFile(join(project, file)) ?? '']));
+              const digest = hashArray(sources.toSorted().flatMap((file) => [file, hashFile(join(project, file)) ?? '']));
               const target = join(store, digest, name);
               const lockPath = join(store, '.lock');
               const absent = fs.exists(target).pipe(Effect.map((present) => !present));
@@ -107,7 +110,7 @@ const launch = Effect.fnUntraced(function* (workspaceRoot: string, { dotnet, edi
               const publish = Effect.gen(function* () {
                   const stage = yield* fs.makeTempDirectoryScoped({ directory: store, prefix: '.stage-' });
                   const staged = join(stage, digest);
-                  const published = yield* invoke(['publish', PROJECT, '--output', staged, '--disable-build-servers', `-property:ArtifactsPath=${join(stage, 'artifacts')}`, '-property:RunAnalyzers=false'], { cwd: project }, PROJECT);
+                  const published = yield* invoke(['publish', PROJECT, '--output', staged, '--artifacts-path', join(store, '.artifacts'), '-property:RunAnalyzers=false'], { cwd: project }, PROJECT);
                   yield* fs.exists(join(staged, name)).pipe(Effect.filterOrFail(Function.identity, () => NxError.of({ _tag: 'Missing', expected: name }, published.subject, `${published.stdout}${published.stderr}`)));
                   yield* fs.rename(staged, dirname(target));
                   yield* Effect.forEach(
@@ -116,11 +119,8 @@ const launch = Effect.fnUntraced(function* (workspaceRoot: string, { dotnet, edi
                       { discard: true },
                   );
               });
-              yield* fs.makeDirectory(store, { recursive: true }).pipe(Effect.andThen(locked), Effect.andThen(publish.pipe(Effect.when(absent))), Effect.scoped, Effect.when(absent));
-              return {
-                  dll: target,
-                  identity: NxWorkspace.isContained(folder) ? { sources: [posix.join(escapeGlob(folder), SOURCES)], installed: [host] } : { sources: Array.empty<string>(), installed: [host, ...sources.map((file) => join(project, file))] },
-              };
+              yield* locked.pipe(Effect.andThen(publish.pipe(Effect.when(absent))), Effect.scoped, Effect.when(absent));
+              return { dll: target, identity: NxWorkspace.isContained(folder) ? { sources: [posix.join(escapeGlob(folder), SOURCES)], installed: [host] } : { sources: Array.empty<string>(), installed: [host, ...sources.map((file) => join(project, file))] } };
           })
         : Effect.succeed({ dll: PACKAGED, identity: { sources: Array.empty<string>(), installed: [host, PACKAGED] } });
     return { dll, limit, invoke, identity };
@@ -155,7 +155,13 @@ const decodeVersion = ({ text, file }: { readonly text: string; readonly file: s
                     Match.tag('EndElement', () => ({
                         path: state.path.slice(0, -1),
                         open: state.path.length === 3 ? Option.none() : state.open,
-                        last: state.path.length === 3 ? state.open.pipe(Option.filter(({ value }) => String.isNonEmpty(value.trim())), Option.orElse(() => state.last)) : state.last,
+                        last:
+                            state.path.length === 3
+                                ? state.open.pipe(
+                                      Option.filter(({ value }) => String.isNonEmpty(value.trim())),
+                                      Option.orElse(() => state.last),
+                                  )
+                                : state.last,
                     })),
                     Match.orElse(() => state),
                 ),
@@ -165,7 +171,14 @@ const decodeVersion = ({ text, file }: { readonly text: string; readonly file: s
                 const { start, value } = yield* last;
                 const line = yield* Option.fromUndefinedOr(start.line);
                 const column = yield* Option.fromUndefinedOr(start.column);
-                const lineStart = yield* line === 1 ? Option.some(Number(text.startsWith('\uFEFF'))) : Option.fromUndefinedOr(text.matchAll(/\r\n?|\n/gv).drop(line - 2).next().value).pipe(Option.map((ending) => ending.index + ending[0].length));
+                const lineStart = yield* line === 1
+                    ? Option.some(Number(text.startsWith('\uFEFF')))
+                    : Option.fromUndefinedOr(
+                          text
+                              .matchAll(/\r\n?|\n/gv)
+                              .drop(line - 2)
+                              .next().value,
+                      ).pipe(Option.map((ending) => ending.index + ending[0].length));
                 const tag = lineStart + column - 1;
                 const [from, to] = yield* Option.fromUndefinedOr(VERSION.exec(text.slice(tag))?.indices?.groups?.['body']);
                 return { version: value.trim(), start: tag + from, end: tag + to };
@@ -187,12 +200,12 @@ const MSBuild = {
                 const tracked = new Set(yield* Array.match(candidates, { onEmpty: () => Effect.succeed(Array.empty<string>()), onNonEmpty: (globs) => Effect.promise(() => globWithWorkspaceContext(workspaceRoot, globs.map(escapeGlob))) }));
                 const track = (files: readonly string[]) => files.filter((at) => tracked.has(at));
                 return Result.succeed({
-                    report: {
-                        ...decoded,
-                        nodes: decoded.nodes.map((node) => ({ ...node, inputs: track(node.inputs), testInputs: track(node.testInputs) })),
-                        solutions: Record.map(decoded.solutions, (solution) => ({ ...solution, inputs: track(solution.inputs), upgrade: track(solution.upgrade) })),
-                    },
-                    stamp: makeStamp(identity, probed.filter((at) => !tracked.has(at)), decoded.variables),
+                    report: { ...decoded, nodes: decoded.nodes.map((node) => ({ ...node, inputs: track(node.inputs), testInputs: track(node.testInputs) })), solutions: Record.map(decoded.solutions, (solution) => ({ ...solution, inputs: track(solution.inputs), upgrade: track(solution.upgrade) })) },
+                    stamp: makeStamp(
+                        identity,
+                        probed.filter((at) => !tracked.has(at)),
+                        decoded.variables,
+                    ),
                     upgrade: (root: string, solution: string, workloads?: string) => {
                         const apply = ['dotnet', normalizePath(relative(resolve(workspaceRoot, root), dll)), 'upgrade', solution, ...(workloads === undefined ? [] : ['--workloads', posix.relative(root, workloads)])] as const;
                         return { apply, preview: [...apply, '--dry-run'] as const, env: ENVIRONMENT };
