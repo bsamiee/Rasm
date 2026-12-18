@@ -220,15 +220,20 @@ public sealed class PlugInShellsTests(ShellFixture fixture) : IClassFixture<Shel
             }
             public sealed class Definition : IDefinition;
             public abstract class Effect;
+            #line 40 "Effects.cs"
             file sealed class Hidden : Effect;
+            #line default
             public static class Rows {
                 public static Type EffectType<T>() where T : Effect => typeof(T);
             }
             """;
-        Diagnostic diagnostic = Assert.Single(fixture.Generate(Source, shells, registrations).Diagnostics);
+        (Compilation output, ImmutableArray<Diagnostic> diagnostics) = fixture.Generate(Source, shells, registrations);
+        Diagnostic diagnostic = Assert.Single(diagnostics);
         Assert.Equal(code, diagnostic.Id);
         Assert.Equal(DiagnosticSeverity.Error, diagnostic.Severity);
-        Assert.Equal(subject, diagnostic.Location.SourceTree?.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan));
-        Assert.Equal(subject is null, diagnostic.Location == Location.None);
+        Location expected = subject is null ? Location.None : output.SyntaxTrees.First().GetRoot(TestContext.Current.CancellationToken)
+            .DescendantTokens().Single(token => string.Equals(token.ValueText, subject, StringComparison.Ordinal)).GetLocation();
+        Assert.Equal((expected.SourceSpan, expected.GetLineSpan(), expected.GetMappedLineSpan()),
+            (diagnostic.Location.SourceSpan, diagnostic.Location.GetLineSpan(), diagnostic.Location.GetMappedLineSpan()));
     }
 }

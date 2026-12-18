@@ -21,24 +21,20 @@ internal static class ShellReader {
     private static IEnumerable<string> Rows(string value)
         => value.Split(['|'], StringSplitOptions.RemoveEmptyEntries).Select(static row => row.Trim()).Where(static row => row.Length > 0);
 
-    internal static (ImmutableArray<(string Name, string Source)> Sources, ImmutableArray<Diagnostic> Findings) Read(
-        Compilation compilation, string body, string shells, string registrations, CancellationToken token) {
-        ImmutableArray<(string Type, string? Exposed, string Suffix)> bindings = [
-            .. from row in Rows(shells)
-               let exposed = row.Split(['='], 2)
-               let named = exposed.Length is 1 ? row.Split(['+'], 2) : exposed
-               select (named[0].Trim(), exposed.ElementAtOrDefault(1)?.Trim(), exposed.Length is 1 ? named.ElementAtOrDefault(1)?.Trim() ?? "" : ""),
-        ];
-        return (body.Length, registrations.Length, bindings.Length) switch {
-            (0, 0, _) => ([], []),
-            ( > 0, _, _) when compilation.GetTypeByMetadataName(Entry) is { } entry =>
-                ShellWriter.Shells(compilation, entry, body, bindings.Select(static binding => binding.Exposed).OfType<string>().ToImmutableHashSet(StringComparer.Ordinal)),
-            (_, 0, 0) => ([], []),
-            _ => Body(compilation, body.Length is 0 ? [] : bindings, [.. Rows(registrations).Distinct(StringComparer.Ordinal)], token),
-        };
-    }
+    internal static ImmutableArray<ShellOutput> Read(Compilation compilation, (string Body, string Shells, string Registrations) options, CancellationToken token)
+        => (from row in Rows(options.Shells)
+            let exposed = row.Split(['='], 2)
+            let named = exposed.Length is 1 ? row.Split(['+'], 2) : exposed
+            select (Type: named[0].Trim(), Exposed: exposed.ElementAtOrDefault(1)?.Trim(), Suffix: exposed.Length is 1 ? named.ElementAtOrDefault(1)?.Trim() ?? "" : ""))
+            .ToImmutableArray() switch {
+                _ when options is { Body.Length: 0, Registrations.Length: 0 } => [],
+                var bindings when options.Body.Length > 0 && compilation.GetTypeByMetadataName(Entry) is { } entry =>
+                    ShellWriter.Shells(compilation, entry, options.Body, bindings.Select(static binding => binding.Exposed).OfType<string>().ToImmutableHashSet(StringComparer.Ordinal)),
+                [] when options.Registrations.Length is 0 => [],
+                var bindings => Body(compilation, options.Body.Length is 0 ? [] : bindings, [.. Rows(options.Registrations).Distinct(StringComparer.Ordinal)], token),
+            };
 
-    private static (ImmutableArray<(string Name, string Source)> Sources, ImmutableArray<Diagnostic> Findings) Body(
+    private static ImmutableArray<ShellOutput> Body(
         Compilation compilation, ImmutableArray<(string Type, string? Exposed, string Suffix)> bindings, ImmutableArray<string> owners, CancellationToken token) {
         ImmutableDictionary<string, ImmutableArray<IMethodSymbol>> methods = bindings.Select(static row => row.Type).Concat(owners)
             .Distinct(StringComparer.Ordinal).ToImmutableDictionary(static name => name, name => DocumentationCommentId.GetSymbolsForDeclarationId(name, compilation)
@@ -77,15 +73,18 @@ internal static class ShellReader {
             .Concat(sets.SelectMany(static set => set.Calls.Select(static call => call.Type)))
             .Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default).Where(type => !Reachable(compilation, type))
             .ToImmutableHashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
-        ImmutableArray<Diagnostic> findings = [
-            .. methods.Where(static pair => pair.Value.IsDefault).Select(static pair => Diagnostic.Create(PlugInShells.s_missingType, Location.None, pair.Key)),
-            .. unreachable.Select(static type => Diagnostic.Create(PlugInShells.s_unreachable, type.Locations[0], type.ToDisplayString())),
+        return [
+            .. ShellWriter.Body(compilation,
+                [.. entries.Where(row => !unreachable.Contains(row.Definition))],
+                [.. sets.Select(set => (set.Element, set.Name, Calls: set.Calls.Where(row => !unreachable.Contains(row.Type))
+                    .Select(static row => $"{ShellWriter.Name(row.Method.ContainingType)}.{ShellWriter.Identifier(row.Method.Name)}<{ShellWriter.Name(row.Type)}>()")
+                    .OrderBy(static call => call, StringComparer.Ordinal).ToImmutableArray()))]),
+            .. methods.Where(static pair => pair.Value.IsDefault).OrderBy(static pair => pair.Key, StringComparer.Ordinal)
+                .Select(static pair => new ShellOutput.Finding.MissingType(pair.Key)),
+            .. unreachable.Select(static type => (Name: type.ToDisplayString(), At: type.Locations[0]))
+                .OrderBy(static row => row.Name, StringComparer.Ordinal).ThenBy(static row => row.At.GetLineSpan().Path, StringComparer.Ordinal)
+                .Select(static row => new ShellOutput.Finding.Unreachable(row.Name).At(row.At)),
         ];
-        return ShellWriter.Body(compilation,
-            [.. entries.Where(row => !unreachable.Contains(row.Definition))],
-            [.. sets.Select(set => (set.Element, set.Name, Calls: set.Calls.Where(row => !unreachable.Contains(row.Type))
-                .Select(static row => $"{ShellWriter.Name(row.Method.ContainingType)}.{ShellWriter.Identifier(row.Method.Name)}<{ShellWriter.Name(row.Type)}>()")
-                .OrderBy(static call => call, StringComparer.Ordinal).ToImmutableArray()))], findings);
     }
 
     // --- [DECLARATIONS]
