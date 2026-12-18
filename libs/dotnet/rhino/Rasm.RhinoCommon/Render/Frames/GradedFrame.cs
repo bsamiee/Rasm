@@ -399,7 +399,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
             let client = from matched in Conversions.Present(camera.Pose.Matches(pose, tolerances), camera)
                          let at = row.Viewport.WorldToClient(matched.Sheet.PointAt((float)point.X, 1d - (float)point.Y))
                          where at.IsValid && at.X >= 0d && at.X < size.Width && at.Y >= 0d && at.Y < size.Height
-                         select new Point((int)at.X, (int)at.Y)
+                         select new System.Drawing.Point((int)at.X, (int)at.Y)
             from hits in client.Match(
                 Some: at => Picks.Find(doc, new PickRequest(new PickRegion.At(at)) {
                     PickMode = Some(Rhino.Input.Custom.PickMode.Shaded), SubObjectSelectionEnabled = Some(value: true),
