@@ -1,5 +1,6 @@
 using System.Drawing;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.UI.Editing.Values;
 using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Display.Conduits;
@@ -72,6 +73,14 @@ public closed record LookEffect {
     public sealed record Edged(Color Edge, Color Silhouette) : LookEffect;
     public sealed record Placed(Transform Motion) : LookEffect;
     public sealed record Hidden : LookEffect;
+    public sealed record Wireframe(Color Wire) : LookEffect {
+        public int Width {
+            get;
+            init => field = Fault.Unless(value > 0, RhinoReason.OutOfRange, value).Map(_ => value).ThrowIfFail();
+        } = 1;
+
+        public Fraction FaceOpacity { get; init; }
+    }
 
     internal rhino_look_effect Row
         => this switch {
@@ -85,5 +94,9 @@ public closed record LookEffect {
                 => new() { kind = rhino_look_kind.edged, data = new() { edges = new() { edge = Native.Argb(edge), silhouette = Native.Argb(silhouette) } } },
             Placed { Motion: var motion } => new() { kind = rhino_look_kind.placed, data = new() { pose = motion } },
             Hidden => new() { kind = rhino_look_kind.hidden },
+            Wireframe { Wire: var wire, Width: var width, FaceOpacity: var faceOpacity } => new() {
+                kind = rhino_look_kind.wireframe,
+                data = new() { wireframe = new() { wire = Native.Argb(wire), width = width, face_opacity = (float)faceOpacity } },
+            },
         };
 }

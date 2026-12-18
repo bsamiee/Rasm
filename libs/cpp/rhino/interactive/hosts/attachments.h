@@ -24,7 +24,8 @@ typedef enum rhino_look_kind : uint32_t {
     rhino_look_kind_hatched,
     rhino_look_kind_edged,
     rhino_look_kind_placed,
-    rhino_look_kind_hidden
+    rhino_look_kind_hidden,
+    rhino_look_kind_wireframe
 } rhino_look_kind;
 
 typedef enum rhino_selection_scope : uint32_t {
@@ -81,12 +82,19 @@ typedef struct rhino_look_edges {
     rhino_color silhouette;
 } rhino_look_edges;
 
+typedef struct rhino_look_wireframe {
+    rhino_color wire;
+    int32_t width;
+    float face_opacity;
+} rhino_look_wireframe;
+
 typedef union rhino_look_data {
     rhino_color tint;
     rhino_look_fade fade;
     float dither;
     rhino_look_hatch hatch;
     rhino_look_edges edges;
+    rhino_look_wireframe wireframe;
     rhino_xform pose;
 } rhino_look_data;
 

@@ -55,7 +55,7 @@ struct Edges {
 };
 
 struct Attribute {
-    std::variant<ON_Color, Fade, Dither, rhino_look_hatch, Edges> value;
+    std::variant<ON_Color, Fade, Dither, rhino_look_hatch, Edges, rhino_look_wireframe> value;
 
     auto apply(CDisplayPipelineAttributes& attrs) const -> void {
         value.visit(values::Overloaded{
@@ -66,6 +66,30 @@ struct Attribute {
             [&](const Edges& edges) {
                 attrs.m_nTEColor = edges.edge.WindowsRGB();
                 attrs.m_nTSiColor = edges.silhouette.WindowsRGB();
+            },
+            [&](const rhino_look_wireframe& wireframe) {
+                attrs.SetAllObjectDrawingColors(values::color_of(wireframe.wire).WindowsRGB());
+                attrs.m_bIgnoreHighlights = true;
+                attrs.m_bShadeSurface = wireframe.face_opacity > 0.0F && attrs.m_bShadeSurface;
+                attrs.m_bShowCurves = true;
+                attrs.m_bShowIsocurves = false;
+                attrs.m_bShowEdges = true;
+                attrs.m_bShowNakedEdges = true;
+                attrs.m_bShowMeshEdges = true;
+                attrs.m_bShowMeshNakedEdges = true;
+                attrs.m_bShowMeshWires = false;
+                attrs.SetSubDEdgeVisibility(true);
+                attrs.SetDitherTransparencyEffect(attrs.m_bShadeSurface ? std::max(attrs.GetDitherTransparencyEffectAmount(), 1.0F - wireframe.face_opacity) : 0.0F);
+                attrs.SetCurveThicknessUsage(1U);
+                attrs.SetSurfaceThicknessUsage(1U);
+                attrs.SetSurfaceNakedEdgeUseNormalEdgeThickness(true);
+                attrs.m_nCurveThickness = wireframe.width;
+                attrs.m_nEdgeThickness = wireframe.width;
+                attrs.m_nMeshEdgeThickness = wireframe.width;
+                attrs.m_nMeshNakedEdgeThickness = wireframe.width;
+                attrs.SetSubDThicknessUsage(1U);
+                std::ranges::for_each(magic_enum::enum_values<CDisplayPipelineAttributes::SubDEdgeType>(),
+                    [&](auto edge) { attrs.SetSubDEdgeThickness(edge, static_cast<float>(wireframe.width)); });
             }
         });
     }
@@ -424,7 +448,11 @@ auto effect_of(const rhino_look_effect& spec) -> std::expected<Effect, values::R
             [&](magic_enum::enum_constant<rhino_look_kind_placed>) {
                 return values::check(std::bit_cast<ON_Xform>(data.pose)).transform([](const ON_Xform& motion) static { return Effect{.pose = {.motion = motion}}; });
             },
-            [](magic_enum::enum_constant<rhino_look_kind_hidden>) static { return Effect{.pose = {.visible = false}}; }
+            [](magic_enum::enum_constant<rhino_look_kind_hidden>) static { return Effect{.pose = {.visible = false}}; },
+            [&](magic_enum::enum_constant<rhino_look_kind_wireframe>) {
+                return values::all(fraction(data.wireframe.face_opacity), values::require(data.wireframe.width > 0, values::Rhino_error::out_of_range))
+                    .transform([&data] { return Effect{.attribute = Attribute{data.wireframe}}; });
+            }
         });
 }
 
