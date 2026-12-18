@@ -1,5 +1,6 @@
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Modeling.Surfaces;
 
 namespace Rasm.RhinoCommon.Modeling.Placement;
 
@@ -29,7 +30,8 @@ public closed record Alignment {
             Roadlike { Up: var up } => Fault.Unless(up.Unitize(), RhinoReason.Invalid, up).Bind(_ => Railed(path, at, up)),
             Surface { Trim.Face: null } surface => Fault.Of(RhinoReason.Missing, surface.Trim.ComponentIndex()),
             Surface { Trim.Face: var face } => Calls.Each(at.Map(t => (Point: path.PointAt(t), Tangent: path.TangentAt(t))), (ray, index) =>
-                from normal in Fault.Unless(face.ClosestPoint(ray.Point, out double u, out double v), RhinoReason.Declined, ray.Point, index).Map(_ => face.NormalAt(u, v))
+                from normal in Fault.Unless(face.ClosestPoint(ray.Point, out double u, out double v), RhinoReason.Declined, ray.Point, index)
+                    .Map(_ => face.OrientedNormalAt(u, v))
                 let side = Vector3d.CrossProduct(ray.Tangent, normal)
                 from crossed in Fault.Unless(side.IsValid && !side.IsTiny(), RhinoReason.Invalid, side, index)
                 select new Plane(ray.Point, normal, side)),

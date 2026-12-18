@@ -2,6 +2,7 @@ using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Modeling.Surfaces;
 using Rhino;
 using Rhino.Runtime;
 
@@ -83,7 +84,7 @@ public closed record Closest {
                     [t], Some(curve.TangentAt(t))))
                 : None,
             BrepFace face => face.ClosestPointOnFace(point, out double u, out double v, reach) && face.PointAt(u, v) is var at
-                ? Some(new ClosestPoint(at, Some(new ComponentIndex(ComponentIndexType.BrepFace, face.FaceIndex)), [u, v], Conversions.Present(face.NormalAt(u, v))))
+                ? Some(new ClosestPoint(at, Some(new ComponentIndex(ComponentIndexType.BrepFace, face.FaceIndex)), [u, v], Conversions.Present(face.OrientedNormalAt(u, v))))
                 : None,
             Extrusion { CapCount: > 0 } extrusion => Capped(extrusion, point, reach),
             Surface surface => surface.ClosestPoint(point, out double u, out double v) && surface.PointAt(u, v) is var at
@@ -100,7 +101,8 @@ public closed record Closest {
                 }, Conversions.Present(mesh.NormalAt(found)))),
             SubD subd => subd.ClosestPoint(point, out Point3d at, out SubDComponentParameter on, reach)
                 ? Some(new ClosestPoint(at, Some(on.ComponentIndex),
-                    on.IsFaceParameter ? [on.FaceCornerIndex, on.FaceCornerParameters.X, on.FaceCornerParameters.Y] : on.IsEdgeParameter ? [on.EdgeParameter] : [], None))
+                    on.IsFaceParameter ? [on.FaceCornerIndex, on.FaceCornerParameters.X, on.FaceCornerParameters.Y] : on.IsEdgeParameter ? [on.EdgeParameter] : [],
+                    Conversions.Present(subd.Evaluate(on, out _, out Vector3d normal), normal)))
                 : None,
             Point held => Some(new ClosestPoint(held.Location, None, [], None)),
             PointCloud cloud => Conversions.Present(cloud.ClosestPoint(point)).Map(index => new ClosestPoint(

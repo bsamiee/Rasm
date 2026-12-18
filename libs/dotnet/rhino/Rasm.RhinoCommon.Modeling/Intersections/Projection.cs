@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Modeling.Surfaces;
 using Rasm.Traversals;
 using Rhino.Geometry.Intersect;
 
@@ -103,11 +104,8 @@ public sealed record RayCast(IterableNE<Ray3d> Rays) {
                 _ => Fault.Of(RhinoReason.Mismatched, target.Geometry.ObjectType, target.Index),
             };
             return face.Map(surface => new RayHit(target.Index, Conversions.Present(surface.ComponentIndex()), shot.Point,
-                (surface.ClosestPoint(shot.Point, out double u, out double v), surface) switch {
-                    (false, _) => None,
-                    (true, BrepFace { OrientationIsReversed: true }) => Conversions.Present(-surface.NormalAt(u, v)),
-                    _ => Conversions.Present(surface.NormalAt(u, v)),
-                }, Distance(hits, origin, shot.Point)));
+                surface.ClosestPoint(shot.Point, out double u, out double v) ? Conversions.Present(surface.OrientedNormalAt(u, v)) : None,
+                Distance(hits, origin, shot.Point)));
         });
 
     private static double Distance(Seq<RayHit> hits, Point3d origin, Point3d point)

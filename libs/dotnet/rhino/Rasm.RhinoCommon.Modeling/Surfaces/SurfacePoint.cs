@@ -47,9 +47,14 @@ public static class SurfacePoints {
                from valid in Fault.Unless(order >= 0 && (order + 1L) * (order + 2L) / 2 <= System.Array.MaxLength / 3, RhinoReason.OutOfRange, order)
                from evaluated in Fault.Unless(surface.Evaluate(held.X, held.Y, order, out Point3d at, out Vector3d[] partials), RhinoReason.Declined, held)
                    .Map(_ => (Point: at, Partials: partials))
-               let normal = surface.NormalAt(held.X, held.Y)
+               let normal = surface.OrientedNormalAt(held.X, held.Y)
                from regular in Fault.Unless(normal.IsValid && !normal.IsZero, RhinoReason.Invalid, normal)
                select new SurfacePoint(held, evaluated.Point, normal, toSeq(evaluated.Partials ?? []));
+
+        internal Vector3d OrientedNormalAt(double u, double v) {
+            Vector3d normal = surface.NormalAt(u, v);
+            return normal.IsValid && surface is BrepFace { OrientationIsReversed: true } ? -normal : normal;
+        }
 
         public Seq<double> Breaks(Tolerances tolerances, SurfaceDirection direction, Continuity kind)
             => Spacing.Breaks(tolerances, kind, surface.IsClosed(direction.Index), surface.Domain(direction.Index), (read, start, end, cosAngle, curvature) =>
