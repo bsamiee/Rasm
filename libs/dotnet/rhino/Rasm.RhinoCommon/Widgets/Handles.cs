@@ -474,12 +474,12 @@ public static class Handles {
                             from across in Metric.Points.Validated((float)inside)
                             from below in Metric.Points.Validated((float)extent.Y)
                             select (View)new View.Flex(PhysicalAxis.Vertical, lines.Flatten().Add(Cell(caption, across, below))) {
-                                Key = strip, BoxSizing = new BoxSizing(new Sizing.Fixed(across), Sizing.Content), Style = Spaced(new Metric.Points(0f)),
+                                BoxSizing = new BoxSizing(new Sizing.Fixed(across), Sizing.Content), Style = Spaced(new Metric.Points(0f)),
                             };
         return inside <= 0d
             ? Widget.Empty
             : content.Bind(view => Mount.Over(new Stage(SKRect.Create((float)inside, (float)tall), 1f), theme, theme.Host.Shaping)
-                .Painted(new Key.Named(nameof(Handles)), view, NodaTime.Duration.Zero)
+                .Painted(strip, view, NodaTime.Duration.Zero)
                 .Placed(strip.Cons(toSeq(Range(0, starts[^1])).Map(static index => (Key)new Key.Ordinal((uint)index))).Add(caption))
                 .ToFin(Fault.Of(RhinoReason.OutOfRange, (inside, rows.Count)))
                 .Map(frames => {
