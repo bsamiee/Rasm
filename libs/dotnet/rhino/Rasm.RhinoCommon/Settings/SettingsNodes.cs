@@ -78,7 +78,7 @@ public sealed record SettingsNode(SettingsRoot Root, Seq<string> Path = default)
 
     public static SettingsNode Application { get; } = new(new SettingsRoot.ApplicationNode());
 
-    public static Fin<SettingsNode> Current => Session.PlugIn.Map(static plugIn => new SettingsNode(new SettingsRoot.PlugInNode(plugIn.Id)));
+    public static Fin<SettingsNode> Current => Session.PlugIn.Bind(static _ => Session.Product).Map(static product => new SettingsNode(new SettingsRoot.PlugInNode(product)));
 
     public static SettingsNode Options => Application.Child(nameof(Options));
 
@@ -182,7 +182,7 @@ public sealed record SettingsAddress(PersistentSettings Settings, Option<PlugIn>
 internal sealed class SettingsConfigurationProvider(SettingsNode node) : ConfigurationProvider {
     public override void Load()
         => Data = new Dictionary<string, string?>(
-            Session.Run(node.Existing.Map(static found => found.Map(static settings => Rows(settings, [])).IfNone([]))).ThrowIfFail(), StringComparer.OrdinalIgnoreCase);
+            node.Existing.Map(static found => found.Map(static settings => Rows(settings, [])).IfNone([])).Run(), StringComparer.OrdinalIgnoreCase);
 
     private static Seq<KeyValuePair<string, string?>> Rows(PersistentSettings settings, Seq<string> path)
         => toSeq(settings.Keys)

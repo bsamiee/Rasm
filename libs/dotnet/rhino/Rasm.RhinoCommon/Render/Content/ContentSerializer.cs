@@ -19,20 +19,20 @@ public sealed record ContentSerializer(FileExtension FileExtension, RenderConten
     public Option<Func<FilePath, RenderContentKind, Option<RhinoDoc>, Seq<Func<RenderContent?>>>> Load { get; init; }
 
     public unsafe IO<Unit> Register
-        => (from plugIn in IO.lift(static () => Session.PlugIn)
+        => (from product in IO.lift(static () => Session.Product)
             from taken in iff(
                 IO.lift(static () => Native.Available),
                 IO.lift(() => Native.Value<bool>(FileExtension, registered =>
                     Native.Sent(FileExtension.Name, suffix => HostNative.rhino_content_serializer_read(suffix, registered)))).OnMainThread,
                 IO.pure(value: false)).As()
             from free in IO.lift(() => Fault.Unless(!taken, RhinoReason.Repeated, FileExtension))
-            select plugIn).Bind(plugIn => Calls.Accepted(() => Serializer.RegisterSerializer(plugIn.Id)));
+            select product).Bind(product => Calls.Accepted(() => Serializer.RegisterSerializer(product)));
 
     internal RenderContentSerializer Serializer => new DefinedContentSerializer(this);
 }
 
 public sealed record ContentData<T>(Guid Key, JsonTypeInfo<T> Format) where T : notnull {
-    private IO<rhino_content_data_key> Keyed => IO.lift(() => Session.PlugIn.Map(plugIn => new rhino_content_data_key { plugin = plugIn.Id, key = Key }));
+    private IO<rhino_content_data_key> Keyed => IO.lift(() => Session.Product.Map(product => new rhino_content_data_key { plugin = product, key = Key }));
 
     public IO<Unit> Register => Keyed.Bind(key => IO.lift(() => Native.Value<byte>(Key, _ => HostNative.rhino_content_data_register(key))).OnMainThread).Map(static _ => unit);
 

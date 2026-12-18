@@ -36,7 +36,7 @@ public sealed class AppearanceTests {
 
     [Fact]
     public Task ClosingAnOlderTabSizeOverrideLeavesTheNewerTabsAndToolbarImagesAlone()
-        => RhinoHost.RunAsync(RhinoHost.Bound(
+        => RhinoHost.RunAsync(RhinoHost.Bound((
             from original in IO.lift(static () => (Tabs: Toolbar.TabSize, Images: Toolbar.BitmapSize))
             let sizes = Seq(16, 24, 32).Filter(size => size != original.Tabs.Height)
             from first in Scopes.Owned(Appearance.TabIconSize.Held(sizes[0]))
@@ -44,11 +44,11 @@ public sealed class AppearanceTests {
             from closed in first.Release
             from during in IO.lift(static () => (Tabs: Toolbar.TabSize, Images: Toolbar.BitmapSize))
             from ended in second.Release
-            from restored in IO.lift(() => {
-                Assert.Equal(sizes[1], during.Tabs.Height);
-                Assert.Equal(original.Images, during.Images);
-                Assert.Equal(original.Tabs, Toolbar.TabSize);
-                Assert.Equal(original.Images, Toolbar.BitmapSize);
-            })
-            select unit));
+            select (original, sizes, during)).Map(static row => {
+                Assert.Equal(row.sizes[1], row.during.Tabs.Height);
+                Assert.Equal(row.original.Images, row.during.Images);
+                Assert.Equal(row.original.Tabs, Toolbar.TabSize);
+                Assert.Equal(row.original.Images, Toolbar.BitmapSize);
+                return unit;
+            })));
 }

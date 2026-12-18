@@ -30,7 +30,7 @@ public abstract class DefinedLightManager<TSelf> : LightManagerSupport where TSe
 
     // --- [IDENTITY]
 
-    public sealed override Guid PluginId() => Session.PlugIn.Map(static plugIn => plugIn.Id).IfFail(Guid.Empty);
+    public sealed override Guid PluginId() => Session.Product.IfFail(Guid.Empty);
 
     public sealed override Guid RenderEngineId() => PluginId();
 

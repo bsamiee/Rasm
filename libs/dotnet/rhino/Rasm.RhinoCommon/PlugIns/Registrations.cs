@@ -26,20 +26,20 @@ public closed record Registration {
 
 [SmartEnum]
 internal sealed partial class Scanner {
-    public static readonly Scanner Contents = new(static (plugIn, assembly) => Registered(assembly, plugIn.Id, RenderContent.RegisterContent));
-    public static readonly Scanner Effects = new(static (plugIn, assembly) => Registered(assembly, plugIn.Id, PostEffect.RegisterPostEffect));
-    public static readonly Scanner Providers = new(static (plugIn, assembly) => IO.lift(() => LightManagerSupport.RegisterProviders(assembly, plugIn.Id)));
-    public static readonly Scanner Modes = new(static (plugIn, assembly) =>
+    public static readonly Scanner Contents = new(static (owner, assembly) => Registered(assembly, owner, RenderContent.RegisterContent));
+    public static readonly Scanner Effects = new(static (owner, assembly) => Registered(assembly, owner, PostEffect.RegisterPostEffect));
+    public static readonly Scanner Providers = new(static (owner, assembly) => IO.lift(() => LightManagerSupport.RegisterProviders(assembly, owner)));
+    public static readonly Scanner Modes = new(static (owner, assembly) =>
         (from accepted in Scopes.Acquired(
-             IO.lift(() => Conversions.Rows(RealtimeDisplayMode.RegisterDisplayModes(assembly, plugIn.Id)).Map(static mode => mode.GetType()).Strict()),
+             IO.lift(() => Conversions.Rows(RealtimeDisplayMode.RegisterDisplayModes(assembly, owner)).Map(static mode => mode.GetType()).Strict()),
              registered => unless(registered.IsEmpty,
-                 IO.lift(() => RealtimeDisplayMode.UnregisterDisplayModes(new ScannedAssembly(assembly, [.. registered]), plugIn.Id))).As())
+                 IO.lift(() => RealtimeDisplayMode.UnregisterDisplayModes(new ScannedAssembly(assembly, [.. registered]), owner))).As())
          let missing = toSeq(assembly.GetExportedTypes().Except(accepted)).Strict()
          from complete in IO.lift(Fault.Unless(missing.IsEmpty, RhinoReason.Declined, missing))
          select unit).Scoped());
 
     [UseDelegateFromConstructor]
-    public partial IO<Unit> Register(PlugIn plugIn, Assembly assembly);
+    public partial IO<Unit> Register(Guid owner, Assembly assembly);
 
     private static IO<Unit> Registered(Assembly assembly, Guid id, Func<Assembly, Guid, Type[]?> register)
         => IO.lift(() => toSeq(assembly.GetExportedTypes().Except(register(assembly, id) ?? [])).Strict() switch {
@@ -104,13 +104,14 @@ public static class Registrations {
 
     internal static IO<Unit> Register(PlugIn plugIn, Assembly body, Seq<Registration> rows)
         => toSeq(rows.OfType<Registration.Scan>().GroupBy(static row => row.Scanner))
-            .MapM(group => Scanned(plugIn, body, group.Key, toSeq(group)))
+            .MapM(group => Scanned(body, group.Key, toSeq(group)))
             .Bind(_ => toSeq(rows.OfType<Registration.Direct>()).MapM(row => row.Register(plugIn)))
             .Map(unit);
 
-    private static IO<Unit> Scanned(PlugIn plugIn, Assembly body, Scanner scanner, Seq<Registration.Scan> rows)
+    private static IO<Unit> Scanned(Assembly body, Scanner scanner, Seq<Registration.Scan> rows)
         => rows.MapM(static row => row.Prepared)
-            .Bind(_ => scanner.Register(plugIn, new ScannedAssembly(body, [.. rows.Map(static row => row.Type).Distinct()])));
+            .Bind(static _ => IO.lift(static () => Session.Product))
+            .Bind(owner => scanner.Register(owner, new ScannedAssembly(body, [.. rows.Map(static row => row.Type).Distinct()])));
 
     // --- [HOST_MEMBERS]
 

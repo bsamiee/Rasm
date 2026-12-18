@@ -42,7 +42,7 @@ public static class DisplayModes {
 
     public static Guid Id(Guid owner, DisplayModeDefinition mode) => Uuid.NewNameBased(owner, mode.Name);
 
-    private static IO<Guid> Owner => IO.lift(static () => Session.PlugIn.Map(static plugIn => plugIn.Id));
+    private static IO<Guid> Owner => IO.lift(static () => Session.Product);
 
     // --- [REGISTRATION]
 

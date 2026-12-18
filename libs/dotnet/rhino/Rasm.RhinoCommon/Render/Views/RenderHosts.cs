@@ -100,7 +100,7 @@ public abstract class DefinedTab<TSelf>(RhinoDoc document) : HostedPanel<TSelf, 
 public abstract class DefinedPane<TSelf>(RhinoDoc document) : HostedPanel<TSelf, HostView.Pane>(document, HostedView.Styled)
     where TSelf : DefinedPane<TSelf>, IDefined<HostView.Pane> {
     public IO<Option<RenderFrame>> Frame
-        => IO.lift(() => Session.PlugIn.Map(plugIn => Optional(RenderHosts.FindExistingPanelData(owner: null, plugIn.Id, typeof(TSelf).GUID))
+        => IO.lift(() => Session.Product.Map(product => Optional(RenderHosts.FindExistingPanelData(owner: null, product, typeof(TSelf).GUID))
                 .Bind(data => Conversions.Present(RenderHosts.SidePaneUiIdFromPanelObject(data, this)))
                 .Bind(static session => Optional(RenderWindow.FromSessionId(session)))
                 .Map(RenderFrame.Of)))
@@ -132,7 +132,7 @@ internal sealed class DefinedContentSection : EtoContentUISection3, ICollapsible
 
     public override LocalizeStringPair Caption => _view.Title;
 
-    public override Guid PlugInId => Session.PlugIn.Map(static plugIn => plugIn.Id).IfFail(Guid.Empty);
+    public override Guid PlugInId => Session.Product.IfFail(Guid.Empty);
 
     public override int SectionHeight => _hosted.Height;
 

@@ -72,10 +72,10 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
             new ViewConduit { Looks = Some(s_looks) }.Enable(new Redraw.AllViews(Deferred: true)),
         ],
         Toolbars = new RuiFile {
-            Containers = [new ToolbarContainer(s_title, IterableNE.create(new ToolbarTab(new ToolbarDefinition(s_title, [
+            Toolbars = [new ToolbarDefinition(s_title, [
                 .. ArchFamily.Items.GroupBy(static family => family.Group).OrderBy(static group => group.Key).Select(static group => toSeq(group).Bind(Items).Strict()),
                 s_actions.Map<CommandItem<Macro>>(static action => action.Item),
-            ]))))],
+            ])],
         },
     };
 }

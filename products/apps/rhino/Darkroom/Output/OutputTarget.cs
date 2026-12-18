@@ -338,11 +338,12 @@ internal closed record OutputTarget {
 
     internal static IO<FileMetadata> Metadata(RhinoDoc doc, Option<CameraView> camera = default)
         => from plugIn in IO.lift(static () => Session.PlugIn)
+           from product in IO.lift(static () => Session.Product)
            from density in RenderSettingsSource.Read(doc, static settings => IO.lift(() => settings.ImageDpi))
            from created in IO.lift(static () => DarkroomPlugIn.Clock.GetLocalNow())
            from encoded in IO.lift(camera.Traverse(static view => s_camera.Encode(view)
                .Map(static stored => Encoding.UTF8.GetString(stored.Bytes.Span))).As())
-           let fields = toMap(Seq((nameof(PlugIn.Version), plugIn.Version), (nameof(PlugIn.Id), plugIn.Id.ToString("D", CultureInfo.InvariantCulture))))
+           let fields = toMap(Seq((nameof(PlugIn.Version), plugIn.Version), (nameof(PlugIn.Id), product.ToString("D", CultureInfo.InvariantCulture))))
            select new FileMetadata(plugIn.Name, created, density, encoded.Fold(fields, static (held, view) => held.Add(nameof(CameraView), view)));
 
     // --- [RENDERING]

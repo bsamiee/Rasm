@@ -13,7 +13,7 @@ namespace Rasm.RhinoCommon.Render.Views;
 
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class EngineScope {
-    public static readonly EngineScope Own = new(alwaysShow: false, static () => Session.PlugIn.Map(static plugIn => plugIn.Id));
+    public static readonly EngineScope Own = new(alwaysShow: false, static () => Session.Product);
     public static readonly unsafe EngineScope Every = new(alwaysShow: true, static () => Native.Value<Guid>(nameof(Every), HostNative.rhino_universal_render_engine_read));
 
     public bool AlwaysShow { get; }
@@ -34,9 +34,9 @@ public sealed record ContentMenuRow(string Caption, IconResource Icon, ContentSc
     public bool TopLevel { get; init; }
 
     public static IO<Unit> Register(Seq<ContentMenuRow> rows)
-        => Calls.Each(rows.Map(static (row, order) => Icons.DrawingIcon(row.Icon, IconSlot.Small).Bind(icon => IO.lift(() => Session.PlugIn).Bind(plugIn => IO.lift(() =>
+        => Calls.Each(rows.Map(static (row, order) => Icons.DrawingIcon(row.Icon, IconSlot.Small).Bind(icon => IO.lift(static () => Session.Product).Bind(product => IO.lift(() =>
                 RenderContentMenu.AddMenuItem(
-                    plugIn.Id,
+                    product,
                     LocalText.Of(row.Caption).Local,
                     order,
                     row.Separator,

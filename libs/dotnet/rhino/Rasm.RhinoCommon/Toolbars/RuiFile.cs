@@ -1,9 +1,7 @@
 using System.Globalization;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Settings;
 using Rhino;
 using Rhino.UI;
 using UUIDNext;
@@ -78,8 +76,6 @@ public sealed record RuiFile {
 
     // --- [IDENTIFIERS]
 
-    internal static Fin<Guid> Identity => Session.Assembly.Bind(static assembly => Conversions.Identified(assembly));
-
     public static Guid ExtensionsId(Guid file) => Uuid.NewNameBased(file, "extend_rhino_menus");
 
     public static Guid MenuId(Guid file, CommandItem<Macro>.Menu menu) => Uuid.NewNameBased(file, $"menu/{menu.Presentation.Name}");
@@ -90,7 +86,7 @@ public sealed record RuiFile {
 
     public IO<Unit> Register
         => unless(IO.lift(static () => RhinoApp.IsRunningHeadless), Scopes.Owned(
-            from file in IO.lift(static () => Identity)
+            from file in IO.lift(static () => Session.Product)
             let items = (Extensions.Filter(static extension => extension.Platforms.IsCurrent).Bind(extension => MenuEntry.Of(file, extension))
                         + Menus.Filter(static menu => menu.Presentation.Platforms.IsCurrent).Bind(menu => MenuEntry.Of(file, menu)))
                     .Bind(static entry => entry.Items)
@@ -112,41 +108,4 @@ public sealed record RuiFile {
                state.Marked.Iter(held => item.Mark.Apply(ui, held));
            })
            select unit;
-
-    // --- [PLACEMENT]
-
-    public IO<Unit> Place(Func<ToolbarContainer, bool> visible, IO<Unit> placed)
-        => from file in IO.lift(static () => Identity)
-           let rows = Containers.Filter(static container => container.Presentation.Platforms.IsCurrent
-                   && toSeq(container.Tabs).Exists(static tab => tab.Toolbar.Presentation.Platforms.IsCurrent))
-               .Map(container => (Id: container.Id(file), Visible: visible(container))).Strict()
-           from queued in rows.IsEmpty ? placed : Awaited(file, rows, placed)
-           select unit;
-
-    private static IO<Unit> Awaited(Guid file, Seq<(Guid Id, bool Visible)> rows, IO<Unit> placed)
-        => (from pending in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
-            let apply = pending.ValueIO.Bind(alive => when(alive.IsSome,
-                Applied(file, rows, placed).Bind(arranged => when(arranged, Scopes.Clear(pending)).As())).As())
-            from attached in Scopes.Replace(pending,
-                when(Native.Available, RuiFileEvent.Events.Of<RuiFileEvent.Opened>()
-                    .Choose(raised => Conversions.Present(raised.File == file, unit))
-                    .Within(_ => MainLoop.Post(apply))).As())
-            from queued in MainLoop.Post(apply)
-            select unit).Scoped();
-
-    private static IO<bool> Applied(Guid file, Seq<(Guid Id, bool Visible)> rows, IO<Unit> placed)
-        => IO.lift(() => OpenToolbars.Files.Find(open => open.Id == file).ToSeq().Bind(OpenToolbars.Groups).ToFrozenDictionary(static group => group.Id))
-            .Bind(groups => rows.Traverse(row => groups.TryGetValue(row.Id, out ToolbarGroup? group)
-                ? Some((Group: group, row.Visible)) : None).As().Match(
-                Some: held => Placed(held, placed),
-                None: () => Native.Available ? IO.pure(value: false) : IO.fail<bool>(Fault.Of(RhinoReason.Missing, (file, rows.Map(static row => row.Id)))))).OnMainThread;
-
-    private static IO<bool> Placed(Seq<(ToolbarGroup Group, bool Visible)> groups, IO<Unit> placed)
-        => Preference.Swap(groups.Map(static row => Visibility(row.Group, row.Visible)))
-            .Bind(restore => placed.Map(value: true)
-                | @catch(error => restore.MapFail(failed => Error.Many(Seq(error, failed))) >> IO.fail<bool>(error)));
-
-    private static IO<IO<Unit>> Visibility(ToolbarGroup group, bool shown)
-        => IO.lift(() => group.Visible).Bind(visible => visible == shown ? IO.pure(unitIO)
-            : Preference.Exchange(OpenToolbars.Show(group, shown), OpenToolbars.Show(group, visible)));
 }

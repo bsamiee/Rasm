@@ -51,13 +51,12 @@ public sealed class RenderBody {
 
     // --- [STATE]
 
-    private readonly RenderPlugIn _host;
     private readonly RendererDefinition _definition;
     private readonly FrozenDictionary<Guid, string> _channels;
     private readonly FrozenSet<RenderPlugIn.RenderFeature> _features;
 
-    internal RenderBody(RenderPlugIn host, RendererDefinition definition) {
-        (_host, _definition) = (host, definition);
+    internal RenderBody(RendererDefinition definition) {
+        _definition = definition;
         _channels = definition.Engine.RenderChannels.OfType<RenderChannel.Custom>().ToFrozenDictionary(static channel => channel.Id, static channel => channel.Name);
         _features = definition.Features.Append(RenderPlugIn.RenderFeature.RenderBlowup).ToFrozenSet();
     }
@@ -106,8 +105,9 @@ public sealed class RenderBody {
 
     public Func<IEnumerable<Guid>, List<Guid>> UiContentTypes
         => inherited => [.. _definition.ContentTypes(toSeq(inherited.Concat(Session.Run(
-            Scopes.Acquired(Calls.Many(RenderContentType.GetAllAvailableTypes, minimum: 0))
-                .Map(types => types.Filter(type => type.PlugInId == _host.Id).Map(static type => type.Id).Strict())).IfFail(Seq<Guid>())).Distinct()))];
+            from product in IO.lift(static () => Session.Product)
+            from types in Scopes.Acquired(Calls.Many(RenderContentType.GetAllAvailableTypes, minimum: 0))
+            select types.Filter(type => type.PlugInId == product).Map(static type => type.Id).Strict()).IfFail(Seq<Guid>())).Distinct()))];
 
     public Func<IEnumerable<Guid>, List<Guid>> RenderSettingsSections => inherited => [.. _definition.RenderSections(toSeq(inherited))];
 
@@ -177,6 +177,6 @@ public static partial class PlugInShell {
     public static (PlugInBody PlugIn, RenderBody Render) Render<TDefinition>(RenderPlugIn host, HostMembers members, Seq<Registration> registered)
         where TDefinition : IDefined<RendererDefinition> {
         RendererDefinition definition = TDefinition.Definition;
-        return (new(host, typeof(TDefinition).Assembly, definition.PlugIn with { Views = definition.PlugIn.Views + definition.Views }, members, registered), new(host, definition));
+        return (new(host, typeof(TDefinition).Assembly, definition.PlugIn with { Views = definition.PlugIn.Views + definition.Views }, members, registered), new(definition));
     }
 }

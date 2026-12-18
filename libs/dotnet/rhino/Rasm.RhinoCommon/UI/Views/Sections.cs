@@ -112,7 +112,7 @@ internal sealed class DefinedSection : EtoCollapsibleSection3, ICollapsibleSecti
 
     public override LocalizeStringPair Caption => _view.Title;
 
-    public override Guid PlugInId => Session.PlugIn.Map(static plugIn => plugIn.Id).IfFail(Guid.Empty);
+    public override Guid PlugInId => Session.Product.IfFail(Guid.Empty);
 
     public override int SectionHeight => _hosted.Height;
 

@@ -268,7 +268,7 @@ internal sealed class EffectSection<TState> : EtoPostEffectCollapsibleSection, I
 
     Guid ICollapsibleSection.Id => Identity;
 
-    public override Guid PlugInId => Session.PlugIn.Map(static plugIn => plugIn.Id).IfFail(Guid.Empty);
+    public override Guid PlugInId => Session.Product.IfFail(Guid.Empty);
 
     public override LocalizeStringPair Caption => Built.Map(static built => built.View.Title).IfNone(static () => new LocalizeStringPair("", ""));
 

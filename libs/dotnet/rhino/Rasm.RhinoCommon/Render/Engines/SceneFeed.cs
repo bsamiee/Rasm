@@ -46,9 +46,9 @@ public sealed class SceneFeed : ChangeQueue {
     private SceneFeed(Guid plugIn, FeedSource.Preview source, FeedPolicy policy, Option<IO<Unit>> wake) : base(plugIn, source.Request) => (_policy, _wake) = (policy, wake);
 
     public static IO<SceneFeed> Of(FeedSource source, FeedPolicy policy, Option<IO<Unit>> wake = default)
-        => IO.lift(Session.PlugIn).Bind(plugIn => use(() => source switch {
-            FeedSource.Document document => new SceneFeed(plugIn.Id, document, policy, wake),
-            FeedSource.Preview preview => new SceneFeed(plugIn.Id, preview, policy, wake),
+        => IO.lift(static () => Session.Product).Bind(product => use(() => source switch {
+            FeedSource.Document document => new SceneFeed(product, document, policy, wake),
+            FeedSource.Preview preview => new SceneFeed(product, preview, policy, wake),
         }));
 
     private sealed record Batches(

@@ -64,8 +64,8 @@ public sealed record SnapshotDefinition<TDocument, TObject>(Guid Client, string 
     public Option<Func<SnapshotObject, BinaryArchiveReader, IO<Transform>>> Transformed { get; init; }
 
     public IO<Unit> Register
-        => IO.lift(static () => Session.PlugIn)
-            .Bind(plugIn => Scopes.Transfer(() => new DefinedSnapshotClient<TDocument, TObject>(this, plugIn.Id),
+        => IO.lift(static () => Session.Product)
+            .Bind(product => Scopes.Transfer(() => new DefinedSnapshotClient<TDocument, TObject>(this, product),
                 client => Calls.Accepted(() => SnapShotsClient.RegisterSnapShotClient(client)))).OnMainThread;
 }
 

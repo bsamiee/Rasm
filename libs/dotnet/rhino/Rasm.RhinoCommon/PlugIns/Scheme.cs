@@ -70,13 +70,12 @@ public closed record SettingsLocation {
 
 public sealed record SchemeDefinition {
     public Option<WindowLayout> Layout { get; init; }
-    public Func<ToolbarContainer, bool> Containers { get; init; } = static container => container.Visible;
     public Option<DisplayModeSpec> Modes { get; init; }
     public Seq<RhinoTheme> Themes { get; init; }
     public Seq<IO<Unit>> FirstStart { get; init; }
     public Seq<IO<Unit>> Load { get; init; }
 
-    internal IO<Unit> Applied(Scheme scheme, Option<RuiFile> toolbars, Assembly assembly)
+    internal IO<Unit> Applied(Scheme scheme, Assembly assembly)
         => from record in IO.lift(() => SettingsNode.Current.Map(node => Preference.Stored<string>(node.Child(nameof(Scheme)), new Key.Named(scheme.FolderName))))
            from version in IO.lift(() => Conversions.Required(assembly.GetName().Version, subject: assembly))
            let edition = Some(version.ToString())
@@ -86,16 +85,15 @@ public sealed record SchemeDefinition {
                from themes in unless(Themes.IsEmpty, RhinoTheme.Following(Themes)).As()
                from started in FirstStart.MapM(identity).Scoped()
                let recorded = record.Write(edition)
-               let placed = toolbars.Match(Some: file => file.Place(Containers, recorded), None: () => recorded)
-               from applied in Layout.Match(Some: layout => Restore(layout, placed), None: () => placed)
+               from applied in Layout.IsSome ? Restore(recorded) : recorded
                select unit).As()
            from loaded in Load.MapM(identity).Scoped()
            select unit;
 
-    private static IO<Unit> Restore(WindowLayout layout, IO<Unit> placed)
+    private IO<Unit> Restore(IO<Unit> recorded)
         => (from pending in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
             let restore = IO.lift(static () => Optional(RhinoDoc.ActiveDoc)).Bind(document =>
-                document.Traverse(doc => layout.Restore(doc) >> placed >> Scopes.Clear(pending)).As().Map(unit))
+                document.Traverse(doc => Layout.Traverse(layout => layout.Restore(doc)).As() >> recorded >> Scopes.Clear(pending)).As().Map(unit))
             from watched in Scopes.Replace(pending,
                 from post in MainLoop.Mailbox<Unit, Unit>(_ => restore)
                 from attached in (DocumentEvents.Created.Signal() + DocumentEvents.Opened.Signal() + DocumentEvents.Activated.Signal())

@@ -83,7 +83,7 @@ public static class Licensing {
     public static IO<Unit> Run(LicenseOperation operation, Option<Guid> product = default) {
         IO<Guid> target = product.Match(
             Some: static id => IO.lift(Conversions.Present(id).ToFin(Fault.Of(RhinoReason.Invalid, id))),
-            None: () => IO.lift(() => Session.PlugIn.Map(plugIn => operation is LicenseOperation.ChangeKey ? plugIn.Id : plugIn.LicenseId)));
+            None: () => IO.lift(() => operation is LicenseOperation.ChangeKey ? Session.Product : Session.PlugIn.Map(static plugIn => plugIn.LicenseId)));
 
         IO<Unit> ForProduct(Func<Guid, bool> request) => target.Bind(id => Decided(operation, () => request(id)));
 

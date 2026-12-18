@@ -43,8 +43,8 @@ public sealed record ObjectManagerDefinition(Presentation Presentation, Func<Opt
     public Func<NodeKey, IO<Option<NodeDefinition>>> Find { get; init; } = static _ => IO.pure(Option<NodeDefinition>.None);
 
     internal IO<Unit> Registered
-        => (from plugIn in IO.lift(static () => Session.PlugIn)
-            from extension in Scopes.Acquired(IO.lift(() => new HostedExtension(this, plugIn.Id)), static held => IO.lift(held.Dispose).OnMainThread)
+        => (from product in IO.lift(static () => Session.Product)
+            from extension in Scopes.Acquired(IO.lift(() => new HostedExtension(this, product)), static held => IO.lift(held.Dispose).OnMainThread)
             from registered in Scopes.Acquired(
                 IO.lift(() => ObjectManager.RegisterExtension(extension)),
                 _ => IO.lift(() => ObjectManager.UnregisterExtension(extension.Id)).OnMainThread)

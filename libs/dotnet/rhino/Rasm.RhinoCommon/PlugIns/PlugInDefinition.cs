@@ -65,12 +65,12 @@ public sealed record PlugInDefinition {
            from endpoints in ComputeEndpoint.Register(Endpoints)
            from commands in Calls.Each(Commands.Map((command, index) => command.Register(plugIn, index)))
            from views in ViewCatalog.Load(new ViewCatalog(Views) { Help = Help })
-           from toolbars in Toolbars.Traverse(static file => file.Register).As()
+           from toolbars in Toolbars.Filter(static file => !file.Menus.IsEmpty || !file.Extensions.IsEmpty).Traverse(static file => file.Register).As()
            from effects in EffectList.Following
            from modes in Modes.Traverse(DisplayModes.Declared).As()
            from themes in when(!Themes.IsEmpty, RhinoTheme.Following(Themes)).As()
            let scheme = Scheme.Current
-           from schemes in Schemes(scheme).Applied(scheme, Toolbars, body)
+           from schemes in Schemes(scheme).Applied(scheme, body)
            from loaded in Load.MapM(identity).Scoped()
            select unit;
 }

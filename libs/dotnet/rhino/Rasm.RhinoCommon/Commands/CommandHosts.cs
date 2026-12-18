@@ -157,10 +157,10 @@ internal sealed class CommandBody(CommandDefinition definition) {
 
     public string HelpUrl
         => Conversions.Unset(Definition.Help.Map(static string (topic) => topic)
-            || Session.PlugIn.ToOption().Bind(static plugIn => Optional(PlugIn.GetPlugInInfo(plugIn.Id))).Bind(static info => Conversions.Present(info.WebSite)));
+            || Session.Product.ToOption().Bind(static product => Optional(PlugIn.GetPlugInInfo(product))).Bind(static info => Conversions.Present(info.WebSite)));
 
     public Guid Id(Assembly assembly, Func<Guid> inherited)
-        => (Session.PlugIn.Map(static plugIn => plugIn.Id) | Conversions.Identified(assembly))
+        => (Session.Product | Conversions.Identified(assembly))
             .Map(owner => Uuid.NewNameBased(owner, Definition.EnglishName)).IfFail(_ => inherited());
 
     public Unit Help()

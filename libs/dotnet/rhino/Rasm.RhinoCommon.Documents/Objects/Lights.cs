@@ -268,5 +268,5 @@ public static class Lights {
                     .Map(_ => new RowChanges { Changed = [identity] })
             select changes).Bracket();
 
-    private static Fin<string> SlotKey(KeyName owner) => Session.PlugIn.Map(plugIn => $"{plugIn.Id:N}.{owner}");
+    private static Fin<string> SlotKey(KeyName owner) => Session.Product.Map(product => $"{product:N}.{owner}");
 }
