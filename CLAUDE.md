@@ -12,6 +12,7 @@
 - Checkers report defects, a rule flagging correct code, forcing a declaration, or naming a repo path or product is rebuilt or deleted, never obeyed
 - Refactoring and removals delete every mention and adjust each consumer to the absence, nothing stands in for removed content
 - Defects and findings in each project the work touches are fixed at their cause, whoever wrote them, never suppressed, lowered, or guarded
+- Confirmed fixes of wrong logic in RhinoCommon or Grasshopper 2 code add a `Taraz.Analyzers.Rhino` rule or deepen the rule that missed it
 - Tests are written only at user request
 - Omit git hooks and local-equivalent CI lint, format, type, unit, or validation gates; keep CI strictly for remote hosts, deploys, and releases
 
