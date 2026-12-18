@@ -6961,6 +6961,15 @@ importers:
 
   tests/tools/clang-tidy:
     devDependencies:
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.1(effect@4.2.1(patch_hash=59c76d35bf28d09f9a24f6efe1ab9ad8a5fc563e447504478dcb4fa8d486730b))(redis@6.3.1(@opentelemetry/api@1.10.0))
+      '@effect/vitest':
+        specifier: 'catalog:'
+        version: 4.2.1(effect@4.2.1(patch_hash=59c76d35bf28d09f9a24f6efe1ab9ad8a5fc563e447504478dcb4fa8d486730b))(vitest@5.2.0-beta.2)
+      '@rasm/testing':
+        specifier: workspace:*
+        version: link:../../support/typescript/testing
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)

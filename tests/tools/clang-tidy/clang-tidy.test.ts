@@ -1,33 +1,27 @@
-import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { layer } from '@effect/platform-node/NodeServices';
+import { assert, it } from '@effect/vitest';
+import { temporaryFolder } from '@rasm/testing/temporary-folder';
+import { Array, Effect, FileSystem, Filter, Path, Schema, Stream } from 'effect';
+import { Yaml } from 'effect/encoding';
+import { ChildProcess, ChildProcessSpawner } from 'effect/process';
+import { describe } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const CLANG_TIDY_CONFIG = fileURLToPath(new URL('../../../.clang-tidy', import.meta.url));
-
-const withUnit = <T>(unit: string, source: string, run: (cwd: string) => T): T => {
-    const root = mkdtempSync(join(tmpdir(), 'clang-tidy-'));
-    const path = join(root, unit);
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, source);
-    try {
-        return run(root);
-    } finally {
-        rmSync(root, { recursive: true, force: true });
-    }
-};
-
-const expectedStatus = (expected: readonly unknown[]) => Math.min(expected.length, 1);
+const CONFIG = fileURLToPath(new URL('../../../.clang-tidy', import.meta.url));
+const FIXES = 'fixes.yaml';
+const LINE_FEED = 0x0a;
 
 const runtimeBinding = process.platform === 'win32' ? { header: 'windows.h', lookup: 'GetProcAddress', handle: 'HMODULE' } : { header: 'dlfcn.h', lookup: 'dlsym', handle: 'void*' };
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+const decodeFixes = Schema.decodeUnknownEffect(Schema.Struct({ Diagnostics: Schema.Array(Schema.Struct({ DiagnosticName: Schema.String, DiagnosticMessage: Schema.Struct({ FileOffset: Schema.Int }) })) }));
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const CLANG_TIDY_CASES = [
+const CHECKS = [
     {
         rule: 'object-pointer-bit-cast',
         unit: 'bit-cast.cpp',
@@ -858,21 +852,68 @@ auto stepped(std::expected<int, int> start) -> std::expected<long, int> {
 }
 `,
     },
-]
-    .filter(({ unit }) => !unit.endsWith('.mm') || process.platform === 'darwin')
-    .map((entry) => ({ ...entry, sdk: entry.unit.endsWith('.mm') ? ['-fobjc-arc', '-isysroot', execFileSync('xcrun', ['--sdk', 'macosx', '--show-sdk-path'], { encoding: 'utf-8' }).trim()] : [] }));
+    {
+        rule: 'untested-downcast',
+        unit: 'downcast.cpp',
+        source: `#include <memory>
+struct Shape { virtual ~Shape() = default; };
+struct Circle : Shape { int radius = 0; };
+auto owned(const Shape& shape) -> bool;
+auto unguarded(Shape& shape) -> int { return static_cast<Circle&>(shape).radius; } // diagnostic
+auto ownGuard(Shape& shape) -> int { return owned(shape) ? static_cast<Circle&>(shape).radius : 0; } // diagnostic
+auto otherObject(Shape& shape, Shape& other) -> int { return std::addressof(other) != nullptr ? static_cast<Circle&>(shape).radius : 0; } // diagnostic
+auto falseArm(Shape& shape) -> int { return std::addressof(shape) == nullptr ? 0 : static_cast<Circle&>(shape).radius; } // diagnostic
+auto trueArm(Shape& shape) -> int { return std::addressof(shape) != nullptr ? static_cast<Circle&>(shape).radius : 0; }
+auto branch(Shape& shape) -> int {
+    if (std::addressof(shape) != nullptr) { return static_cast<Circle&>(shape).radius; }
+    return 0;
+}
+auto conjunction(Shape* shape) -> bool { return std::to_address(shape) != nullptr && static_cast<Circle*>(shape)->radius > 0; }
+auto upcast(Circle& circle) -> Shape& { return static_cast<Shape&>(circle); }
+`,
+    },
+];
 
-describe('custom Clang-tidy diagnostics', () => {
-    it.for(CLANG_TIDY_CASES)('reports the $rule violations in $unit', ({ rule, unit, source, sdk }) => {
-        const result = withUnit(unit, source, (cwd) => spawnSync('clang-tidy', ['--experimental-custom-checks', `--config-file=${CLANG_TIDY_CONFIG}`, `--checks=-*,custom-${rule}`, unit, '--', '-std=c++26', ...sdk], { cwd, encoding: 'utf-8' }));
-        const check = `custom-${rule},-warnings-as-errors`;
-        const expected = source
-            .split('\n')
-            .map((line, index) => ({ line, number: String(index + 1) }))
-            .filter(({ line }) => line.endsWith('// diagnostic'))
-            .map(({ number }) => ({ line: number, check }));
-        const findings = [...result.stdout.matchAll(/^.+?:(?<line>\d+):\d+: error: .+ \[(?<check>[^\]]+)\]$/gmv)].map(({ groups }) => ({ line: groups?.['line'], check: groups?.['check'] }));
+const MACOS_SDK = Effect.gen(function* () {
+    const xcrun = yield* (yield* ChildProcessSpawner.ChildProcessSpawner).spawn(ChildProcess.make('xcrun', ['--sdk', 'macosx', '--show-sdk-path']));
+    const { status, root } = yield* Effect.all({ status: xcrun.exitCode, root: xcrun.stdout.pipe(Stream.decodeText, Stream.mkString) }, { concurrency: 'unbounded' });
+    assert.strictEqual(status, ChildProcessSpawner.ExitCode(0));
+    return ['-fobjc-arc', '-isysroot', root.trim()];
+});
 
-        expect({ status: result.status, findings }).toStrictEqual({ status: expectedStatus(expected), findings: expected });
+const [OBJECTIVE_CPP, PORTABLE] = Array.partition(
+    CHECKS,
+    Filter.fromPredicate(({ unit }: (typeof CHECKS)[number]) => unit.endsWith('.mm')),
+);
+
+const reports = Effect.fnUntraced(function* ({ rule, unit, source }: (typeof CHECKS)[number]) {
+    const [spawner, fs, path] = yield* Effect.all([ChildProcessSpawner.ChildProcessSpawner, FileSystem.FileSystem, Path.Path]);
+    const folder = yield* temporaryFolder({ [unit]: source });
+    const sdk = unit.endsWith('.mm') ? yield* MACOS_SDK : [];
+    const status = yield* spawner.exitCode(ChildProcess.make('clang-tidy', ['--experimental-custom-checks', `--config-file=${CONFIG}`, `--checks=-*,custom-${rule}`, `--export-fixes=${FIXES}`, unit, '--', '-std=c++26', ...sdk], { cwd: folder }));
+    const fixes = path.join(folder, FIXES);
+    const { Diagnostics } = (yield* fs.exists(fixes))
+        ? yield* fs.readFileString(fixes).pipe(
+              Effect.flatMap((text) => Effect.fromResult(Yaml.parse(text))),
+              Effect.flatMap(decodeFixes),
+          )
+        : { Diagnostics: [] };
+    const bytes = new TextEncoder().encode(source);
+    const expected = source.split('\n').flatMap((line, index) => (line.endsWith('// diagnostic') ? [{ line: index + 1, check: `custom-${rule}` }] : []));
+
+    assert.sameDeepMembers(
+        Diagnostics.map(({ DiagnosticName, DiagnosticMessage: { FileOffset } }) => ({ line: bytes.subarray(0, FileOffset).filter((byte) => byte === LINE_FEED).length + 1, check: DiagnosticName })),
+        expected,
+    );
+    assert.strictEqual(status, ChildProcessSpawner.ExitCode(Math.min(expected.length, 1)));
+});
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+it.layer(layer, { excludeTestServices: true })('custom clang-tidy checks', (methods) => {
+    methods.effect.each(PORTABLE)('reports the $rule violations in $unit', reports);
+
+    describe.skipIf(process.platform !== 'darwin')('Objective-C++ units against the macOS SDK', () => {
+        methods.effect.each(OBJECTIVE_CPP)('reports the $rule violations in $unit', reports);
     });
 });

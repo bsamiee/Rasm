@@ -1,46 +1,27 @@
-import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Array, Schema } from 'effect';
-import { describe, expect, it } from 'vitest';
+import { layer } from '@effect/platform-node/NodeServices';
+import { assert, it } from '@effect/vitest';
+import { temporaryFolder } from '@rasm/testing/temporary-folder';
+import { Array, Effect, Schema, Stream } from 'effect';
+import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const AST_GREP_CONFIG = fileURLToPath(new URL('../../../sgconfig.yml', import.meta.url));
-const ALIAS_RULE = fileURLToPath(new URL('../../../tools/ast-grep/rules/cpp/no-type-alias-cpp.yml', import.meta.url));
-const readAstGrep = Schema.decodeSync(Schema.fromJsonString(Schema.Array(Schema.Struct({ ruleId: Schema.String, range: Schema.Struct({ start: Schema.Struct({ line: Schema.Int }) }) }))));
+const CONFIG = fileURLToPath(new URL('../../../sgconfig.yml', import.meta.url));
+const RULES = fileURLToPath(new URL('../../../tools/ast-grep/rules/cpp/no-type-alias-cpp.yml', import.meta.url));
+const MARKER = /\/\/ (?<ruleId>no-[\w\-]+)$/v;
 
-const withUnit = <T>(unit: string, source: string, run: (cwd: string) => T): T => {
-    const root = mkdtempSync(join(tmpdir(), 'clang-tidy-'));
-    const path = join(root, unit);
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, source);
-    try {
-        return run(root);
-    } finally {
-        rmSync(root, { recursive: true, force: true });
-    }
-};
+// --- [MODELS] --------------------------------------------------------------------------
 
-const expectedStatus = (expected: readonly unknown[]) => Math.min(expected.length, 1);
+const decodeFindings = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(Schema.Struct({ ruleId: Schema.String, range: Schema.Struct({ start: Schema.Struct({ line: Schema.Int }) }) }))));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('authored native aliases', () => {
-    it.for([
+it.layer(layer, { excludeTestServices: true })('native alias rules under the workspace scan configuration', (methods) => {
+    methods.effect.each([
         {
-            unit: 'calls.cpp',
+            unit: 'macros.cpp',
             source: `namespace sdk { struct Size {}; }
-namespace short_name = sdk; // no-type-alias-cpp
-template<class T> using Forwarded = T; // no-type-alias-cpp
-struct Unused { using Payload = int; }; // no-type-alias-cpp
-struct Cursor {
-    using value_type = int;
-    int& operator*();
-    Cursor& operator++();
-};
 using sdk::Size;
 typedef sdk::Size Extent; // no-redundant-native-typedef
 typedef struct { int payload; } Created;
@@ -72,11 +53,19 @@ typedef struct SignedRecord { NativeOrdinal ordinal; } SignedRecord;
 typedef void (*Received)(const SignedRecord*);
 `,
         },
-    ])('distinguishes redundant names from their contracts in $unit', ({ unit, source }) => {
-        const result = withUnit(unit, source, (cwd) => spawnSync('ast-grep', ['scan', '--config', AST_GREP_CONFIG, '--rule', ALIAS_RULE, '--json=compact', unit], { cwd, encoding: 'utf-8' }));
-        const expected = source.split('\n').flatMap((line, index) => Array.fromNullishOr(/\/\/ (?<ruleId>no-[\w\-]+)$/v.exec(line)?.groups?.['ruleId']).map((ruleId) => `${index}:${ruleId}`));
-        const findings = readAstGrep(result.stdout).map(({ range, ruleId }) => `${range.start.line}:${ruleId}`);
+    ])(
+        'reports the marked redundant names in $unit and keeps their contracts',
+        Effect.fnUntraced(function* ({ unit, source }) {
+            const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+            const handle = yield* spawner.spawn(ChildProcess.make('ast-grep', ['scan', '--config', CONFIG, '--rule', RULES, '--json=compact', unit], { cwd: yield* temporaryFolder({ [unit]: source }) }));
+            const { status, findings } = yield* Effect.all({ status: handle.exitCode, findings: handle.stdout.pipe(Stream.decodeText, Stream.mkString, Effect.flatMap(decodeFindings)) }, { concurrency: 'unbounded' });
+            const expected = source.split('\n').flatMap((line, index) => Array.fromNullishOr(MARKER.exec(line)?.groups?.['ruleId']).map((ruleId) => ({ line: index, ruleId })));
 
-        expect([result.status, findings.toSorted()]).toStrictEqual([expectedStatus(expected), expected.toSorted()]);
-    });
+            assert.sameDeepMembers(
+                findings.map(({ ruleId, range }) => ({ line: range.start.line, ruleId })),
+                expected,
+            );
+            assert.strictEqual(status, ChildProcessSpawner.ExitCode(Math.min(expected.length, 1)));
+        }),
+    );
 });

@@ -1,9 +1,12 @@
 {
     "name": "@rasm/test-clang-tidy",
     "private": true,
-    "description": "Custom .clang-tidy diagnostic and native alias ast-grep rule suites over fixture translation units",
+    "description": "Custom .clang-tidy check and native alias ast-grep rule suites over temporary translation units",
     "type": "module",
     "devDependencies": {
+        "@effect/platform-node": "catalog:",
+        "@effect/vitest": "catalog:",
+        "@rasm/testing": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "vitest": "catalog:"
