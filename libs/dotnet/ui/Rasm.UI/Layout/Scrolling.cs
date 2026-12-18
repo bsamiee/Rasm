@@ -52,11 +52,9 @@ internal sealed record Scroller(Seq<Key> Owner, Seq<Key> Stored, PhysicalAxis Ax
         }) - Value;
 
     internal (float Distance, bool Eligible) Movement(Gesture.Scroll scroll) {
-        float along = Axis.Of(scroll.Delta);
-        float across = Axis.Cross.Of(scroll.Delta);
-        bool wheel = Axis == PhysicalAxis.Horizontal && along is 0f;
-        float travel = wheel ? across : along;
-        return (scroll.Precise ? travel : travel * Step, Overflow.Max > 0f && (wheel || float.Abs(along) >= float.Abs(across)));
+        bool wheel = !scroll.Precise && Axis == PhysicalAxis.Horizontal && scroll.Delta.X is 0f;
+        float travel = wheel ? scroll.Delta.Y : Axis.Of(scroll.Delta);
+        return (scroll.Precise ? travel : travel * Step, Overflow.Max > 0f && travel is not 0f && (wheel || scroll.Along == Axis));
     }
 
     // --- [OFFSETS]

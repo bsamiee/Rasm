@@ -146,13 +146,14 @@ internal static class PaneLayout {
                 (state, row) => (
                     from size in Sized(row.Ask, theme, row.Target.Room.Width, row.Target.Room.Height)
                     let at = row.Ask.Moved.Filter(_ => row.Floating.Movable).IfNone(row.Floating.At)
-                    let occupied = state.Taken.Find(row.Target.Region).IfNone(row.Target.Occupied)
-                    from frame in Cleared(row.Target.Room, row.Floating.Overlaps ? [] : occupied, size, at, margin)
+                    let window = row.Target.Region.Filter(region => stage.Detached(Some(region)).IsSome)
+                    let taken = state.Taken.Find(window).IfNone([])
+                    from frame in Cleared(row.Target.Room, row.Floating.Overlaps ? [] : row.Target.Occupied + taken, size, at, margin)
                     let pane = new PaneFrame(row.Ask.Pane, frame, PanePlane.Above, Nearest(frame, stage.Detached(row.Target.Region).IfNone(stage.Bounds), stage, culture)) {
                         Region = row.Target.Region,
                         Room = row.Target.Room,
                     }
-                    select (Taken: row.Floating.Overlaps ? state.Taken : state.Taken.AddOrUpdate(row.Target.Region, occupied.Add(frame)),
+                    select (Taken: row.Floating.Overlaps ? state.Taken : state.Taken.AddOrUpdate(window, taken.Add(frame)),
                         Laid: state.Laid.AddOrUpdate(row.Ask.Pane, frames => frames.Add(pane), Seq(pane))))
                     .IfNone(state)).Laid;
         Seq<(Key Pane, Option<Seq<PaneFrame>> Laid)> laid = asks.Map(ask => (ask.Pane, ask.Place switch {
@@ -171,11 +172,8 @@ internal static class PaneLayout {
     private static Option<SKRect> Cleared(SKRect room, Seq<SKRect> occupied, SKSize size, UnitPoint at, float margin) {
         SKPoint anchor = new(float.Lerp(room.Left, room.Right - size.Width, (float)at.X), float.Lerp(room.Top, room.Bottom - size.Height, (float)at.Y));
         return Some(SKRect.Create(anchor, size)).Filter(Free)
-            || toSeq((from x in Edges(PhysicalAxis.Horizontal)
-                      from y in Edges(PhysicalAxis.Vertical)
-                      let frame = SKRect.Create(x, y, size.Width, size.Height)
-                      where Free(frame)
-                      select frame).MinItemsBy(frame => SKPoint.DistanceSquared(anchor, frame.Location))).Head;
+            || toSeq(Edges(PhysicalAxis.Horizontal).Cartesian(Edges(PhysicalAxis.Vertical), (x, y) => SKRect.Create(new SKPoint(x, y), size))
+                .Where(Free).MinItemsBy(frame => SKPoint.DistanceSquared(anchor, frame.Location))).Head;
 
         bool Free(SKRect frame) => !occupied.Exists(frame.IntersectsWith);
 

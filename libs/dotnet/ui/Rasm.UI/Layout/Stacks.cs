@@ -47,15 +47,22 @@ internal static partial class Layouts {
         return Shown(available.Layout, Gutter.Shared(available, placed.Map(static item => item.Child), stack.Axis.Cross, index => placed[index].Line));
     }
 
-    private static Seq<Seq<LayoutNode>> Broken(Seq<LayoutNode> children, PhysicalAxis along, float extent, float inset, float gap)
-        => children.Fold((Lines: Seq<Seq<LayoutNode>>(), Line: Seq<LayoutNode>(), Width: 0d), (held, child) => Basis(child, along, extent - inset) switch {
-            var basis when held.Line.IsEmpty => (held.Lines, Seq(child), (double)basis),
-            var basis when held.Width + gap + basis + inset <= extent => (held.Lines, held.Line.Add(child), held.Width + gap + basis),
-            var basis => (held.Lines.Add(held.Line), Seq(child), (double)basis),
+    private static Seq<Seq<LayoutNode>> Broken(Seq<LayoutNode> children, PhysicalAxis along, float extent, float inset, float gap) {
+        float room = float.Max(0f, extent - inset);
+        return children.Fold((Lines: Seq<Seq<LayoutNode>>(), Line: Seq<LayoutNode>(), Shares: Seq<LayoutNode>(), Width: 0d), (held, child) => {
+            bool shares = child.Sized(along) is Sizing.Share;
+            Seq<LayoutNode> relative = shares ? held.Shares.Add(child) : held.Shares;
+            double basis = shares ? 0d : Basis(child, along, room);
+            double width = held.Width + basis;
+            float space = WithoutGaps(room, gap, held.Line.Count + 1);
+            return held.Line.IsEmpty || width + relative.Sum(item => (double)Basis(item, along, space)) <= MathF.BitIncrement(space)
+                ? (held.Lines, held.Line.Add(child), relative, width)
+                : (held.Lines.Add(held.Line), Seq(child), shares ? Seq(child) : [], basis);
         }) switch {
-            (var lines, { IsEmpty: true }, _) => lines,
-            (var lines, var line, _) => lines.Add(line),
+            (var lines, { IsEmpty: true }, _, _) => lines,
+            (var lines, var line, _, _) => lines.Add(line),
         };
+    }
 
     private static Seq<(Seq<LayoutNode> Members, float Start, float Extent)> Lines(LayoutNode layout, View.Flex stack) {
         float gap = Gap(layout);
@@ -71,7 +78,7 @@ internal static partial class Layouts {
     private static Seq<LayoutNode> Along(AvailableSpace available, Seq<LayoutNode> children, UnitPoint align) {
         SolvedTheme theme = available.Layout.Cascade.Theme;
         float gap = Gap(available.Layout);
-        float space = available.Space - gap * int.Max(0, children.Count - 1);
+        float space = WithoutGaps(available.Space, gap, children.Count);
         Ruler ruler = Ruler.Of(Distribute(from child in children
                                           let sizing = child.Sized(available.Along)
                                           select (Sizing: sizing, Basis: Basis(child, available.Along, space),

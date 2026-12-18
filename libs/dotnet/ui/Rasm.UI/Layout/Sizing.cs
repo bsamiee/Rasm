@@ -107,6 +107,8 @@ public sealed record CellSpan(int Columns, int Rows);
 internal static partial class Layouts {
     internal static float Summed(Seq<float> extents, float gap) => extents.Sum(static extent => extent) + gap * int.Max(0, extents.Count - 1);
 
+    internal static float WithoutGaps(float room, float gap, int count) => room - gap * int.Max(0, count - 1);
+
     internal static Seq<float> Distribute(Seq<(Sizing Sizing, float Basis, float Floor)> items, float space, SolvedTheme theme) {
         Seq<(Sizing Sizing, float Basis, float Floor)> strict = items.Strict();
         double[] extents = [.. strict.Map(static item => (double)item.Basis)];

@@ -89,12 +89,17 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
         float widest = sizes.Exists(size => size is Sizing.Fit or Sizing.Grow || (size is Sizing.Share && !float.IsFinite(space)))
             ? Layouts.IntrinsicSize.MaxContent.Widest(layout.Members, across)
             : 0f;
-        float pattern = sizes.Sum(size => size.Based(widest, space, layout.Cascade.Theme) + gap);
-        float fitting = pattern switch {
-            > 0f => MathF.Floor((space + gap) / pattern),
-            _ => float.PositiveInfinity,
-        };
-        return period * (int)float.Clamp(fitting, 1f, float.Max(1f, MathF.Ceiling(most / (float)period)));
+        int bound = int.Clamp((most - 1) / period + 1, 1, int.MaxValue / period);
+        return period * Fitting(1, bound);
+
+        int Fitting(int least, int last) {
+            int count = least + (last - least + 1) / 2;
+            float room = Layouts.WithoutGaps(space, gap, count * period);
+            return least == last ? least
+                : room >= 0f && count * sizes.Sum(size => (double)size.Based(widest, room, layout.Cascade.Theme)) <= MathF.BitIncrement(room)
+                    ? Fitting(count, last)
+                    : Fitting(least, count - 1);
+        }
     }
 
     private Seq<(int Index, int Span, LayoutNode Layout)> Spans(PhysicalAxis along)
@@ -117,7 +122,7 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
                 size is Sizing.Fit ? Layout.Columns.Find(track).IfNone(0f) : 0f));
             return Ruler.Of(along == Axis
                 ? toSeq(Range(0, Count)).Map(line => reached.Find(line).IfNone(0f)).Strict()
-                : Sizing.Shared(Tracks, content, space - Gap * int.Max(0, Tracks.Count - 1), Layout.Cascade.Theme), Gap);
+                : Sizing.Shared(Tracks, content, Layouts.WithoutGaps(space, Gap, Tracks.Count), Layout.Cascade.Theme), Gap);
         });
 
     internal float Extent(PhysicalAxis along) {
