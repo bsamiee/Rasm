@@ -151,6 +151,8 @@ auto tip_of(const Pane& pane) -> std::optional<Pane> { return pane.drawn || !Rhi
 auto Defined_drag::run(Subject& subject, std::uint32_t document, std::optional<const Settings&> pressed) -> std::expected<Drag_result, values::Rhino_error> {
     Defined_drag getter{subject};
     getter.SetDocument(document);
+    const ON_wString prompt = subject.prompt();
+    std::ranges::for_each(prompt.IsEmpty() ? std::nullopt : std::optional<const ON_wString&>{prompt}, [&getter](const ON_wString& text) { getter.SetCommandPrompt(text); });
     getter.AcceptNothing(pressed ? FALSE : TRUE);
     return pressed.transform([&getter](const Settings& settings) { return getter.configure(settings); }).value_or(std::expected<void, values::Rhino_error>{}).and_then([&getter] {
         return getter.get();

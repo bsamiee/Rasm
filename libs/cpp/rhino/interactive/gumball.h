@@ -100,6 +100,20 @@ typedef struct rhino_gumball_appearance {
     uint32_t extend_axes;
 } rhino_gumball_appearance;
 
+typedef struct rhino_gumball_drag {
+    rhino_gumball_frame frame;
+    rhino_xform xform;
+    rhino_gumball_mode mode;
+    int32_t direction;
+    uint32_t relocating;
+    uint32_t reserved;
+} rhino_gumball_drag;
+
+typedef struct rhino_gumball_preview {
+    rhino_status (*_Nullable draw)(void* _Nullable context, const rhino_gumball_drag* drag, void* pipeline);
+    void* _Nullable context;
+} rhino_gumball_preview;
+
 typedef struct rhino_gumball {
     rhino_gumball_frame frame;
     rhino_gumball_appearance appearance;
@@ -113,14 +127,10 @@ typedef struct rhino_gumball {
     rhino_gumball_menu_flags menu;
     rhino_gumball_drag_kind kind;
     uint32_t reserved;
+    rhino_gumball_preview preview;
+    const rhino_xform* _Nullable pre_transform;
+    rhino_text prompt;
 } rhino_gumball;
-
-typedef struct rhino_gumball_drag {
-    rhino_gumball_frame frame;
-    rhino_xform xform;
-    rhino_gumball_mode mode;
-    int32_t direction;
-} rhino_gumball_drag;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
