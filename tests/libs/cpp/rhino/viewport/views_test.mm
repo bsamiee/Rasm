@@ -51,9 +51,9 @@ TEST_CASE("Reset and display mode access refuse workers before consulting a docu
     CHECK(rhino_display_pipelines_reset(0U) == rhino_status_missing);
     CHECK(test::off_main_thread(rhino_display_mode_pipeline_read, absent, &pipeline) == rhino_status_declined);
     CHECK(ON_UuidIsNil(std::bit_cast<ON_UUID>(pipeline)));
-    CHECK(test::off_main_thread(rhino_display_mode_identity_set, absent, absent, false) == rhino_status_declined);
+    CHECK(test::off_main_thread(rhino_display_mode_copy, absent, absent, false) == rhino_status_declined);
     CHECK(rhino_display_mode_pipeline_read(absent, &pipeline) == rhino_status_missing);
-    CHECK(rhino_display_mode_identity_set(absent, absent, false) == rhino_status_missing);
+    CHECK(rhino_display_mode_copy(absent, absent, false) == rhino_status_missing);
 
     bool received{};
     const rhino_rows rows{.context = &received, .receive = [](void* context, const void*, std::size_t) static { *static_cast<bool*>(context) = true; }};
