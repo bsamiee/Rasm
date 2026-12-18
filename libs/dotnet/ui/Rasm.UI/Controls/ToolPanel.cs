@@ -59,9 +59,9 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
                         : tabs;
                     View body = new Flex(PhysicalAxis.Vertical, [
                         Title(tool),
-                .. search.Filter(_ => side != Side.Top).ToSeq(),
-                new Scroll(PhysicalAxis.Vertical, form).Grown(),
-            ]).Grown();
+                        .. search.Filter(_ => side != Side.Top).ToSeq(),
+                        new Scroll(PhysicalAxis.Vertical, form).Grown(),
+                    ]) { Key = tool.Key }.Grown();
                     View panel = new Flex(axis, side == Side.Near || side == Side.Top ? rail.ToSeq().Add(body) : body.Cons(rail.ToSeq())) {
                         Style = new(StyleRole.Panel),
                         Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = tool.Name, Help = tool.Help },

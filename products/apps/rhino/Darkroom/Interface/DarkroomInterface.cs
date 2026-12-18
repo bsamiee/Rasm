@@ -159,7 +159,7 @@ internal static class DarkroomInterface {
             _ when finding || room.RenderingPreview => new View.Scroll(PhysicalAxis.Vertical, form).Grown(),
             _ => EffectRows.Picture(room, form, axis),
         }).IfNone(static () => new View.Layers());
-        return new View.Flex(PhysicalAxis.Vertical, rail, body) {
+        return new View.Flex(PhysicalAxis.Vertical, rail, body with { Key = page.Key }) {
             Gap = Gap.Group,
             Style = new(StyleRole.Panel),
             Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = page.Name },
