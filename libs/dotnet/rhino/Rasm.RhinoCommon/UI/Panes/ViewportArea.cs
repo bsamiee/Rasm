@@ -50,7 +50,7 @@ internal sealed partial class ViewportArea : IDisposable {
     private readonly Ref<Option<Owned<Unit>>> _windows = Ref(Option<Owned<Unit>>.None);
     private readonly Atom<Held> _held = Atom(new Held());
     private readonly Atom<(HashMap<Key, StageRegion> Regions, HashMap<Key, (Point3d World, SKPoint Screen)> Targets)> _layout =
-        Atom((HashMap<Key, StageRegion>.Empty, HashMap<Key, (Point3d World, SKPoint Screen)>.Empty));
+        Atom((HashMap<Key, StageRegion>(), HashMap<Key, (Point3d World, SKPoint Screen)>()));
 
     private ViewportArea(RhinoDoc doc, PaneHost host, Func<RhinoView, bool> viewports, IO<HashMap<Key, Point3d>> targets,
         Atom<HashMap<uint, CameraSample>> pictures, Func<HostSignal, IO<bool>> sent) {

@@ -39,16 +39,11 @@ public closed record CaptureDestination {
 [SupportedOSPlatform("macos")]
 public sealed record ViewportCapture(ViewportTarget Target, CameraView Camera, Guid Mode) {
     public unsafe IO<T> Read<T>(RhinoDoc doc, Func<PixelView, T> read)
-        => Viewports.With(doc, Target, row =>
-            from projection in use(IO.lift(() => Camera.In(Viewports.Units(doc, row.Viewport)).Projection()))
-            from result in IO.lift(() =>
-                from captured in Native.Rows<rhino_pixels, Fin<T>>(this, pixels => PixelView.Read(pixels, read), rows =>
-                    HostNative.rhino_viewport_capture(doc.RuntimeSerialNumber, row.Viewport.Id,
-                        (void*)Interop.NativeNonConstPointer(projection), Mode, *rows), projection)
-                from first in captured.Head.ToFin(Fault.Of(RhinoReason.Missing, this))
-                from image in first
-                select image)
-            select result).OnMainThread;
+        => Viewports.With<T>(doc, Target, row => use(() => Camera.In(Viewports.Units(doc, row.Viewport)).Projection())
+            .Bind(projection => IO.lift(() => Native.Rows<rhino_pixels, Fin<T>>(this, pixels => PixelView.Read(pixels, read), rows =>
+                HostNative.rhino_viewport_capture(doc.RuntimeSerialNumber, row.Viewport.Id,
+                    (void*)Interop.NativeNonConstPointer(projection), Mode, *rows), projection)
+                .Bind(captured => captured.Head.ToFin(Fault.Of(RhinoReason.Missing, this))).Bind(static image => image)))).OnMainThread;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -420,20 +420,20 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
                 size, Theme.Host.Format.Culture) / 2d + stem;
             double height = 0.63d * size + stem;
             double corner = double.Hypot(width, height);
-            (Point2d Origin, double Available) space = Mask.Map(curve => {
+            (Point2d origin, double available) = Mask.Map(curve => {
                 double local = ClearanceAt(curve, mark.Center);
                 double center = ClearanceAt(curve, Point2d.Origin);
                 return local >= double.Min(corner + stem, center) ? (mark.Center, local) : (Point2d.Origin, center);
             }).IfNone((Point2d.Origin, Radius));
-            double room = double.Max(0d, space.Available - stem);
+            double room = double.Max(0d, available - stem);
             float scale = (float)double.Min(1d, room / corner);
             Vector2d along = new(double.Cos(mark.Angle), double.Sin(mark.Angle));
-            Vector2d offset = mark.Center - space.Origin;
+            Vector2d offset = mark.Center - origin;
             double bias = scale * (width * double.Abs(offset * along) + height * double.Abs(offset * new Vector2d(-along.Y, along.X)));
             double free = double.Max(0d, double.Pow(room, 2d) - double.Pow(scale * width, 2d) - double.Pow(scale * height, 2d));
             double edge = bias + double.Sqrt(bias * bias + offset.SquareLength * free);
             double fit = offset.IsTiny() ? 1d : edge > 0d ? double.Min(1d, free / edge) : 0d;
-            return new Pinned(At(space.Origin + offset * fit), new View.Text(text) {
+            return new Pinned(At(origin + offset * fit), new View.Text(text) {
                 Role = TypeRole.Note,
                 MaxLines = 1,
                 Style = Styled(s_lettered, ViewStyle.Unpainted with {

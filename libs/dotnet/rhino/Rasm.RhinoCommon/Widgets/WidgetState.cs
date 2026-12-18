@@ -53,9 +53,7 @@ internal sealed class WidgetHistory {
 }
 
 internal sealed class WidgetMotion(HashMap<Key, object> prior) {
-    private sealed record RunningCycle(MotionCycle Cycle, NodaTime.Duration Start) {
-        internal Option<Fraction> At(NodaTime.Duration now) => Cycle.At(now - Start);
-    }
+    private sealed record RunningCycle(MotionCycle Cycle, NodaTime.Duration Start);
 
     internal HashMap<Key, object> Channels { get; private set; }
     internal bool Moving { get; private set; }
@@ -73,7 +71,7 @@ internal sealed class WidgetMotion(HashMap<Key, object> prior) {
     internal Option<Fraction> Sample(Key key, MotionCycle cycle, NodaTime.Duration now) {
         RunningCycle running = prior.Find(key).Bind(static held => Optional(held as RunningCycle))
             .Filter(held => held.Cycle == cycle).IfNone(() => new RunningCycle(cycle, now));
-        Option<Fraction> progress = running.At(now);
+        Option<Fraction> progress = cycle.At(now - running.Start);
         Channels = Channels.AddOrUpdate(key, running);
         Moving |= progress.IsSome;
         return progress;
