@@ -304,7 +304,7 @@ public sealed class Store<T> : IDisposable where T : notnull {
     private Channel<Snapshot<T>> Subscribed() {
         Channel<Snapshot<T>> channel = Channel.CreateBounded<Snapshot<T>>(new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropOldest });
         lock (_changeGate) {
-            _changes.Match(held => held.Latest.Iter(latest => ignore(channel.Writer.TryWrite(latest))), () => ignore(channel.Writer.TryComplete()));
+            _ = _changes.Match(held => held.Latest.Iter(latest => ignore(channel.Writer.TryWrite(latest))), () => ignore(channel.Writer.TryComplete()));
             _changes = _changes.Map(held => (held.Latest, held.Subscribers.Add(channel)));
         }
 
@@ -326,7 +326,7 @@ public sealed class Store<T> : IDisposable where T : notnull {
 
     private void Completed() {
         lock (_changeGate) {
-            _changes.Iter(held => held.Subscribers.Iter(static channel => ignore(channel.Writer.TryComplete())));
+            _changes.Iter(static held => held.Subscribers.Iter(static channel => ignore(channel.Writer.TryComplete())));
             _changes = None;
         }
     }
