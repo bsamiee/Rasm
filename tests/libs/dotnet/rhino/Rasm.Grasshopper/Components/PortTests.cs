@@ -58,7 +58,7 @@ internal sealed class Capacity : IDefined<ObjectDefinition> {
 internal sealed class Quantities : IDefined<ObjectDefinition> {
     public static ObjectDefinition Definition { get; } = new ComponentDefinition(
         new(0x2c185115, 0x8037, 0x43ba, 0xa4, 0x18, 0xd8, 0x89, 0xaf, 0x5e, 0x0d, 0x7a),
-        static (Tree<int> counts) => counts.ConvertItems(static count => count * 2)) {
+        static (Tree<int> counts) => counts.ConvertItems(static count => count * 2, token: TestContext.Current.CancellationToken)) {
         Ports = static ports => ports.With<int>(Side.Input, ports.Inputs[0].Key, static port => port with {
             Rules = [new Rule<int>.Rectify(static count => count >= 0, static count => -count, nameof(Quantities))],
         }),
@@ -75,7 +75,7 @@ internal sealed class OrderedDigits : IDefined<ObjectDefinition> {
 }
 
 internal sealed class SignedCount<T> : IDefined<ObjectDefinition> where T : notnull {
-    public static ObjectDefinition Definition { get; } = new ComponentDefinition(
+    static ObjectDefinition IDefined<ObjectDefinition>.Definition { get; } = new ComponentDefinition(
         new(0x47110ee3, 0x7648, 0x4f95, 0x81, 0x7f, 0xb9, 0x21, 0x69, 0x68, 0x86, 0x80),
         static (T value) => value) {
         Ports = static ports => ports.With(static (Frame frame) => frame.Count,
@@ -86,7 +86,7 @@ internal sealed class SignedCount<T> : IDefined<ObjectDefinition> where T : notn
 internal sealed record Bundle<T>(Seq<T> Items);
 
 internal sealed class Stack<T> : IDefined<ObjectDefinition> where T : notnull {
-    public static ObjectDefinition Definition { get; } = new ComponentDefinition(
+    static ObjectDefinition IDefined<ObjectDefinition>.Definition { get; } = new ComponentDefinition(
         new(0x07674397, 0xfcf7, 0x42eb, 0x9f, 0x26, 0xe7, 0x84, 0x07, 0x39, 0xd1, 0x21),
         static (Bundle<T> stack) => stack.Items.Count) {
         Ports = static ports => ports.With(static (Bundle<T> stack) => stack.Items,
@@ -101,21 +101,21 @@ public sealed class PortTests {
         => Gen.Int[1, 1000].Select(Gen.OneOf(
             (System: Rhino.UnitSystem.Millimeters, PerLitre: 1_000_000d),
             (System: Rhino.UnitSystem.Centimeters, PerLitre: 1_000d))).SampleAsync(static async (litres, scale) => {
-            double measured = await RhinoHost.RunAsync((
-                from graph in Definition.With<Capacity>(Garden.TreeFromList([litres * scale.PerLitre]))
-                let units = new Grasshopper2.Parameters.Standard.UnitSystemPin()
-                from pinned in DocumentEdit.Apply(graph.Document, ("Measure", "Capacity"),
-                    new DocumentEdit.Place(new ObjectSource.Instance(units), Eto.Drawing.PointF.Empty),
-                    new DocumentEdit.Assign(units, Garden.TreeFromList([new Grasshopper2.Parameters.Standard.UnitSystem(scale.System)])),
-                    new DocumentEdit.Change(new ObjectQuery.Ids(graph.Component.InstanceId), new ObjectChange.Pinned(units.InstanceId)))
-                from solved in Solutions.Solve(graph.Document, SolutionMode.Headless)
-                select Assert.Single(Definition.Output<double>(graph.Component).AllItems)).Bracket());
-            Assert.Equal((double)litres, measured, precision: 9);
-        });
+                double measured = await RhinoHost.RunAsync((
+                    from graph in Definition.With<Capacity>(Garden.TreeFromList([litres * scale.PerLitre]))
+                    let units = new Grasshopper2.Parameters.Standard.UnitSystemPin()
+                    from pinned in DocumentEdit.Apply(graph.Document, ("Measure", "Capacity"),
+                        new DocumentEdit.Place(new ObjectSource.Instance(units), Eto.Drawing.PointF.Empty),
+                        new DocumentEdit.Assign(units, Garden.TreeFromList([new Grasshopper2.Parameters.Standard.UnitSystem(scale.System)])),
+                        new DocumentEdit.Change(new ObjectQuery.Ids(graph.Component.InstanceId), new ObjectChange.Pinned(units.InstanceId)))
+                    from solved in Solutions.Solve(graph.Document, SolutionMode.Headless)
+                    select Assert.Single(Definition.Output<double>(graph.Component).AllItems)).Bracket());
+                Assert.Equal(litres, measured, precision: 9);
+            });
 
     [Fact]
     public Task AWholeSolutionUsesOneOriginAcrossBranchesAndReturnsEachOffsetToItsOwnSite()
-        => Gen.Select(Gen.Int[-5000, 5000], Gen.Int[1, 1000], Gen.Int[1, 1000]).SampleAsync(static async (origin, rise, fall) => {
+        => Gen.Int[-5000, 5000].Select(Gen.Int[1, 1000], Gen.Int[1, 1000]).SampleAsync(static async (origin, rise, fall) => {
             Tree<int> values = Garden.TreeFromArrays([[origin, origin + rise], [origin - fall]]);
             Tree<int> offsets = await RhinoHost.RunAsync((
                 from graph in Definition.With<Offsets>(values)
@@ -227,16 +227,16 @@ public sealed class PortTests {
             Fault<RhinoReason> failure = Expect.FailedReason(declaration.Host(), RhinoReason.Missing);
             (Type owner, Expression<Func<Frame, int>> member) = Assert.IsType<(Type, Expression<Func<Frame, int>>)>(failure.Subject);
             Assert.Equal(typeof(Frame), owner);
-            Assert.Equal(nameof(Frame.Count), Assert.IsAssignableFrom<MemberExpression>(member.Body).Member.Name);
+            Assert.Equal(nameof(Frame.Count), Assert.IsType<MemberExpression>(member.Body, exactMatch: false).Member.Name);
         }).OnMainThread);
 
     [Fact]
     public Task ASequenceMemberCanDeclareRepeatedInputsWithoutChangingItsElementType()
         => RhinoHost.RunAsync(IO.lift(static () => {
             Hosted.Object declaration = Assert.IsType<Hosted.Object>(Hosting.Object<Stack<int>>());
-            Component component = Assert.IsAssignableFrom<Component>(Activator.CreateInstance(declaration.Host().ThrowIfFail().Host));
-            Assert.Collection(component.Parameters.Inputs, static input => Assert.IsAssignableFrom<IParameter<int>>(input),
-                static input => Assert.IsAssignableFrom<IParameter<int>>(input));
+            Component component = Assert.IsType<Component>(Activator.CreateInstance(declaration.Host().ThrowIfFail().Host), exactMatch: false);
+            Assert.Collection(component.Parameters.Inputs, static input => Assert.IsType<IParameter<int>>(input, exactMatch: false),
+                static input => Assert.IsType<IParameter<int>>(input, exactMatch: false));
         }).OnMainThread);
 
     [Fact]
@@ -244,7 +244,7 @@ public sealed class PortTests {
         => RhinoHost.RunAsync((
             from document in GrasshopperHost.Inert
             from digits in IO.lift(() => {
-                Component component = Assert.IsAssignableFrom<Component>(Activator.CreateInstance(GrasshopperIO.IO.ResolveType(OrderedDigits.Definition.Id)));
+                Component component = Assert.IsType<Component>(Activator.CreateInstance(GrasshopperIO.IO.ResolveType(OrderedDigits.Definition.Id)), exactMatch: false);
                 Assert.True(document.Objects.Add(component));
                 component.Parameters.Input(0).PersistentDataWeak = Garden.TreeFromList([2]);
                 component.Parameters.Input(1).PersistentDataWeak = Garden.TreeFromList([7]);

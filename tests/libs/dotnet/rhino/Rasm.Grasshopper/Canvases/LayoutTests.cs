@@ -11,7 +11,6 @@ using Grasshopper2.UI.Snap;
 using Grasshopper2.Undo;
 using Rasm.Grasshopper.Canvases;
 using Rasm.Grasshopper.Documents;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Xunit;
 
@@ -21,7 +20,7 @@ namespace Rasm.Grasshopper.Tests.Canvases;
 public sealed class LayoutTests {
     [Fact]
     public Task AJointAlignmentAndStackUsesVisualOrderAndUndoesInOneStep()
-        => Gen.Select(Gen.Int[1, 80], Gen.Int[-500, 500]).SampleAsync(static async (gap, origin) => {
+        => Gen.Int[1, 80].Select(Gen.Int[-500, 500]).SampleAsync(static async (gap, origin) => {
             PointF[] initial = [new(origin + 375, 196), new(origin, 72), new(origin + 159, 121)];
             await RhinoHost.RunAsync((
                 from graph in Relays(initial)
@@ -33,8 +32,8 @@ public sealed class LayoutTests {
                 from observed in IO.lift(() => {
                     Assert.Equal(bounds[1].Top, bounds[0].Top, precision: 3);
                     Assert.Equal(bounds[1].Top, bounds[2].Top, precision: 3);
-                    Assert.Equal((float)gap, bounds[2].Left - bounds[1].Right, precision: 3);
-                    Assert.Equal((float)gap, bounds[0].Left - bounds[2].Right, precision: 3);
+                    Assert.Equal(gap, bounds[2].Left - bounds[1].Right, precision: 3);
+                    Assert.Equal(gap, bounds[0].Left - bounds[2].Right, precision: 3);
                     Assert.True(repeated.Node.IsNone);
                     graph.Document.Undo.Undo();
                     Assert.Equal(initial, graph.Rows.Map(static row => row.Attributes.Pivot));
@@ -72,16 +71,16 @@ public sealed class LayoutTests {
     public Task SelectingAGroupAndOneOfItsMembersSnapsEachMemberOnceAndLeavesItsNeighbourAlone()
         => RhinoHost.RunAsync((
             from graph in Relays(new PointF(-19, 32), new PointF(56, -79), new PointF(127, 163))
-            let group = new GroupObject()
+            let container = new GroupObject()
             from grouped in IO.lift(() => {
-                Assert.True(graph.Document.Objects.Add(group));
-                group.AddContent(graph.Rows[0].InstanceId);
-                group.AddContent(graph.Rows[1].InstanceId);
+                Assert.True(graph.Document.Objects.Add(container));
+                container.AddContent(graph.Rows[0].InstanceId);
+                container.AddContent(graph.Rows[1].InstanceId);
             })
             let grid = new ObjectPlacement.Grid(SnapSpace.CreateOrthogonal(0, 0, 20, 30))
-            let moves = ObjectPlacement.Arranged(graph.Document, [group, graph.Rows[0]], [grid], SnappingSettings.Default)
+            let moves = ObjectPlacement.Arranged(graph.Document, [container, graph.Rows[0]], [grid], SnappingSettings.Default)
             from arranged in DocumentEdit.Apply(graph.Document, ("Snap", "Group"),
-                new DocumentEdit.Arrange(new ObjectQuery.Ids(group.InstanceId, graph.Rows[0].InstanceId), grid))
+                new DocumentEdit.Arrange(new ObjectQuery.Ids(container.InstanceId, graph.Rows[0].InstanceId), grid))
             from observed in IO.lift(() => {
                 Assert.Equal([graph.Rows[0].InstanceId, graph.Rows[1].InstanceId], moves.Map(static move => move.Object.InstanceId));
                 Assert.Equal([new PointF(-20, 30), new PointF(60, -90), new PointF(127, 163)], graph.Rows.Map(static row => row.Attributes.Pivot));

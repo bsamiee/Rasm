@@ -1,6 +1,7 @@
 using Eto.Drawing;
 using Grasshopper2.Components;
 using Grasshopper2.Data;
+using Grasshopper2.Doc;
 using Grasshopper2.Parameters;
 using Grasshopper2.Parameters.Special;
 using Grasshopper2.Undo;
@@ -10,6 +11,10 @@ using Rasm.RhinoCommon.Documents.Host;
 using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Documents;
+
+internal static class Wires {
+    internal static bool Connected(IParameter source, IParameter target) => source.Outputs.IndexOf(target.InstanceId) >= 0 && target.Inputs.IndexOf(source.InstanceId) >= 0;
+}
 
 [Collection(typeof(Grasshopper2PlugIn))]
 public sealed class WireTests {
@@ -21,17 +26,17 @@ public sealed class WireTests {
             let first = ports.Input(0)
             let second = ports.Input(1)
             from placed in DocumentEdit.Apply(graph.Document, ("Place", "Stock"), new DocumentEdit.Place(new ObjectSource.Value(17d), new PointF(-180, 0)))
-            let stock = Assert.IsAssignableFrom<IParameter<double>>(Assert.Single(placed.Placed))
+            let stock = Assert.IsType<IParameter<double>>(Assert.Single(placed.Placed), exactMatch: false)
             from connected in DocumentEdit.Apply(graph.Document, ("Wire", "Stock"), new DocumentEdit.Wire(new WireEdit.Connect(stock, first)))
             from sorted in DocumentEdit.Apply(graph.Document, ("Reverse", "Inputs"),
                 new DocumentEdit.Sides(graph.Component, new SideEdit.Order(Side.Input, port => port == second ? -1 : 1)))
             from solved in Solutions.Solve(graph.Document, SolutionMode.Headless)
             from observed in IO.lift(() => {
                 Assert.Same(second, ports.Input(0));
-                Assert.True(Connections.IsWhole(stock, ports.Input(1)));
+                Assert.True(Wires.Connected(stock, ports.Input(1)));
                 Assert.Equal(15d, Assert.Single(Definition.Output<double>(graph.Component).AllItems));
                 graph.Document.Undo.Undo();
-                Assert.True(Connections.IsWhole(stock, ports.Input(0)));
+                Assert.True(Wires.Connected(stock, ports.Input(0)));
                 graph.Document.Undo.Redo();
                 Assert.Same(first, ports.Input(1));
             }).OnMainThread
@@ -54,7 +59,7 @@ public sealed class WireTests {
             let middle = new Relay()
             let inserted = new Relay()
             from initial in IO.lift(() => {
-                Assert.All(new[] { a, b, middle, c, d }, row => Assert.True(document.Objects.Add(row)));
+                Assert.All([a, b, middle, c, d], row => Assert.True(document.Objects.Add(row)));
                 Assert.True(Connections.Connect(b, middle, ActionList.Empty));
                 Assert.True(Connections.Connect(a, middle, ActionList.Empty));
                 Assert.True(Connections.Connect(middle, d, ActionList.Empty));
@@ -63,13 +68,13 @@ public sealed class WireTests {
             from split in DocumentEdit.Apply(document, ("Insert", "Relay"), new DocumentEdit.Wire(new WireEdit.Insert(middle, side, inserted)))
             from observed in IO.lift(() => {
                 Assert.Same(inserted, Assert.Single(split.Placed));
-                (Relay left, Relay right) = side is Side.Input ? (inserted, middle) : (middle, inserted);
+                (Relay left, Relay right) = side switch { Side.Input => (inserted, middle), Side.Output => (middle, inserted) };
                 Assert.Equal([b.InstanceId, a.InstanceId], left.Inputs.Forwards);
                 Assert.Equal(right.InstanceId, Assert.Single(left.Outputs.Forwards));
                 Assert.Equal(left.InstanceId, Assert.Single(right.Inputs.Forwards));
                 Assert.Equal([d.InstanceId, c.InstanceId], right.Outputs.Forwards);
-                Assert.All(new[] { a, b }, row => Assert.True(Connections.IsWhole(row, left)));
-                Assert.All(new[] { c, d }, row => Assert.True(Connections.IsWhole(right, row)));
+                Assert.All([a, b], row => Assert.True(Wires.Connected(row, left)));
+                Assert.All([c, d], row => Assert.True(Wires.Connected(right, row)));
                 document.Undo.Undo();
                 Assert.Null(document.Objects.Find(inserted.InstanceId));
                 Assert.Equal([b.InstanceId, a.InstanceId], middle.Inputs.Forwards);
@@ -86,11 +91,11 @@ public sealed class WireTests {
             from placed in DocumentEdit.Apply(graph.Document, ("Place", "Stock"),
                 new DocumentEdit.Place(new ObjectSource.Value(21d), new PointF(-400, 0)),
                 new DocumentEdit.Place(new ObjectSource.Instance(relay), new PointF(-200, 0)))
-            let source = Assert.IsAssignableFrom<IParameter<double>>(placed.Placed[0])
+            let source = Assert.IsType<IParameter<double>>(placed.Placed[0], exactMatch: false)
             from connected in DocumentEdit.Apply(graph.Document, ("Wire", "Stock"),
                 new DocumentEdit.Wire(new WireEdit.Connect(source, relay)), new DocumentEdit.Wire(new WireEdit.Connect(relay, input)))
             from changed in DocumentEdit.Apply(graph.Document, ("Retype", "Stock"), new DocumentEdit.Wire(new WireEdit.Retype(relay)))
-            let typed = Assert.IsAssignableFrom<IParameter<double>>(Assert.Single(changed.Placed))
+            let typed = Assert.IsType<IParameter<double>>(Assert.Single(changed.Placed), exactMatch: false)
             from solved in Solutions.Solve(graph.Document, SolutionMode.Headless)
             from observed in IO.lift(() => {
                 Assert.Equal("stock", typed.UserName);
@@ -98,23 +103,24 @@ public sealed class WireTests {
                 Assert.Null(graph.Document.Objects.Find(relay.InstanceId));
                 graph.Document.Undo.Undo();
                 Relay original = Assert.IsType<Relay>(graph.Document.Objects.Find(relay.InstanceId));
-                Assert.True(Connections.IsWhole(source, original));
-                Assert.True(Connections.IsWhole(original, input));
+                Assert.True(Wires.Connected(source, original));
+                Assert.True(Wires.Connected(original, input));
                 graph.Document.Undo.Redo();
             }).OnMainThread
             from again in Solutions.Solve(graph.Document, SolutionMode.Headless)
             from result in IO.lift(() => Assert.Equal(18d, Assert.Single(Definition.Output<double>(graph.Component).AllItems)))
             select unit).Bracket());
 
-    public static TheoryData<Isolation, bool, bool> Cuts => new() {
-        { Isolation.Inputs, false, true },
-        { Isolation.Outputs, true, false },
-        { Isolation.Inputs | Isolation.Outputs, false, false },
-    };
+    public static TheoryData<IsolatedWires, bool, bool> Cuts
+        => new() {
+            { IsolatedWires.Inputs, false, true },
+            { IsolatedWires.Outputs, true, false },
+            { IsolatedWires.Inputs | IsolatedWires.Outputs, false, false },
+        };
 
     [Theory]
     [MemberData(nameof(Cuts))]
-    public Task IsolatingASelectionCutsOnlyTheRequestedBoundaryAndKeepsInternalWires(Isolation cut, bool incoming, bool outgoing)
+    public Task IsolatingASelectionCutsOnlyTheRequestedBoundaryAndKeepsInternalWires(IsolatedWires cut, bool incoming, bool outgoing)
         => RhinoHost.RunAsync((
             from document in GrasshopperHost.Inert
             let a = new Relay()
@@ -122,7 +128,7 @@ public sealed class WireTests {
             let c = new Relay()
             let d = new Relay()
             from initial in IO.lift(() => {
-                Assert.All(new[] { a, b, c, d }, row => Assert.True(document.Objects.Add(row)));
+                Assert.All([a, b, c, d], row => Assert.True(document.Objects.Add(row)));
                 Assert.True(Connections.Connect(a, b, ActionList.Empty));
                 Assert.True(Connections.Connect(b, c, ActionList.Empty));
                 Assert.True(Connections.Connect(c, d, ActionList.Empty));
@@ -130,14 +136,14 @@ public sealed class WireTests {
             from isolated in DocumentEdit.Apply(document, ("Isolate", "Pair"),
                 new DocumentEdit.Change(new ObjectQuery.Ids(c.InstanceId, b.InstanceId), new ObjectChange.Isolated(cut)))
             from observed in IO.lift(() => {
-                Assert.Equal(incoming, Connections.IsWhole(a, b));
-                Assert.True(Connections.IsWhole(b, c));
-                Assert.Equal(outgoing, Connections.IsWhole(c, d));
+                Assert.Equal(incoming, Wires.Connected(a, b));
+                Assert.True(Wires.Connected(b, c));
+                Assert.Equal(outgoing, Wires.Connected(c, d));
                 document.Undo.Undo();
-                Assert.True(Connections.IsWhole(a, b));
-                Assert.True(Connections.IsWhole(c, d));
+                Assert.True(Wires.Connected(a, b));
+                Assert.True(Wires.Connected(c, d));
                 document.Undo.Redo();
-                Assert.True(Connections.IsWhole(b, c));
+                Assert.True(Wires.Connected(b, c));
                 Assert.Equal(incoming, a.Outputs.Forwards.Any());
                 Assert.Equal(outgoing, d.Inputs.Forwards.Any());
             })

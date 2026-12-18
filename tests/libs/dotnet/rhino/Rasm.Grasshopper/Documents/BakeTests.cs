@@ -51,11 +51,12 @@ public sealed class BakeTests(Fixtures fixtures) {
             })
             select unit).Bracket().OnMainThread);
 
-    public static TheoryData<StashOverwriteMode, double[], BakeDataState[]> Reconciliation => new() {
-        { StashOverwriteMode.Overwrite, [31], [BakeDataState.Valid] },
-        { StashOverwriteMode.Skip, [13], [BakeDataState.Expired] },
-        { StashOverwriteMode.Sever, [13, 31], [BakeDataState.None, BakeDataState.Valid] },
-    };
+    public static TheoryData<StashOverwriteMode, double[], BakeDataState[]> Reconciliation
+        => new() {
+            { StashOverwriteMode.Overwrite, [31], [BakeDataState.Valid] },
+            { StashOverwriteMode.Skip, [13], [BakeDataState.Expired] },
+            { StashOverwriteMode.Sever, [13, 31], [BakeDataState.None, BakeDataState.Valid] },
+        };
 
     [Theory]
     [MemberData(nameof(Reconciliation))]
@@ -75,7 +76,7 @@ public sealed class BakeTests(Fixtures fixtures) {
                 Assert.Equal(states, points.Select(static point => BakeKey.HarvestFromObject(point, out _)));
                 Assert.Equal(id, points[0].Id);
                 Assert.Equal(mode is StashOverwriteMode.Skip ? [] : new[] { points[^1].Id }, written);
-                Assert.Equal(mode is StashOverwriteMode.Overwrite, written.Contains(id));
+                Assert.Equal(mode is StashOverwriteMode.Overwrite, written.Exists(item => item == id));
             })
             select unit));
 

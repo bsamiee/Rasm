@@ -1,4 +1,5 @@
 using Grasshopper2.Data;
+using Grasshopper2.Doc;
 using Grasshopper2.Parameters;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Documents;
@@ -10,7 +11,7 @@ using Xunit;
 namespace Rasm.Grasshopper.Tests.Components;
 
 internal sealed class SharedInput<T> : IDefined<ObjectDefinition> where T : notnull {
-    public static ObjectDefinition Definition { get; } = new ComponentDefinition(
+    static ObjectDefinition IDefined<ObjectDefinition>.Definition { get; } = new ComponentDefinition(
         new(0x2995d932, 0xfd55, 0x462e, 0x88, 0x59, 0xb8, 0xbc, 0x51, 0xc0, 0xab, 0x31),
         static (Once<T> value) => value.Value);
 }
@@ -24,10 +25,11 @@ internal sealed class Stations : IDefined<ObjectDefinition> {
 
 [Collection(typeof(Grasshopper2PlugIn))]
 public sealed class IterationTests {
-    public static TheoryData<Hosted, Access> VaryingInputs => new() {
-        { Hosting.Object<SharedInput<int>>(), Access.Item },
-        { Hosting.Object<SharedInput<Seq<int>>>(), Access.Twig },
-    };
+    public static TheoryData<Hosted, Access> VaryingInputs
+        => new() {
+            { Hosting.Object<SharedInput<int>>(), Access.Item },
+            { Hosting.Object<SharedInput<Seq<int>>>(), Access.Twig },
+        };
 
     [Theory]
     [MemberData(nameof(VaryingInputs), DisableDiscoveryEnumeration = true)]

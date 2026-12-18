@@ -46,7 +46,7 @@ public sealed class WidgetTests {
             from stored in IO.lift(() => graph.Document.Store(archive, FileContents.Objects)).OnMainThread
             from stream in use(() => new MemoryStream(GrasshopperIO.IO.WriteNodeToByteArray(archive, pathHint: null)))
             from reopened in new GrasshopperSource.Content(stream).Open(new Opening())
-            let restored = Assert.IsAssignableFrom<ModularComponent>(reopened.Objects.Find(graph.Component.InstanceId))
+            let restored = Assert.IsType<ModularComponent>(reopened.Objects.Find(graph.Component.InstanceId), exactMatch: false)
             from solved in Solutions.Solve(reopened, SolutionMode.Headless)
             from observed in IO.lift(() => {
                 Tree<double> output = Definition.Output<double>(restored);

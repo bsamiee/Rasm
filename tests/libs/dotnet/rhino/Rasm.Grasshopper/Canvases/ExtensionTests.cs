@@ -38,7 +38,7 @@ public sealed class ExtensionTests {
             let lit = canvas.SkinLit
             let dim = canvas.SkinDim
             let focus = canvas.FocusObject
-            let pair = SkinProperties.All.Where(static id => SkinProperties.Mode(id) == PropertyId.Lit && SkinProperties.KindOf(id) is PropertyType.Colour).Take(2).ToArray()
+            let pair = SkinProperties.All.Where(static id => SkinProperties.Mode(id) is PropertyId.Lit && SkinProperties.KindOf(id) is PropertyType.Colour).Take(2).ToArray()
             let theme = new GrasshopperTheme("Cycle") {
                 Skin = (id, _) => id == pair[0] ? Some(Binding.Inherit(pair[1])) : id == pair[1] ? Some(Binding.Inherit(pair[0])) : None,
             }

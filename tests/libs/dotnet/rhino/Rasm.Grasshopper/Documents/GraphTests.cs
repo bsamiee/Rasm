@@ -44,7 +44,7 @@ public sealed class GraphTests {
             let second = new Relay()
             let end = new Relay()
             from wired in IO.lift(() => {
-                Assert.All(new[] { start, first, second, end }, node => Assert.True(document.Objects.Add(node)));
+                Assert.All([start, first, second, end], node => Assert.True(document.Objects.Add(node)));
                 Assert.True(Connections.Connect(start, first, ActionList.Empty));
                 Assert.True(Connections.Connect(first, second, ActionList.Empty));
                 Assert.True(Connections.Connect(second, first, ActionList.Empty));
@@ -65,7 +65,7 @@ public sealed class GraphTests {
     public Task OneComponentEdgeRecoversBothPhysicalWiresAndExcludesTheOtherRecipient()
         => RhinoHost.RunAsync((
             from graph in Definition.With<Subtraction>()
-            let next = Assert.IsAssignableFrom<Grasshopper2.Components.Component>(Activator.CreateInstance(graph.Component.GetType()))
+            let next = Assert.IsType<Grasshopper2.Components.Component>(Activator.CreateInstance(graph.Component.GetType()), exactMatch: false)
             let output = graph.Component.Parameters.Output(0)
             let branch = new Relay()
             from wired in IO.lift(() => {
