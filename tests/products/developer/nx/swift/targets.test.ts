@@ -235,6 +235,7 @@ describe('targets of native and shader modules', () => {
             { hosted: true, host: 'metal' },
             { hosted: false, host: undefined },
         ]);
+        expect(graph.nodes['Shading']?.data.targets?.['test']?.cache).toBe(false);
     });
 });
 

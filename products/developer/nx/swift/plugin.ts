@@ -422,7 +422,7 @@ const plugin = Plugin({
                                         }),
                                         ...(analyzedContainers.some((c) => c.root === root) ? [] : [runTarget('swift', 'check', { dependsOn: [buildTarget], inputs: buildInputs, options: { runs: [] }, metadata: { description: `Checks ${title} by building its SwiftPM targets` } })]),
                                         ...Array.fromNullishOr(targets.find(({ type }) => type === 'test')).map(({ name: tested }) =>
-                                            runTarget('swift', 'test', { inputs: testInputs, options: { runs: [['swift', 'test', '--parallel', ...pin(scratch)]] }, metadata: { help: Plugin.help('swift test --help', '--filter', tested) } }),
+                                            runTarget('swift', 'test', { cache: targets.every(({ host }) => host === undefined), inputs: testInputs, options: { runs: [['swift', 'test', '--parallel', ...pin(scratch)]] }, metadata: { help: Plugin.help('swift test --help', '--filter', tested) } }),
                                         ),
                                     ]),
                               upgrade({
@@ -626,6 +626,7 @@ const plugin = Plugin({
                           const buildScope = scopeOf('build');
                           const checkScope = scopeOf('analyze');
                           const testScope = scopeOf('test', schemes.filter(Struct.get('tests')));
+                          const hostedSuites = testScope.packageMembers.flatMap((m) => ('type' in m && m.host !== undefined ? [{ member: m, host: m.host }] : []));
                           const archiveScope = scopeOf(
                               'archive',
                               schemes.filter(({ archive }) => archive !== undefined),
@@ -799,6 +800,7 @@ const plugin = Plugin({
                                   ? [
                                         runTarget('xcode', 'test', {
                                             ...xcodeRun,
+                                            cache: xcodeRun.cache && hostedSuites.length === 0,
                                             inputs: testInputs,
                                             ...(Array.isReadonlyArrayNonEmpty(compiling) && { dependsOn: compiling }),
                                             options: configureTests(defaults),
@@ -854,12 +856,11 @@ const plugin = Plugin({
                               })),
                               Option.getOrUndefined,
                           );
-                          const hostedSuites = defaults.length === 0 ? [] : testScope.packageMembers.flatMap((m) => ('type' in m && m.host !== undefined ? [{ member: m, host: m.host }] : []));
                           const compiled = [...generating, ...(released ? [buildTarget] : [])];
                           const hostedOutputs = resolvedOutput !== undefined && defaults.length > 0 && { outputs: Array.makeBy(defaults.length, (i) => `{options.results.${i}}`) };
                           return [
                               { file, root, name, technology: 'xcode', manifest: released && archived.length > 0 ? relative(root, file) : undefined, feed: feeds[0], buildFiles, targets, clean },
-                              ...hostedSuites.map(({ member, host }): ProjectPart => {
+                              ...(defaults.length === 0 ? [] : hostedSuites).map(({ member, host }): ProjectPart => {
                                   const reached = reach([member]);
                                   return {
                                       file,
