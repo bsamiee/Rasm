@@ -1032,7 +1032,6 @@ overrides:
   bun-ffi-structs@0.3.1>typescript:peer: ^5 || ^6
   colorjs.io: 0.7.1
   html-validate@11.29.0>vitest:peer: ^3.2.0 || ^4.0.1 || ^5.0.0 || ^5.2.0-0
-  node-domexception: npm:@nolyfill/domexception@1.0.28
   ppu-paddle-ocr@6.12.0>onnxruntime-node:peer: ^1.23.2 || ^1.33.0-0
   ppu-paddle-ocr@6.12.0>onnxruntime-web:peer: ^1.23.2 || ^1.33.0-0
   rimraf@5: 6.1.5
@@ -4678,9 +4677,6 @@ importers:
       '@adobe-uxp-types/uxp':
         specifier: 'catalog:'
         version: 0.1.4
-      '@effect/platform-node':
-        specifier: 'catalog:'
-        version: 4.2.1(effect@4.2.1(patch_hash=59c76d35bf28d09f9a24f6efe1ab9ad8a5fc563e447504478dcb4fa8d486730b))(redis@6.3.1(@opentelemetry/api@1.10.0))
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1(patch_hash=59c76d35bf28d09f9a24f6efe1ab9ad8a5fc563e447504478dcb4fa8d486730b))(vitest@5.2.0-beta.2)
@@ -9447,10 +9443,6 @@ packages:
 
   '@nodable/entities@3.1.0':
     resolution: {integrity: sha512-LsS/DjHr+uDM647Gru/cA8+J3a3HfhttwCKLyuoyN7yXTFCxKBtSgMQBvrW9yNPa2/zDRUNuGPaH5QUFoa4arQ==}
-
-  '@nolyfill/domexception@1.0.28':
-    resolution: {integrity: sha512-tlc/FcYIv5i8RYsl2iDil4A0gOihaas1R5jPcIC4Zw3GhjKsVilw90aHcVlhZPTBLGBzd379S+VcnsDjd9ChiA==}
-    engines: {node: '>=12.4.0'}
 
   '@nx/conformance@24.2.0-beta.6':
     resolution: {integrity: sha512-8i6oRHte/2K5pXEaum+fFQpSjLrHv8jV7c/kQq1pNbksOeS7E0idCPR04Pl9fMiETTtq0maEG/9MrKL980Z63g==}
@@ -14321,6 +14313,11 @@ packages:
     resolution: {integrity: sha512-NMPBRMJgiQHjbd8phG3Vebdx4kZ1H121rbl5IkMqeOsahptB9BKo/d7oJ3zTXqTgagn2bWlNSXkh0QUGM31RYg==}
     engines: {node: '>=18'}
 
+  node-domexception@1.0.0:
+    resolution: {integrity: sha512-/jKZoMpw0F8GRwl4/eLROPA3cfcXtLApP0QzLmUT/HuPCZWyB7IY9ZrMeKw2O/nFIqPQB3PVM9aYm0F312AXDQ==}
+    engines: {node: '>=10.5.0'}
+    deprecated: Use your platform's native DOMException instead
+
   node-fetch@3.3.2:
     resolution: {integrity: sha512-dRB78srN/l6gqWulah9SrxeYnxeddIG30+GOqK/9OlLVyLg3HPnr6SqOWTWOXKRwC2eGYCkZ59NNuSgvSrpgOA==}
     engines: {node: ^12.20.0 || ^14.13.1 || >=16.0.0}
@@ -18440,8 +18437,6 @@ snapshots:
 
   '@nodable/entities@3.1.0': {}
 
-  '@nolyfill/domexception@1.0.28': {}
-
   '@nx/conformance@24.2.0-beta.6(@nx/js@24.2.0-beta.6(@babel/traverse@7.29.14(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.0-beta.6(patch_hash=8e5d3fa0c1a5911c5447f49f826f9bddb7a726baaf3d01ab9a2656271ce086ad)(@typescript/typescript6@6.0.2))(supports-color@10.2.2))(esbuild@0.28.2)(nx@24.2.0-beta.6(patch_hash=8e5d3fa0c1a5911c5447f49f826f9bddb7a726baaf3d01ab9a2656271ce086ad)(@typescript/typescript6@6.0.2))':
     dependencies:
       '@nx/devkit': 24.2.0-beta.6(nx@24.2.0-beta.6(patch_hash=8e5d3fa0c1a5911c5447f49f826f9bddb7a726baaf3d01ab9a2656271ce086ad)(@typescript/typescript6@6.0.2))
@@ -22308,7 +22303,7 @@ snapshots:
 
   fetch-blob@3.2.0:
     dependencies:
-      node-domexception: '@nolyfill/domexception@1.0.28'
+      node-domexception: 1.0.0
       web-streams-polyfill: 3.3.3
 
   fflate@0.8.3: {}
@@ -23206,6 +23201,8 @@ snapshots:
   negotiator@1.1.0:
     dependencies:
       content-type: 2.1.0
+
+  node-domexception@1.0.0: {}
 
   node-fetch@3.3.2:
     dependencies:

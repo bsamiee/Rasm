@@ -406,7 +406,6 @@ catalog:
 
     # --- [TRANSITIVE]
 
-    node-domexception: npm:@nolyfill/domexception@1.0.28 # Platform DOMException in place of the deprecated polyfill fetch-blob pulls under gaxios
     rimraf: 6.1.5 # Current glob under the rimraf 5 that @confluentinc/schemaregistry and @libpdf/core pull with a deprecated glob 10
     yuku: 0.30.2 # One parser and analyzer package in place of the deprecated yuku-* 0.19 packages unplugin-macros depends on
 
@@ -533,7 +532,6 @@ overrides:
     'bun-ffi-structs@0.3.1>typescript:peer': '^5 || ^6' # Its declarations type-check with the catalog's TypeScript 6 compiler alias
     colorjs.io: 'catalog:' # Single patched colorjs.io copy across transitive deps (stylelint-gamut)
     'html-validate@11.29.0>vitest:peer': '^3.2.0 || ^4.0.1 || ^5.0.0 || ^5.2.0-0' # Admit the Vitest 5.2 beta used by the validator tests
-    node-domexception: 'catalog:'
     'ppu-paddle-ocr@6.12.0>onnxruntime-node:peer': '^1.23.2 || ^1.33.0-0' # Admit the catalog's ONNX Runtime dev build
     'ppu-paddle-ocr@6.12.0>onnxruntime-web:peer': '^1.23.2 || ^1.33.0-0'
     rimraf@5: 'catalog:'
