@@ -163,10 +163,11 @@ internal sealed record DarkroomState(
         => session switch {
             _ when session.Panel == PanelState.Closed || session.Hidden || MorningWall || session.Tool == DarkroomInterface.Files
                 || StripLayout.Of(session).IsNone || HasWordsPill(session) => None,
-            _ when View.Wall is WallState.Every => Some<StripContent>(new StripContent.Looks()),
+            _ when View.Wall is WallState.Every && (session.Tool == DarkroomInterface.Picture || session.Tool == DarkroomInterface.Views)
+                => Some<StripContent>(new StripContent.Looks()),
             _ when Run.Running || Run.Paused => Some<StripContent>(new StripContent.Night()),
             _ when session.Tool == DarkroomInterface.Views => Some<StripContent>(new StripContent.Views()),
-            _ when Picture.Frame.IsNone => None,
+            _ when session.Tool != DarkroomInterface.Picture || Picture.Frame.IsNone => None,
             _ when View.Held<PictureTool.Stops>().IsSome => Some<StripContent>(new StripContent.Levels()),
             _ when View.ViewsStrip => Some<StripContent>(new StripContent.Views()),
             _ => Some(PictureStrip),

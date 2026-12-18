@@ -31,6 +31,7 @@ internal static class DarkroomPanes {
     internal static Func<string, Option<Icon>> IconFor { get; } =
         memoUnsafe(static (string name) => Icon.Embedded(typeof(DarkroomPanes).Assembly, name).ToOption());
     private static readonly StyleRole s_tile = new();
+    private static readonly StyleRole s_restore = new(s_tile);
     private static readonly StyleRole s_words = new();
     private static readonly StyleRole s_veil = new();
     private static readonly Look s_backdrop = new(s_veil) {
@@ -41,6 +42,7 @@ internal static class DarkroomPanes {
         })]),
     };
     private static readonly ColorValue s_ink = new ColorValue.Ink(Ink.Strong);
+    private static readonly ViewStyle s_pointed = new() { Opacity = Fraction.MaxValue, Strokes = Seq(new Stroke(s_ink)) };
     internal static Backdrop.Blur Glass { get; } = new(new Metric.Points(32f)) {
         Saturation = 0.82d,
         Filters = [Filter.Css.Validated(FilterFunction.Brightness, 1.14f).ThrowIfFail()],
@@ -59,10 +61,11 @@ internal static class DarkroomPanes {
             Lengths = [(StyleLength.Radius, new Metric.Points(4f)), (StyleLength.Stroke, new Metric.Points(1f))],
             States = [
                 (StyleState.Chosen, new ViewStyle { Strokes = Seq(new Stroke(s_ink with { Alpha = Fraction.Create(0.65f) })) }),
-                (StyleState.Hovered, new ViewStyle { Strokes = Seq(new Stroke(s_ink)) }),
-                (StyleState.Disabled, new ViewStyle { Opacity = Fraction.Create(0.42f) }),
+                (StyleState.Hovered, s_pointed),
+                (StyleState.Focused, s_pointed),
             ],
         }),
+        (s_restore, new ViewStyle { Opacity = Fraction.Create(0.4f) }),
         (s_words, Frost with {
             Lengths = [(StyleLength.Radius, new Metric.Points(4f)), (StyleLength.Inset, Gap.Inner), (StyleLength.Gap, Gap.Inner)],
             Within = [(StyleRole.Button, ViewStyle.Unpainted with {
@@ -238,7 +241,7 @@ internal static class DarkroomPanes {
 
     private static View Rail(DarkroomState room, CultureInfo culture, SessionView session, SolvedTheme theme) {
         Option<IO<Unit>> toggle = session.Hidden || room.Picture.Frame.IsSome ? Some(ToggleBare(room.Document)) : None;
-        View bare = Button("Bare", DarkroomWords.Write(culture, "Rail.Bare"), toggle, []);
+        View bare = Button("Bare", DarkroomWords.Write(culture, session.Hidden ? "Rail.ShowControls" : "Rail.Bare"), toggle, []);
         View Tool<TTool>(string icon, string label, TTool tool) where TTool : PictureTool
             => Button(icon, DarkroomWords.Write(culture, label),
                 room.Picture.Frame.Map(_ => DarkroomPanel.Interface.Show(room.Document).Bind(shown =>
@@ -249,13 +252,13 @@ internal static class DarkroomPanes {
             Tool("Light", "Rail.Light", new PictureTool.Light()),
             Tool("Compare", "Rail.Compare", new PictureTool.Compare(new FrameKey.Line(s_divider), new CompareSide.Plain())),
             Tool("Levels", "Rail.Stops", new PictureTool.Stops()),
-            Tool("Picture", "Rail.Layers", new PictureTool.Layers()),
+            Tool("Layers", "Rail.Layers", new PictureTool.Layers()),
             Tool("Frame", "Rail.Frame", new PictureTool.Frame(new FrameRatio.Whole())),
         ];
         float separation = 2f * theme.Points(Gap.Inner) + 4f;
         Operation<DarkroomState> render = EffectRows.RenderAction(room, culture);
         return session.Hidden
-            ? new View.Layers(bare with { Style = bare.Style with { Opacity = Fraction.Create(0.4f) } }) {
+            ? new View.Layers(bare with { Style = bare.Style with { Role = s_restore } }) {
                 Align = UnitPoint.Bottom,
                 BoxSizing = new BoxSizing(Sizing.Content, new Sizing.Fixed(new Metric.Points(
                     (tools.Count + 2) * theme.Control + (tools.Count - 1) * theme.Points(Gap.Inner) + 2f * separation))),

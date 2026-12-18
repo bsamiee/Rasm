@@ -54,20 +54,21 @@ internal sealed record StripLayout(float Width, float Scale, float Height, float
 
     public Metric Margin(SolvedTheme theme) => new Metric.Points(float.Max(0f, Bottom - theme.Points(Gap.Float)));
 
-    public CollectionView<T> Framed<T>(CollectionView<T> collection, bool ends) where T : notnull
-        => collection.Items.Value.Map(static items => items.Count).IfNone(0) switch {
-            > 30 and var count => Framed(collection, count, 1f, ends),
-            var count => Framed(collection, count, 3f, ends),
-        };
-
     public Option<SKSizeI> Rendered(DarkroomState room, int count)
         => room.Picture.Frame.Map(static graded => graded.Camera.Pixels)
             .Filter(static pixels => pixels is { Width: > 0, Height: > 0 })
             .Map(pixels => (Width: (count > 20 ? 1f : Scale) * Chosen, Aspect: (float)pixels.Height / pixels.Width))
             .Map(static sized => new SKSizeI(int.CreateSaturating(float.Ceiling(sized.Width)), int.CreateSaturating(float.Ceiling(sized.Width * sized.Aspect))));
 
-    private CollectionView<T> Framed<T>(CollectionView<T> collection, int count, float spacing, bool ends) where T : notnull
-        => collection with {
+    public CollectionView<T> Framed<T>(CollectionView<T> collection, bool ends) where T : notnull {
+        Seq<T> items = collection.Items.Value.IfNone([]);
+        float spacing = items.Count > 30 ? 1f : 3f;
+        bool selected = collection.Chosen.Bind(static choice => choice.Value).Bind(static selection => selection.Lead).Exists(Contains);
+        float room = ends
+            ? float.Min(Available - 2f * End, (selected ? Chosen : Rest + (collection.Hover.Exists(Contains) ? Hovered : 0f))
+                + int.Max(0, items.Count - 1) * (Rest + spacing))
+            : Available;
+        return collection with {
             Arrangement = new Arrangement.Frames {
                 Height = DarkroomInterface.Fixed(Height),
                 Rest = DarkroomInterface.Fixed(Rest) with { Limits = new Limits(new Metric.Points(1f), None) },
@@ -78,11 +79,11 @@ internal sealed record StripLayout(float Width, float Scale, float Height, float
                 Spacing = new Metric.Points(spacing),
                 CaptionMin = new Metric.Points(44f),
             },
-            BoxSizing = new BoxSizing(DarkroomInterface.Fixed(float.Max(1f, ends
-                ? float.Min(Available - 2f * End, (collection.Chosen.Bind(static choice => choice.Value).Bind(static selection => selection.Lead).IsSome ? Chosen : Rest)
-                    + int.Max(0, count - 1) * (Rest + spacing))
-                : Available)), Sizing.Content),
+            BoxSizing = new BoxSizing(DarkroomInterface.Fixed(float.Max(1f, room)), Sizing.Content),
         };
+
+        bool Contains(Key key) => items.Exists(item => collection.Identity(item) == key);
+    }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
