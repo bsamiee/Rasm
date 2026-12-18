@@ -6,6 +6,7 @@ using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.RhinoCommon.Widgets;
+using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.Traversals;
 using Rasm.UI.Editing;
 using Rasm.UI.Interfaces;
@@ -19,6 +20,7 @@ namespace Rasm.RhinoCommon.UI;
 
 public sealed record RhinoInterface<TState>(Type Identity, Interface<TState> Interface, Func<RhinoDoc, StateSource<TState>> State) where TState : notnull {
     public Func<WidgetState<TState>, Widget> Model { get; init; } = static _ => Widget.Empty;
+    public WidgetNeeds ModelRequirements { get; init; }
     public Func<RhinoView, bool> Viewports { get; init; } = static _ => true;
     public bool PointerDepth { get; init; }
     public required TimeProvider Clock { get; init; }

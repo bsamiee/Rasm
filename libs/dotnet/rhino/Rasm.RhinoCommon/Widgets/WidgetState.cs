@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Linq.Expressions;
+using NodaTime;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
@@ -51,6 +52,21 @@ internal sealed class WidgetHistory {
     }
 }
 
+internal sealed class WidgetMotion(HashMap<Key, object> prior) {
+    internal HashMap<Key, object> Channels { get; private set; }
+    internal bool Moving { get; private set; }
+
+    internal T Sample<T>(Key key, T target, Duration now, TimingCurve curve) where T : notnull, IInterpolated<T> {
+        Morph<T> motion = curve is TimingCurve.Instant
+            ? new(target, target, now, curve)
+            : prior.Find(key).Bind(static held => Optional(held as Morph<T>))
+                .Map(held => held.Retargeted(target, now, curve)).IfNone(() => new Morph<T>(target, target, now, curve));
+        Channels = Channels.AddOrUpdate(key, motion);
+        Moving |= !motion.From.Equals(motion.To) && !motion.Settled(now);
+        return motion.At(now);
+    }
+}
+
 public sealed record WidgetState<TState> where TState : notnull {
 
     // --- [STATE]
@@ -68,6 +84,8 @@ public sealed record WidgetState<TState> where TState : notnull {
     internal WidgetState(Snapshot<TState> snapshot, Func<Commit<TState>, IO<Unit>> write, RhinoDoc document, DocumentUnits units, Option<SolvedTheme> theme,
         Option<Key> hovered, Option<SessionView> session, WidgetHistory history, Shaping shaping)
         : this(new Rooted(snapshot, write), document, units, theme, hovered, session, history, shaping, Atom((State: false, Pointer: PointerObservation.None))) { }
+
+    internal WidgetMotion Transitions { get; init; } = new(default);
 
     public Option<Key> Hovered { get; }
 
@@ -101,6 +119,10 @@ public sealed record WidgetState<TState> where TState : notnull {
     public Option<SolvedTheme> Theme { get; }
 
     public Shaping Shaping => Theme.Map(static theme => theme.Host.Shaping).IfNone(_shaping);
+
+    /// <summary>Samples an interpolated value for both drawing and input. The key identifies the value across widget frames.</summary>
+    public T Sampled<T>(Key key, T target, Duration now, TimingCurve curve) where T : notnull, IInterpolated<T>
+        => Transitions.Sample(_scope.Keyed(key), target, now, curve);
 
     public double Width(string text, double size, Font.FontWeight weight)
         => Width(text, size, new WidgetStyle { Weight = weight });
@@ -175,11 +197,11 @@ public sealed record WidgetState<TState> where TState : notnull {
                 state => read(state).At(index),
                 (state, item) => write(state, read(state).Map((held, at) => at == index ? item : held).Strict()),
                 Some<Key>(new Key.Ordinal((uint)index))),
-            Document, Units, Theme, Hovered, Session, _history, _shaping, _seen) { Inspecting = Inspecting, Pointer = Pointer });
+            Document, Units, Theme, Hovered, Session, _history, _shaping, _seen) { Inspecting = Inspecting, Pointer = Pointer, Transitions = Transitions });
 
     public WidgetState<TInner> Under<TInner>(Func<TState, Option<TInner>> read, Func<TState, TInner, Fin<TState>> write) where TInner : notnull
         => new(new WidgetState<TInner>.Lifted<TState>(_scope, read, write, None), Document, Units, Theme, Hovered, Session, _history, _shaping, _seen) {
-            Inspecting = Inspecting, Pointer = Pointer,
+            Inspecting = Inspecting, Pointer = Pointer, Transitions = Transitions,
         };
 
     // --- [SCOPES]

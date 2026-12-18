@@ -54,7 +54,7 @@ internal sealed unsafe class WidgetPeer<TState>(
     internal ShownWidget Widget
         => new(Native.Call<BoundingBox>(typeof(TState), (session, bounds) => HostNative.rhino_display_list_bounds_read(session, _handle.Value, bounds)), WidgetNeeds.None) {
             Handle = _handle.Value,
-            Targets = defined.Map(static held => held.Widget.Targets(ScalarScope.Still)),
+            Targets = Shown.Map(static held => held.Targets),
             Pressed = (doc, _, _) => Native.Call<Unit>(typeof(TState), (session, _) => HostNative.rhino_display_list_drag(session, _handle.Value, doc.RuntimeSerialNumber))
                 | @catch(Declined, static _ => unitIO),
         };

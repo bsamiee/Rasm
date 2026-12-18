@@ -57,7 +57,7 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
            from controls in atomIO(HashMap<(Key Pane, Key Control), SKRect>())
            from view in atomIO(Option<SessionView>.None)
            from opened in atomIO(Option<ViewportPaneHost>.None)
-           from model in new WidgetDefinition<TState>(declared.Model)
+           from model in new WidgetDefinition<TState>(declared.Model) { Requirements = declared.ModelRequirements }
                .Show(new WidgetSource<TState>.State(state, new WidgetHost.Overlay { Document = Some(doc), Viewports = Some(declared.Viewports) }) {
                    Hovered = hover,
                    Theme = theme,

@@ -169,6 +169,8 @@ internal sealed unsafe class DisplayList {
 
     public ReadOnlyMemory<double> Values => _values.Held;
 
+    internal HashMap<Key, Point3d> Targets { get; private set; }
+
     internal Option<Key> Hovered(uint part)
         => part < _laid.Count ? _laid[(int)part].Part.HoverKey : None;
 
@@ -190,6 +192,7 @@ internal sealed unsafe class DisplayList {
         _controls = controls;
         _angles = doc.DimStyles.Current.AngleFormat;
         _culture = environment.Culture;
+        Targets = widget.Targets(ScalarScope.Still);
         Lay(widget, WidgetStyleSheet.Base.Combine(widget.StyleSheet).Combine(presence.StyleSheet));
         Write(widget, presence, host, stated, environment, image);
         return _faults.Count is 0 ? unit : Error.Many(toSeq(_faults));

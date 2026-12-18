@@ -1,4 +1,5 @@
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -193,6 +194,8 @@ public sealed record ShownWidget(IO<BoundingBox> Bounds, WidgetNeeds Unserved) {
 public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> Of) where TState : notnull {
     public Seq<Command<TState>> Commands { get; init; }
     public bool TracksViewport { get; init; }
+    /// <summary>Host capabilities required by widgets that may arrive after the initial frame.</summary>
+    public WidgetNeeds Requirements { get; init; }
     public Option<(TimingCurve Leave, Func<TState, TState, Widget> Draw)> Echo { get; init; }
     public Option<Func<WidgetState<TState>, Transform, RhinoViewport, Widget>> Transforming { get; init; }
 
@@ -220,6 +223,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
            from pictures in atomIO(Seq<CameraPicture>())
            from menus in atomIO(Widget.Empty.Menus)
            from history in IO.lift(static () => new WidgetHistory())
+           from channels in atomIO(HashMap<Key, object>())
            from shaping in Scopes.Acquired(IO.lift(static () => new Shaping()))
            from hosting in atomIO(Option<SolvedTheme>.None)
            from window in IO.lift(() => Optional<Eto.Forms.Control>(RhinoEtoApp.MainWindowForDocument(document))).OnMainThread
@@ -228,13 +232,17 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                                                           select unit)
            from tracked in history.Watch(document)
            let refreshed = IO.lift(() => refresh.Value).Bind(static held => held)
+           let redraw = source.Host is WidgetHost.Overlay or WidgetHost.Drawn ? (Redraw)new Redraw.Overlays() : new Redraw.AllViews()
+           from tick in MainLoop.Mailbox<Unit, Unit>(_ => Commits.Drawn(document, redraw, refreshed))
            from transient in atomIO(Widget.Empty)
            from motion in atomIO(Option<(RhinoViewport View, Transform Motion)>.None)
            from inspection in source.InspectionKey.Traverse(key => Inspect(document, key, source.Inspecting)).As()
            from echoed in Echo.Traverse(echo => Witness(store, transient, document, echo.Leave, echo.Draw)).As()
            from moving in (source.Host is WidgetHost.Overlay overlay && Transforming.IsSome ? overlay.Owner : None)
                .Map(owner => Following(document, owner, motion)).IfNone(unitIO)
-           let defined = from held in Defined(source, document, store, history, shaping, hosting, (made, running, retired), refreshed)
+           let defined = from prior in channels.ValueIO
+                         from held in Defined(source, document, store, history, shaping, hosting, new WidgetMotion(prior), (made, running, retired), refreshed)
+                         from animated in channels.SwapIO(_ => held.State.Transitions.Channels)
                          from captured in pictures.SwapIO(_ => held.Widget.Pictures)
                          from opened in menus.SwapIO(_ => held.Widget.Menus)
                          let displayed = from frame in motion.Value
@@ -242,9 +250,10 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                                          where !held.State.Targets.IsEmpty
                                          select draw(held.State, frame.Motion, frame.View)
                          from followed in pointing.SwapIO(_ => held.State.PointerObserved)
+                         from advanced in when(held.State.Transitions.Moving, tick(unit, unit)).As()
                          select (Widget: displayed.IfNone(() => held.Widget + transient.Value), held.State)
            from first in defined
-           let needs = source.Host.Needs(first.Widget, source.Responses.GripsDeleted.IsSome)
+           let needs = Requirements | source.Host.Needs(first.Widget, source.Responses.GripsDeleted.IsSome)
            from hosted in Native.Available && (needs is not WidgetNeeds.None || source.Host is WidgetHost.Drawn)
                ? DisplayList.Open(source, document, defined)
                : source.Host switch {
@@ -292,6 +301,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
         WidgetHistory history,
         Shaping shaping,
         Atom<Option<SolvedTheme>> hosting,
+        WidgetMotion transitions,
         (Atom<HashMap<object, (Seq<GeometryBase> Shapes, Widget Preview)>> Made, Atom<HashMap<object, ForkIO<Unit>>> Running, Atom<Seq<GeometryBase>> Retired) builds,
         IO<Unit> refreshed)
         => from snapshot in store.Now
@@ -303,11 +313,12 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
            from inspecting in source.Inspecting.ValueIO
            from session in source.Session.ValueIO
            let state = new WidgetState<TState>(snapshot, source.Source.Write, document, units, interfaced | hosted, hovered, session, history, shaping) {
-               Inspecting = inspecting, Pointer = pointer,
+               Inspecting = inspecting, Pointer = pointer, Transitions = transitions,
            }
            let widget = snapshot.Targets.IsEmpty ? Widget.Empty : Of(state)
            from resolved in Built(widget, units.Tolerances, builds, refreshed)
-           select (Pressed(resolved, source.Held), state);
+           let drawn = Pressed(resolved, source.Held)
+           select (drawn with { Parts = drawn.Parts.Strict() }, state);
 
     private static IO<Unit> Observed(WidgetSource<TState>.State source, MouseEvent mouse) {
         Option<Guid> viewport = Optional(mouse.Args.View).Map(static view => view.ActiveViewportID);

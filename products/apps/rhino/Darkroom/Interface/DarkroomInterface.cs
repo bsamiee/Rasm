@@ -4,6 +4,7 @@ using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Views;
+using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.UI;
 using Rasm.UI.Accessibility;
 using Rasm.UI.Controls;
@@ -263,7 +264,9 @@ internal static class DarkroomInterface {
 [Guid("4ec27339-5b71-4c7e-91f0-86a34cf050d3")]
 public sealed class DarkroomPanel(RhinoDoc document) : DefinedPanel<DarkroomPanel>(document), IDefined<HostView.Panel> {
     internal static RhinoInterface<DarkroomState> Interface { get; } =
-        new(typeof(DarkroomPanel), DarkroomInterface.Definition, DarkroomState.Of) { Clock = DarkroomPlugIn.Clock, Model = DarkroomModel.Of };
+        new(typeof(DarkroomPanel), DarkroomInterface.Definition, DarkroomState.Of) {
+            Clock = DarkroomPlugIn.Clock, Model = DarkroomModel.Of, ModelRequirements = WidgetNeeds.Keys,
+        };
 
     public static HostView.Panel Definition { get; } = Interface.Panel with {
         Presentation = Interface.Panel.Presentation with { Name = nameof(Darkroom), Caption = nameof(Darkroom) },
