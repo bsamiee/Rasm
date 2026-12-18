@@ -7,10 +7,9 @@ use hayro_syntax::object::{self, Array, Dict, Name};
 use kurbo::{Affine, Point, Rect, Shape, Vec2};
 use lopdf::{Dictionary, Object, StringFormat, decode_text_string, dictionary, text_string};
 use rasm_drawing::pages::{self, Page, Scale, Viewport};
-use uom::si::area::square_meter;
 use uom::si::f64::Length;
-use uom::si::length::{meter, point_computer};
-use uom::si::{Unit as _, ratio};
+use uom::si::length::{Units, point_computer};
+use uom::si::ratio::ratio;
 use uom::str::ParseQuantityError;
 use validated::Validated;
 
@@ -38,12 +37,7 @@ pub fn measures(document: &Document, index: usize) -> Result<Vec<Measure>, PdfEr
     let axis = |formats: Array<'_>| {
         let format = formats.iter::<Dict<'_>>().next()?;
         let factor = format.get::<f64>(keys::C).filter(|factor| factor.is_normal())?;
-        Some(text(format.get::<object::String<'_>>(keys::U)?).and_then(|label| {
-            format!("1 {label}")
-                .parse::<Length>()
-                .map(|unit| (factor, unit))
-                .map_err(|(ParseQuantityError::NoSeparator | ParseQuantityError::ValueParseError | ParseQuantityError::UnknownUnit)| PdfError::Named { name: label, refusal: Refusal::Unit })
-        }))
+        Some(text(format.get::<object::String<'_>>(keys::U)?).and_then(|label| unit_length(&label).map(|unit| (factor, unit))))
     };
     let page = crate::page(document, index)?;
     let (frame, _) = crate::frame(page);
@@ -69,7 +63,7 @@ pub fn measures(document: &Document, index: usize) -> Result<Vec<Measure>, PdfEr
                         match (vertical, stated) {
                             (None, _) => horizontal,
                             (Some((factor, _)), Some(conversion)) => factor * conversion,
-                            (Some((factor, scale)), None) => factor * (scale / unit).get::<ratio::ratio>(),
+                            (Some((factor, scale)), None) => factor * (scale / unit).get::<ratio>(),
                         },
                         unit,
                     )
@@ -95,10 +89,16 @@ pub fn measures(document: &Document, index: usize) -> Result<Vec<Measure>, PdfEr
 #[must_use]
 pub fn locate(measures: &[Measure], point: Point) -> Option<&Measure> { measures.iter().rfind(|measure| measure.area.contains(point)) }
 
-pub(crate) fn write<I>(structure: &mut lopdf::Document, pages: I) -> Result<(), PdfError>
+pub(crate) fn write<I>(structure: &mut lopdf::Document, pages: I, selected: Units) -> Result<(), PdfError>
 where I: IntoIterator<Item: Borrow<Page>> {
-    let unit = meter::abbreviation();
+    let (short, full) = (selected.abbreviation(), selected.singular());
+    let measured = unit_length(full)?;
+    let unit = match unit_length(short) {
+        Ok(length) if length == measured => short,
+        _ => full,
+    };
     let formats = |label: &str, factor: f64| Object::from(vec![Object::from(dictionary! { keys::U => text_string(label), keys::C => factor })]);
+    let area = formats(&format!("{unit}²"), 1.0);
     let numbers = |values: &[f64]| Object::from(values.iter().copied().map(Object::from).collect::<Vec<_>>());
     let ordered = |sign: f64, low: f64, high: f64| match sign {
         ..0.0 => [high, low],
@@ -107,14 +107,15 @@ where I: IntoIterator<Item: Borrow<Page>> {
     let sheets = structure.page_iter().collect::<Vec<_>>();
     iter::zip(sheets, pages).try_for_each(|(id, page)| {
         let Page { size, unit: length, viewports, .. } = page.borrow();
-        let (user, meters) = (Affine::FLIP_Y.then_translate(Vec2::new(0.0, size.height)).then_scale(length.get::<point_computer>()), length.get::<meter>());
+        let user = Affine::FLIP_Y.then_translate(Vec2::new(0.0, size.height)).then_scale(length.get::<point_computer>());
+        let scale = (**length / measured).get::<ratio>();
         let entries = viewports
             .iter()
             .map(|viewport| {
                 let Viewport { boundary, scale: Scale { paper, model }, .. } = viewport;
                 let placed = user * *pages::affine(viewport)?;
                 let [xx, yx, xy, yy, _, _] = placed.inverse().as_coeffs();
-                let (horizontal, vertical) = (xx.hypot(yx) * meters, xy.hypot(yy) * meters);
+                let (horizontal, vertical) = (xx.hypot(yx) * scale, xy.hypot(yy) * scale);
                 let Rect { x0, y0, x1, y1 } = user.transform_rect_bbox(boundary.as_ref().map_or_else(|| size.to_rect(), Shape::bounding_box));
                 let ([left, right], [bottom, top]) = (ordered(xx, x0, x1), ordered(yy, y0, y1));
                 let origin = placed * Point::ORIGIN;
@@ -127,7 +128,7 @@ where I: IntoIterator<Item: Borrow<Page>> {
                             (keys::R, text_string(&format!("{paper}:{model}"))),
                             (keys::X, formats(unit, horizontal)),
                             (keys::D, formats(unit, 1.0)),
-                            (keys::A, formats(square_meter::abbreviation(), 1.0)),
+                            (keys::A, area.clone()),
                             (keys::O, numbers(&[origin.x, origin.y])),
                         ],
                         distinct.into_iter().flatten(),
@@ -141,4 +142,10 @@ where I: IntoIterator<Item: Borrow<Page>> {
             entries => structure.get_dictionary_mut(id).map(|sheet| sheet.set(keys::VP, entries)).map_err(PdfError::from),
         }
     })
+}
+
+fn unit_length(label: &str) -> Result<Length, PdfError> {
+    format!("1 {label}")
+        .parse()
+        .map_err(|(ParseQuantityError::NoSeparator | ParseQuantityError::ValueParseError | ParseQuantityError::UnknownUnit)| PdfError::Named { name: Arc::from(label), refusal: Refusal::Unit })
 }

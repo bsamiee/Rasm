@@ -26,7 +26,7 @@ use pdf_oxide::compliance::validate_pdf_x;
 use rasm_drawing::pages::{self, Destination, Page};
 use rasm_drawing::{Resolution, Visibility};
 use typed_floats::tf64::StrictlyPositiveFinite;
-use uom::si::length::point_computer;
+use uom::si::length::{Units, point_computer};
 use validated::Validated;
 
 use self::content::Drawing;
@@ -45,6 +45,7 @@ pub struct Options {
     pub created: ZonedDateTime,
     pub standards: Standards = Standards { .. },
     pub navigation: Navigation = Navigation { .. },
+    pub measurement_unit: Units = Units::meter,
     pub attachments: Vec<EmbeddedFile> = Vec::new(),
     pub fonts: Arc<Database>,
     pub resolution: Option<Resolution> = None,
@@ -174,7 +175,7 @@ fn closed<'page>(authored: krilla::Document, sheets: impl IntoIterator<Item = &'
     let mut structure = lopdf::Document::load_mem(&authored.finish()?)?;
     standards::close(&mut structure, &options.standards)?;
     groups.iter().any(|layers| !layers.is_empty()).then(|| layers::bind(&mut structure, groups, &options.application)).transpose()?;
-    measurement::write(&mut structure, sheets.clone())?;
+    measurement::write(&mut structure, sheets.clone(), options.measurement_unit)?;
     navigation::write(&mut structure, &options.navigation)?;
     let identifiers = structure.page_iter().collect::<Vec<_>>();
     iter::zip(identifiers, sheets).try_for_each(|(identifier, sheet)| {

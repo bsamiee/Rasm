@@ -9,9 +9,11 @@ use linesweeper::FillRule;
 use lopdf::{Object, dictionary, text_string};
 use rasm_drawing::pages::{Layer, Page, Scale, Viewport};
 use rasm_drawing::{Placement, Region};
-use rasm_pdf::{Document, Measure, PdfError, Refusal, Subject, author, locate, measures};
+use rasm_pdf::{Document, Measure, Options, PdfError, Refusal, Subject, author, locate, measures};
+use rstest::rstest;
 use uom::si::f64::Length;
-use uom::si::length::{meter, point_computer};
+use uom::si::length::{Units, foot, meter, point_computer};
+use uom::si::ratio::ratio;
 
 use super::extraction::raw_pdf;
 use crate::{Failure, Missing, TOLERANCE, base_options, point_unit, rect_fill};
@@ -27,8 +29,10 @@ fn with_vp_entries(document: &Document, entries: Vec<Object>) -> Result<Document
     Ok(Document::new(bytes, None)?)
 }
 
-#[test]
-fn measures_round_trips_authored_viewport_scale_and_model_transform() -> Result<(), Failure> {
+#[rstest]
+#[case::metric(None, Length::new::<meter>(1.0))]
+#[case::feet(Some(Units::foot), Length::new::<foot>(1.0))]
+fn measures_round_trips_authored_viewport_scale_and_model_transform(#[case] selected: Option<Units>, #[case] expected: Length) -> Result<(), Failure> {
     let boundary = Region::new(Rect::new(20.0, 20.0, 120.0, 120.0), FillRule::NonZero, TOLERANCE)?;
     let scale = Scale { paper: NonZero::<u32>::MIN, model: const { NonZero::new(100).unwrap() } };
     let viewport = Viewport {
@@ -38,13 +42,14 @@ fn measures_round_trips_authored_viewport_scale_and_model_transform() -> Result<
         layers: vec![Layer { name: Arc::from("Plan"), elements: vec![rect_fill(Rect::new(0.0, 0.0, 1000.0, 1000.0), [0.1, 0.1, 0.1])?], .. }],
     };
     let page = Page { size: Size::new(200.0, 200.0), unit: point_unit()?, viewports: vec![viewport], .. };
-    let doc = author(&[page], &base_options()?)?;
+    let base = base_options()?;
+    let doc = author(&[page], &Options { measurement_unit: selected.unwrap_or(base.measurement_unit), ..base })?;
 
     let found = measures(&doc, 0)?;
     assert_eq!(found.len(), 1);
     let measure = &found[0];
     assert_eq!(measure.ratio.as_deref(), Some("1:100"));
-    assert_relative_eq!(measure.unit.get::<meter>(), 1.0, epsilon = 1.0e-9);
+    assert_relative_eq!((measure.unit / expected).get::<ratio>(), 1.0, epsilon = 1.0e-9);
     assert_relative_eq!(measure.area.x0, 20.0, epsilon = 1.0e-4);
     assert_relative_eq!(measure.area.x1, 120.0, epsilon = 1.0e-4);
 
@@ -53,8 +58,7 @@ fn measures_round_trips_authored_viewport_scale_and_model_transform() -> Result<
     assert_relative_eq!(model_origin.y, 0.0, epsilon = 1.0e-4);
 
     let shifted = measure.model * Point::new(120.0, 20.0);
-    let expected_meters = Length::new::<point_computer>(100.0 * 100.0).get::<meter>();
-    assert_relative_eq!(shifted.x, expected_meters, epsilon = 1.0e-4);
+    assert_relative_eq!(shifted.x, (Length::new::<point_computer>(100.0 * 100.0) / expected).get::<ratio>(), epsilon = 1.0e-4);
     Ok(())
 }
 
