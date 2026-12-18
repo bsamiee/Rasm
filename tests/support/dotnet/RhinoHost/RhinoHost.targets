@@ -2,7 +2,6 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Rhino Host">
-        <TestHost Condition="'$(IsTestApplication)' == 'true'">rhino</TestHost>
         <_IsHostTargetFramework>$([MSBuild]::IsOSPlatform($([MSBuild]::ValueOrDefault('$(TargetPlatformIdentifier)', 'OSX'))))</_IsHostTargetFramework>
     </PropertyGroup>
 
@@ -118,7 +117,6 @@
         <Compile Include="$(MSBuildThisFileDirectory)RhinoLease.cs" Link="Host/RhinoLease.cs" />
         <Compile Include="$(MSBuildThisFileDirectory)Darwin.cs" Link="Host/Darwin.cs" Condition="'$(RhinoInProcess)' == 'true'" />
         <NxRuntimeInput Include="xcrun clang --version" Condition="'$(RhinoInProcess)' == 'true' and '$(_IsHostTargetFramework)' == 'true'" />
-        <NxRuntimeInput Include="git hash-object --no-filters &quot;$(RhinoApplication)/Contents/Info.plist&quot;" Condition="'$(_IsHostTargetFramework)' == 'true' and Exists('$(RhinoApplication)/Contents/Info.plist')" />
     </ItemGroup>
 
     <ItemGroup Label="Address Sanitizer" Condition="'$(RhinoInProcess)' == 'true' and '$(_IsHostTargetFramework)' == 'true' and '$(TargetPlatformIdentifier)' == '' and '$(Configuration)' == 'xcode-asan'">

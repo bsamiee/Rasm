@@ -3,6 +3,7 @@
 
     <PropertyGroup Label="Rhino Host" Condition="'$(RhinoRuntimeAssetsOnly)' != 'true'">
         <RhinoInProcess Condition="'$(RhinoInProcess)' == ''">true</RhinoInProcess>
+        <TestHost Condition="'$(IsTestApplication)' == 'true'">rhino</TestHost>
         <CustomBeforeMicrosoftCSharpTargets>$(MSBuildThisFileDirectory)RhinoHost.targets</CustomBeforeMicrosoftCSharpTargets>
     </PropertyGroup>
 
@@ -59,8 +60,13 @@
     </ItemGroup>
 
     <ItemGroup Label="Rhino for Mac" Condition="'$(RhinoRuntimeAssetsOnly)' == 'true' and $([MSBuild]::IsOSPlatform(`OSX`))">
-        <Reference Include="$(_RhinoResources)RhinoCommon.dll;$(_RhinoResources)Rhino.UI.dll;$(_RhinoResources)Eto.dll" Private="true" />
-        <Reference Include="$(_RhinoResources)System.Windows.Forms.dll;$(_RhinoResources)System.Windows.Forms.Primitives.dll" Private="true" />
+        <_RhinoRuntimeAssembly Include="$(_RhinoResources)RhinoCommon.dll;$(_RhinoResources)Rhino.UI.dll;$(_RhinoResources)Eto.dll;$(_RhinoResources)System.Windows.Forms.dll;$(_RhinoResources)System.Windows.Forms.Primitives.dll" />
+        <Reference Include="@(_RhinoRuntimeAssembly)" Private="true" />
+    </ItemGroup>
+
+    <ItemGroup Label="Rhino Installation" Condition="$([MSBuild]::IsOSPlatform(`OSX`)) and Exists('$(RhinoApplication)/Contents/Info.plist')">
+        <NxRuntimeInput Include="git hash-object --no-filters &quot;$(RhinoApplication)/Contents/Info.plist&quot;" />
+        <NxRuntimeInput Include="@(_RhinoRuntimeAssembly->Exists()->'git hash-object --no-filters &quot;%(FullPath)&quot;')" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino on Linux" Condition="'$(RhinoRuntimeAssetsOnly)' == 'true' and $([MSBuild]::IsOSPlatform(`Linux`))">
