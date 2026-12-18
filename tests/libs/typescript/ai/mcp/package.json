@@ -18,6 +18,9 @@
         "vitest": "catalog:"
     },
     "nx": {
+        "metadata": {
+            "vitestLong": true
+        },
         "targets": {
             "test": {
                 "inputs": [

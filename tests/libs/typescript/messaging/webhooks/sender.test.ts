@@ -2,28 +2,25 @@ import { layer } from '@effect/platform-node/NodeCrypto';
 import { assert, it } from '@effect/vitest';
 import { MessageSignature } from '@rasm/http/message/signature';
 import { Egress } from '@rasm/http/policy/egress';
-import { Endpoint } from '@rasm/webhooks/endpoint';
+import { CloudEvents } from '@rasm/webhooks/providers/cloudevents';
 import { Receiver } from '@rasm/webhooks/receiver';
 import { Sender } from '@rasm/webhooks/sender';
 import { Scheme } from '@rasm/webhooks/signing/scheme';
-import { Array, Clock, Context, Effect, Fiber, Function, Layer, Metric, Option, Record, Redacted, Ref, Result, Schedule, Schema } from 'effect';
+import { Array, Cause, Duration, Effect, Fiber, Function, Layer, Number, Option, Redacted, Ref, Result, Schedule } from 'effect';
 import { Signature } from 'effect/crypto';
-import { FetchHttpClient, Headers, HttpClient, HttpClientError, HttpClientRequest, type HttpClientResponse, HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http';
+import { FetchHttpClient, Headers, HttpClient, HttpClientError, HttpClientRequest, type HttpClientResponse, HttpServerRequest, HttpServerResponse } from 'effect/http';
+import { CircuitBreaker, RateLimiter } from 'effect/persistence';
 import { TestClock } from 'effect/testing';
 import { Fixture } from '#/signed-request';
 import { DeliveryFixture } from '#/typed-delivery';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const { url, transport } = DeliveryFixture;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Counted = Schema.Struct({ count: Schema.Int });
+const { url, transport, endpoint } = DeliveryFixture;
+const origin = 'events.sender.example';
+const token = Redacted.make('ce-bearer-token');
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const tenantSecrets: Readonly<Record<string, readonly [Redacted.Redacted<string>]>> = { t1: [Redacted.make(Fixture.vectors.standard.secret)], t2: [Redacted.make(Fixture.vectors.standard.foreign)] };
 
 const deliveryOutcome = <E>(result: Result.Result<HttpClientResponse.HttpClientResponse, E>) => Result.match(result, { onSuccess: ({ status }) => ['Delivered', status], onFailure: (error) => (HttpClientError.isHttpClientError(error) ? [error.reason._tag, error.response?.status] : error) });
 
@@ -78,65 +75,12 @@ it.effect(
 );
 
 it.effect(
-    'supports dynamic resolveSecrets, Receiver.router, and OTel metrics',
-    Effect.fnUntraced(function* () {
-        const metricsLayer = Layer.succeed(Metric.MetricRegistry, new Map());
-        const endpoint = Endpoint.make({ protocol: Scheme.standard, payload: Counted, tolerance: Fixture.tolerance });
-        const [sender1, sender2, seen] = yield* Effect.all([
-            Sender.make({ endpoint, secrets: [Redacted.make(Fixture.vectors.standard.secret)], egress: Egress.permissive }),
-            Sender.make({ endpoint, secrets: [Redacted.make(Fixture.vectors.standard.foreign)], egress: Egress.permissive }),
-            Ref.make(Array.empty<string>()),
-        ]);
-        const routerLayer = Receiver.layerRouter(
-            [
-                Receiver.mount(endpoint, {
-                    path: '/events',
-                    resolveSecrets: (headers) =>
-                        Headers.get(headers, 'x-tenant').pipe(
-                            Option.flatMap((tenant) => Record.get(tenantSecrets, tenant)),
-                            Effect.fromOption,
-                        ),
-                    handle: ({ id, event }) => (event.count < 0 ? Effect.fail('boom') : Ref.update(seen, Array.append(`${id}:${event.count}`))),
-                }),
-            ],
-            { prefix: '/webhooks' },
-        );
-        const requestContext = Context.make(Clock.Clock, yield* Clock.Clock);
-        const served = HttpRouter.toWebHandler(routerLayer.pipe(Layer.provideMerge(Layer.mergeAll(layer, metricsLayer))));
-        yield* Effect.addFinalizer(() => Effect.promise(served.dispose));
-        const client = FetchHttpClient.layer.pipe(Layer.provide(Layer.succeed(FetchHttpClient.Fetch, (input, init) => served.handler(new Request(input, init), requestContext))));
-        const statuses = yield* Effect.forEach(
-            [
-                { sender: sender1, tenant: 't1', id: 'msg_1', count: 10 },
-                { sender: sender1, tenant: 't1', id: 'msg_1', count: 10 },
-                { sender: sender2, tenant: 't2', id: 'msg_2', count: -1 },
-                { sender: sender2, tenant: 't2', id: 'msg_2', count: 20 },
-            ],
-            ({ sender, tenant, id, count }) => sender.deliver('https://hooks.test/webhooks/events', { id, event: { count } }).pipe(Effect.updateService(HttpClient.HttpClient, HttpClient.mapRequest(HttpClientRequest.setHeader('x-tenant', tenant))), Effect.provide(client), Effect.result, Effect.map(deliveryOutcome)),
-        ).pipe(Effect.provide(metricsLayer));
-        const [consumed, sentOk, sentFailed] = yield* Effect.all([
-            Receiver.metrics.count.pipe(Metric.withAttributes({ 'messaging.system.name': 'webhook', 'messaging.operation.name': 'receive' }), Metric.value),
-            Sender.metrics.count.pipe(Metric.withAttributes({ 'messaging.system.name': 'webhook', 'messaging.operation.name': 'send' }), Metric.value),
-            Sender.metrics.count.pipe(Metric.withAttributes({ 'messaging.system.name': 'webhook', 'messaging.operation.name': 'send', 'error.type': 'HttpClientError' }), Metric.value),
-        ]).pipe(Effect.provide(metricsLayer));
-        assert.deepStrictEqual(statuses, [
-            ['Delivered', 204],
-            ['Delivered', 204],
-            ['StatusCodeError', 500],
-            ['Delivered', 204],
-        ]);
-        assert.deepStrictEqual(yield* Ref.get(seen), ['msg_1:10', 'msg_1:10', 'msg_2:20']);
-        assert.deepStrictEqual([consumed.count, sentOk.count, sentFailed.count], [4, 3, 1]);
-    }, Effect.provide(layer)),
-);
-
-it.effect(
     'broadcasts events with eventTypes filtering, failure isolation, and per-subscriber secrets',
     Effect.fnUntraced(function* () {
         const [fanoutSender, defaultReceiver, customReceiver, seen] = yield* Effect.all([
-            Sender.make({ endpoint: DeliveryFixture.endpoint, secrets: [Redacted.make(Fixture.vectors.standard.secret)], egress: Egress.permissive }),
-            Receiver.make({ endpoint: DeliveryFixture.endpoint, secrets: [Redacted.make(Fixture.vectors.standard.secret)] }),
-            Receiver.make({ endpoint: DeliveryFixture.endpoint, secrets: [Redacted.make(Fixture.vectors.standard.foreign)] }),
+            Sender.make({ endpoint, secrets: [Redacted.make(Fixture.vectors.standard.secret)], egress: Egress.permissive }),
+            Receiver.make({ endpoint, secrets: [Redacted.make(Fixture.vectors.standard.secret)] }),
+            Receiver.make({ endpoint, secrets: [Redacted.make(Fixture.vectors.standard.foreign)] }),
             Ref.make(Array.empty<string>()),
         ]);
         const fanoutApp = HttpServerRequest.HttpServerRequest.pipe(
@@ -171,5 +115,210 @@ it.effect(
             ],
         );
         assert.deepStrictEqual((yield* Ref.get(seen)).toSorted(), ['/custom', '/ok']);
+    }, Effect.provide(layer)),
+);
+
+it.effect(
+    'rejects a destination outside the configured egress policy before transport',
+    Effect.fnUntraced(function* () {
+        const sender = yield* Sender.make({ endpoint, secrets: [Redacted.make(Fixture.vectors.standard.secret)] });
+        const client = transport(Effect.die('refused destination must not reach transport'));
+        const error = yield* sender.deliver('http://hooks.test/sender', { event: { type: 'order.created', id: 'o1' } }).pipe(Effect.provide(client), Effect.flip);
+        assert.deepStrictEqual(HttpClientError.isHttpClientError(error) ? error.reason._tag : error._tag, 'InvalidUrlError');
+    }, Effect.provide(layer)),
+);
+
+it.effect(
+    'opens a circuit after one failed delivery and allows a probe when its open interval ends',
+    Effect.fnUntraced(
+        function* () {
+            const breaker = yield* CircuitBreaker.make({ tripPolicy: CircuitBreaker.consecutive(1), openDuration: '30 seconds' });
+            const calls = yield* Ref.make(0);
+            const sender = yield* Sender.make({ endpoint, secrets: [Redacted.make(Fixture.vectors.standard.secret)], egress: Egress.permissive, circuitBreaker: breaker });
+            const failed = transport(Ref.update(calls, Number.increment).pipe(Effect.as(HttpServerResponse.empty({ status: 503 }))));
+            const accepted = transport(Ref.update(calls, Number.increment).pipe(Effect.as(HttpServerResponse.empty({ status: 204 }))));
+            const delivery = { event: { type: 'order.created', id: 'order' } } as const;
+            const first = yield* sender.deliver(url, delivery).pipe(Effect.provide(failed), Effect.flip);
+            assert.deepStrictEqual(HttpClientError.isHttpClientError(first) ? [first.reason._tag, first.response?.status] : [first._tag], ['StatusCodeError', 503]);
+            yield* TestClock.adjust('29999 millis');
+            const opened = yield* sender.deliver(url, delivery).pipe(Effect.provide(accepted), Effect.flip);
+            assert.strictEqual(opened._tag, 'CircuitBreakerError');
+            assert.strictEqual(yield* Ref.get(calls), 1);
+            yield* TestClock.adjust('1 millis');
+            assert.strictEqual((yield* sender.deliver(url, delivery).pipe(Effect.provide(accepted))).status, 204);
+            assert.strictEqual(yield* Ref.get(calls), 2);
+        },
+        Effect.provide([layer, CircuitBreaker.layerStoreMemory()]),
+    ),
+);
+
+it.effect(
+    'uses manual redirect handling and reports a 302 instead of succeeding',
+    Effect.fnUntraced(function* () {
+        const seen = yield* Ref.make<readonly globalThis.RequestInit['redirect'][]>([]);
+        const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
+        const client = Layer.provide(
+            FetchHttpClient.layer,
+            Layer.succeed(FetchHttpClient.Fetch, (_input, init) => Ref.update(seen, Array.append(init?.redirect)).pipe(Effect.as(new Response(null, { status: 302, headers: { location: 'https://hooks.test/redirected' } })), runPromise)),
+        );
+        const sender = yield* Sender.make({ endpoint, secrets: [Redacted.make(Fixture.vectors.standard.secret)], egress: Egress.permissive });
+        const refusal = yield* sender.deliver(url, { event: { type: 'order.created', id: 'o-redir' } }).pipe(Effect.provide(client), Effect.flip);
+        assert.deepStrictEqual(HttpClientError.isHttpClientError(refusal) ? [refusal.reason._tag, refusal.response?.status] : [refusal._tag], ['StatusCodeError', 302]);
+        assert.deepStrictEqual(yield* Ref.get(seen), ['manual']);
+    }, Effect.provide(layer)),
+);
+
+it.effect(
+    'times out a transport that has not replied by its deadline',
+    Effect.fnUntraced(function* () {
+        const sender = yield* Sender.make({ endpoint, secrets: [Redacted.make(Fixture.vectors.standard.secret)], egress: Egress.permissive, timeout: Duration.millis(50) });
+        const pending = yield* sender.deliver(url, { event: { type: 'order.created', id: 'o-slow' } }).pipe(Effect.provide(transport(Effect.interruptible(Effect.never))), Effect.flip, Effect.forkChild);
+        yield* TestClock.adjust('50 millis');
+        const refusal = yield* Fiber.join(pending);
+        assert.deepStrictEqual(HttpClientError.isHttpClientError(refusal) ? [refusal.reason._tag, Cause.isTimeoutError(refusal.reason.cause)] : [refusal._tag], ['TransportError', true]);
+    }, Effect.provide(layer)),
+);
+
+it.effect(
+    'paces successful deliveries sharing an origin at the configured rate',
+    Effect.fnUntraced(
+        function* () {
+            const limiter = yield* RateLimiter.RateLimiter;
+            const calls = yield* Ref.make(0);
+            const sender = yield* Sender.make({ endpoint, secrets: [Redacted.make(Fixture.vectors.standard.secret)], egress: Egress.permissive, rateLimiter: { limiter, limit: 1, window: '1 second', times: 0 } });
+            const client = yield* calls.pipe(Ref.update(Number.increment), Effect.as(HttpServerResponse.empty({ status: 204 })), transport, Layer.build);
+            const deliver = (target: string, id: string) => sender.deliver(target, { event: { type: 'order.created', id } }).pipe(Effect.provide(client));
+            assert.strictEqual((yield* deliver(url, 'first')).status, 204);
+            const second = yield* deliver(new URL('/another', url).href, 'second').pipe(Effect.forkChild);
+            const independent = yield* deliver('https://other.test/sender', 'independent').pipe(Effect.forkChild);
+            yield* TestClock.adjust('999 millis');
+            assert.strictEqual(yield* Ref.get(calls), 2);
+            assert.strictEqual((yield* Fiber.join(independent)).status, 204);
+            yield* TestClock.adjust('1 millis');
+            assert.strictEqual((yield* Fiber.join(second)).status, 204);
+            assert.strictEqual(yield* Ref.get(calls), 3);
+        },
+        Effect.provide([layer, RateLimiter.layer.pipe(Layer.provide(RateLimiter.layerStoreMemory))]),
+    ),
+);
+
+it.effect(
+    'checks every redirect destination against the configured egress policy',
+    Effect.fnUntraced(function* () {
+        const sender = yield* Sender.make({ endpoint, secrets: [Redacted.make(Fixture.vectors.standard.secret)], egress: Egress.make({ redirects: 1 }) });
+        const calls = yield* Ref.make(Array.empty<string>());
+        const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
+        const client = Layer.provide(
+            FetchHttpClient.layer,
+            Layer.succeed(FetchHttpClient.Fetch, (input) => Ref.update(calls, Array.append(new Request(input).url)).pipe(Effect.as(new Response(null, { status: 307, headers: { location: 'http://hooks.test/second' } })), runPromise)),
+        );
+        const error = yield* sender.deliver(url, { event: { type: 'order.created', id: 'r1' } }).pipe(Effect.provide(client), Effect.flip);
+        assert.deepStrictEqual(HttpClientError.isHttpClientError(error) ? error.reason._tag : error._tag, 'InvalidUrlError');
+        assert.deepStrictEqual(yield* Ref.get(calls), [url]);
+    }, Effect.provide(layer)),
+);
+
+it.effect(
+    're-signs an allowed redirect for its new RFC 9421 target URI',
+    Effect.fnUntraced(function* () {
+        const rfcEndpoint = Fixture.makeEndpoint(MessageSignature.make({ algorithm: 'hmac-sha256' }));
+        const secret = Redacted.make(Fixture.vectors.standard.secret);
+        const [sender, receiver] = yield* Effect.all([Sender.make({ endpoint: rfcEndpoint, secrets: [secret], egress: Egress.make({ redirects: 1 }) }), Receiver.make({ endpoint: rfcEndpoint, secrets: [secret] })]);
+        const seen = yield* Ref.make(Array.empty<{ readonly target: string; readonly event: typeof rfcEndpoint.payload.Type }>());
+        const client = transport(
+            HttpServerRequest.HttpServerRequest.pipe(
+                Effect.flatMap((request) =>
+                    receiver.verify(request).pipe(
+                        Effect.tap(({ event }) => Ref.update(seen, Array.append({ target: request.url, event }))),
+                        Effect.as(request.url.endsWith('/first') ? HttpServerResponse.empty({ status: 307, headers: { location: 'https://hooks.test/second' } }) : HttpServerResponse.empty({ status: 204 })),
+                    ),
+                ),
+            ),
+        );
+        const event = { order: 'r2' };
+        const response = yield* sender.deliver('https://hooks.test/first', { event }).pipe(Effect.provide(client));
+        assert.strictEqual(response.status, 204);
+        assert.deepStrictEqual(yield* Ref.get(seen), [
+            { target: '/first', event },
+            { target: '/second', event },
+        ]);
+    }, Effect.provide(layer)),
+);
+
+it.effect.each([
+    { rate: 60, granted: Option.some(60) },
+    { rate: 200, granted: Option.some(120) },
+])(
+    'grants a requested rate of $rate only up to the configured ceiling',
+    Effect.fnUntraced(function* ({ rate, granted }) {
+        const sender = yield* Sender.make({ endpoint: CloudEvents, secrets: [token], egress: Egress.permissive, origin });
+        const receiver = yield* Receiver.make({ endpoint: CloudEvents, secrets: [token], abuseProtection: { allowedOrigins: [origin], allowedRate: 120 } });
+        const answer = yield* sender.preflight(url, { rate }).pipe(Effect.provide(transport(receiver.receive(() => Effect.die('preflight must not dispatch')))));
+        assert.deepStrictEqual(answer, { allowedOrigin: origin, allowedRate: granted, allow: Option.some(['POST', 'OPTIONS'] as const) });
+    }, Effect.provide(layer)),
+);
+
+it.effect.each([
+    { headers: { allow: 'GET', 'webhook-allowed-origin': origin, 'webhook-allowed-rate': '60' }, reason: 'DisallowedMethod' },
+    { headers: { allow: 'POST', 'webhook-allowed-origin': 'unlisted.example', 'webhook-allowed-rate': '60' }, reason: 'DisallowedOrigin' },
+    { headers: { allow: 'POST', 'webhook-allowed-origin': origin }, reason: 'DisallowedRate' },
+])(
+    'refuses an unsuccessful preflight agreement with $reason',
+    Effect.fnUntraced(function* ({ headers, reason }) {
+        const sender = yield* Sender.make({ endpoint: CloudEvents, secrets: [token], egress: Egress.permissive, origin });
+        const client = transport(Effect.succeed(HttpServerResponse.empty({ status: 200, headers })));
+        const error = yield* sender.preflight(url, { rate: 60 }).pipe(Effect.provide(client), Effect.flip);
+        assert.deepStrictEqual(error._tag === 'WebhookError' ? [error._tag, error.reason._tag] : [error._tag], ['WebhookError', reason]);
+    }, Effect.provide(layer)),
+);
+
+it.effect(
+    'requires an origin before sending a preflight request',
+    Effect.fnUntraced(function* () {
+        const sender = yield* Sender.make({ endpoint: CloudEvents, secrets: [token], egress: Egress.permissive });
+        const error = yield* sender.preflight(url).pipe(Effect.provide(transport(Effect.die('preflight missing origin must not reach transport'))), Effect.flip);
+        assert.strictEqual(error._tag, 'IllegalArgumentError');
+    }, Effect.provide(layer)),
+);
+
+it.effect(
+    'completes the WEV-v1 HTTP challenge without dispatching a delivery',
+    Effect.fnUntraced(function* () {
+        const { sender, receiver } = yield* Fixture.makePair(Scheme.standard, Fixture.vectors.standard.secret);
+        const client = transport(receiver.receive(() => Effect.die('challenge must not reach delivery handler')));
+        yield* sender.verifyEndpoint(url, { challenge: 'wev-challenge-123' }).pipe(Effect.provide(client));
+    }, Effect.provide(layer)),
+);
+
+it.effect(
+    'completes the WEV-v2a HTTP challenge with a verify-only public key',
+    Effect.fnUntraced(function* () {
+        const scheme = Scheme.standardAsymmetric('endpoint-123');
+        const [sender, receiver] = yield* Effect.all([Fixture.makeSender(scheme, Fixture.vectors.ed25519.secret), Fixture.makeReceiver(scheme, Fixture.vectors.ed25519.public)]);
+        const client = transport(receiver.receive(() => Effect.die('challenge must not reach delivery handler')));
+        yield* sender.verifyEndpoint(url, { challenge: 'wev-challenge-123' }).pipe(Effect.provide(client));
+    }, Effect.provide(layer)),
+);
+
+it.effect(
+    'rejects an invalid endpoint challenge response',
+    Effect.fnUntraced(function* () {
+        const sender = yield* Fixture.makeSender(Scheme.standard, Fixture.vectors.standard.secret);
+        const client = transport(Effect.succeed(HttpServerResponse.empty({ status: 204, headers: { 'webhook-challenge-response': 'v1,invalid' } })));
+        const error = yield* sender.verifyEndpoint(url, { challenge: 'wev-challenge-123' }).pipe(Effect.provide(client), Effect.flip);
+        assert.deepStrictEqual(error._tag === 'HttpSecurityError' ? [error._tag, error.reason._tag] : [error._tag], ['HttpSecurityError', 'Mismatch']);
+    }, Effect.provide(layer)),
+);
+
+it.effect(
+    'rejects unsupported challenge schemes and empty challenges without a transport call',
+    Effect.fnUntraced(function* () {
+        const [github, standard] = yield* Effect.all([Fixture.makeSender(Scheme.github, 'gh-secret'), Fixture.makeSender(Scheme.standard, Fixture.vectors.standard.secret)]);
+        const client = transport(Effect.die('invalid challenge must not reach transport'));
+        const failures = yield* Effect.all([Effect.flip(github.verifyEndpoint(url)), Effect.flip(standard.verifyEndpoint(url, { challenge: '' }))]).pipe(Effect.provide(client));
+        assert.deepStrictEqual(
+            failures.map(({ _tag }) => _tag),
+            ['IllegalArgumentError', 'SchemaError'],
+        );
     }, Effect.provide(layer)),
 );

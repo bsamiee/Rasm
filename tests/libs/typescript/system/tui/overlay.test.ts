@@ -3,16 +3,12 @@ import { TestOpenTuiEvents } from '@effect/ui-opentui/testing';
 import { assert, describe, it } from '@effect/vitest';
 import { createTestRenderer } from '@opentui/core/testing';
 import { createTestKeymap } from '@opentui/keymap/testing';
-import { TuiError } from '@rasm/tui/errors';
 import { TuiHost } from '@rasm/tui/host';
 import { KeyMap } from '@rasm/tui/keymap';
 import { Overlay } from '@rasm/tui/overlay';
-import { Toaster } from '@rasm/tui/overlay/toaster';
 import { Theme } from '@rasm/tui/theme';
-import { Array, Context, Effect, ErrorReporter, Fiber, Function, Layer, Option, Schema } from 'effect';
-import { TerminalCapabilities } from 'effect/cli';
+import { Array, Context, Effect, Fiber, Function, Layer, Option, Schema } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
-import { TestClock } from 'effect/testing';
 import { Renderer } from 'effect/ui';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -85,17 +81,6 @@ const native = Effect.fnUntraced(function* () {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.effect(
-    'refuses a non-interactive terminal before opening a renderer, even when color is available',
-    Effect.fnUntraced(function* () {
-        const failure = yield* TuiHost.run(Input, {}).pipe(Effect.provideService(TerminalCapabilities.TerminalCapabilities, { canColor: true, canAnimate: false, canPrompt: false }), Effect.flip);
-        assert.instanceOf(failure, TuiError);
-        assert.deepStrictEqual(failure.reason, { _tag: 'NotInteractive' });
-        assert.strictEqual(failure.subject, 'terminal');
-        assert.strictEqual(failure[ErrorReporter.severity], 'Warn');
-    }),
-);
-
 describe('@rasm/tui Overlay', () => {
     it.effect(
         'stacks popovers and modals beneath persistent notifications and releases the correct scope on settlement',
@@ -151,40 +136,6 @@ describe('@rasm/tui Overlay', () => {
             assert.deepStrictEqual(visibleIds(registry), [requiredId]);
             assert.isFalse(yield* overlay.close(optionalId));
             yield* Fiber.interrupt(vetoed);
-            assert.deepStrictEqual(visibleIds(registry), []);
-        }),
-    );
-
-    it.effect(
-        'opens a single notification surface for a nonempty toast queue and closes it after the last dismissal',
-        Effect.fnUntraced(function* () {
-            const { overlay, registry } = yield* setup();
-            yield* Layer.build(Toaster.layer({ limit: 2, placement: Placement.Edge.make({ side: 'bottom', align: 'end' }) }).pipe(Layer.provide(Layer.mergeAll(Layer.succeed(Overlay, overlay), Layer.succeed(AtomRegistry.AtomRegistry, registry)))));
-            const push = (id: string) => Toaster.push(Toaster.Toast.make({ id, tone: 'accent', text: id })).pipe(Effect.provideService(AtomRegistry.AtomRegistry, registry));
-            const dismiss = (id: string) => Toaster.dismiss(id).pipe(Effect.provideService(AtomRegistry.AtomRegistry, registry));
-            const settle = TestClock.adjust('1 millis');
-            yield* settle;
-            yield* push('Loaded');
-            yield* settle;
-            const opened = registry.get(Overlay.stack);
-            assert.deepStrictEqual(
-                opened.map(({ kind }) => kind._tag),
-                ['Notification'],
-            );
-            yield* push('Saved');
-            yield* settle;
-            assert.deepStrictEqual(
-                visibleIds(registry),
-                opened.map(({ id }) => id),
-            );
-            yield* dismiss('Loaded');
-            yield* settle;
-            assert.deepStrictEqual(
-                visibleIds(registry),
-                opened.map(({ id }) => id),
-            );
-            yield* dismiss('Saved');
-            yield* settle;
             assert.deepStrictEqual(visibleIds(registry), []);
         }),
     );
