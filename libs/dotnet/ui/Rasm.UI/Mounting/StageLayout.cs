@@ -100,9 +100,10 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
             });
 
     private static PaneContent Scrim(Key pane)
-        => new(Key.Slot.Scrim.Under(pane), new Place.Floating(UnitPoint.Center) { Region = Region.Stage }, Tier.Body,
+        => new(Key.Slot.Scrim.Under(pane), new Place.Floating(UnitPoint.Center) { Region = Region.Stage, Overlaps = true }, Tier.Body,
             new View.Layers { Style = new Look(StyleRole.Scrim), BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Fill) }) {
             Width = Sizing.Fill,
+            Height = Sizing.Fill,
             Entrance = Some<Entrance>(new Entrance.Fade()),
         };
 

@@ -1,3 +1,4 @@
+using System.Globalization;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using Rasm.Traversals;
@@ -229,14 +230,22 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
     private (Task Asked, PaneContent Pane, IO<Unit> Dismissed) Questioned<TAnswer>(Question<TAnswer> question,
         Snapshot<TAnswer> snapshot, TaskCompletionSource<Option<TAnswer>> answered, Held held) where TAnswer : notnull {
         IO<Unit> dismissed = IO.lift(() => ignore(answered.TrySetResult(None)));
+        CultureInfo culture = held.Mount.Theme.Host.Format.Culture;
+        Row<TAnswer> cancel = Row.Run<TAnswer>(_messages.Write(culture, "Cancel"), _ => dismissed);
+        Row<TAnswer> accept = Row.Run<TAnswer>(question.Accept.IfNone(() => _messages.Write(culture, "OK")),
+            state => snapshot.Refused.Keys.ToSeq().Head.Match(
+                Some: refused => Show(shown => shown with { Focused = Some(refused) }),
+                None: () => IO.lift(() => ignore(answered.TrySetResult(Some(state)))))) with { Emphasis = question.Emphasis };
         return (answered.Task, new PaneContent(Key.Slot.Question, new Place.Modal(), Tier.Modal, new View.Flex(PhysicalAxis.Vertical,
-            new View.Text(question.Title) { Role = TypeRole.Title },
-            new Form<TAnswer>(snapshot, question.Groups) { Layout = held.State.Layout, Relaid = Relaid },
-            new Strip<TAnswer>(Seq<Row<TAnswer>>(
-                Row.Run<TAnswer>(_messages.Write(held.Mount.Theme.Host.Format.Culture, "Cancel"), _ => dismissed),
-                Row.Run<TAnswer>(question.Accept.IfNone(() => _messages.Write(held.Mount.Theme.Host.Format.Culture, "OK")), state => snapshot.Refused.Keys.ToSeq().Head.Match(
-                    Some: refused => Show(shown => shown with { Focused = Some(refused) }),
-                    None: () => IO.lift(() => ignore(answered.TrySetResult(Some(state)))))) with { Emphasis = question.Emphasis }), snapshot) { Axis = PhysicalAxis.Horizontal }) {
+            [
+                new View.Text(question.Title) { Role = TypeRole.Title },
+                .. question.Groups.IsEmpty ? [] : Seq(new View.Scroll(PhysicalAxis.Vertical,
+                    new Form<TAnswer>(snapshot, question.Groups) { Layout = held.State.Layout, Relaid = Relaid }).Grown()),
+                new View.Flex(PhysicalAxis.Horizontal, Form.Button(cancel, snapshot), Form.Button(accept, snapshot)) {
+                    Align = UnitPoint.TopTrailing, Wraps = true,
+                }.Stretched(PhysicalAxis.Horizontal),
+            ]) {
+            Style = new(Tier.Modal.Role),
             Spoken = Accessible.Derived with { Label = question.Title },
         }) {
             Entrance = Some<Entrance>(new Entrance.Fade()),

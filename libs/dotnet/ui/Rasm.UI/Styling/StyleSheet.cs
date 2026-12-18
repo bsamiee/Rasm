@@ -247,7 +247,10 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.Card, s_floating with { Clip = Clipping.Content, States = (s_floating.States + Emphasized(s_ringed)
             + s_reached).AddOrUpdate(StyleState.Refused, s_refused), Within = [(StyleRole.Card, s_nested)] }),
         (StyleRole.Body, new ViewStyle { States = [(StyleState.MoreContrast, new ViewStyle { Strokes = Seq<Stroke>() })] }),
-        (StyleRole.Dialog, s_floating with { Lengths = [(StyleLength.Measure, new Metric.Controls(18f))] }),
+        (StyleRole.Dialog, s_floating with {
+            Fills = Solid(s_ground),
+            Lengths = [(StyleLength.Measure, new Metric.Controls(18f)), (StyleLength.Gap, Gap.Cell)],
+        }),
         (StyleRole.Sheets, ViewStyle.Unpainted with { Order = StackingOrder.Reverse }),
         (StyleRole.Sheet, s_surface with { Lengths = [(StyleLength.Inset, new Metric.Gaps(Gap.Cell, 2f)),
             (StyleLength.Gap, new Metric.Gaps(Gap.Row, 2f)), (StyleLength.Measure, new Metric.Controls(14f))] }),
