@@ -530,24 +530,27 @@ auto resolve_candidates(std::span<std::reference_wrapper<Candidate>> board, std:
         return sum.cost / view.dpi;
     };
     const auto price = [&](const ON_BoundingBox& box) { return (clear(box) && room.Includes(box) ? 0.0 : barred) + covered(box); };
-    const auto cheapest = [&](const Candidate& candidate) {
+    const auto cheapest = [&](const Candidate& candidate, double budget) {
         return std::ranges::min(indices_of(candidate.options) | std::views::transform([&](std::uint32_t index) {
             const Option& option = candidate.options[index];
-            return Priced{.cost = option.cost + price(option.anchor.box) - (candidate.chosen == index ? settled : 0.0), .option = index};
+            return Priced{.cost = option.cost + price(option.anchor.box), .option = index};
         }),
             {},
-            &Priced::cost);
+            [&](const Priced& option) {
+                return std::pair{!candidate.stands && option.cost > budget, option.cost - (candidate.chosen == option.option ? settled : 0.0)};
+            });
     };
     const auto place = [&](Candidate& candidate) {
         const bool stands = candidate.stands;
+        const double budget = std::min(candidate.most, 0.5 * barred);
         const auto choose = [&] {
-            const Priced best = cheapest(candidate);
+            const Priced best = cheapest(candidate, budget);
             candidate.anchor = candidate.options[best.option].anchor;
             candidate.chosen = best.option;
             return best.cost;
         };
         const double cost = candidate.options.empty() ? (stands ? 0.0 : price(candidate.anchor.box)) : choose();
-        const bool takes = stands || cost <= std::min(candidate.most, 0.5 * barred);
+        const bool takes = stands || cost <= budget;
         candidate.verdict = takes && taken.Insert2d(candidate.anchor.box.m_min, candidate.anchor.box.m_max, 0) ? Verdict::accepted : Verdict::refused;
     };
     std::ranges::stable_sort(board, {}, [](const Candidate& candidate) {

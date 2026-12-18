@@ -253,6 +253,9 @@ internal sealed unsafe class DisplayList {
             Scalar.Pane pane => _operations.Add(_controls.Find((pane.Owner, pane.Control)).Map(box => new rhino_operation {
                 kind = rhino_operation_kind.screen, axis = (uint)pane.Axis, constant = box.Left + box.Width * (float)pane.At.X, ordinate = box.Top + box.Height * (float)pane.At.Y,
             }).IfNone(new rhino_operation { kind = rhino_operation_kind.constant, constant = Point3d.Unset.X })),
+            Scalar.ViewportPoint point => _operations.Add(new rhino_operation {
+                kind = rhino_operation_kind.viewport_point, axis = (uint)point.Axis, constant = (float)(point.Axis is 0 ? point.At.X : point.At.Y),
+            }),
             Scalar.Placed { Of: var part, Axis: var axis } =>
                 _operations.Add(new rhino_operation { kind = rhino_operation_kind.placed, component = Index(part), axis = (uint)axis }),
             Scalar.Projected { Of: var part, Axis: var axis } =>

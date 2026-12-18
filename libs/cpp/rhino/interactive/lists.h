@@ -70,7 +70,8 @@ typedef enum rhino_operation_kind : uint32_t {
     rhino_operation_kind_screen,
     rhino_operation_kind_proximity,
     rhino_operation_kind_taken,
-    rhino_operation_kind_projected
+    rhino_operation_kind_projected,
+    rhino_operation_kind_viewport_point
 } rhino_operation_kind;
 
 typedef enum __attribute__((flag_enum)) rhino_component_flags : uint32_t {

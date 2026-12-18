@@ -218,15 +218,17 @@ constexpr std::array steps{
         .operand = Operand::part,
         .run = &push<[](const Reader& reader, const rhino_operation& operation) static noexcept { return reader.evaluation().placements[operation.component].second ? 1.0 : 0.0; }>
     },
-    Step{
-        .kind = rhino_operation_kind_projected,
-        .operand = Operand::placed,
-        .run = &push<[](const Reader& reader, const rhino_operation& operation) static noexcept {
-            const Evaluation& evaluation = reader.evaluation();
-            const Part_frame& frame = evaluation.placements[operation.component].frame;
-            return along(evaluation.screen, std::bit_cast<std::array<double, coordinates>>(frame.origin), operation.axis);
-        }>
-    }
+    Step{.kind = rhino_operation_kind_projected, .operand = Operand::placed, .run = &push<[](const Reader& reader, const rhino_operation& operation) static noexcept {
+             const Evaluation& evaluation = reader.evaluation();
+             const Part_frame& frame = evaluation.placements[operation.component].frame;
+             return along(evaluation.screen, std::bit_cast<std::array<double, coordinates>>(frame.origin), operation.axis);
+         }>},
+    Step{.kind = rhino_operation_kind_viewport_point, .operand = Operand::leaf, .run = &push<[](const Reader& reader, const rhino_operation& operation) static noexcept {
+             const Evaluation& evaluation = reader.evaluation();
+             const ON_4iRect& port = evaluation.port;
+             const auto [first, last] = operation.axis == 0U ? std::minmax(port.left, port.right) : std::minmax(port.top, port.bottom);
+             return std::lerp(static_cast<double>(first), static_cast<double>(last), operation.constant) / evaluation.dpi;
+         }>}
 };
 static_assert(indexed(steps, &Step::kind));
 
@@ -695,6 +697,7 @@ auto refresh(List& list, Evaluation& evaluation, const View& view, Clock::time_p
     evaluation.dpi = view.dpi * rows.scale;
     evaluation.point_size = view.point_size;
     evaluation.dark = view.dark;
+    evaluation.port = view.port;
     evaluation.unproject =
         view.local
         * ON_Xform::TranslationTransformation(ON_3dVector{static_cast<double>(std::min(view.port.left, view.port.right)), static_cast<double>(std::min(view.port.top, view.port.bottom)), 0.0})
@@ -706,7 +709,8 @@ auto refresh(List& list, Evaluation& evaluation, const View& view, Clock::time_p
                 .revision = list.revision,
                 .tick = !evaluation.complete && is_animating(list, evaluation, now) ? now.time_since_epoch().count() : Clock::rep{},
                 .sizes = {evaluation.dpi, view.point_size}},
-        .view = view.projection
+        .view = view.projection,
+        .port = view.port
     };
     const std::optional<Refresh_key> prior = std::exchange(evaluation.refreshed, key);
     const auto resolved = [&](const Refresh_rows& due) -> Evaluation& { return resolve(list, evaluation, view, due, now); };
@@ -723,7 +727,7 @@ auto refresh(List& list, Evaluation& evaluation, const View& view, Clock::time_p
     };
     return !prior || prior->values.lettering.defined != list.defined ? revalued(rows.defined)
            : prior->values != key.values                             ? revalued(rows.valued)
-           : prior->view != key.view                                 ? resolved(rows.viewed)
+           : prior->view != key.view || prior->port != key.port       ? resolved(rows.viewed)
                                                                      : evaluation;
 }
 

@@ -56,15 +56,20 @@ struct Edge {
 
 auto framed(const rhino_operation& operation) -> bool { return operand_of(operation.kind) == Operand::placed || operation.kind == rhino_operation_kind_screen; }
 
+constexpr auto measures_view(rhino_operation_kind kind) -> bool {
+    return kind == rhino_operation_kind_proximity || kind == rhino_operation_kind_point_at || kind == rhino_operation_kind_screen || kind == rhino_operation_kind_projected
+           || kind == rhino_operation_kind_viewport_point;
+}
+
 auto operand_in(const Rows& rows, const rhino_operation& operation) -> std::expected<Operand, values::Rhino_error> {
     return values::require(std::to_underlying(operation.kind) < magic_enum::enum_count<rhino_operation_kind>(), values::Rhino_error::invalid).and_then([&] {
         const Operand operand = operand_of(operation.kind);
         const bool parted = operand == Operand::placed || operand == Operand::part;
         const bool second = operation.kind != rhino_operation_kind_taken || operation.second < rows.parts.size();
         const bool named = parted ? operation.component < rows.parts.size() && second : operand != Operand::component || operation.component < rows.components.size();
-        return values::require(!framed(operation) || operation.axis < coordinates, values::Rhino_error::invalid)
-            .and_then([named] { return values::require(named, values::Rhino_error::out_of_range); })
-            .transform([operand] { return operand; });
+        const bool valid =
+            operation.kind == rhino_operation_kind_viewport_point ? operation.axis < 2U && operation.constant >= 0.0 && operation.constant <= 1.0 : !framed(operation) || operation.axis < coordinates;
+        return values::require(valid, values::Rhino_error::invalid).and_then([named] { return values::require(named, values::Rhino_error::out_of_range); }).transform([operand] { return operand; });
     });
 }
 
@@ -121,8 +126,7 @@ auto reads_in(const Rows& rows, const auto&... nodes) -> Reads {
                                places.append_range(program | std::views::filter(kind(rhino_operation_kind_taken)) | std::views::transform([](const rhino_operation& operation) static {
                                    return std::array{operation.component, operation.second};
                                }));
-                               measures = measures || std::ranges::any_of(program, kind(rhino_operation_kind_proximity)) || std::ranges::any_of(program, kind(rhino_operation_kind_point_at))
-                                          || std::ranges::any_of(program, kind(rhino_operation_kind_screen)) || std::ranges::any_of(program, kind(rhino_operation_kind_projected));
+                               measures = measures || std::ranges::any_of(program, measures_view, &rhino_operation::kind);
                            }};
     (walk(nodes), ...);
     return {
@@ -243,9 +247,9 @@ auto with_refreshes(Rows rows, std::span<const Reads> frames, std::span<const Re
         const rhino_part& group = rows.parts[rows.parts[part].group];
         return group.rank != 0U || rows.styles[rows.parts[part].style].reveal == rhino_reveal_near;
     };
-    const auto reading = [&rows](rhino_operation_kind kind, const auto& node) {
+    const auto measuring = [&rows](const auto& node) {
         bool found = false;
-        const Scalar_walk walk{rows, [&](const rhino_scalar& scalar) { found = found || std::ranges::contains(slice(rows.operations, scalar.program), kind, &rhino_operation::kind); }};
+        const Scalar_walk walk{rows, [&](const rhino_scalar& scalar) { found = found || std::ranges::any_of(slice(rows.operations, scalar.program), measures_view, &rhino_operation::kind); }};
         walk(node);
         return found;
     };
@@ -262,8 +266,7 @@ auto with_refreshes(Rows rows, std::span<const Reads> frames, std::span<const Re
         const std::uint32_t part = rows.owners[primitive];
         const Reads& drawn = drawings[part];
         return (!drawn.parts.empty() && (turns(part) || moving.contains(part))) || std::ranges::any_of(drawn.parts, [&moving](std::uint32_t source) { return moving.contains(source); })
-               || reading(rhino_operation_kind_proximity, rows.primitives[primitive]) || reading(rhino_operation_kind_point_at, rows.primitives[primitive])
-               || reading(rhino_operation_kind_screen, rows.primitives[primitive]) || reading(rhino_operation_kind_projected, rows.primitives[primitive]);
+               || measuring(rows.primitives[primitive]);
     };
     const auto varies = [&rows](std::uint32_t primitive) {
         std::size_t programmed = 0U;

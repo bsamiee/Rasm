@@ -363,6 +363,7 @@ struct Evaluation {
     std::optional<ON_BoundingBox> bounds{};
     ON_Xform screen{};
     ON_Xform unproject{};
+    ON_4iRect port{};
     Clock::time_point at{};
     std::optional<Refresh_key> refreshed{};
     std::optional<Label_key> labeled{};

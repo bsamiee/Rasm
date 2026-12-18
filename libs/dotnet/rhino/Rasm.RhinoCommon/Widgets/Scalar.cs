@@ -29,6 +29,8 @@ public closed record Scalar {
 
     public sealed record Pane(Key Owner, Key Control, UnitPoint At, int Axis) : Scalar;
 
+    public sealed record ViewportPoint(UnitPoint At, int Axis) : Scalar;
+
     public sealed record PointAt(WidgetPart Of) : Scalar;
 
     public sealed record Proximity(WidgetPart Of) : Scalar;
@@ -123,7 +125,7 @@ public closed record Scalar {
             rhino_operation_kind.constant or rhino_operation_kind.component or rhino_operation_kind.initial or rhino_operation_kind.requested
                 or rhino_operation_kind.screen or rhino_operation_kind.placed or rhino_operation_kind.point_at or rhino_operation_kind.proximity or rhino_operation_kind.taken
                 or rhino_operation_kind.state or rhino_operation_kind.seen or rhino_operation_kind.modifier or rhino_operation_kind.projected
-                or rhino_operation_kind.point_size => None,
+                or rhino_operation_kind.point_size or rhino_operation_kind.viewport_point => None,
         };
 
     public static Scalar operator +(Scalar left, Scalar right) => Folded(rhino_operation_kind.add, left, right);
@@ -169,6 +171,7 @@ public closed record Scalar {
             Constant { Amount: var value } => value,
             Read { Of: var bound, Component: var component } => scope.Component(bound, component),
             Pane pane => scope.Control(pane.Owner, pane.Control, pane.At)[pane.Axis],
+            ViewportPoint point => scope.Viewport(point.At)[point.Axis],
             Placed { Of: var part, Axis: var axis } => scope.Placed(part, axis),
             Projected { Of: var part, Axis: var axis } => scope.Projected(part, axis),
             Proximity { Of: var part } => scope.Proximity(part),
@@ -185,6 +188,9 @@ public closed record Scalar {
 
 public sealed record ScalarPoint(Scalar X, Scalar Y, Scalar Z) {
     public static ScalarPoint AtPane(Key pane, Key control, UnitPoint at) => new(new Scalar.Pane(pane, control, at, 0), new Scalar.Pane(pane, control, at, 1), new Scalar.Pane(pane, control, at, 2));
+
+    /// <summary>Locates a fraction of the viewport in the same logical coordinates as <see cref="OnScreen"/>.</summary>
+    public static ScalarPoint AtViewport(UnitPoint at) => new(new Scalar.ViewportPoint(at, 0), new Scalar.ViewportPoint(at, 1), 0d);
 
     public static ScalarPoint Origin { get; } = Point3d.Origin;
 
@@ -224,6 +230,7 @@ public sealed record ScalarPoint(Scalar X, Scalar Y, Scalar Z) {
 public sealed record ScalarScope(Func<Bound, int, double> Component, Func<WidgetPart, int, double> Placed,
     Func<WidgetPart, WidgetStyleState, bool> In, KeyModifiers Held, double PointSize) {
     public Func<Key, Key, UnitPoint, Point3d> Control { get; init; } = static (_, _, _) => Point3d.Unset;
+    public Func<UnitPoint, Point2d> Viewport { get; init; } = static _ => Point2d.Unset;
     public Func<WidgetPart, double> Proximity { get; init; } = static _ => double.MaxValue;
 
     public Func<WidgetPart, double> PointAt { get; init; } = static _ => 0d;
