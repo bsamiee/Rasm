@@ -80,9 +80,7 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     preview: PreviewScene = PreviewScene()
     signal: Signal = msgspec.field(default_factory=Signal)
     key: ClassVar[Key] = NODE_PREVIEWS.key
-    condition: ClassVar[Setting] = Setting(
-        descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, ("tree_type",), bpy.types.EnumProperty), accepted=(bpy.types.GeometryNodeTree.__name__,)
-    )
+    condition: ClassVar[Setting] = Setting(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, ("tree_type",), bpy.types.EnumProperty), accepted=(bpy.types.GeometryNodeTree.__name__,))
 
     # --- [COMMANDS]
 
@@ -402,6 +400,7 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def section(self, header: tuple[Row, ...] = ()) -> Section:
         """Returns node previews section: the commands and the active node settings."""
+
         def enabled(identity: Identity) -> Outcome[tuple[Property, ...]]:
             member = Member(root=NodePreviews, path=("enabled",), reach=Some(lambda _context: NODE_PREVIEWS.read(identity).to_option()))
             return Ok((Property(target=member),))
@@ -418,11 +417,7 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     title=Some("Active Node"),
                     holder=Some(_ACTIVE_NODE),
                     store=Some(
-                        Store(
-                            attachment=SETTING,
-                            retention=self.retention,
-                            fields={"output": lambda member: Property(target=member, search=Some(Member(root=bpy.types.Node, path=("outputs",))))},
-                        )
+                        Store(attachment=SETTING, retention=self.retention, fields={"output": lambda member: Property(target=member, search=Some(Member(root=bpy.types.Node, path=("outputs",))))})
                     ),
                 ),
             ),
@@ -470,9 +465,7 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             mark_node_previews,
             self.export,
             Append(
-                target=NODE_MT_context_menu,
-                rows=(OperatorButton(target=mark_node_previews), OperatorButton(target=self.export), OperatorButton(target=self.refresh)),
-                condition=Some(self.condition),
+                target=NODE_MT_context_menu, rows=(OperatorButton(target=mark_node_previews), OperatorButton(target=self.export), OperatorButton(target=self.refresh)), condition=Some(self.condition)
             ),
             overlay,
             Handler(handlers=bpy.app.handlers.depsgraph_update_post, body=partial(updated, (bpy.types.ID,), dropped)),

@@ -213,13 +213,14 @@ class Pathed(msgspec.Struct, frozen=True, kw_only=True):
 
         def root(outputs: Outputs) -> Outcome[tuple[str, Path]]:
             def directory(project: bpy.types.BlenderProject) -> Option[str]:
-                match outputs.variable, project.variables.get(outputs.variable):
-                    case key, _ if key == _PROJECT_ROOT:
-                        return Some(project.root_path)
-                    case _, bpy.types.ProjectVariableString(value=value, subtype="FILEPATH"):
-                        return Some(value)
-                    case _:
-                        return NOTHING
+                return (
+                    Some(project.root_path)
+                    if outputs.variable == _PROJECT_ROOT
+                    else next(
+                        (Some(item.value) for item in project.variables if item.name == outputs.variable and isinstance(item, bpy.types.ProjectVariableString) and item.subtype == "FILEPATH"),
+                        NOTHING,
+                    )
+                )
 
             return (
                 option

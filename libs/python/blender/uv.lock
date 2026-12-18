@@ -250,11 +250,11 @@ wheels = [
 
 [[package]]
 name = "fake-bpy-module-latest"
-version = "20261214"
+version = "20261217"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/1c/0d/e083b2efb35fc62380bb2d43ea19541fb148c7a96ab530dd1e4c6d7cda1c/fake_bpy_module_latest-20261214.tar.gz", hash = "sha256:c3689dc867284abc67ce30b04a419ae33726002821bcc0d34e2c318a1b2e043f", size = 982614, upload-time = "2026-12-14T23:47:54.058Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a1/b0/8b4ae0d3618f4b78e4a35df81e2210855a7da0d982c021cada4e9fffb472/fake_bpy_module_latest-20261217.tar.gz", hash = "sha256:6a8d60055618dac5bed5c4d9093b2b8a023ee02423dc8cf56d338da0cd0b8438", size = 983413, upload-time = "2026-12-17T12:04:25.633Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/10/09/5351285590bfdb4d8eeb661d74cc7e5b23490ec2562b6a0adf5a23b52050/fake_bpy_module_latest-20261214-py3-none-any.whl", hash = "sha256:8a955f1372c7dda7c54f65e5bdccf073ce186b7a75cc8107b63a7fba7882dd9d", size = 1131390, upload-time = "2026-12-14T23:47:51.565Z" },
+    { url = "https://files.pythonhosted.org/packages/81/d0/3899ec111bae212889207497f55a3e792bea6e53337c9f28052f5a9081a1/fake_bpy_module_latest-20261217-py3-none-any.whl", hash = "sha256:2068e9159bdc340c4886dcd600d2f00b7f5b6cdc1de7bbf6a0dbc05fa4264547", size = 1132201, upload-time = "2026-12-17T12:04:22.775Z" },
 ]
 
 [[package]]
