@@ -253,6 +253,7 @@ internal sealed class ComponentHost {
         _ = matches.Iter(row => ignore(row.Match.Match(
             Some: parameter => {
                 parameter.ModifyNameAndInfo(row.Port.Nomen.Name, row.Port.Nomen.Info);
+                parameter.FallbackName = row.Port.Code;
                 parameter.CustomValues.Set(Wire.KeyName, row.Port.Key.ToString());
                 return unit;
             },
