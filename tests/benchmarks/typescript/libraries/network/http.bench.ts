@@ -1,93 +1,119 @@
+import { Buffer } from 'node:buffer';
+import { createHmac, generateKeyPairSync, hash, verify } from 'node:crypto';
 import { layer } from '@effect/platform-node/NodeCrypto';
-import { BenchmarkCase } from '@rasm/bench/case';
-import { Oracle } from '@rasm/bench/oracle';
+import { Workload } from '@rasm/bench/workload';
 import { EventSource } from '@rasm/http/event-source';
 import { MessageSignature } from '@rasm/http/message/signature';
-import { Array, Duration, Effect, type Layer, Option, Record, Stream } from 'effect';
-import { Mac, Signature } from 'effect/crypto';
+import { Array, ByteSize, Duration, Effect, identity, Layer, Option, Redacted, Stream } from 'effect';
 import { Sse } from 'effect/encoding';
 import { Headers, HttpClientRequest, HttpServerRequest } from 'effect/http';
 import { assert, describe, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const BODY_SIZES = Array.make(1024, 1024 * 1024);
-const EVENT_COUNTS = Array.make(1000, 100_000);
+const SECRET = 'rfc9421-shared-secret-of-the-deploy-hook';
+const PAIR = generateKeyPairSync('ed25519', { publicKeyEncoding: { type: 'spki', format: 'pem' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' } });
+const ALGORITHMS = [
+    { algorithm: 'hmac-sha256', signing: SECRET, verifying: SECRET, holds: (base: string, signature: string) => createHmac('sha256', SECRET).update(base).digest('base64') === signature },
+    { algorithm: 'ed25519', signing: PAIR.privateKey, verifying: PAIR.publicKey, holds: (base: string, signature: string) => verify(undefined, Buffer.from(base), PAIR.publicKey, Buffer.from(signature, 'base64')) },
+] as const;
+const TARGET = 'https://api.example.com/v1/artifacts';
 const CHUNK = 1400;
-const TOLERANCE = Duration.hours(1);
-const COMPONENTS = ['@method', '@target-uri', 'content-type'];
-const encoder = new TextEncoder();
-const SCHEMES = {
-    ed25519: (scheme: MessageSignature) =>
-        Effect.flatMap(
-            Signature.Signature.use((signer) => signer.generateKeyPair(Signature.ed25519)),
-            ({ privateKey, publicKey }) => Effect.all({ signing: scheme.loadKey({ keyid: 'deploy', key: privateKey }), verifying: scheme.loadKey({ keyid: 'deploy', key: publicKey }) }),
-        ),
-    'hmac-sha256': (scheme: MessageSignature) =>
-        Mac.key(Mac.hmacSha256, encoder.encode('rfc9421-shared-secret-of-the-deploy-hook')).pipe(
-            Effect.flatMap((key) => scheme.loadKey({ keyid: 'deploy', key })),
-            Effect.map((key) => ({ signing: key, verifying: key })),
-        ),
-} as const;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const post = (body: Uint8Array) => HttpClientRequest.post(TARGET).pipe(HttpClientRequest.bodyUint8Array(body, 'application/octet-stream'));
+const header = (message: HttpClientRequest.HttpClientRequest, name: string) => Option.getOrThrow(Headers.get(message.headers, name));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('@rasm/http', () => {
-    it.for(Record.toEntries(SCHEMES))('%s RFC 9421 signature with content digest', ([algorithm, keys], { bench, random }) =>
+    it.for(ALGORITHMS)('$algorithm signatures over 1 KiB requests', ({ algorithm, signing, verifying, holds }, { bench, random }) =>
         Effect.gen(function* () {
-            const run = Effect.runPromiseWith(yield* Effect.context<Layer.Success<typeof layer>>());
-            const scheme = MessageSignature.make({ algorithm, label: 'sig1', components: COMPONENTS });
-            const { signing, verifying } = yield* keys(scheme);
-            const rows = yield* Effect.forEach(BODY_SIZES, (size) =>
-                Effect.gen(function* () {
-                    const request = HttpClientRequest.post('https://api.example.com/v1/artifacts').pipe(HttpClientRequest.bodyUint8Array(random.fork(`body-${size}`).bytes(size), 'application/octet-stream'));
-                    const incoming = HttpServerRequest.fromClientRequest(yield* scheme.sign([signing], request));
-                    return [
-                        BenchmarkCase.async(bench, `messageSignature.sign ${size / 1024} KiB body`, {
-                            work: () => run(scheme.sign([signing], request)),
-                            validate: (signed) => {
-                                assert.isTrue(Option.isSome(Headers.get(signed.headers, 'signature')));
-                                assert.include(
-                                    Option.getOrElse(Headers.get(signed.headers, 'signature-input'), () => ''),
-                                    '"content-digest"',
-                                );
-                            },
-                            fingerprint: (signed) => Option.getOrUndefined(Headers.get(signed.headers, 'content-digest')),
-                        }),
-                        BenchmarkCase.async(bench, `messageSignature.verify ${size / 1024} KiB body`, {
-                            work: () => run(scheme.verify([verifying], incoming, TOLERANCE)),
-                            validate: ({ label, components }) => {
-                                assert.strictEqual(label, 'sig1');
-                                assert.includeMembers(
-                                    components.map(({ name }) => name),
-                                    [...COMPONENTS, 'content-digest'],
-                                );
-                            },
-                            fingerprint: ({ label, components }) => [label, components],
-                        }),
-                    ];
-                }),
+            const context = yield* Layer.build(layer);
+            const run = Effect.runPromiseWith(context);
+            const scheme = MessageSignature.make({ algorithm });
+            const [signer, verifier] = yield* Effect.all([Effect.filterOrFail(scheme.loadKey(Redacted.make(signing)), (key) => key._tag === 'Signing'), scheme.loadKey(Redacted.make(verifying))]).pipe(Effect.provide(context));
+            const inputs = yield* Effect.forEach([10, 100], (count) => {
+                const draw = random.fork(`${algorithm} requests ${count}`);
+                const bodies = Array.makeBy(count, () => draw.bytes(1024));
+                const requests = bodies.map(post);
+                return Effect.map(
+                    Effect.forEach(requests, (request) => scheme.sign([signer], request)),
+                    (signed) => [count, { requests, digests: bodies.map((body) => `sha-256=:${hash('sha256', body, 'base64')}:`), incoming: signed.map((request) => HttpServerRequest.fromClientRequest(request)) }] as const,
+                );
+            });
+            yield* Effect.promise(() =>
+                Workload.measure(bench, inputs, (workload) => [
+                    workload('messageSignature.sign requests', {
+                        work: ({ requests }) => run(Effect.forEach(requests, (request) => scheme.sign([signer], request))),
+                        verify: (signed, { digests }) => {
+                            assert.deepStrictEqual(
+                                signed.map((request) => header(request, 'content-digest')),
+                                digests,
+                            );
+                            assert.isTrue(
+                                signed.every((request) => {
+                                    const base = ['"@method": POST', `"@target-uri": ${TARGET}`, `"content-digest": ${header(request, 'content-digest')}`, `"@signature-params": ${header(request, 'signature-input').slice('sig1='.length)}`].join('\n');
+                                    return holds(base, header(request, 'signature').slice('sig1=:'.length, -1));
+                                }),
+                            );
+                        },
+                        digest: (signed) => signed.map((request) => header(request, 'content-digest')),
+                        cost: identity,
+                    }),
+                    workload('messageSignature.verify requests', {
+                        work: ({ incoming }) => run(Effect.forEach(incoming, (request) => scheme.verify([verifier], request, Duration.hours(1)))),
+                        verify: (verified, { incoming }) =>
+                            assert.deepStrictEqual(
+                                verified.map(({ components }) => components.map(({ name }) => name)),
+                                incoming.map(() => ['@method', '@target-uri', 'content-digest']),
+                            ),
+                        digest: (verified) => verified.map(({ components }) => components),
+                        cost: identity,
+                    }),
+                ]),
             );
-            yield* Effect.promise(() => Oracle.scale(bench, rows));
-        }).pipe(Effect.provide(layer), Effect.scoped, Effect.runPromise),
+        }).pipe(Effect.scoped, Effect.runPromise),
     );
 
-    it('SSE chunk splitting across event boundaries', async ({ bench, random }) => {
-        const rows = Array.map(EVENT_COUNTS, (count) => {
-            const source = random.fork(`events-${count}`);
-            const text = Array.makeBy(count, (index) => `id: ${index}\nevent: build.progress\ndata: {"step":${index},"artifact":"component-${source.int(0, 999)}","percent":${source.int(0, 100)}}\n\n`).join('');
-            const chunks = Array.makeBy(Math.ceil(text.length / CHUNK), (index) => text.slice(index * CHUNK, (index + 1) * CHUNK));
-            return [
-                BenchmarkCase.sync(bench, `eventSource.parse ${count} events`, {
-                    work: () => Effect.runSync(EventSource.parse(Stream.fromIterable(chunks)).pipe(Stream.runCollect)),
-                    validate: (events) =>
-                        assert.deepStrictEqual(
-                            events.flatMap((event) => (Sse.Retry.is(event) ? [] : [event.id])),
-                            Array.makeBy(count, String),
+    it('content digest of large bodies', ({ bench, random }) =>
+        Effect.gen(function* () {
+            const context = yield* Layer.build(layer);
+            const run = Effect.runPromiseWith(context);
+            const scheme = MessageSignature.make({ algorithm: 'hmac-sha256' });
+            const key = yield* Effect.filterOrFail(scheme.loadKey(Redacted.make(SECRET)), (loaded) => loaded._tag === 'Signing').pipe(Effect.provide(context));
+            const inputs = [4, 64].map((size) => {
+                const body = random.fork(`body ${size}`).bytes(ByteSize.toNumberUnsafe(ByteSize.mebibytes(size)));
+                return [size, { request: post(body), digest: `sha-256=:${hash('sha256', body, 'base64')}:` }] as const;
+            });
+            yield* Effect.promise(() =>
+                Workload.measure(bench, inputs, (workload) => [
+                    workload('messageSignature.sign MiB', { work: ({ request }) => run(scheme.sign([key], request)), verify: (signed, { digest }) => assert.strictEqual(header(signed, 'content-digest'), digest), digest: (signed) => header(signed, 'content-digest'), cost: identity }),
+                ]),
+            );
+        }).pipe(Effect.scoped, Effect.runPromise));
+
+    it('server-sent events split across chunks', async ({ bench, random }) => {
+        await Workload.measure(
+            bench,
+            [1000, 10_000].map((count) => {
+                const draw = random.fork(`events ${count}`);
+                const events = Array.makeBy(count, (index) => ({ id: String(index), event: 'build.progress', data: `Step ${index} compiled component-${draw.int(0, 999)} at ${draw.int(0, 100)} percent` }));
+                const text = events.map(({ id, event, data }) => `id: ${id}\nevent: ${event}\ndata: ${data}\n\n`).join('');
+                return [count, { events, chunks: Array.makeBy(Math.ceil(text.length / CHUNK), (index) => text.slice(index * CHUNK, (index + 1) * CHUNK)) }] as const;
+            }),
+            (workload) => [
+                workload('EventSource.parse events', {
+                    work: ({ chunks }) => Effect.runSync(EventSource.parse(Stream.fromIterable(chunks)).pipe(Stream.runCollect)),
+                    verify: (parsed, { events }) =>
+                        assert.deepStrictEqual<unknown>(
+                            parsed.map((item) => (Sse.Retry.is(item) ? item : { id: item.id, event: item.event, data: item.data })),
+                            events,
                         ),
+                    cost: identity,
                 }),
-            ];
-        });
-        await Oracle.scale(bench, rows);
+            ],
+        );
     });
 });

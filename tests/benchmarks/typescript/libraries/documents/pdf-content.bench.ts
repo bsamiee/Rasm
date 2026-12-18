@@ -1,12 +1,12 @@
-import { BenchmarkCase } from '@rasm/bench/case';
-import { Oracle } from '@rasm/bench/oracle';
+import { Workload } from '@rasm/bench/workload';
+import { Comparison } from '@rasm/pdf/comparison';
 import { Inspection } from '@rasm/pdf/content/inspection';
 import { Text } from '@rasm/pdf/content/text';
 import { Document } from '@rasm/pdf/document';
 import { Structure } from '@rasm/pdf/interchange/structure';
-import { Array, Effect, Number, Option, Predicate, Struct } from 'effect';
+import { Array, Effect, identity, Option, Stream, Struct } from 'effect';
 import { assert, describe, it } from 'vitest';
-import { SpecSheets } from '#/spec-sheets';
+import { specSheets } from '#/spec-sheets';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -21,76 +21,101 @@ const outline = (forest: readonly (typeof Structure.Node.Type)[]): readonly (str
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('@rasm/pdf', () => {
-    it('geometric text and painted-object inventory over content streams', ({ bench, random }) =>
+    it('text, painted objects, and revisions of page content', { timeout: 900_000 }, ({ bench }) =>
         Effect.gen(function* () {
             const run = Effect.runPromiseWith(yield* Effect.context());
-            const rows = yield* Effect.forEach(Array.make(1, 50), (pages) =>
-                Effect.map(SpecSheets.build(pages, random), ({ bytes, text }) => [
-                    BenchmarkCase.async(bench, `text.extract+inspection.inventory ${pages} pages`, {
-                        work: () =>
-                            Document.open(bytes).pipe(
-                                Effect.flatMap((document) =>
-                                    Effect.forEach(Document.indices(document), (index) =>
-                                        Effect.all([Text.extract({ document, index }, { order: 'Geometric' }), Inspection.inventory(document, index)]).pipe(
-                                            Effect.map(([layout, inventory]) => ({
-                                                text: layout.text(),
-                                                bounds: layout.blocks.filter(Text.Layout.Block.guards.Text).flatMap(({ lines }) => lines.map(({ bounds }) => bounds.width * bounds.height)),
-                                                strokes: inventory.strokes.length,
-                                                transparent: inventory.transparent(),
-                                                painted: Option.isSome(inventory.painted),
-                                            })),
-                                        ),
-                                    ),
+            const inputs = yield* Effect.forEach(
+                [1, 50],
+                Effect.fnUntraced(function* (pages: number) {
+                    const { bytes, words } = yield* specSheets(pages);
+                    const revised = yield* specSheets(pages, 'brass');
+                    return [pages, { document: yield* Document.open(bytes), revised: yield* Document.open(revised.bytes), words }] as const;
+                }),
+            );
+            yield* Effect.promise(() =>
+                Workload.measure(bench, inputs, (workload) => [
+                    workload('Text.pages pages', {
+                        work: ({ document }) =>
+                            run(
+                                Text.pages(document, { order: 'Geometric' }).pipe(
+                                    Stream.map(({ layout }) => layout.text()),
+                                    Stream.runCollect,
                                 ),
-                                Effect.scoped,
-                                run,
                             ),
-                        validate: (inspected) => {
-                            assert.isTrue(inspected.every(({ bounds }) => bounds.length >= 8 && bounds.every((area) => area > 0 && globalThis.Number.isFinite(area))));
-                            assert.isTrue(inspected.every(({ strokes, painted, transparent }) => strokes >= 9 && painted && transparent));
+                        verify: (texts, { words }) =>
                             assert.deepStrictEqual(
-                                inspected.map((page) => SpecSheets.digest([page.text])),
-                                text.map((page) => SpecSheets.digest([page])),
-                            );
+                                texts.map((text) => text.trim().split(/\s+/v).toSorted()),
+                                words.map((page) => page.toSorted()),
+                            ),
+                        cost: identity,
+                    }),
+                    workload('Inspection.inventory pages', {
+                        work: ({ document }) => run(Effect.forEach(Document.indices(document), (index) => Inspection.inventory(document, index)).pipe(Effect.map((inventories) => inventories.map((inventory) => ({ widths: inventory.strokes.map(Struct.get('width')), transparent: inventory.transparent() }))))),
+                        verify: (inventories, { words }) => {
+                            assert.strictEqual(inventories.length, words.length);
+                            assert.isTrue(inventories.every(({ widths, transparent }) => transparent && [0.4, 0.75].every((drawn, index) => widths.filter((width) => Math.abs(width - drawn) < 1e-3).length === [8, 1][index])));
                         },
-                        fingerprint: (inspected) => inspected.map((page) => [page.text, Number.sumAll(page.bounds), page.strokes, page.painted, page.transparent]),
+                        cost: identity,
+                    }),
+                    workload('Comparison.text pages', {
+                        work: ({ document, revised }) => run(Comparison.text(document, revised)),
+                        verify: (changes, { words }) =>
+                            assert.deepStrictEqual(
+                                changes.map((change) => (Comparison.Change.guards.Replaced(change) ? [change.before, change.after].map((passages) => passages.map(({ page, words: changed }) => [page, ...changed.map(Struct.get('text'))])) : change._tag)),
+                                words.map((_, page) => [[[page, 'steel']], [[page, 'brass']]]),
+                            ),
+                        cost: identity,
+                    }),
+                    workload('Comparison.pixels pages', {
+                        work: ({ document, revised }) => run(Comparison.pixels(document, revised, Comparison.PixelOptions.make({ resolution: 72 })).pipe(Stream.runCollect)),
+                        verify: (differences, { words }) => {
+                            assert.strictEqual(differences.length, words.length);
+                            assert.isTrue(differences.every((difference) => Comparison.PageDifference.guards.Compared(difference) && difference.regions.length > 0 && difference.regions.every(({ minX, maxX, minY, maxY }) => minX >= 56 && maxX <= 304 && minY >= 842 - 700 - 12 && maxY <= 842 - 700 + 6)));
+                        },
+                        digest: (differences) => differences.map((difference) => (Comparison.PageDifference.guards.Compared(difference) ? difference.mismatched : difference._tag)),
+                        cost: identity,
                     }),
                 ]),
             );
-            yield* Effect.promise(() => Oracle.scale(bench, rows));
-        }).pipe(Effect.runPromise));
+        }).pipe(Effect.scoped, Effect.runPromise),
+    );
 
-    it('tagged structure tree write with marked-content references and read back', async ({ bench, random }) => {
-        const { bytes } = await Effect.runPromise(SpecSheets.build(TAGGED_PAGES, random));
-        const rows = Array.map(Array.make(100, 10_000), (nodes) => {
-            const tree = element(
-                'Document',
-                Array.makeBy(TAGGED_PAGES, (page) =>
-                    element(
-                        'Sect',
-                        Array.makeBy(nodes / TAGGED_PAGES, (mcid) => element('P', [Structure.Node.cases.Content.make({ page, mcid, stream: Option.none() })])),
-                    ),
-                ),
-            );
-            return [
-                BenchmarkCase.async(bench, `structure.write+read ${nodes} nodes`, {
-                    work: () =>
+    it('tagged structure tree written and read back', async ({ bench }) => {
+        const { bytes } = await Effect.runPromise(specSheets(TAGGED_PAGES));
+        await Workload.measure(
+            bench,
+            [100, 10_000].map(
+                (nodes) =>
+                    [
+                        nodes,
+                        [
+                            element(
+                                'Document',
+                                Array.makeBy(TAGGED_PAGES, (page) =>
+                                    element(
+                                        'Sect',
+                                        Array.makeBy(nodes / TAGGED_PAGES, (mcid) => element('P', [Structure.Node.cases.Content.make({ page, mcid, stream: Option.none() })])),
+                                    ),
+                                ),
+                            ),
+                        ],
+                    ] as const,
+            ),
+            (workload) => [
+                workload('Structure.write+Structure.read nodes', {
+                    work: (forest) =>
                         Effect.runPromise(
                             Document.open(bytes).pipe(
-                                Effect.flatMap((document) => Structure.write(document, [tree]).pipe(Effect.andThen(Structure.read(document)))),
+                                Effect.flatMap((document) => Structure.write(document, forest).pipe(Effect.andThen(Structure.read(document)))),
                                 Effect.flatMap(Effect.fromOption),
+                                Effect.map(outline),
                                 Effect.scoped,
                             ),
                         ),
-                    validate: (roots) => {
-                        const read = outline(roots);
-                        assert.strictEqual(read.filter(Predicate.isString).length, 1 + TAGGED_PAGES + nodes);
-                        assert.strictEqual(read.filter(Predicate.isNumber).length, 2 * nodes);
-                    },
-                    fingerprint: outline,
+                    verify: (read, forest) => assert.deepStrictEqual(read, outline(forest)),
+                    cost: identity,
                 }),
-            ];
-        });
-        await Oracle.scale(bench, rows);
+            ],
+        );
     });
 });

@@ -1,7 +1,7 @@
 {
     "name": "@rasm/bench-documents",
     "private": true,
-    "description": "Benchmarks of PDF content parsing, structure trees, assembly, signatures, and validation",
+    "description": "Benchmarks of PDF content, comparison, structure trees, assembly, signatures, and validation",
     "type": "module",
     "imports": {
         "#/*": "./*.ts"

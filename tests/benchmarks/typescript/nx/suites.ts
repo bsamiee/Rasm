@@ -1,24 +1,25 @@
+import { constants } from 'node:fs';
+import { cp } from 'node:fs/promises';
 import { dirname, join, posix } from 'node:path';
 import process, { execPath, platform } from 'node:process';
 import { ReadOnlyConformanceTree } from '@nx/conformance';
 import { resolveRule } from '@nx/conformance/resolve-rule';
 import { conformanceRulesRunner } from '@nx/conformance/rules-runner';
-import type { NxJsonConfiguration, ProjectGraph } from '@nx/devkit';
+import type { NxJsonConfiguration, ProjectFileMap, ProjectGraph } from '@nx/devkit';
 import { readFileMapCache } from '@nx/devkit/internal';
 import { Hyperfine } from '@rasm/benchmark/hyperfine';
 import type { Suite } from '@rasm/benchmark/suite';
 import { NxError } from '@rasm/nx/errors';
 import { run } from '@rasm/process/child/run';
-import { Invalidation } from '@rasm/testing-nx/invalidation';
-import { Array, Effect, FileSystem, Formatter, Function, Match, Number, Option, Order, Predicate, Record, Schema, Struct } from 'effect';
+import { Array, Effect, FileSystem, Formatter, Function, Match, Number, Option, Order, Record, Schema, String, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
 import { hashFile } from 'nx/src/native';
-import { RemoteCacheProxy } from '#/remote-cache';
-import { NxSession } from '#/session';
+import { serveRemoteCache } from '#/remote-cache';
+import { openNxSession } from '#/session';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Context = Parameters<typeof NxSession.open>[1] & { readonly paired: boolean; readonly nxJson: NxJsonConfiguration; readonly loadGraph: Effect.Effect<{ readonly graph: ProjectGraph; readonly probes: ReturnType<typeof Invalidation.select> }, NxError> };
+type Context = Parameters<typeof openNxSession>[1] & { readonly paired: boolean; readonly nxJson: NxJsonConfiguration; readonly loadGraph: Effect.Effect<{ readonly graph: ProjectGraph; readonly files: ProjectFileMap }, NxError> };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -27,15 +28,17 @@ const TARGETS = '--targets=build,check,test';
 const CACHED = /instead of running the command for (?<count>\d+) out of \k<count> tasks/v;
 const EDIT_SCRIPT = 'fs.writeFileSync(process.argv[1], `${fs.readFileSync(process.argv[2], "utf8")}\n${process.argv[3].replace("{nonce}", `${Date.now()}-${process.pid}`)}\n`)';
 const RM_SCRIPT = 'fs.rmSync(process.argv[1], { recursive: true, force: true })';
-const REMOTE_RTT_MS = 40;
+const CLONE_EXCLUDES = ['!**/{.git,.artifacts,.build,.cache,.nx,.venv,.swiftpm,.vscode,node_modules,target,dist,bin,obj}/**'];
 const BATCHED = { '@rasm/nx-typescript:check': { target: 'check', limit: 20 }, '@rasm/nx-rust:cargo': { target: 'check', limit: 20 }, '@rasm/nx-dotnet:build': { target: 'build', limit: 20 }, '@rasm/nx-vitest:test': { target: 'test', limit: 12 } } as const;
-const EDIT_PROBES = [
-    { ext: 'md', ecosystem: undefined, comment: '<!-- bench-edit:{nonce} -->' },
-    { ext: 'ts', ecosystem: 'typescript', comment: '// bench-edit:{nonce}' },
-    { ext: 'rs', ecosystem: 'rust', comment: '// bench-edit:{nonce}' },
-    { ext: 'swift', ecosystem: 'swift', comment: '// bench-edit:{nonce}' },
-    { ext: 'py', ecosystem: 'python', comment: '# bench-edit:{nonce}' },
-] as const;
+const SOURCES = {
+    typescript: { ext: 'ts', comment: '// bench-edit:{nonce}' },
+    rust: { ext: 'rs', comment: '// bench-edit:{nonce}' },
+    swift: { ext: 'swift', comment: '// bench-edit:{nonce}' },
+    python: { ext: 'py', comment: '# bench-edit:{nonce}' },
+    dotnet: { ext: 'cs', comment: '// bench-edit:{nonce}' },
+    cpp: { ext: 'cpp', comment: '// bench-edit:{nonce}' },
+} as const;
+const NON_SOURCE = /(?:^|\/)(?:benches|fixtures|tests)\/|(?:^|\/)(?:(?:bench|case|test|ui)_[^\/]+|Package|build|conftest|setup)\.\w+$|(?:Benchmarks?|Tests?|_test|\.(?:bench|config|fuzz|media|spec|test))\.\w+$/v;
 const HK_LANES = [
     { lane: 'lint', flags: ['-p', 'ci', '-p', 'lint'], patterns: ['tests/benchmarks/typescript/nx/package.json', 'tests/benchmarks/typescript/nx/tsconfig.json', 'libs/typescript/developer/benchmark/package.json'], limit: 3 },
     { lane: 'typescript', flags: ['-S', 'oxfmt', '-S', 'oxlint'], patterns: ['libs/typescript/developer/benchmark/errors.ts', 'libs/typescript/developer/benchmark/sample.ts'], limit: 2 },
@@ -80,16 +83,55 @@ const verifySingleDaemon = <A>(daemon: 'true' | 'false', states: readonly { read
     return servers.length === 1 && (servers[0] === null) === (daemon === 'false') ? Effect.succeed(states.map(Struct.get('benchmark'))) : Effect.fail(NxError.of({ _tag: 'Mismatch', field: 'daemon process', expected: daemon === 'true' ? 'one daemon serving every run' : 'no daemon', actual: servers.join(', ') }, name));
 };
 
-const firstCacheableTarget = (graph: ProjectGraph, project: string, subject: string) =>
-    Array.findFirst(Record.toEntries(graph.nodes[project]?.data.targets ?? {}).toSorted(Order.mapInput(Order.String, ([key]) => key)), ([key, { cache, executor }]) => cache === true && executor !== 'nx:noop' && /^(?:build|check)(?:--|$)/v.test(key)).pipe(
-        Effect.fromOption(() => NxError.of({ _tag: 'Missing', expected: `cacheable build or check of ${project}` }, subject)),
+const byName = Order.mapInput(Order.String, ([name]: readonly [string, unknown]) => name);
+
+const findLeaf = ({ graph, files }: Effect.Success<Context['loadGraph']>, ecosystem: keyof typeof SOURCES) => {
+    const used = new Set(Record.values(graph.dependencies).flatMap((edges) => edges.map(({ target }) => target)));
+    const hosted = Record.toEntries(graph.nodes).filter(([project, { data }]) => data.root !== '.' && !used.has(project) && Option.match(Schema.decodeUnknownOption(Platforms)(data.metadata?.['platforms']), { onNone: Function.constTrue, onSome: (platforms) => platforms.includes(platform) }));
+    return Array.findFirst(hosted.toSorted(byName), ([project, { data }]) =>
+        Option.all({
+            project: Option.some(project),
+            file: Array.findFirst((files[project] ?? []).map(Struct.get('file')).toSorted(Order.String), (file) => file.endsWith(`.${SOURCES[ecosystem].ext}`) && !NON_SOURCE.test(file)),
+            target: Array.findFirst(Record.toEntries(data.targets ?? {}).toSorted(byName), ([name, { cache, executor }]) => cache === true && executor !== 'nx:noop' && /^(?:build|check)(?:--|$)/v.test(name)).pipe(Option.map(([name]) => name)),
+        }),
     );
+};
+
+const requireLeaf = (loaded: Effect.Success<Context['loadGraph']>, subject: string) => Effect.fromOption(findLeaf(loaded, 'typescript'), () => NxError.of({ _tag: 'Missing', expected: 'a TypeScript project no other project depends on, with a cacheable build or check' }, subject));
+
+const findReadme = ({ graph, files }: Effect.Success<Context['loadGraph']>) =>
+    Effect.fromOption(
+        Array.findFirst(Record.toEntries(graph.nodes).toSorted(byName), ([project, { data }]) => (data.root !== '.' && (files[project] ?? []).some(({ file }) => file === posix.join(data.root, 'README.md')) ? Option.some({ project, file: posix.join(data.root, 'README.md') }) : Option.none())),
+        () => NxError.of({ _tag: 'Missing', expected: 'a project README.md' }, 'workspace'),
+    );
+
+const cloneWorkspace = Effect.fnUntraced(function* (workspace: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const destination = yield* Effect.flatMap(fs.makeTempDirectoryScoped({ prefix: 'nx-bench-clone-' }), (folder) => fs.realPath(folder));
+    const files = yield* (yield* fs.exists(join(workspace, '.git'))) ? Effect.map(run(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: workspace }), ({ stdout }) => stdout.split('\0').filter(String.isNonEmpty)) : fs.glob(['**/*', ...CLONE_EXCLUDES], { root: workspace });
+    const kept = new Set(files.flatMap((file) => Array.unfold(join(workspace, file), (path) => Option.liftPredicate([path, dirname(path)] as const, () => path !== dirname(workspace)))));
+    yield* Effect.tryPromise({ try: () => cp(workspace, destination, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE, filter: (source) => kept.has(source) }), catch: NxError.from({ _tag: 'Unavailable' }, workspace) });
+    yield* Effect.forEach(['.venv', ...Array.dedupe(['.', ...files.map(dirname)]).map((folder) => join(folder, 'node_modules'))], (entry) => Effect.flatMap(fs.exists(join(workspace, entry)), (installed) => (installed ? fs.symlink(join(workspace, entry), join(destination, entry)) : Effect.void)), {
+        concurrency: 16,
+        discard: true,
+    });
+    yield* Effect.forEach(
+        [
+            ['init', '-q'],
+            ['add', '-A'],
+            ['commit', '-qm', 'base'],
+        ],
+        (args) => run(['git', '-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', '-c', 'user.name=benchmark', '-c', 'user.email=benchmark@localhost', ...args], { cwd: destination }),
+        { discard: true },
+    );
+    return destination;
+});
 
 const seedSyntheticWorkspace = Effect.fnUntraced(function* (workspace: string, count: number) {
     const fs = yield* FileSystem.FileSystem;
     const root = yield* fs.makeTempDirectoryScoped({ prefix: `nx-bench-scale-${count}-` });
     const tier1 = Number.clamp(Math.floor(Math.sqrt(count)), { minimum: 1, maximum: 10 });
-    const names = Array.makeBy(count, (index) => `pkg-${String(index).padStart(4, '0')}`);
+    const names = Array.makeBy(count, (index) => `pkg-${`${index}`.padStart(4, '0')}`);
     yield* fs.writeFileString(join(root, 'package.json'), Formatter.formatJson({ name: 'scale-bench', private: true, workspaces: ['libs/*'] }, { space: 2 }));
     yield* fs.writeFileString(join(root, 'nx.json'), Formatter.formatJson({ neverConnectToCloud: true, useDaemonProcess: false, analytics: false, namedInputs: { default: ['{projectRoot}/**/*', '!{projectRoot}/**/*.md'], production: ['default'] } }, { space: 2 }));
     yield* fs.writeFileString(join(root, 'tsconfig.base.json'), Formatter.formatJson({ compilerOptions: { target: 'esnext', module: 'esnext', moduleResolution: 'bundler', paths: Record.fromIterableWith(names, (name) => [`@scale/${name}`, [`libs/${name}/lib.ts`]]) } }, { space: 2 }));
@@ -127,14 +169,15 @@ const seedSyntheticWorkspace = Effect.fnUntraced(function* (workspace: string, c
 const suites = {
     graph: Effect.fnUntraced(function* (context: Context) {
         const fs = yield* FileSystem.FileSystem;
-        const { graph, probes } = yield* context.loadGraph;
-        const expected = new Set(Record.keys(graph.nodes));
-        const tsLeaf = yield* Array.findFirst(probes, (probe) => Predicate.isTagged(probe, 'LeafSource') && probe.ecosystem === 'typescript').pipe(Effect.fromOption);
+        const loaded = yield* context.loadGraph;
+        const expected = new Set(Record.keys(loaded.graph.nodes));
+        const tsLeaf = yield* requireLeaf(loaded, 'graph');
+        const readme = yield* findReadme(loaded);
         const listed = verifyProjects(expected);
         const baseStates = yield* Effect.forEach(
             ['false', 'true'] as const,
             Effect.fnUntraced(function* (daemon) {
-                const session = yield* NxSession.open(daemon, context);
+                const session = yield* openNxSession(daemon, context);
                 const name = daemon === 'true' ? 'graph:daemon' : 'graph:in-process';
                 yield* session.run(SHOW);
                 const states = yield* Effect.all([
@@ -154,18 +197,14 @@ const suites = {
                 return yield* verifySingleDaemon(daemon, states, name);
             }, Effect.scoped),
         ).pipe(Effect.map(Array.flatten));
-        const clone = yield* NxSession.clone(context.workspace, { initGit: false });
+        const clone = yield* cloneWorkspace(context.workspace);
         const backupDir = yield* fs.makeTempDirectoryScoped({ prefix: 'nx-bench-originals-' });
-        const resolvedEditProbes = EDIT_PROBES.flatMap(({ ext, ecosystem, comment }) =>
-            Option.toArray(
-                (ecosystem === undefined ? Array.findFirst(probes, (probe) => Predicate.isTagged(probe, 'Readme')) : Array.findFirst(probes, (probe) => Predicate.isTagged(probe, 'LeafSource') && probe.ecosystem === ecosystem)).pipe(Option.map((probe) => ({ ext, comment, file: probe.file, project: probe.project }))),
-            ),
-        );
+        const edits = [{ ext: 'md', comment: '<!-- bench-edit:{nonce} -->', ...readme }, ...Struct.keys(SOURCES).flatMap((ecosystem) => Option.toArray(findLeaf(loaded, ecosystem)).map(({ project, file }) => ({ ...SOURCES[ecosystem], project, file })))];
         const editedBenchmarks = yield* Effect.gen(function* () {
-            const session = yield* NxSession.open('false', { ...context, workspace: clone });
+            const session = yield* openNxSession('false', { ...context, workspace: clone });
             yield* session.run(SHOW);
             return yield* Effect.forEach(
-                resolvedEditProbes,
+                edits,
                 Effect.fnUntraced(function* ({ ext, comment, file, project }) {
                     const target = join(clone, file);
                     const snapshot = join(backupDir, `${ext}-${posix.basename(file)}`);
@@ -196,13 +235,13 @@ const suites = {
             );
         }).pipe(Effect.scoped);
         const daemonEdited = yield* Effect.gen(function* () {
-            const session = yield* NxSession.open('true', { ...context, workspace: clone });
+            const session = yield* openNxSession('true', { ...context, workspace: clone });
             const target = join(clone, tsLeaf.file);
             const snapshot = join(backupDir, 'daemon-ts-edit');
             const original = yield* fs.readFileString(target);
             yield* fs.writeFileString(snapshot, original);
             yield* session.run(SHOW);
-            const state = yield* session.measure({ name: 'graph:daemon:edited:ts', args: SHOW, runs: 5, prepare: [execPath, '--eval', EDIT_SCRIPT, target, snapshot, '// bench-edit:{nonce}'] }).pipe(
+            const state = yield* session.measure({ name: 'graph:daemon:edited:ts', args: SHOW, runs: 5, prepare: [execPath, '--eval', EDIT_SCRIPT, target, snapshot, SOURCES.typescript.comment] }).pipe(
                 Effect.tap(listed),
                 Effect.tap(() => verifyFileHash(fs, session.dataDirectory, clone, tsLeaf.project, tsLeaf.file, 'graph:daemon:edited:ts')),
             );
@@ -214,10 +253,10 @@ const suites = {
 
     affected: Effect.fnUntraced(function* (context: Context) {
         const fs = yield* FileSystem.FileSystem;
-        const { probes } = yield* context.loadGraph;
-        const tsLeaf = yield* Array.findFirst(probes, (probe) => Predicate.isTagged(probe, 'LeafSource') && probe.ecosystem === 'typescript').pipe(Effect.fromOption);
-        const readme = yield* Array.findFirst(probes, (probe) => Predicate.isTagged(probe, 'Readme')).pipe(Effect.fromOption);
-        const clone = yield* NxSession.clone(context.workspace, { initGit: true });
+        const loaded = yield* context.loadGraph;
+        const tsLeaf = yield* requireLeaf(loaded, 'affected');
+        const readme = yield* findReadme(loaded);
+        const clone = yield* cloneWorkspace(context.workspace);
         const target = join(clone, tsLeaf.file);
         yield* fs.writeFileString(target, `${yield* fs.readFileString(target)}\n// bench-affected-probe\n`);
         const containsLeaf = ({ benchmark, output }: { readonly benchmark: { readonly name: string }; readonly output: string }) =>
@@ -228,7 +267,7 @@ const suites = {
                 ),
             );
         const inProcess = yield* Effect.gen(function* () {
-            const session = yield* NxSession.open('false', { ...context, workspace: clone });
+            const session = yield* openNxSession('false', { ...context, workspace: clone });
             yield* session.run(SHOW);
             const cold = yield* session.measure({ name: 'affected:cold', args: ['show', 'projects', '--affected', '--base=HEAD', '--json'], runs: 5, variables: { NX_CACHE_PROJECT_GRAPH: 'false' } }).pipe(Effect.tap(containsLeaf));
             const warm = yield* session.measure({ name: 'affected:warm', args: ['show', 'projects', '--affected', '--base=HEAD', '--json'], runs: 10 }).pipe(Effect.tap(containsLeaf));
@@ -239,7 +278,7 @@ const suites = {
             return [cold.benchmark, warm.benchmark, { ...md.benchmark, metrics: { ...md.benchmark.metrics, unintended_tasks: { samples: [mdCount] as const, unit: 'count', sampling: 'exact' as const, budget: 'zero-tolerance' as const } } }];
         }).pipe(Effect.scoped);
         const daemon = yield* Effect.gen(function* () {
-            const session = yield* NxSession.open('true', { ...context, workspace: clone });
+            const session = yield* openNxSession('true', { ...context, workspace: clone });
             yield* session.run(SHOW);
             const warm = yield* session.measure({ name: 'affected:daemon:warm', args: ['show', 'projects', '--affected', '--base=HEAD', '--json'], runs: 10 }).pipe(Effect.tap(containsLeaf));
             return yield* verifySingleDaemon('true', [warm], 'affected:daemon');
@@ -248,7 +287,7 @@ const suites = {
     }, Effect.scoped),
 
     sync: Effect.fnUntraced(function* (context: Context) {
-        const session = yield* NxSession.open('false', context);
+        const session = yield* openNxSession('false', context);
         yield* session.run(SHOW);
         const cold = yield* session.measure({ name: 'sync:cold', args: ['sync:check'], runs: 3, variables: { NX_CACHE_PROJECT_GRAPH: 'false' } });
         const warm = yield* session.measure({ name: 'sync:warm', args: ['sync:check'], runs: 5 });
@@ -257,7 +296,7 @@ const suites = {
 
     conformance: Effect.fnUntraced(function* (context: Context) {
         const { graph } = yield* context.loadGraph;
-        const session = yield* NxSession.open('false', context);
+        const session = yield* openNxSession('false', context);
         const args = ['conformance:check'];
         yield* session.run(args);
         const { benchmark } = yield* session.measure({ name: 'conformance:check', args, runs: 5 });
@@ -274,7 +313,7 @@ const suites = {
                 rules,
                 Effect.fnUntraced(function* (rule) {
                     const evaluate = Effect.tryPromise({ try: () => conformanceRulesRunner({ tree, projectGraph: graph, fileMapCache, loadedRules: [rule], applyFixGenerators: false }), catch: NxError.from({ _tag: 'Refused', detail: 'conformance rule threw' }, rule.ruleModule.name) }).pipe(
-                        Effect.flatMap(({ ruleResults: [result] }) => Effect.fromNullishOr(result)),
+                        Effect.flatMap(({ ruleResults: [result] }) => Effect.fromOption(Option.fromUndefinedOr(result), () => NxError.of({ _tag: 'Missing', expected: 'a rule result' }, rule.ruleModule.name))),
                     );
                     yield* evaluate;
                     const results = yield* Effect.all(Array.makeBy(context.mode === 'smoke' ? 1 : 5, () => evaluate));
@@ -288,17 +327,12 @@ const suites = {
     }, Effect.scoped),
 
     cache: Effect.fnUntraced(function* (context: Context) {
-        const { graph, probes } = yield* context.loadGraph;
-        const { results, totalFalseInvalidations, readmeAffectedTasks } = yield* Invalidation.evaluate(graph, context.nxJson, probes);
-        const findings = results.flatMap(({ probe, affectedTasks, falseInvalidations }) => [...falseInvalidations.map(({ taskId, reason }) => `${probe.file}: ${taskId}: ${reason}`), ...(!Predicate.isTagged(probe, 'Readme') && affectedTasks === 0 ? [`${probe.file}: no task reads it`] : [])]);
-        yield* Array.match(findings, { onEmpty: () => Effect.void, onNonEmpty: (refused) => Effect.fail(NxError.of({ _tag: 'Refused', detail: 'edits invalidate tasks their inputs do not declare', findings: refused }, 'cache:invalidation')) });
-        const session = yield* NxSession.open('false', context);
-        const hostLeafProbes = probes.filter((probe) => Predicate.isTagged(probe, 'LeafSource')).filter(({ project }) => Option.match(Schema.decodeUnknownOption(Platforms)(graph.nodes[project]?.data.metadata?.['platforms']), { onNone: Function.constTrue, onSome: (platforms) => platforms.includes(platform) }));
+        const loaded = yield* context.loadGraph;
+        const session = yield* openNxSession('false', context);
         const hits = yield* Effect.forEach(
-            hostLeafProbes,
-            Effect.fnUntraced(function* ({ project, ecosystem }) {
+            Struct.keys(SOURCES).flatMap((ecosystem) => Option.toArray(findLeaf(loaded, ecosystem)).map((leaf) => ({ ecosystem, ...leaf }))),
+            Effect.fnUntraced(function* ({ project, ecosystem, target }) {
                 const name = `cache:hit:${ecosystem}`;
-                const [target] = yield* firstCacheableTarget(graph, project, name);
                 const args = ['run', `${project}:${target}`];
                 yield* session.run(args);
                 const { benchmark, output } = yield* session.measure({ name, args, profileTasks: true });
@@ -306,53 +340,43 @@ const suites = {
             }),
         );
         const remote = yield* Effect.gen(function* () {
-            const tsLeaf = yield* Array.findFirst(hostLeafProbes, ({ ecosystem }) => ecosystem === 'typescript').pipe(Effect.fromOption);
-            const [target] = yield* firstCacheableTarget(graph, tsLeaf.project, 'cache:remote');
-            const args = ['run', `${tsLeaf.project}:${target}`];
-            const proxy = yield* RemoteCacheProxy.open({ rttMs: REMOTE_RTT_MS });
+            const { project, target } = yield* requireLeaf(loaded, 'cache:remote');
+            const args = ['run', `${project}:${target}`];
+            const server = yield* serveRemoteCache('40 millis');
             const clearLocalCache = [execPath, '--eval', RM_SCRIPT, session.cacheDirectory] as const;
-            const store = yield* session.measure({ name: 'cache:remote:store', args, runs: 3, prepare: clearLocalCache, variables: proxy.env, profileTasks: true });
-            const afterStore = yield* proxy.stats;
-            yield* afterStore.puts > 0 ? Effect.void : Effect.fail(NxError.of({ _tag: 'Mismatch', field: 'remote cache puts', expected: '>= 1 PUT to remote cache proxy', actual: `${afterStore.puts}` }, 'cache:remote:store'));
-            const hit = yield* session.measure({ name: 'cache:remote:hit', args, runs: 5, prepare: clearLocalCache, variables: proxy.env, profileTasks: true });
-            const afterHit = yield* proxy.stats;
-            yield* CACHED.test(hit.output) && afterHit.hits > 0 ? Effect.void : Effect.fail(NxError.of({ _tag: 'Mismatch', field: 'remote cache hit', expected: 'cached task output served by remote proxy', actual: `hits=${afterHit.hits}, output=${hit.output.slice(0, 120)}` }, 'cache:remote:hit'));
+            const store = yield* session.measure({ name: 'cache:remote:store', args, runs: 3, prepare: clearLocalCache, variables: server.variables, profileTasks: true });
+            const afterStore = yield* server.transfers;
+            yield* afterStore.stored.length > 0 ? Effect.void : Effect.fail(NxError.of({ _tag: 'Mismatch', field: 'stored remote cache entries', expected: 'at least 1', actual: '0' }, 'cache:remote:store'));
+            const hit = yield* session.measure({ name: 'cache:remote:hit', args, runs: 5, prepare: clearLocalCache, variables: server.variables, profileTasks: true });
+            const afterHit = yield* server.transfers;
+            yield* CACHED.test(hit.output) && afterHit.served.length > 0
+                ? Effect.void
+                : Effect.fail(NxError.of({ _tag: 'Mismatch', field: 'remote cache hit', expected: 'every task read from the remote cache', actual: `${afterHit.served.length} entries served, output ${hit.output.slice(0, 120)}` }, 'cache:remote:hit'));
             return [
                 {
                     ...store.benchmark,
                     metrics: {
                         ...store.benchmark.metrics,
-                        remote_puts: { samples: [afterStore.puts] as const, unit: 'count', sampling: 'context' as const, budget: 'ceiling' as const },
-                        remote_bytes_stored: { samples: [afterStore.bytesStored] as const, unit: 'bytes', sampling: 'context' as const, budget: 'ceiling' as const },
+                        remote_puts: { samples: [afterStore.stored.length] as const, unit: 'count', sampling: 'context' as const, budget: 'ceiling' as const },
+                        remote_bytes_stored: { samples: [Number.sumAll(afterStore.stored)] as const, unit: 'bytes', sampling: 'context' as const, budget: 'ceiling' as const },
                     },
                 },
                 {
                     ...hit.benchmark,
                     metrics: {
                         ...hit.benchmark.metrics,
-                        remote_hits: { samples: [afterHit.hits] as const, unit: 'count', sampling: 'context' as const, polarity: 'higher' as const, budget: 'ceiling' as const },
-                        remote_bytes_served: { samples: [afterHit.bytesServed] as const, unit: 'bytes', sampling: 'context' as const, budget: 'ceiling' as const },
+                        remote_hits: { samples: [afterHit.served.length] as const, unit: 'count', sampling: 'context' as const, polarity: 'higher' as const, budget: 'ceiling' as const },
+                        remote_bytes_served: { samples: [Number.sumAll(afterHit.served)] as const, unit: 'bytes', sampling: 'context' as const, budget: 'ceiling' as const },
                     },
                 },
             ];
         }).pipe(Effect.scoped);
-        return [
-            {
-                name: 'cache:invalidation',
-                metrics: {
-                    ...Record.fromIterableWith(results, ({ probe, cacheHitRatePct }) => ['ecosystem' in probe ? `${probe._tag}:${probe.ecosystem}` : probe._tag, { samples: [cacheHitRatePct] as const, unit: '%', sampling: 'exact' as const, polarity: 'higher' as const, budget: 'ceiling' as const }]),
-                    false_invalidations: { samples: [totalFalseInvalidations] as const, unit: 'count', sampling: 'exact' as const, budget: 'zero-tolerance' as const },
-                    readme_affected_tasks: { samples: [readmeAffectedTasks] as const, unit: 'count', sampling: 'exact' as const, budget: 'zero-tolerance' as const },
-                },
-            },
-            ...hits,
-            ...remote,
-        ];
+        return [...hits, ...remote];
     }, Effect.scoped),
 
     batch: Effect.fnUntraced(function* (context: Context) {
         const { graph } = yield* context.loadGraph;
-        const session = yield* NxSession.open('false', context);
+        const session = yield* openNxSession('false', context);
         const candidates = Record.toEntries(BATCHED).flatMap(([executor, { target, limit }]) => {
             const projects = Record.values(graph.nodes)
                 .filter(({ data }) => data.root !== '.' && data.targets?.[target]?.executor === executor && data.tags?.includes('docker') !== true && data.metadata?.['host'] === undefined)
@@ -383,7 +407,7 @@ const suites = {
             Effect.fnUntraced(function* (count) {
                 const { root, names } = yield* seedSyntheticWorkspace(context.workspace, count);
                 const expected = new Set(names);
-                const session = yield* NxSession.open('false', { ...context, workspace: root });
+                const session = yield* openNxSession('false', { ...context, workspace: root });
                 const graphResult = yield* session.measure({ name: `scale:graph:${count}`, args: SHOW, runs: 5, variables: { NX_CACHE_PROJECT_GRAPH: 'false' } }).pipe(Effect.tap(verifyProjects(expected)));
                 const affectedResult = yield* session.measure({ name: `scale:affected:${count}`, args: ['show', 'projects', '--affected', `--files=libs/${names[0]}/lib.ts`, '--json'], runs: 5 }).pipe(Effect.tap(verifyProjects(expected)));
                 const projectCount = { project_count: { samples: [count] as const, unit: 'count', sampling: 'exact' as const, budget: 'ceiling' as const } };

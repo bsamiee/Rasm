@@ -14,7 +14,6 @@
         "@rasm/benchmark": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
-        "@rasm/testing-nx": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "nx": "catalog:",

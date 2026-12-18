@@ -1,77 +1,53 @@
-import { BenchmarkCase } from '@rasm/bench/case';
-import { Oracle } from '@rasm/bench/oracle';
-import { Array, Effect, Option, Record, Struct } from 'effect';
+import { readFileSync } from 'node:fs';
+import { Workload } from '@rasm/bench/workload';
+import { Face } from '@rasm/typography/font/face';
+import { Array, Effect, identity, Layer, Order, Record, Struct } from 'effect';
+import { Digest } from 'effect/crypto';
+import { Buffer, shape } from 'harfbuzzjs';
 import { assert, describe, it } from 'vitest';
-import { Wasm } from '#/wasm';
+import { coldLoad } from '#/cold-load';
+import { passage } from '#/passage';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SIZES = Array.make(100, 20_000);
-
-// --- [STATE] ---------------------------------------------------------------------------
-
-const harfbuzz = await Effect.runPromise(Wasm.load(() => import('harfbuzzjs')));
-const { TypographyCorpus } = await import('#/corpus');
+const SCRIPTS = {
+    latin: { font: '@fontsource-variable/inter/files/inter-latin-wght-normal.woff2', text: 'latin', order: Order.Number },
+    naskh: { font: '@fontsource-variable/noto-naskh-arabic/files/noto-naskh-arabic-arabic-wght-normal.woff2', text: 'persian', order: Order.flip(Order.Number) },
+    nastaliq: { font: '@fontsource-variable/noto-nastaliq-urdu/files/noto-nastaliq-urdu-arabic-wght-normal.woff2', text: 'persian', order: Order.flip(Order.Number) },
+} as const;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('@rasm/harfbuzz', () => {
-    it('loads the HarfBuzz WASM module graph in a fresh worker', async ({ bench }) => {
-        await BenchmarkCase.async(bench, 'harfbuzz.load cold', { work: () => Effect.runPromise(Wasm.cold('harfbuzzjs')), validate: ({ proof }) => assert.match(proof, /^\d+\.\d+\.\d+/v), fingerprint: Struct.get('proof') }).run();
+describe('harfbuzzjs', () => {
+    it('module load in a fresh worker', async ({ bench }) => {
+        await Workload.measure(bench, [[1, 'harfbuzzjs']], (workload) => [workload('harfbuzz.import modules', { work: coldLoad, verify: ({ exported }) => assert.includeMembers([...exported], Struct.keys({ Buffer, shape })), digest: Struct.get('exported') })]);
     });
 
-    it('shapes Latin, Naskh and Nastaliq in warm buffers', async ({ bench, onTestFinished }) => {
-        const fonts = await Effect.runPromise(TypographyCorpus.read.pipe(Effect.flatMap(TypographyCorpus.open)));
-        const sources = { latin: { face: fonts.inter, corpus: TypographyCorpus.latin }, naskh: { face: fonts.naskh, corpus: TypographyCorpus.persian }, nastaliq: { face: fonts.nastaliq, corpus: TypographyCorpus.persian } };
-        const resources = new Map(
-            Record.collect(sources, (script, { face: { sfnt } }) => {
-                const blob = new harfbuzz.module.Blob(sfnt.data);
-                const face = new harfbuzz.module.Face(blob, sfnt.index);
-                const font = new harfbuzz.module.Font(face);
-                const buffer = new harfbuzz.module.Buffer();
-                return [script, { blob, face, font, buffer }] as const;
-            }),
-        );
-        const handles = [...resources.values()].flatMap((entry) => Record.values(entry).map((handle) => new WeakRef(handle)));
-        onTestFinished(async () => {
-            resources.clear();
-            await Effect.runPromise(Wasm.collect);
-            assert.isTrue(handles.every((handle) => handle.deref() === undefined));
-        });
-        const workloads = Array.map(SIZES, (length) =>
-            Record.collect(sources, (script, { corpus }) => {
-                const text = TypographyCorpus.text(corpus, length);
-                const run = () => {
-                    const { font, buffer } = Option.getOrThrow(Option.fromUndefinedOr(resources.get(script)));
-                    buffer.reset();
-                    buffer.addText(text);
-                    buffer.guessSegmentProperties();
-                    harfbuzz.module.shape(font, buffer);
-                    return Array.zipWith(buffer.getGlyphInfos(), buffer.getGlyphPositions(), ({ codepoint, cluster }, { xAdvance, yAdvance, xOffset, yOffset }) => ({ glyph: codepoint, cluster, xAdvance, yAdvance, xOffset, yOffset }));
-                };
-                return {
-                    run,
-                    task: BenchmarkCase.sync(bench, `harfbuzz.shape ${script} ${length} chars`, {
-                        work: run,
-                        validate: (glyphs) => {
-                            assert.isNotEmpty(glyphs);
-                            assert.isTrue(glyphs.every(({ glyph, cluster }) => glyph !== 0 && cluster >= 0 && cluster < text.length));
-                        },
-                    }),
-                };
-            }),
-        );
-        const capacity = await Effect.runPromise(
-            Wasm.stable(harfbuzz.memory, () =>
-                workloads.flat().forEach(({ run }) => {
-                    run();
-                }),
-            ),
-        );
-        await Oracle.scale(
+    it('Latin, Naskh, and Nastaliq shaping', async ({ bench }) => {
+        const fonts = await Effect.runPromise(Effect.all(Record.map(SCRIPTS, ({ font }) => Face.open(Face.Source.make({ data: readFileSync(new URL(import.meta.resolve(font))) })))).pipe(Effect.provide(Layer.provideMerge(Face.layer(3), Digest.layerWebCrypto))));
+        const buffer = new Buffer();
+        await Workload.measure(
             bench,
-            Array.map(workloads, (row) => row.map(Struct.get('task'))),
+            [100, 20_000].map((length) => [length, Record.map(SCRIPTS, ({ text }) => passage(text, length))] as const),
+            (workload) =>
+                Struct.keys(SCRIPTS).map((script) =>
+                    workload(`harfbuzz.shape ${script} chars`, {
+                        work: (texts) => {
+                            buffer.reset();
+                            buffer.addText(texts[script]);
+                            buffer.guessSegmentProperties();
+                            shape(fonts[script].font, buffer);
+                            return Array.zipWith(buffer.getGlyphInfos(), buffer.getGlyphPositions(), ({ codepoint, cluster }, { xAdvance, yAdvance, xOffset, yOffset }) => ({ glyph: codepoint, cluster, xAdvance, yAdvance, xOffset, yOffset }));
+                        },
+                        verify: (glyphs, texts) => {
+                            const clusters = glyphs.map(Struct.get('cluster'));
+                            assert.isTrue(glyphs.every(({ glyph }) => glyph !== 0));
+                            assert.deepStrictEqual(clusters, clusters.toSorted(SCRIPTS[script].order));
+                            assert.isTrue(clusters.includes(0) && clusters.every((cluster) => cluster < texts[script].length));
+                        },
+                        cost: identity,
+                    }),
+                ),
         );
-        assert.strictEqual(harfbuzz.memory.buffer.byteLength, capacity);
     });
 });

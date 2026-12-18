@@ -1,9 +1,9 @@
-import { execFile } from 'node:child_process';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
-import { BenchmarkCase } from '@rasm/bench/case';
-import { Array, Effect, FileSystem, Formatter, Option, PathFilter, Record, Schema } from 'effect';
+import { Workload } from '@rasm/bench/workload';
+import { Array, Effect, FileSystem, Formatter, PathFilter, Record, Schema, Stream } from 'effect';
+import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import plugin from 'oxlint-plugin-taraz';
 import manifest from 'oxlint/package.json' with { type: 'json' };
 import { assert, describe, it } from 'vitest';
@@ -12,12 +12,10 @@ import { assert, describe, it } from 'vitest';
 
 const FIXTURES = join(import.meta.dirname, 'fixtures');
 const OXLINT = join(dirname(fileURLToPath(import.meta.resolve('oxlint/package.json'))), manifest.bin.oxlint);
-const PLUGIN = fileURLToPath(import.meta.resolve('oxlint-plugin-taraz'));
-const BASELINE = { plugins: [], categories: { correctness: 'off' } };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const decodeReport = Schema.decodeUnknownSync(
+const decodeReport = Schema.decodeSync(
     Schema.fromJsonString(
         Schema.Struct({
             diagnostics: Schema.Array(Schema.Struct({ code: Schema.TemplateLiteralParser([Schema.String, '(', Schema.String, ')']), filename: Schema.String, labels: Schema.Array(Schema.Struct({ span: Schema.Struct({ line: Schema.Int, column: Schema.Int }) })) })),
@@ -30,38 +28,48 @@ const decodeReport = Schema.decodeUnknownSync(
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('oxlint-plugin-taraz', () => {
-    it('oxlint --threads=1 process run per call with each JS plugin rule alone against no plugin', ({ bench, signal }) =>
+    it('oxlint process over pinned sources with every plugin rule and with each alone', ({ bench, signal }) =>
         Effect.gen(function* () {
             const fs = yield* FileSystem.FileSystem;
+            const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+            const run = Effect.runPromiseWith(yield* Effect.context());
             const sources = yield* fs.glob(PathFilter.select('**/*.ts'), { root: FIXTURES });
-            const folder = yield* fs.makeTempDirectoryScoped({ prefix: 'rasm-bench-oxlint-' });
-            const registered = yield* Effect.forEach(
-                [{ label: 'oxlint without plugin', rule: Option.none<string>(), config: BASELINE }, ...Array.map(Record.keys(plugin.rules), (rule) => ({ label: `${plugin.meta.name}/${rule}`, rule: Option.some(rule), config: { ...BASELINE, jsPlugins: [PLUGIN], rules: { [`${plugin.meta.name}/${rule}`]: 'warn' } } }))],
-                ({ label, rule, config }, index) =>
-                    Effect.gen(function* () {
-                        const path = join(folder, `${index}.json`);
-                        yield* fs.writeFileString(path, Formatter.formatJson(config));
-                        const args = [OXLINT, '--threads=1', `--config=${path}`, '--disable-nested-config', '--format=json', FIXTURES];
-                        const options = { cwd: FIXTURES, signal };
-                        return BenchmarkCase.async(bench, `${label} over pinned sources`, {
-                            work: () => {
-                                const { promise, resolve, reject } = Promise.withResolvers<string>();
-                                execFile(process.execPath, args, options, (error, stdout, stderr) => (error === null ? resolve(stdout) : reject(new Error(error.message, { cause: Object.assign(error, { stdout, stderr }) }))));
-                                return promise;
-                            },
-                            validate: (stdout) => {
+            const folder = yield* fs.makeTempDirectoryScoped({ prefix: 'bench-oxlint-' });
+            const names = Record.keys(plugin.rules);
+            const runs = yield* Effect.forEach([{ label: 'every rule', rules: names }, ...names.map((name) => ({ label: name, rules: [name] }))], ({ label, rules }, index) => {
+                const config = join(folder, `${index}.json`);
+                const enabled = Record.fromIterableWith(rules, (rule) => [`${plugin.meta.name}/${rule}`, 'warn']);
+                return Effect.as(fs.writeFileString(config, Formatter.formatJson({ plugins: [], categories: { correctness: 'off' }, jsPlugins: [fileURLToPath(import.meta.resolve('oxlint-plugin-taraz'))], rules: enabled })), { label, rules, config });
+            });
+            yield* Effect.promise(() =>
+                Workload.measure(bench, [[sources.length, FIXTURES]], (workload) =>
+                    runs.map(({ label, rules, config }) =>
+                        workload(`oxlint ${label} sources`, {
+                            work: (cwd) =>
+                                run(
+                                    ChildProcess.make(process.execPath, [OXLINT, '--threads=1', `--config=${config}`, '--disable-nested-config', '--format=json', cwd], { cwd }).pipe(
+                                        spawner.spawn,
+                                        Effect.flatMap(({ stdout, exitCode }) => Effect.all({ stdout: stdout.pipe(Stream.decodeText, Stream.mkString), exitCode }, { concurrency: 'unbounded' })),
+                                        Effect.scoped,
+                                    ),
+                                    { signal },
+                                ),
+                            verify: ({ stdout, exitCode }) => {
+                                assert.strictEqual(exitCode, 0);
                                 const report = decodeReport(stdout);
-                                assert.strictEqual(report.number_of_files, sources.length);
-                                assert.strictEqual(report.number_of_rules, Option.match(rule, { onNone: () => 0, onSome: () => 1 }));
+                                assert.deepStrictEqual([report.number_of_files, report.number_of_rules], [sources.length, rules.length]);
                                 assert.deepStrictEqual(
-                                    Array.filter(report.diagnostics, ({ code }) => !Option.contains(rule, code[2])),
+                                    Array.difference(
+                                        report.diagnostics.map(({ code }) => code[2]),
+                                        rules,
+                                    ),
                                     [],
                                 );
                             },
-                            fingerprint: (stdout) => Array.map(decodeReport(stdout).diagnostics, ({ code, filename, labels }) => [code.join(''), relative(FIXTURES, filename), Array.map(labels, ({ span }) => [span.line, span.column])]),
-                        });
-                    }),
+                            digest: ({ stdout }, cwd) => decodeReport(stdout).diagnostics.map(({ code, filename, labels }) => [code.join(''), relative(cwd, filename), labels.map(({ span }) => [span.line, span.column])]),
+                        }),
+                    ),
+                ),
             );
-            yield* Effect.promise(() => bench.compare(...registered));
         }).pipe(Effect.scoped, Effect.provide(layer), Effect.runPromise));
 });

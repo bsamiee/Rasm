@@ -1,60 +1,52 @@
-import { BenchmarkCase } from '@rasm/bench/case';
-import { Oracle } from '@rasm/bench/oracle';
+import { Workload } from '@rasm/bench/workload';
 import { Corpus } from '@rasm/quran/corpus';
-import { Array, Effect, Function, Number, Option } from 'effect';
+import { Array, Effect, Function, identity, Number, Option } from 'effect';
 import { assert, describe, it } from 'vitest';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const SIZES = Array.make(Array.of(2), Array.range(1, 114));
-
-const SEPARATOR = '\n';
-
-const COLUMNS = { ayahs: { surah: 'surah', number: 'ayah', text: 'text' }, surahs: { number: 'surah', name: 'name' } };
-
-const HAFS = Corpus.decode(Corpus.Source.cases.Mushaf.make({ json: Option.none() }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const quoted = (field: string) => `"${field.replaceAll('"', '""')}"`;
+const csv = (header: string, rows: readonly (readonly (number | string)[])[]) => [header, ...rows.map((row) => row.map((field) => `"${String(field).replaceAll('"', '""')}"`).join(','))].join('\n');
 
-const outline = (surahs: Corpus['surahs']) => Array.map(surahs, ({ number, ayahs }) => [number, Array.map(ayahs, (ayah) => [ayah.number, ayah.text] as const)] as const);
-
-const chosen = (corpus: Corpus, numbers: readonly number[]) => {
-    const wanted = new Set(numbers);
-    const surahs = Array.filter(corpus.surahs, ({ number }) => wanted.has(number));
-    return { surahs, count: Number.sumAll(Array.map(surahs, ({ ayahs }) => ayahs.length)) };
-};
+const outline = ({ surahs }: Pick<Corpus, 'surahs'>) => surahs.map(({ number, ayahs }) => [number, ayahs.map((ayah) => [ayah.number, ayah.text])]);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('@rasm/quran', () => {
-    it('Corpus.decode of Hafs-counted CSV rows', async ({ bench }) => {
-        const hafs = await Effect.runPromise(HAFS);
-        const rows = Array.map(SIZES, (numbers) => {
-            const { surahs, count } = chosen(hafs, numbers);
-            const source = Corpus.Source.cases.Csv.make({
-                columns: COLUMNS,
-                riwayah: Option.some('Hafs'),
-                surahs: Array.join([`${COLUMNS.surahs.number},${COLUMNS.surahs.name}`, ...Array.map(surahs, ({ number, names }) => `${number},${quoted(Array.headNonEmpty(names))}`)], SEPARATOR),
-                ayahs: Array.join([`${COLUMNS.ayahs.surah},${COLUMNS.ayahs.number},${COLUMNS.ayahs.text}`, ...Array.flatMap(surahs, ({ number, ayahs }) => Array.map(ayahs, (ayah) => `${number},${ayah.number},${quoted(ayah.text)}`))], SEPARATOR),
-            });
-            return [BenchmarkCase.async(bench, `corpus.decode ${count} ayahs`, { work: () => Effect.runPromise(Corpus.decode(source)), validate: (corpus) => assert.deepStrictEqual(outline(corpus.surahs), outline(surahs)), fingerprint: (corpus) => outline(corpus.surahs) })];
-        });
-        await Oracle.scale(bench, rows);
-    });
-
-    it('Corpus.text selection render with basmalah and ayah marks', async ({ bench }) => {
-        const hafs = await Effect.runPromise(HAFS);
-        const options = { separator: SEPARATOR, digits: Option.none(), covers: () => Effect.succeed(Function.constTrue) };
-        const rows = Array.map(SIZES, (numbers) => {
-            const { surahs, count } = chosen(hafs, numbers);
-            const selections = Array.map(numbers, (surah) => Corpus.Selection.cases.Surah.make({ surah: `${surah}`, from: Option.none(), to: Option.none() }));
-            const expected = Array.flatMap(surahs, ({ ayahs }) => Array.flatMap(ayahs, (ayah) => [...Option.toArray(ayah.basmalah), `${ayah.text}\u{A0}${ayah.marks(Option.none())[0]}`]))
-                .map((line) => `${line}${SEPARATOR}`)
-                .join('');
-            return [BenchmarkCase.sync(bench, `corpus.text ${count} ayahs`, { work: () => Effect.runSync(Effect.forEach(selections, (selection) => hafs.text(selection, options))).join(''), validate: (text) => assert.strictEqual(text, expected) })];
-        });
-        await Oracle.scale(bench, rows);
+    it('Hafs corpus from CSV rows and as rendered surahs', async ({ bench }) => {
+        const hafs = await Effect.runPromise(Corpus.decode(Corpus.Source.cases.Mushaf.make({ json: Option.none() })));
+        const numerals = new Intl.NumberFormat('ar-EG');
+        await Workload.measure(
+            bench,
+            [hafs.surahs.slice(1, 2), hafs.surahs].map(
+                (surahs) =>
+                    [
+                        Number.sumAll(surahs.map(({ ayahs }) => ayahs.length)),
+                        {
+                            surahs,
+                            source: Corpus.Source.cases.Csv.make({
+                                columns: { ayahs: { surah: 'surah', number: 'ayah', text: 'text' }, surahs: { number: 'surah', name: 'name' } },
+                                riwayah: Option.some('Hafs'),
+                                surahs: csv(
+                                    'surah,name',
+                                    surahs.map(({ number, names }) => [number, Array.headNonEmpty(names)]),
+                                ),
+                                ayahs: csv(
+                                    'surah,ayah,text',
+                                    surahs.flatMap(({ number, ayahs }) => ayahs.map((ayah) => [number, ayah.number, ayah.text])),
+                                ),
+                            }),
+                            selections: surahs.map(({ number }) => Corpus.Selection.cases.Surah.make({ surah: String(number), from: Option.none(), to: Option.none() })),
+                        },
+                    ] as const,
+            ),
+            (workload) => [
+                workload('Corpus.decode ayahs', { work: ({ source }) => Effect.runPromise(Corpus.decode(source)), verify: (corpus, { surahs }) => assert.deepStrictEqual(outline(corpus), outline({ surahs })), digest: outline, cost: identity }),
+                workload('corpus.text ayahs', {
+                    work: ({ selections }) => Effect.runSync(Effect.forEach(selections, (selection) => hafs.text(selection, { separator: '\n', digits: Option.none(), covers: () => Effect.succeed(Function.constTrue) }))).join(''),
+                    verify: (text, { surahs }) => assert.strictEqual(text, surahs.flatMap(({ ayahs }) => ayahs.flatMap(({ number, text: held, basmalah }) => [...Option.toArray(basmalah), `${held}\u{A0}\u{6DD}${numerals.format(number)}`].map((line) => `${line}\n`))).join('')),
+                    cost: identity,
+                }),
+            ],
+        );
     });
 });

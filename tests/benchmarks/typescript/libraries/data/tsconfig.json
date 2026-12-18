@@ -1,4 +1,11 @@
 {
     "extends": "../../../../tsconfig.base.json",
-    "references": [{ "path": "../../../../support/typescript/bench" }, { "path": "../../../../../libs/typescript/data/database" }, { "path": "../../../../../libs/typescript/data/format" }, { "path": "../../../../../libs/typescript/data/quran" }, { "path": "../../../../../libs/typescript/data/search" }]
+    "references": [
+        { "path": "../../../../support/typescript/bench" },
+        { "path": "../../../../../libs/typescript/data/database" },
+        { "path": "../../../../../libs/typescript/data/format" },
+        { "path": "../../../../../libs/typescript/data/object-storage" },
+        { "path": "../../../../../libs/typescript/data/quran" },
+        { "path": "../../../../../libs/typescript/data/search" }
+    ]
 }

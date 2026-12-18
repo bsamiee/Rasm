@@ -7,6 +7,7 @@ import { defaultExclude, type ViteUserConfig } from 'vitest/config';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const BROWSER_BENCHMARKS = '**/*.browser.bench.ts';
+const BROWSER_PROVIDER = fileURLToPath(import.meta.resolve('#/browser-provider'));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -33,7 +34,8 @@ const benchConfig = (folder: string, { benchmark, provider = fileURLToPath(impor
                       {
                           root,
                           cacheDir,
-                          test: { name: `${name} browser`, fsModuleCachePath: vitestCacheDir, include: [], provide: { benchSmoke: process.env['BENCH_SMOKE'] === '1' }, benchmark: { include: [BROWSER_BENCHMARKS], provider: fileURLToPath(import.meta.resolve('#/browser-provider')) }, browser: { enabled: true } },
+                          optimizeDeps: { entries: [BROWSER_PROVIDER] },
+                          test: { name: `${name} browser`, fsModuleCachePath: vitestCacheDir, include: [], provide: { benchSmoke: process.env['BENCH_SMOKE'] === '1' }, benchmark: { include: [BROWSER_BENCHMARKS], provider: BROWSER_PROVIDER }, browser: { enabled: true } },
                       },
                   ]),
         ],

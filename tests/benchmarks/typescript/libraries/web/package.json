@@ -1,15 +1,15 @@
 {
     "name": "@rasm/bench-web",
     "private": true,
-    "description": "Benchmarks of UI theme and layout solves, Chromium collection rendering, and media placeholders",
+    "description": "Benchmarks of server rendering, UI layout, Chromium collection rendering, and image probes",
     "type": "module",
     "devDependencies": {
         "@rasm/bench": "workspace:*",
+        "@rasm/web-hosting": "workspace:*",
         "@rasm/web-media": "workspace:*",
         "@rasm/web-ui": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
-        "thumbhash": "catalog:",
         "vitest": "catalog:"
     }
 }

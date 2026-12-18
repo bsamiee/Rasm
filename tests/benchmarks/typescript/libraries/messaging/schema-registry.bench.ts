@@ -1,23 +1,26 @@
 import { Buffer } from 'node:buffer';
-import { create, createFileRegistry } from '@bufbuild/protobuf';
+import { create, createFileRegistry, toBinary } from '@bufbuild/protobuf';
+import { BinaryWriter } from '@bufbuild/protobuf/wire';
 import { FieldDescriptorProto_Label, FieldDescriptorProto_Type, FileDescriptorProtoSchema } from '@bufbuild/protobuf/wkt';
-import { PROTOBUF_TYPE, SchemaId, SubjectNameStrategyType } from '@confluentinc/schemaregistry';
-import { BenchmarkCase } from '@rasm/bench/case';
-import { Oracle } from '@rasm/bench/oracle';
+import { SubjectNameStrategyType } from '@confluentinc/schemaregistry';
+import { Workload } from '@rasm/bench/workload';
 import { SchemaRegistry } from '@rasm/schema-registry/client';
 import { AvroFormat } from '@rasm/schema-registry/formats/avro';
 import { ProtobufFormat } from '@rasm/schema-registry/formats/protobuf';
-import { Framing } from '@rasm/schema-registry/framing';
-import { Array, Context, Effect, Option, Result, Schema, Struct } from 'effect';
+import { Array, Effect, identity, Option, Schema } from 'effect';
 import { HttpClient } from 'effect/http';
 import { assert, describe, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SIZES = Array.make(1000, 100_000);
-const TOPIC = 'inventory';
 const CODEC_OPTIONS = { autoRegisterSchemas: true, subjectNameStrategyType: SubjectNameStrategyType.TOPIC };
-const STOCK_MESSAGE = Option.getOrThrow(
+const ID_BYTES = 5;
+const FIRST_MESSAGE = Uint8Array.of(0);
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Stock = Schema.Struct({ sku: Schema.String, count: Schema.Int, warehouse: Schema.String });
+const StockMessage = Option.getOrThrow(
     Option.fromUndefinedOr(
         createFileRegistry(
             create(FileDescriptorProtoSchema, {
@@ -40,45 +43,22 @@ const STOCK_MESSAGE = Option.getOrThrow(
     ),
 );
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-const Stock = Schema.Struct({ sku: Schema.String, count: Schema.Int, warehouse: Schema.String });
+const bodies = (encoded: readonly { readonly payload: Uint8Array }[]) => Buffer.concat(encoded.map(({ payload }) => payload.subarray(ID_BYTES))).toString('hex');
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('@rasm/schema-registry', () => {
-    it('Confluent wire header and message indexes', async ({ bench, random }) => {
-        const schemaId = new SchemaId(PROTOBUF_TYPE, 4207, undefined, [1, 0]);
-        const rows = Array.map(SIZES, (count) => {
-            const source = random.fork(`framing-${count}`);
-            const payloads = Array.makeBy(count, () => Buffer.from(source.bytes(source.int(32, 256))));
-            const frames = payloads.map((payload) => Result.getOrThrow(Framing.encodeConfluent(TOPIC, payload, { schemaId })).payload);
-            return [
-                BenchmarkCase.sync(bench, `framing.encodeConfluent ${count} records`, { work: () => payloads.map((payload) => Result.getOrThrow(Framing.encodeConfluent(TOPIC, payload, { schemaId })).payload), validate: (encoded) => assert.deepStrictEqual(encoded, frames) }),
-                BenchmarkCase.sync(bench, `framing.decodeConfluent ${count} records`, {
-                    work: () => frames.map((frame) => Result.getOrThrow(Framing.decodeConfluent(TOPIC, frame, { schemaType: PROTOBUF_TYPE }))),
-                    validate: (decoded) =>
-                        assert.deepStrictEqual(
-                            Array.map(decoded, ({ schemaId: { id, messageIndexes }, payload }) => [id, messageIndexes, payload]),
-                            Array.map(payloads, (payload) => [4207, [1, 0], payload]),
-                        ),
-                    fingerprint: (decoded) => decoded.map(({ schemaId: { id, messageIndexes }, payload }) => [id, messageIndexes, payload]),
-                }),
-            ];
-        });
-        await Oracle.scale(bench, rows);
-    });
-
-    it('registry-bound Avro and Protobuf record codecs', ({ bench, random }) =>
+    it('Avro and Protobuf records framed with registered schemas', ({ bench, random }) =>
         Effect.gen(function* () {
+            const run = Effect.runPromiseWith(yield* Effect.context<never>());
             const registry = yield* SchemaRegistry.make({ baseURLs: ['mock://'] }).pipe(
                 Effect.provideService(
                     HttpClient.HttpClient,
                     HttpClient.make(() => Effect.die('Mock registry made an HTTP request')),
                 ),
             );
-            const context = Context.make(SchemaRegistry, registry);
-            const run = Effect.runPromiseWith(context);
             const [avro, protobuf] = yield* Effect.all([
                 AvroFormat.codec(
                     {
@@ -93,30 +73,34 @@ describe('@rasm/schema-registry', () => {
                     },
                     { ...CODEC_OPTIONS, domainSchema: Stock },
                 ),
-                ProtobufFormat.codec(STOCK_MESSAGE, CODEC_OPTIONS),
-            ]).pipe(Effect.provide(context));
-            const rows = yield* Effect.forEach(SIZES, (count) =>
+                ProtobufFormat.codec(StockMessage, CODEC_OPTIONS),
+            ]).pipe(Effect.provideService(SchemaRegistry, registry));
+            const inputs = yield* Effect.forEach([1000, 10_000], (count) =>
                 Effect.gen(function* () {
-                    const source = random.fork(`records-${count}`);
-                    const records = Array.makeBy(count, (index) => ({ sku: `sku-${index.toString().padStart(6, '0')}`, count: source.int(0, 50_000), warehouse: source.pick(['central', 'north', 'south', 'harbor']) }));
-                    const messages = records.map((record) => create(STOCK_MESSAGE, record));
-                    const [avroWire, protobufWire] = yield* Effect.all([Effect.forEach(records, (record) => avro.encode(`${TOPIC}-avro`, record)), Effect.forEach(messages, (message) => protobuf.encode(`${TOPIC}-protobuf`, message))]);
-                    return [
-                        BenchmarkCase.async(bench, `avroFormat.codec.encode ${count} records`, {
-                            work: () => run(Effect.forEach(records, (record) => avro.encode(`${TOPIC}-avro`, record))),
-                            validate: (encoded) => assert.deepStrictEqual(Array.map(encoded, Struct.get('payload')), Array.map(avroWire, Struct.get('payload'))),
-                            fingerprint: (encoded) => Array.map(encoded, Struct.get('payload')),
-                        }),
-                        BenchmarkCase.async(bench, `avroFormat.codec.decode ${count} records`, { work: () => run(Effect.forEach(avroWire, ({ payload, headers }) => avro.decode(`${TOPIC}-avro`, payload, headers))), validate: (decoded) => assert.deepStrictEqual(decoded, records) }),
-                        BenchmarkCase.async(bench, `protobufFormat.codec.encode ${count} records`, {
-                            work: () => run(Effect.forEach(messages, (message) => protobuf.encode(`${TOPIC}-protobuf`, message))),
-                            validate: (encoded) => assert.deepStrictEqual(Array.map(encoded, Struct.get('payload')), Array.map(protobufWire, Struct.get('payload'))),
-                            fingerprint: (encoded) => Array.map(encoded, Struct.get('payload')),
-                        }),
-                        BenchmarkCase.async(bench, `protobufFormat.codec.decode ${count} records`, { work: () => run(Effect.forEach(protobufWire, ({ payload, headers }) => protobuf.decode(`${TOPIC}-protobuf`, payload, headers))), validate: (decoded) => assert.deepStrictEqual(decoded, messages) }),
-                    ];
+                    const draw = random.fork(`records ${count}`);
+                    const records = Array.makeBy(count, (index) => ({ sku: `sku-${index}`, count: draw.int(0, 50_000), warehouse: draw.pick(['central', 'north', 'south', 'harbor']) }));
+                    const messages = records.map((record) => create(StockMessage, record));
+                    const [avroWire, protobufWire] = yield* Effect.all([Effect.forEach(records, (record) => avro.encode('avro', record)), Effect.forEach(messages, (message) => protobuf.encode('protobuf', message))]);
+                    return [count, { records, messages, avroWire, protobufWire }] as const;
                 }),
             );
-            yield* Effect.promise(() => Oracle.scale(bench, rows));
+            yield* Effect.promise(() =>
+                Workload.measure(bench, inputs, (workload) => [
+                    workload('avroCodec.encode records', {
+                        work: ({ records }) => run(Effect.forEach(records, (record) => avro.encode('avro', record))),
+                        verify: (encoded, { records }) => assert.strictEqual(bodies(encoded), Buffer.concat(records.map(({ sku, count, warehouse }) => new BinaryWriter().sint32(sku.length).raw(Buffer.from(sku)).sint32(count).sint32(warehouse.length).raw(Buffer.from(warehouse)).finish())).toString('hex')),
+                        digest: bodies,
+                        cost: identity,
+                    }),
+                    workload('avroCodec.decode records', { work: ({ avroWire }) => run(Effect.forEach(avroWire, ({ payload, headers }) => avro.decode('avro', payload, headers))), verify: (decoded, { records }) => assert.deepStrictEqual(decoded, records), cost: identity }),
+                    workload('protobufCodec.encode records', {
+                        work: ({ messages }) => run(Effect.forEach(messages, (message) => protobuf.encode('protobuf', message))),
+                        verify: (encoded, { messages }) => assert.strictEqual(bodies(encoded), Buffer.concat(messages.flatMap((message) => [FIRST_MESSAGE, toBinary(StockMessage, message)])).toString('hex')),
+                        digest: bodies,
+                        cost: identity,
+                    }),
+                    workload('protobufCodec.decode records', { work: ({ protobufWire }) => run(Effect.forEach(protobufWire, ({ payload, headers }) => protobuf.decode('protobuf', payload, headers))), verify: (decoded, { messages }) => assert.deepStrictEqual(decoded, messages), cost: identity }),
+                ]),
+            );
         }).pipe(Effect.scoped, Effect.runPromise));
 });

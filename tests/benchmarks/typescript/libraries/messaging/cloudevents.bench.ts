@@ -1,67 +1,64 @@
-import { BenchmarkCase } from '@rasm/bench/case';
-import { Oracle } from '@rasm/bench/oracle';
+import { Workload } from '@rasm/bench/workload';
 import { CloudEvent } from '@rasm/cloudevents/event';
-import type { EventFormat } from '@rasm/cloudevents/format';
 import { JsonFormat } from '@rasm/cloudevents/formats/json';
 import { ProtobufFormat } from '@rasm/cloudevents/formats/protobuf';
-import { Array, DateTime, Effect, Option, Record, Result, Stream, Struct } from 'effect';
+import { Array, DateTime, Effect, identity, Option, Result, Schema, Stream } from 'effect';
 import { assert, describe, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const BATCH_SIZES = Array.make(1, 1000);
-const STREAM_SIZES = Array.make(1000, 100_000);
 const CHUNK = 64 * 1024;
-const FORMATS: Record.ReadonlyRecord<string, EventFormat<readonly CloudEvent[]>> = { json: JsonFormat.batch, protobuf: ProtobufFormat.batch };
-const encoder = new TextEncoder();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const builds = (count: number, source: { readonly int: (minimum: number, maximum: number) => number }) =>
-    Array.makeBy(count, (index) =>
-        CloudEvent.make({
-            id: `build-${index}`,
-            source: '/ci/pipelines/release',
-            type: 'com.example.build.completed',
-            subject: `component-${source.int(0, 999)}`,
-            time: DateTime.makeUnsafe(1_765_000_000_000 + index * 1000),
-            datacontenttype: 'application/json',
-            data: Option.some({ step: index, artifact: `component-${source.int(0, 999)}.tar`, percent: source.int(0, 100) }),
-        }),
-    );
+const decodeJson = Schema.decodeSync(Schema.fromJsonString(Schema.Unknown));
+const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+
+const builds = (count: number, draw: { readonly int: (minimum: number, maximum: number) => number }) =>
+    Array.makeBy(count, (index) => ({
+        specversion: '1.0' as const,
+        id: `build-${index}`,
+        source: '/ci/pipelines/release',
+        type: 'com.example.build.completed',
+        subject: `component-${draw.int(0, 999)}`,
+        time: DateTime.formatIso(DateTime.makeUnsafe(1_765_000_000_000 + index * 1000)),
+        datacontenttype: 'application/json',
+        data: { step: index, artifact: `component-${draw.int(0, 999)}.tar`, percent: draw.int(0, 100) },
+    }));
+
+const received = (events: readonly CloudEvent[]) => events.map(({ specversion, id, source, type, subject, time, datacontenttype, data }) => ({ specversion, id, source, type, subject, time: time && DateTime.formatIso(time), datacontenttype, data: Option.getOrNull(data) }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('@rasm/cloudevents', () => {
-    it.for(Record.toEntries(FORMATS))('%s structured-mode batch codec', async ([format, codec], { bench, random }) => {
-        const rows = Array.map(BATCH_SIZES, (count) => {
-            const events = builds(count, random.fork(`batch-${format}-${count}`));
-            const ids = events.map(Struct.get('id'));
-            const wire = Result.getOrThrow(codec.encode(events));
-            return [
-                BenchmarkCase.sync(bench, `${format}.batch.encode ${count} events`, { work: () => Result.getOrThrow(codec.encode(events)), validate: (encoded) => assert.deepStrictEqual(Result.getOrThrow(codec.decode(encoded)).map(Struct.get('id')), ids) }),
-                BenchmarkCase.sync(bench, `${format}.batch.decode ${count} events`, { work: () => Result.getOrThrow(codec.decode(wire)), validate: (decoded) => assert.deepStrictEqual(decoded.map(Struct.get('id')), ids), fingerprint: (decoded) => decoded.map(({ id, subject, data }) => [id, subject, data]) }),
-            ];
-        });
-        await Oracle.scale(bench, rows);
+    it('batches of structured events', async ({ bench, random }) => {
+        await Workload.measure(
+            bench,
+            [100, 1000].map((count) => {
+                const records = builds(count, random.fork(`batch ${count}`));
+                const events = records.map(({ time, data, ...attributes }) => CloudEvent.make({ ...attributes, time: DateTime.makeUnsafe(time), data: Option.some(data) }));
+                return [count, { records, events, json: encodeJson(records), protobuf: Result.getOrThrow(ProtobufFormat.batch.encode(events)) }] as const;
+            }),
+            (workload) => [
+                workload('JsonFormat.batch.encode events', { work: ({ events }) => Result.getOrThrow(JsonFormat.batch.encode(events)), verify: (text, { records }) => assert.deepStrictEqual(decodeJson(text), records), cost: identity }),
+                workload('JsonFormat.batch.decode events', { work: ({ json }) => Result.getOrThrow(JsonFormat.batch.decode(json)), verify: (events, { records }) => assert.deepStrictEqual<unknown>(received(events), records), digest: received, cost: identity }),
+                workload('ProtobufFormat.batch.encode events', { work: ({ events }) => Result.getOrThrow(ProtobufFormat.batch.encode(events)), verify: (bytes, { records }) => assert.deepStrictEqual<unknown>(ProtobufFormat.batch.decode(bytes).pipe(Result.getOrThrow, received), records), cost: identity }),
+                workload('ProtobufFormat.batch.decode events', { work: ({ protobuf }) => Result.getOrThrow(ProtobufFormat.batch.decode(protobuf)), verify: (events, { records }) => assert.deepStrictEqual<unknown>(received(events), records), digest: received, cost: identity }),
+            ],
+        );
     });
 
-    it('streaming JSON array decode', async ({ bench, random }) => {
-        const rows = Array.map(STREAM_SIZES, (count) => {
-            const bytes = encoder.encode(Result.getOrThrow(JsonFormat.batch.encode(builds(count, random.fork(`stream-${count}`)))));
-            const chunks = Array.makeBy(Math.ceil(bytes.length / CHUNK), (index) => bytes.subarray(index * CHUNK, (index + 1) * CHUNK));
-            return [
-                BenchmarkCase.async(bench, `jsonFormat.decodeStream ${count} events`, {
-                    work: () => Effect.runPromise(JsonFormat.decodeStream(Stream.fromIterable(chunks)).pipe(Stream.runCollect)),
-                    validate: (decoded) =>
-                        assert.deepStrictEqual(
-                            decoded.map(Struct.get('id')),
-                            Array.makeBy(count, (index) => `build-${index}`),
-                        ),
-                    fingerprint: (decoded) => decoded.map(({ id, subject, data }) => [id, subject, data]),
-                }),
-            ];
-        });
-        await Oracle.scale(bench, rows);
+    it('JSON batch decoded from a byte stream', async ({ bench, random }) => {
+        await Workload.measure(
+            bench,
+            [1000, 10_000].map((count) => {
+                const records = builds(count, random.fork(`stream ${count}`));
+                const bytes = new TextEncoder().encode(encodeJson(records));
+                return [count, { records, chunks: Array.makeBy(Math.ceil(bytes.length / CHUNK), (index) => bytes.subarray(index * CHUNK, (index + 1) * CHUNK)) }] as const;
+            }),
+            (workload) => [
+                workload('JsonFormat.decodeStream events', { work: ({ chunks }) => Effect.runPromise(JsonFormat.decodeStream(Stream.fromIterable(chunks)).pipe(Stream.runCollect)), verify: (events, { records }) => assert.deepStrictEqual<unknown>(received(events), records), digest: received, cost: identity }),
+            ],
+        );
     });
 });

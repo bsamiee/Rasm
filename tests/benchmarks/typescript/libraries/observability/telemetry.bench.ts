@@ -1,36 +1,39 @@
-import { readFileSync, statSync } from 'node:fs';
+import { Buffer } from 'node:buffer';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { layer } from '@effect/platform-node/NodeServices';
-import { BenchmarkCase } from '@rasm/bench/case';
-import { Oracle } from '@rasm/bench/oracle';
+import { Workload } from '@rasm/bench/workload';
 import { OtlpTelemetry } from '@rasm/telemetry/otlp';
 import { NodeTelemetry } from '@rasm/telemetry/sdk/node';
-import { Array, ByteSize, Chunk, ConfigProvider, Effect, FileSystem, Layer, Number, Record, Ref, Struct } from 'effect';
+import { Array, ByteSize, Chunk, ConfigProvider, Effect, FileSystem, identity, Layer, Number, Record, Ref } from 'effect';
 import { HttpClient, HttpClientResponse } from 'effect/http';
 import { OtlpExporter } from 'effect/observability';
 import { assert, describe, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SPAN_COUNTS = Array.make(100, 10_000);
-const RECORD_COUNTS = Array.make(10_000, 1_000_000);
 const ROUTES = ['/v1/artifacts', '/v1/artifacts/:id', '/v1/builds', '/v1/builds/:id/logs', '/v1/health'];
 const PROTOCOLS = { 'http/protobuf': 'application/x-protobuf', 'http/json': 'application/json' };
+const SPAN = 'http.server.request';
 const ROTATION = { size: ByteSize.mebibytes(4), backups: 2 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const spanCount = (requests: readonly { readonly body: Uint8Array }[]) => Number.sumAll(requests.map(({ body }) => Buffer.from(body).toString('latin1').split(SPAN).length - 1));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('@rasm/telemetry', () => {
     it.for(Record.toEntries(PROTOCOLS))('%s OTLP span export', ([protocol, contentType], { bench, random }) =>
         Effect.gen(function* () {
-            const sent = Ref.makeUnsafe(Chunk.empty<{ readonly contentType: string | undefined; readonly bytes: number }>());
+            const sent = yield* Ref.make(Chunk.empty<{ readonly contentType: string; readonly body: Uint8Array }>());
             const context = yield* Layer.build(
                 OtlpTelemetry.layerFromConfig({ sinks: [], resource: { serviceName: 'artifact-api' } }).pipe(
                     Layer.provide(
                         Layer.succeed(
                             HttpClient.HttpClient,
                             HttpClient.make((request) =>
-                                Ref.update(sent, Chunk.append(request.body._tag === 'Uint8Array' ? { contentType: request.body.contentType, bytes: request.body.body.length } : { contentType: undefined, bytes: 0 })).pipe(Effect.as(HttpClientResponse.fromWeb(request, new Response(null, { status: 200 })))),
+                                (request.body._tag === 'Uint8Array' ? Ref.update(sent, Chunk.append({ contentType: request.body.contentType, body: request.body.body })) : Effect.die(`Unexpected ${request.body._tag} body`)).pipe(Effect.as(HttpClientResponse.fromWeb(request, new Response(null, { status: 200 })))),
                             ),
                         ),
                     ),
@@ -38,59 +41,65 @@ describe('@rasm/telemetry', () => {
                 ),
             );
             const run = Effect.runPromiseWith(context);
-            const rows = Array.map(SPAN_COUNTS, (count) => {
-                const source = random.fork(`spans-${protocol}-${count}`);
-                const spans = Array.makeBy(count, () => ({ route: source.pick(ROUTES), status: source.pick([200, 200, 200, 201, 304, 404, 500]) }));
-                return [
-                    BenchmarkCase.async(bench, `otlpTelemetry.export ${count} spans`, {
-                        work: () =>
+            const inputs = [1000, 10_000].map((count) => {
+                const draw = random.fork(`${protocol} spans ${count}`);
+                return [count, Array.makeBy(count, () => ({ 'http.route': draw.pick(ROUTES), 'http.response.status_code': draw.pick([200, 200, 200, 201, 304, 404, 500]) }))] as const;
+            });
+            yield* Effect.promise(() =>
+                Workload.measure(bench, inputs, (workload) => [
+                    workload('OtlpTelemetry.export spans', {
+                        work: (spans) =>
                             run(
                                 Effect.gen(function* () {
-                                    yield* Ref.set(sent, Chunk.empty());
-                                    yield* Effect.forEach(spans, ({ route, status }) => Effect.withSpan(Effect.void, 'http.server.request', { attributes: { 'http.route': route, 'http.response.status_code': status } }), { discard: true });
-                                    yield* (yield* OtlpExporter.Flusher).flush;
-                                    return Chunk.toReadonlyArray(yield* Ref.get(sent));
+                                    yield* Effect.forEach(spans, (attributes) => Effect.withSpan(Effect.void, SPAN, { attributes }), { discard: true });
+                                    yield* OtlpExporter.Flusher.use(({ flush }) => flush);
+                                    return Chunk.toReadonlyArray(yield* Ref.getAndSet(sent, Chunk.empty()));
                                 }),
                             ),
-                        validate: (requests) => {
-                            assert.isAtLeast(requests.length, 1);
-                            assert.deepStrictEqual(Array.dedupe(Array.map(requests, Struct.get('contentType'))), [contentType]);
-                            assert.isAbove(Number.sumAll(Array.map(requests, Struct.get('bytes'))), count * 32);
+                        verify: (requests, spans) => {
+                            assert.isTrue(requests.every((request) => request.contentType === contentType));
+                            assert.strictEqual(spanCount(requests), spans.length);
                         },
-                        fingerprint: (requests) => Array.dedupe(Array.map(requests, Struct.get('contentType'))),
+                        digest: spanCount,
+                        cost: identity,
                     }),
-                ];
-            });
-            yield* Effect.promise(() => Oracle.scale(bench, rows));
+                ]),
+            );
         }).pipe(Effect.scoped, Effect.runPromise),
     );
 
-    it('rotating file log writes', ({ bench, random }) =>
+    it('log records in rotating files', ({ bench, random }) =>
         Effect.gen(function* () {
-            const context = yield* Layer.build(layer);
-            const run = Effect.runPromiseWith(context);
-            const folder = yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped()).pipe(Effect.provide(context));
-            const rows = Array.map(RECORD_COUNTS, (count) => {
-                const source = random.fork(`records-${count}`);
-                const records = Array.makeBy(count, (index) => ({ request: `req-${index}`, route: source.pick(ROUTES), status: source.pick([200, 200, 201, 304, 404, 500]), millis: source.int(1, 900) }));
-                const path = join(folder, `requests-${count}.log`);
-                return [
-                    BenchmarkCase.async(bench, `nodeTelemetry.file ${count} records`, {
-                        work: () =>
+            const run = Effect.runPromiseWith(yield* Effect.context<Layer.Success<typeof layer>>());
+            const fs = yield* FileSystem.FileSystem;
+            const inputs = yield* Effect.forEach([10_000, 100_000], (count) =>
+                Effect.map(fs.makeTempDirectoryScoped(), (folder) => {
+                    const draw = random.fork(`records ${count}`);
+                    return [count, { folder, records: Array.makeBy(count, (index) => ({ request: `req-${index}`, route: draw.pick(ROUTES), status: draw.pick([200, 200, 201, 304, 404, 500]), millis: draw.int(1, 900) })) }] as const;
+                }),
+            );
+            yield* Effect.promise(() =>
+                Workload.measure(bench, inputs, (workload) => [
+                    workload('NodeTelemetry.file records', {
+                        work: ({ folder, records }) =>
                             run(
                                 Effect.forEach(records, (annotations) => Effect.annotateLogs(Effect.logInfo('request served'), annotations), { discard: true }).pipe(
-                                    Effect.provide(NodeTelemetry.layer({ resource: { serviceName: 'artifact-api' }, file: { path, rotation: ROTATION }, sdk: { metricReaders: [], spanProcessors: [], logRecordProcessors: [] } })),
-                                    Effect.as(count),
+                                    Effect.provide(NodeTelemetry.layer({ resource: { serviceName: 'artifact-api' }, file: { path: join(folder, 'requests.log'), rotation: ROTATION }, sdk: { metricReaders: [], spanProcessors: [], logRecordProcessors: [] } })),
                                 ),
                             ),
-                        validate: (written) => {
-                            assert.strictEqual(written, count);
-                            assert.isAtMost(statSync(path).size, ByteSize.toNumberUnsafe(ROTATION.size));
-                            assert.include(readFileSync(path, 'utf-8').trimEnd().split('\n').at(-1), `"request":"req-${count - 1}"`);
+                        verify: (_, { folder, records }) => {
+                            const files = Array.map(readdirSync(folder).toSorted().toReversed(), (name) => readFileSync(join(folder, name), 'utf-8'));
+                            const written = files.flatMap((text) => globalThis.Array.from(text.matchAll(/"request":"(?<request>[^"]+)"/gv), ({ groups }) => groups?.['request']));
+                            assert.isAtMost(files.length, 1 + ROTATION.backups);
+                            assert.isTrue(files.every((text) => Buffer.byteLength(text) <= ByteSize.toNumberUnsafe(ROTATION.size)));
+                            assert.deepStrictEqual(
+                                written.slice(-10_000),
+                                records.slice(-10_000).map(({ request }) => request),
+                            );
                         },
+                        cost: identity,
                     }),
-                ];
-            });
-            yield* Effect.promise(() => Oracle.scale(bench, rows));
-        }).pipe(Effect.scoped, Effect.runPromise));
+                ]),
+            );
+        }).pipe(Effect.provide(layer), Effect.scoped, Effect.runPromise));
 });

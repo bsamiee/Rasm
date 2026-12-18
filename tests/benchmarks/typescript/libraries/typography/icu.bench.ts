@@ -1,82 +1,63 @@
-import { BenchmarkCase } from '@rasm/bench/case';
-import { Oracle } from '@rasm/bench/oracle';
-import { Array, Effect, Struct } from 'effect';
+import { Workload } from '@rasm/bench/workload';
+import { Array, identity, Order, Struct } from 'effect';
+import { Bidi, CaseMapper, GraphemeClusterSegmenter, LineSegmenter, Locale, WordSegmenter } from 'icu';
 import { assert, describe, it } from 'vitest';
-import { Wasm } from '#/wasm';
+import { coldLoad } from '#/cold-load';
+import { passage } from '#/passage';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SIZES = Array.make(100, 20_000);
+const ENCODER = new TextEncoder();
+const RIGHT_TO_LEFT = /[\p{Script=Arabic}&&\p{L}]/v;
+const LEFT_TO_RIGHT = /\p{Script=Latin}/v;
 
-// --- [STATE] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-const icu = await Effect.runPromise(Wasm.load(() => import('icu')));
-const { TypographyCorpus } = await import('#/corpus');
+const boundaries = (text: string, granularity: 'grapheme' | 'word') => [...Array.fromIterable(new Intl.Segmenter('en', { granularity }).segment(text)).map(Struct.get('index')), text.length];
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('@rasm/icu', () => {
-    it('loads the ICU4X WASM module graph in a fresh worker', async ({ bench }) => {
-        await BenchmarkCase.async(bench, 'icu.load cold', { work: () => Effect.runPromise(Wasm.cold('icu')), validate: ({ proof }) => assert.strictEqual(proof, '0,2,3,4,5,6,7'), fingerprint: Struct.get('proof') }).run();
+describe('icu', () => {
+    it('module load in a fresh worker', async ({ bench }) => {
+        await Workload.measure(bench, [[1, 'icu']], (workload) => [workload('icu.import modules', { work: coldLoad, verify: ({ exported }) => assert.includeMembers([...exported], Struct.keys({ Bidi, CaseMapper, LineSegmenter })), digest: Struct.get('exported') })]);
     });
 
-    it('segments, reorders, and case-maps mixed-script paragraphs over baked data', async ({ bench }) => {
-        const { Bidi, CaseMapper, GraphemeClusterSegmenter, LineSegmenter, Locale, WordSegmenter } = icu.module;
+    it('segmentation, bidirectional order, and case mapping', async ({ bench }) => {
         const line = LineSegmenter.createAuto();
         const word = WordSegmenter.createAuto();
         const grapheme = new GraphemeClusterSegmenter();
         const bidi = new Bidi();
         const turkish = Locale.fromString('tr');
-        const collectBeforeMeasurement = { beforeEach: () => Effect.runPromise(Wasm.collect) };
-        const workloads = Array.map(SIZES, (length) => {
-            const text = TypographyCorpus.text(TypographyCorpus.mixed, length);
-            const turkishText = TypographyCorpus.text('İstanbul ışıltılı bir mimarlık arşivini barındırıyor. istanbul ve İzmir. ', length);
-            assert.isTrue(text.isWellFormed());
-            const segment = () => {
-                const info = bidi.forText(text, Bidi.levelLtr());
-                const levels = Array.makeBy(info.size, (index) => info.levelAt(index));
-                return { lines: [...line.segment(text)], words: [...word.segment(text)], graphemes: [...grapheme.segment(text)], levels, visual: bidi.reorderVisual(levels).asSlice };
-            };
-            const uppercase = () => CaseMapper.uppercaseWithCompiledData(turkishText, turkish);
-            return [
-                {
-                    run: segment,
-                    task: BenchmarkCase.sync(bench, `segmenter.segment+bidi.reorderVisual ${length} chars`, {
-                        work: segment,
-                        validate: (result) => {
-                            assert.isTrue([result.lines, result.words, result.graphemes].every((boundaries) => boundaries[0] === 0 && boundaries.at(-1) === text.length));
-                            assert.strictEqual(result.visual.length, new TextEncoder().encode(text).length);
-                            assert.strictEqual(new Set(result.visual).size, result.visual.length);
-                            assert.isTrue(result.levels.some((level) => Bidi.levelIsRtl(level)));
-                        },
-                        options: collectBeforeMeasurement,
-                    }),
-                },
-                {
-                    run: uppercase,
-                    task: BenchmarkCase.sync(bench, `caseMapper.uppercase tr ${length} chars`, {
-                        work: uppercase,
-                        validate: (result) => {
-                            assert.strictEqual(result, turkishText.toLocaleUpperCase('tr'));
-                            assert.strictEqual(result.length, turkishText.length);
-                            assert.include(result, 'İSTANBUL');
-                        },
-                        options: collectBeforeMeasurement,
-                    }),
-                },
-            ];
-        });
-        const capacity = await Effect.runPromise(
-            Wasm.stable(icu.memory, () =>
-                workloads.flat().forEach(({ run }) => {
-                    run();
-                }),
-            ),
-        );
-        await Oracle.scale(
+        await Workload.measure(
             bench,
-            Array.map(workloads, (row) => row.map(Struct.get('task'))),
+            [100, 20_000].map((length) => [length, { mixed: passage('mixed', length), turkish: passage('turkish', length) }] as const),
+            (workload) => [
+                workload('segmenter.segment chars', {
+                    work: ({ mixed }) => ({ lines: [...line.segment(mixed)], words: [...word.segment(mixed)], graphemes: [...grapheme.segment(mixed)] }),
+                    verify: ({ lines, words, graphemes }, { mixed }) => {
+                        assert.deepStrictEqual(graphemes, boundaries(mixed, 'grapheme'));
+                        assert.deepStrictEqual(words, boundaries(mixed, 'word'));
+                        assert.deepStrictEqual([lines.at(0), lines.at(-1)], [0, mixed.length]);
+                        assert.isTrue(lines.every((boundary) => boundary === 0 || boundary === mixed.length || mixed[boundary - 1] === ' ' || mixed[boundary - 1] === '-'));
+                    },
+                    cost: identity,
+                }),
+                workload('bidi.reorderVisual chars', {
+                    work: ({ mixed }) => {
+                        const paragraph = bidi.forText(mixed, Bidi.levelLtr());
+                        const levels = Array.makeBy(paragraph.size, (index) => paragraph.levelAt(index));
+                        return { levels, visual: [...bidi.reorderVisual(levels).asSlice] };
+                    },
+                    verify: ({ levels, visual }, { mixed }) => {
+                        const characters = Array.fromIterable(mixed).flatMap((character) => Array.replicate(character, ENCODER.encode(character).length));
+                        assert.strictEqual(levels.length, characters.length);
+                        assert.isTrue(Array.zipWith(levels, characters, (level, character) => (Bidi.levelIsRtl(level) ? !LEFT_TO_RIGHT.test(character) : !RIGHT_TO_LEFT.test(character))).every(Boolean));
+                        assert.deepStrictEqual(visual.toSorted(Order.Number), Array.makeBy(characters.length, identity));
+                    },
+                    cost: identity,
+                }),
+                workload('CaseMapper.uppercase Turkish chars', { work: ({ turkish: text }) => CaseMapper.uppercaseWithCompiledData(text, turkish), verify: (output, { turkish: text }) => assert.strictEqual(output, text.toLocaleUpperCase('tr')), cost: identity }),
+            ],
         );
-        assert.strictEqual(icu.memory.buffer.byteLength, capacity);
     });
 });

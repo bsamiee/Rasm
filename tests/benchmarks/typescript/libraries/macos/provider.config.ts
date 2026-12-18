@@ -1,11 +1,10 @@
 import { pid } from 'node:process';
-import { benchmarkProvider } from '@rasm/bench/provider';
-import { Sampler } from '@rasm/bench/sampler';
+import { nodeProvider } from '@rasm/bench/provider';
 import { Ffi } from '@rasm/darwin/ffi';
 import { CoreFoundation } from '@rasm/darwin/frameworks/core-foundation';
 import { Notifications } from '@rasm/darwin/notifications';
 import { Processes } from '@rasm/darwin/processes';
-import { Array, Cause, Effect, Layer } from 'effect';
+import { Array, Effect, Layer, ManagedRuntime, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -13,32 +12,29 @@ const P_CORE_FLOOR = 0.98;
 const SAMPLES = 5;
 const SPAN = 100;
 
+// --- [SERVICES] ------------------------------------------------------------------------
+
+const runtime = Processes.make.pipe(Layer.effect(Processes), Layer.provide([Layer.effect(CoreFoundation, CoreFoundation.make), Layer.effect(Notifications, Notifications.make)]), Layer.provide(Layer.effect(Ffi, Ffi.make)), (layer) => ManagedRuntime.make(layer));
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const spent = async <A>(work: () => Promise<A>) => {
+    const usage = Processes.use((processes) => Effect.flatMap(processes.instance(pid), processes.resourceUsage));
+    const before = await runtime.runPromise(usage);
+    const value = await work();
+    const after = await runtime.runPromise(usage);
+    return { value, instructions: Number(after.ri_instructions - before.ri_instructions), pCoreRatio: Number(after.ri_pcycles - before.ri_pcycles) / Number(after.ri_cycles - before.ri_cycles) };
+};
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const provider = benchmarkProvider(
-    (subject) => (timing) =>
-        Effect.gen(function* () {
-            const processes = yield* Processes;
-            const self = yield* processes.instance(pid);
-            const read = Effect.map(processes.resourceUsage(self), ({ ri_instructions, ri_cycles, ri_pcycles }) => ({ instructions: ri_instructions, cycles: ri_cycles, performance: ri_pcycles }));
-            const before = yield* read;
-            const value = yield* timing;
-            const after = yield* read;
-            const pCoreRatio = Number(after.performance - before.performance) / Number(after.cycles - before.cycles);
-            yield* !subject.cold && pCoreRatio < P_CORE_FLOOR ? Effect.fail(new Cause.UnknownError(pCoreRatio, `Benchmark ${subject.name} spent ${(pCoreRatio * 100).toFixed(1)}% of its cycles on performance cores, below ${P_CORE_FLOOR * 100}%`)) : Effect.void;
-            const ops = subject.iteration === undefined ? subject.batch * SPAN : 1;
-            const retired = Effect.fnUntraced(function* (cycle: typeof subject.cycle) {
-                const start = yield* read;
-                yield* Effect.promise(() => Promise.resolve(Sampler.repeat(cycle, ops)));
-                const end = yield* read;
-                return Number(end.instructions - start.instructions);
-            });
-            const work = retired(subject.cycle);
-            const floor = retired(Sampler.empty(subject.cycle.mode));
-            const samples = yield* subject.phase(Effect.forEach(Array.range(1, SAMPLES), () => Effect.zipWith(subject.iteration?.(work) ?? work, floor, (measured, empty) => Math.max(measured - empty, 0) / ops)));
-            return [value, { host: { pCoreRatio }, metrics: { instructions: { samples, unit: 'count', polarity: 'lower' as const, budget: 'instructions' as const } } }] as const;
-        }).pipe(Effect.provide(Layer.effect(Processes, Processes.make).pipe(Layer.provide([Layer.effect(CoreFoundation, CoreFoundation.make), Layer.effect(Notifications, Notifications.make)]), Layer.provide(Layer.effect(Ffi, Ffi.make))))),
-);
+const provider = nodeProvider(async ({ time, read }) => {
+    const { value, pCoreRatio } = await spent(time);
+    const samples = await Effect.runPromise(Effect.forEach(Array.range(1, SAMPLES), () => Effect.promise(() => read(async (work) => Struct.pick(await spent(work), ['instructions']), SPAN))));
+    return value.cold || pCoreRatio >= P_CORE_FLOOR
+        ? { result: value.result, metrics: { instructions: { samples: Array.map(samples, Struct.get('instructions')), unit: 'count', polarity: 'lower', budget: 'instructions' }, p_core_ratio: { samples: [pCoreRatio], polarity: 'higher', budget: 'latency', sampling: 'context' } } }
+        : Promise.reject(new Error(`${(pCoreRatio * 100).toFixed(1)}% of its cycles ran on performance cores, below ${P_CORE_FLOOR * 100}%`));
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

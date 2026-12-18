@@ -1,13 +1,12 @@
-import { BenchmarkCase } from '@rasm/bench/case';
-import { Oracle } from '@rasm/bench/oracle';
+import { Workload } from '@rasm/bench/workload';
 import { Listbox } from '@rasm/web-ui/collection/listbox';
-import { Array, Effect, Schema } from 'effect';
+import { Array, Effect, identity, Schema } from 'effect';
 import { BrowserHost } from 'effect/ui/html';
 import { assert, describe, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SIZES = Array.make(100, 10_000);
+const ROWS = [100, 10_000];
 
 const LABEL = 'Drawing sheets';
 
@@ -29,61 +28,54 @@ const container = Effect.acquireRelease(
 
 const painted = (node: HTMLElement) => Effect.promise(() => Promise.resolve()).pipe(Effect.map(() => ({ rows: node.querySelectorAll('[role="option"]').length, first: node.querySelector('[role="option"]')?.textContent ?? '', height: node.scrollHeight })));
 
+const leading = (items: ReturnType<typeof sheets>) => `${Array.headNonEmpty(items).label}${Array.headNonEmpty(items).description}`;
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('@rasm/web-ui', () => {
-    it('Listbox mount, flush, and layout', async ({ bench }) => {
-        const rows = Array.map(SIZES, (count) => {
-            const items = sheets(count);
-            return [
-                BenchmarkCase.async(bench, `listbox.mount ${count} rows`, {
-                    work: () =>
-                        Effect.gen(function* () {
-                            const node = yield* container;
-                            yield* BrowserHost.mountEffect(Sheets, { label: LABEL, items }, node, { head: false });
-                            return yield* painted(node);
-                        }).pipe(Effect.scoped, Effect.runPromise),
-                    validate: ({ rows: mounted, first, height }) => {
-                        assert.strictEqual(mounted, count);
-                        assert.strictEqual(first, `${Array.headNonEmpty(items).label}${Array.headNonEmpty(items).description}`);
-                        assert.isAbove(height, 0);
-                    },
-                }),
-            ];
-        });
-        await Oracle.scale(bench, rows);
-    });
-
-    it('Listbox keyed reorder through setProps, flush, and layout', ({ bench }) =>
+    it('listbox mount and keyed reorder through layout', ({ bench }) =>
         Effect.gen(function* () {
             const run = Effect.runPromiseWith(yield* Effect.context());
-            const rows = yield* Effect.all(
-                Array.map(SIZES, (count) =>
-                    Effect.gen(function* () {
-                        const forward = sheets(count);
-                        const reversed = Array.reverse(forward);
-                        const node = yield* container;
-                        const root = yield* BrowserHost.mountEffect(Sheets, { label: LABEL, items: forward }, node, { head: false, key: `reorder-${count}` });
-                        yield* painted(node);
-                        return [
-                            BenchmarkCase.async(bench, `listbox.setProps ${count} rows`, {
-                                work: () =>
-                                    Effect.gen(function* () {
-                                        root.setProps({ label: LABEL, items: reversed });
-                                        const flipped = yield* painted(node);
-                                        root.setProps({ label: LABEL, items: forward });
-                                        return { flipped, restored: yield* painted(node) };
-                                    }).pipe(run),
-                                validate: ({ flipped, restored }) => {
-                                    assert.deepInclude(flipped, { rows: count, first: `${Array.headNonEmpty(reversed).label}${Array.headNonEmpty(reversed).description}` });
-                                    assert.deepInclude(restored, { rows: count, first: `${Array.headNonEmpty(forward).label}${Array.headNonEmpty(forward).description}` });
-                                    assert.strictEqual(flipped.height, restored.height);
-                                },
-                            }),
-                        ];
-                    }),
-                ),
+            const inputs = yield* Effect.forEach(
+                ROWS,
+                Effect.fnUntraced(function* (count: number) {
+                    const forward = sheets(count);
+                    const node = yield* container;
+                    const root = yield* BrowserHost.mountEffect(Sheets, { label: LABEL, items: forward }, node, { head: false, key: `reorder-${count}` });
+                    yield* painted(node);
+                    return [count, { count, forward, reversed: Array.reverse(forward), node, root }] as const;
+                }),
             );
-            yield* Effect.promise(() => Oracle.scale(bench, rows));
+            yield* Effect.promise(() =>
+                Workload.measure(bench, inputs, (workload) => [
+                    workload('listbox.mount rows', {
+                        work: ({ forward }) =>
+                            Effect.gen(function* () {
+                                const node = yield* container;
+                                yield* BrowserHost.mountEffect(Sheets, { label: LABEL, items: forward }, node, { head: false });
+                                return yield* painted(node);
+                            }).pipe(Effect.scoped, run),
+                        verify: ({ rows, first, height }, { count, forward }) => {
+                            assert.deepStrictEqual([rows, first], [count, leading(forward)]);
+                            assert.isAbove(height, 0);
+                        },
+                        cost: identity,
+                    }),
+                    workload('listbox.setProps rows', {
+                        work: ({ root, node, forward, reversed }) =>
+                            Effect.gen(function* () {
+                                root.setProps({ label: LABEL, items: reversed });
+                                const flipped = yield* painted(node);
+                                root.setProps({ label: LABEL, items: forward });
+                                return { flipped, restored: yield* painted(node) };
+                            }).pipe(run),
+                        verify: ({ flipped, restored }, { count, forward, reversed }) => {
+                            assert.deepStrictEqual([flipped.rows, flipped.first, restored.rows, restored.first], [count, leading(reversed), count, leading(forward)]);
+                            assert.strictEqual(flipped.height, restored.height);
+                        },
+                        cost: identity,
+                    }),
+                ]),
+            );
         }).pipe(Effect.scoped, Effect.runPromise));
 });

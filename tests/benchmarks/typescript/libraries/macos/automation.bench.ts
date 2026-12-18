@@ -1,127 +1,88 @@
-import { basename, join } from 'node:path';
+import { basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { BenchmarkCase } from '@rasm/bench/case';
-import { Oracle } from '@rasm/bench/oracle';
+import { Workload } from '@rasm/bench/workload';
 import { Element } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
-import { Array, DateTime, Formatter, Option, pipe, Record, Schema, Struct } from 'effect';
+import { Array, DateTime, Formatter, identity, Option, Record, Schema, Struct } from 'effect';
 import { assert, describe, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SIZES = Array.make(100, 10_000);
-const START = Temporal.Instant.from('2026-12-01T10:00:00Z').epochMilliseconds;
 const USER = { username: 'architect', homedir: '/Users/architect' };
-const DOCUMENT = join(USER.homedir, 'Briefs', 'brief.indd');
-const DOCUMENT_NAME = basename(DOCUMENT);
-const CONTAINER = '[{"key":{"document":{"type":"com.adobe.indesign-document"}},"role":"AXWindow"}]';
-const INITIAL_BUILD = '22.1.0.19';
-const REGIMES = { cold: { build: INITIAL_BUILD, minute: 0, offset: [0, 0], suffix: '' }, incremental: { build: INITIAL_BUILD, minute: 5, offset: [0, 0], suffix: '' }, shifted: { build: '22.2.0.1', minute: 5, offset: [3, 2], suffix: ' (revised)' } } as const;
-const FIELDS = ['Alignment', 'Stroke', 'Corner', 'Spacing', 'Tracking'];
-const DECODE = Schema.decodeSync(Element.Observation);
-const ENCODE = Schema.encodeSync(InterfaceMap.Entry);
+const DOCUMENT = `${USER.homedir}/Briefs/brief.indd`;
+const CONTAINER = Formatter.formatJson([{ key: { document: { type: 'com.adobe.indesign-document' } }, role: 'AXWindow' }]);
+const FIRST = { build: '22.1.0.19', at: '2026-12-01T10:00:00.000Z', relabeled: '', suffix: '', shift: [0, 0] } as const;
+const LATER = { ...FIRST, at: '2026-12-01T10:05:00.000Z', relabeled: ' (updated)' } as const;
+const UPDATED = { ...LATER, build: '22.2.0.1', suffix: ' (revised)', shift: [3, 2] } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isPositional = (index: number) => index % 5 === 0;
-const locatorOf = (index: number, regime: keyof typeof REGIMES) => (isPositional(index) ? Formatter.formatJson(['AXButton', `Panel action ${index}${REGIMES[regime].suffix}`]) : Formatter.formatJson([{ key: { identifier: { value: `control-${index}` } }, role: 'AXTextField' }]));
-const instant = (minute: number) => DateTime.formatIso(DateTime.makeUnsafe(START + minute * 60_000));
-const fieldOf = (index: number) => Array.getUnsafe(FIELDS, Math.floor(index / 5) % FIELDS.length);
-const labelOf = (index: number, regime: keyof typeof REGIMES, document: string) => `${fieldOf(index)} ${index}${REGIMES[regime].minute !== 0 && index % 17 === 0 ? ' (updated)' : ''} of ${document}`;
+const scan = (count: number, { build, at, relabeled, suffix, shift: [dx, dy] }: typeof FIRST | typeof LATER | typeof UPDATED) => {
+    const controls = Array.makeBy(count, (index) => {
+        const panel = `Panel ${Math.floor(index / 50)}`;
+        const positional = index % 5 === 0;
+        return {
+            locator: Formatter.formatJson(positional ? ['AXButton', `Panel action ${index}${suffix}`] : [{ key: { identifier: { value: `control-${index}` } }, role: 'AXTextField' }]),
+            descriptor: positional ? { kind: 'action' as const, role: 'AXButton', help: 'Apply property', positional, parent: Formatter.formatJson(['AXGroup', panel]) } : { kind: 'text' as const, role: 'AXTextField', help: 'Edit property', positional, section: panel },
+            before: `Property ${index}`,
+            label: `Property ${index}${index % 17 === 0 ? relabeled : ''}`,
+            frame: [
+                [16 + (index % 12) * 100 + dx, 48 + Math.floor(index / 12) * 28 + dy],
+                [90, 22],
+            ] as const,
+            value: positional ? false : `${index} pt`,
+        };
+    });
+    return {
+        build,
+        controls,
+        observation: Schema.decodeSync(Element.Observation)({
+            build,
+            container: CONTAINER,
+            kind: 'window',
+            title: `${basename(DOCUMENT)} @ 100%`,
+            modal: false,
+            layer: 0,
+            size: [1220, 48 + Math.ceil(count / 12) * 28],
+            opened: at,
+            at,
+            truncated: false,
+            documents: [DOCUMENT, pathToFileURL(DOCUMENT).href],
+            conditions: [{ _tag: 'documents', held: true }, { _tag: 'modal' }],
+            controls: Record.fromIterableWith(controls, ({ locator, descriptor, label }) => [locator, { ...descriptor, label: { text: `${label} of ${basename(DOCUMENT)}` } }]),
+            layout: Record.fromIterableWith(controls, ({ locator, frame }) => [locator, frame]),
+            values: Record.fromIterableWith(controls, ({ locator, value }) => [locator, value]),
+        }),
+    };
+};
 
-const observation = (count: number, regime: keyof typeof REGIMES) => {
-    const {
-        build,
-        minute,
-        offset: [dx, dy],
-    } = REGIMES[regime];
-    const rows = Array.makeBy(count, (index) => {
-        const locator = locatorOf(index, regime);
-        const positional = isPositional(index);
-        const group = Math.floor(index / 50);
-        const label = labelOf(index, regime, DOCUMENT_NAME);
-        const control: (typeof Element.Observation.Encoded)['controls'][string] = positional
-            ? { kind: 'action', role: 'AXButton', label: { text: label }, help: 'Apply palette property', positional: true, parent: Formatter.formatJson(['AXGroup', `Panel ${group}`]) }
-            : { kind: 'text', role: 'AXTextField', label: { text: label }, help: 'Edit palette property', positional: false, section: `Panel ${group}` };
-        const frame: typeof Element.Frame.Type = [
-            [16 + (index % 12) * 100 + dx, 48 + Math.floor(index / 12) * 28 + dy],
-            [90, 22],
-        ];
-        return { locator, control, frame, value: positional ? false : `${fieldOf(index)} ${index + minute}` };
-    });
-    return DECODE({
-        build,
-        container: CONTAINER,
-        kind: 'window',
-        title: `${DOCUMENT_NAME} @ 100%`,
-        modal: false,
-        layer: 0,
-        size: [1220, 48 + Math.ceil(count / 12) * 28],
-        opened: instant(minute),
-        at: instant(minute),
-        truncated: false,
-        documents: [DOCUMENT, pathToFileURL(DOCUMENT).href],
-        conditions: [{ _tag: 'documents', held: true }, { _tag: 'modal' }],
-        controls: Record.fromIterableWith(rows, ({ locator, control }) => [locator, control]),
-        layout: Record.fromIterableWith(rows, ({ locator, frame }) => [locator, frame]),
-        values: Record.fromIterableWith(rows, ({ locator, value }) => [locator, value]),
-    });
+const verify = ([changes, { application, containers }]: ReturnType<InterfaceMap['observe']>, { build, controls }: ReturnType<typeof scan>, seen: number) => {
+    const entry = Option.getOrThrow(Record.get(containers, CONTAINER));
+    assert.deepStrictEqual(
+        changes.map((change) => (change._tag === 'Relabeled' ? [change.at, Option.getOrThrow(change.from), Option.getOrThrow(change.to)] : [change._tag, change.at])),
+        seen === 1 ? [CONTAINER, ...controls.map(Struct.get('locator'))].map((locator) => ['Appeared', locator]) : controls.flatMap(({ locator, before, label }) => (before === label ? [] : [[locator, `${before} of <private>`, `${label} of <private>`]])),
+    );
+    assert.deepStrictEqual(
+        Record.map(entry.controls, ({ label, retired, stats }) => ({ label: Option.getOrThrow(label).text, retired: Option.isSome(retired), seen: stats.seen, first: DateTime.formatIso(stats.first), since: Option.getOrThrow(stats.since), verified: Option.getOrThrow(stats.verified) })),
+        Record.fromIterableWith(controls, ({ locator, label }) => [locator, { label: `${label} of <private>`, retired: false, seen, first: FIRST.at, since: FIRST.build, verified: build }]),
+    );
+    assert.deepStrictEqual([application.builds[0], Option.getOrThrow(entry.container.title)], [build, '<private> @ 100%']);
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('@rasm/macos-automation', () => {
-    it.for(Record.keys(REGIMES))('InterfaceMap %s observation and positional pairing', async (regime, { bench }) => {
-        const { build, minute, suffix } = REGIMES[regime];
-        const cold = minute === 0;
-        const rows = Array.map(SIZES, (count) => {
-            const initial = observation(count, 'cold');
-            const [, baseline] = InterfaceMap.empty.observe(initial, USER);
-            const read = cold ? initial : observation(count, regime);
-            const previous = cold ? InterfaceMap.empty : baseline;
-            const indices = Array.makeBy(count, (index) => index);
-            return [
-                BenchmarkCase.sync(bench, `interfaceMap.observe ${count} controls`, {
-                    work: () => previous.observe(read, USER),
-                    validate: ([changes, map]) => {
-                        const entry = pipe(map.containers, Record.get(CONTAINER), Option.getOrThrow);
-                        const { controls } = entry;
-                        const counts = Array.groupBy(changes, Struct.get('_tag'));
-                        const oldPositional = indices.filter(isPositional);
-                        const serialized = pipe(entry, ENCODE, Formatter.formatJson);
-                        assert.deepStrictEqual(
-                            {
-                                controls: Record.size(controls),
-                                matched: Array.countBy(indices, (index) =>
-                                    Option.exists(
-                                        Record.get(controls, locatorOf(index, regime)),
-                                        ({ stats, retired, label }) =>
-                                            Option.contains(stats.since, INITIAL_BUILD) &&
-                                            Option.contains(stats.verified, build) &&
-                                            DateTime.toEpochMillis(stats.first) === START &&
-                                            stats.seen === (cold ? 1 : 2) &&
-                                            Option.isNone(retired) &&
-                                            Option.exists(label, ({ text }) => text === labelOf(index, regime, '<private>')),
-                                    ),
-                                ),
-                                appeared: counts.Appeared?.length ?? 0,
-                                relabeled: counts.Relabeled?.length ?? 0,
-                                retired: counts.Retired?.length ?? 0,
-                                removed: oldPositional.filter((index) => !Record.has(controls, locatorOf(index, 'cold'))).length,
-                            },
-                            { controls: count, matched: count, appeared: cold ? count + 1 : 0, relabeled: cold ? 0 : Math.ceil(count / 17), retired: 0, removed: suffix === '' ? 0 : oldPositional.length },
-                        );
-                        assert.deepStrictEqual(
-                            changes.flatMap((change) => (change._tag === 'Relabeled' ? [[change.at, Option.getOrThrow(change.from), Option.getOrThrow(change.to)]] : [])),
-                            indices.flatMap((index) => (!cold && index % 17 === 0 ? [[locatorOf(index, regime), labelOf(index, 'cold', '<private>'), labelOf(index, regime, '<private>')]] : [])),
-                        );
-                        assert.notInclude(serialized, USER.username);
-                        assert.notInclude(serialized, DOCUMENT_NAME);
-                        assert.isTrue(Option.exists(map.known, ({ build: known }) => Option.contains(known, build)));
-                    },
-                }),
-            ];
-        });
-        await Oracle.scale(bench, rows);
-    });
+describe('@rasm/macos-automation/interface/map.node', () => {
+    it('merges a window scan into the interface map', ({ bench }) =>
+        Workload.measure(
+            bench,
+            [100, 1000].map((count) => {
+                const first = scan(count, FIRST);
+                return [count, { first, later: scan(count, LATER), updated: scan(count, UPDATED), known: InterfaceMap.empty.observe(first.observation, USER)[1] }] as const;
+            }),
+            (workload) => [
+                workload('interfaceMap.observe first scan controls', { work: ({ first }) => InterfaceMap.empty.observe(first.observation, USER), verify: (output, { first }) => verify(output, first, 1), cost: identity }),
+                workload('interfaceMap.observe later scan controls', { work: ({ known, later }) => known.observe(later.observation, USER), verify: (output, { later }) => verify(output, later, 2), cost: identity }),
+                workload('interfaceMap.observe scan after application update controls', { work: ({ known, updated }) => known.observe(updated.observation, USER), verify: (output, { updated }) => verify(output, updated, 2), cost: identity }),
+            ],
+        ));
 });

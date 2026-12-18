@@ -1,10 +1,7 @@
 import { basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
-import { BenchmarkCase } from '@rasm/bench/case';
-import { Oracle } from '@rasm/bench/oracle';
-import { Icns } from '@rasm/iconography/containers/icns';
-import { Ico } from '@rasm/iconography/containers/ico';
+import { Workload } from '@rasm/bench/workload';
 import { Icon } from '@rasm/iconography/icon';
 import { Frame } from '@rasm/iconography/rendition/frame';
 import { Renderer } from '@rasm/iconography/rendition/renderer';
@@ -12,149 +9,117 @@ import { ResvgRenderer } from '@rasm/iconography/rendition/renderer.node';
 import { Theme } from '@rasm/iconography/rendition/theme';
 import { Master } from '@rasm/iconography/source/master';
 import { SpriteSheet } from '@rasm/iconography/sprite/sheet';
-import { Array, Effect, FileSystem, Layer, Option, Order, Record, Schema, Struct } from 'effect';
+import { Path } from '@rasm/vector/path';
+import { Region } from '@rasm/vector/region';
+import { Array, Effect, FileSystem, identity, Layer, Number, Option, Order, Record, Schema, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 import { decode } from 'fast-png';
 import { assert, describe, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SIZES = { symbols: Array.make(50, 1000), ico: Array.make(Array.make(16, 32), Array.make(16, 32, 64, 128, 256)), icns: Array.make(['icp4', 'icp5'] as const, ['icp4', 'icp5', 'ic07', 'ic08', 'ic09', 'ic10'] as const) };
 const SYMBOLS_ROOT = fileURLToPath(new URL('outlined/', import.meta.resolve('@material-symbols/svg-400/package.json')));
 const RENDER_LAYER = Layer.merge(ResvgRenderer.layer.pipe(Layer.provideMerge(layer)), Digest.layerWebCrypto);
+const OUTLINE = /\bd="(?<data>[^"]+)"/v;
+const PAINT = { color: '#1a2b3c', channels: [0x1a, 0x2b, 0x3c, 0xff] };
+const FRAME = Frame.cases.Contain.make({ width: 96, height: 96 });
+const APPLE_ICON_PIXELS = { ic07: 128, ic08: 256, ic09: 512, ic10: 1024 } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const corpus = FileSystem.FileSystem.use((fs) =>
-    fs.readDirectory(SYMBOLS_ROOT).pipe(
-        Effect.map((files) => {
-            const outlined = files.filter((file) => file.endsWith('.svg') && !file.endsWith('-fill.svg')).toSorted(Order.String);
-            const count = Array.lastNonEmpty(SIZES.symbols);
-            return Array.makeBy(count, (index) => Array.getUnsafe(outlined, Math.floor((index * outlined.length) / count)));
-        }),
-        Effect.flatMap(
-            Effect.forEach(
-                Effect.fnUntraced(function* (file) {
-                    const source = yield* fs.readFileString(`${SYMBOLS_ROOT}${file}`);
-                    return { name: basename(file, '.svg'), master: yield* Master.parse(source.replace('<svg ', '<svg fill="currentColor" ')) };
-                }),
-            ),
-        ),
-    ),
-);
+const outline = (svg: string) => Option.getOrThrow(Option.fromUndefinedOr(OUTLINE.exec(svg)?.groups?.['data']));
+
+const coverage = ({ source, viewBox }: Master) => Region.of(Schema.decodeSync(Path.Svg)(outline(source))).area() / (viewBox.width * viewBox.height);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('@rasm/iconography', () => {
-    it('SVG master optimization', { timeout: 900_000 }, ({ bench }) =>
+    it('symbol set optimization, sprite sheets, and icon images', { timeout: 900_000 }, ({ bench }) =>
         Effect.gen(function* () {
             const context = yield* Layer.build(RENDER_LAYER);
             const run = Effect.runPromiseWith(context);
-            const entries = yield* Effect.provideContext(corpus, context);
-            const optimized = yield* Effect.provideContext(
-                Effect.forEach(entries, ({ master }) => master.optimize()),
-                context,
+            const fs = yield* Effect.provideContext(FileSystem.FileSystem, context);
+            const files = (yield* fs.readDirectory(SYMBOLS_ROOT)).filter((file) => file.endsWith('.svg') && !file.endsWith('-fill.svg')).toSorted(Order.String);
+            const theme = yield* Schema.decodeEffect(Theme)({ color: PAINT.color });
+            const inputs = yield* Effect.forEach([50, 1000], (count) =>
+                Effect.forEach(
+                    Array.makeBy(count, (index) => Array.getUnsafe(files, Math.floor((index * files.length) / count))),
+                    Effect.fnUntraced(function* (file: string) {
+                        const master = yield* Effect.provideContext(Master.parse((yield* fs.readFileString(`${SYMBOLS_ROOT}${file}`)).replace('<svg ', '<svg fill="currentColor" ')), context);
+                        return { name: basename(file, '.svg'), master, icon: Icon.of(master), covered: coverage(master) };
+                    }),
+                ).pipe(Effect.map((symbols) => [count, symbols] as const)),
             );
-            const rows = Array.map(SIZES.symbols, (count) => {
-                const masters = entries.slice(0, count);
-                return [
-                    BenchmarkCase.async(bench, `master.optimize ${count} symbols`, {
-                        work: () => run(Effect.forEach(masters, ({ master }) => master.optimize())),
-                        validate: (output) => {
-                            assert.deepStrictEqual(output.map(Struct.get('digest')), optimized.slice(0, count).map(Struct.get('digest')));
-                            assert.isTrue(Array.zipWith(output, masters, (result, { master }) => result.viewBox.width > 0 && result.viewBox.height > 0 && result.source.length <= master.source.length).every(Boolean));
+            yield* Effect.promise(() =>
+                Workload.measure(bench, inputs, (workload) => [
+                    workload('master.optimize symbols', {
+                        work: (symbols) => run(Effect.forEach(symbols, ({ master }) => master.optimize())),
+                        verify: (optimized, symbols) => {
+                            assert.strictEqual(optimized.length, symbols.length);
+                            assert.isTrue(Array.zipWith(optimized, symbols, (output, { master, covered }) => output.source.length <= master.source.length && Math.abs(coverage(output) - covered) < 1e-4).every(Boolean));
                         },
-                        fingerprint: (output) => output.map(Struct.get('digest')),
+                        digest: (optimized) => optimized.map(Struct.get('source')),
+                        cost: identity,
                     }),
-                ];
-            });
-            yield* Effect.promise(() => Oracle.scale(bench, rows));
-        }).pipe(Effect.scoped, Effect.runPromise),
-    );
-
-    it('sprite sheet assembly', { timeout: 900_000 }, ({ bench }) =>
-        Effect.gen(function* () {
-            const context = yield* Layer.build(RENDER_LAYER);
-            const run = Effect.runPromiseWith(context);
-            const entries = yield* Effect.provideContext(corpus, context);
-            const rows = Array.map(SIZES.symbols, (count) => {
-                const symbols = entries.slice(0, count);
-                const masters = Record.fromIterableWith(symbols, ({ name, master }) => [name, master]);
-                return [
-                    BenchmarkCase.async(bench, `SpriteSheet.build ${count} symbols`, {
-                        work: () => run(SpriteSheet.build(masters, { prefix: 'ic-', optimize: true })),
-                        validate: (sheet) => {
-                            assert.strictEqual(Record.keys(sheet.symbols).length, count);
-                            assert.isTrue(symbols.every(({ name }) => sheet.symbols[name]?.id === `ic-${name}` && sheet.svg.includes(`id="ic-${name}"`)));
+                    workload('SpriteSheet.build symbols', {
+                        work: (symbols) =>
+                            run(
+                                SpriteSheet.build(
+                                    Record.fromIterableWith(symbols, ({ name, master }) => [name, master]),
+                                    { prefix: 'ic-' },
+                                ),
+                            ),
+                        verify: ({ svg }, symbols) => assert.isTrue(symbols.every(({ name, master }) => svg.includes(`id="ic-${name}"`) && svg.includes(outline(master.source)))),
+                        digest: Struct.get('svg'),
+                        cost: identity,
+                    }),
+                    workload('renderer.png symbols', {
+                        work: (symbols) => run(Renderer.use((renderer) => Effect.forEach(symbols, ({ icon }) => renderer.png(icon, { theme, frame: FRAME })))),
+                        verify: (images, symbols) => {
+                            assert.strictEqual(images.length, symbols.length);
+                            assert.isTrue(
+                                Array.zipWith(images, symbols, (image, { covered }) => {
+                                    const { width, height, channels, data } = decode(image, { checkCrc: true });
+                                    const samples = Uint8Array.from(data);
+                                    const opacity = samples.reduce((total, channel, index) => (index % channels === 3 ? total + channel : total), 0);
+                                    return (
+                                        [width, height, channels].every((value, index) => value === [FRAME.width, FRAME.height, PAINT.channels.length][index]) &&
+                                        Math.abs(opacity / (0xff * width * height) - covered) < 0.02 &&
+                                        samples.every((channel, index) => samples[index - (index % channels) + 3] !== 0xff || channel === PAINT.channels[index % channels])
+                                    );
+                                }).every(Boolean),
+                            );
                         },
-                        fingerprint: Struct.get('svg'),
+                        cost: identity,
                     }),
-                ];
-            });
-            yield* Effect.promise(() => Oracle.scale(bench, rows));
-        }).pipe(Effect.scoped, Effect.runPromise),
-    );
-
-    it('themed measurement and native raster', { timeout: 900_000 }, ({ bench }) =>
-        Effect.gen(function* () {
-            const context = yield* Layer.build(RENDER_LAYER);
-            const run = Effect.runPromiseWith(context);
-            const [entries, theme] = yield* Effect.provideContext(Effect.all([corpus, Schema.decodeEffect(Theme)({ color: '#1a2b3c' })]), context);
-            const frame = Frame.cases.Contain.make({ width: 128, height: 128 });
-            const rows = Array.map(SIZES.symbols, (count) => {
-                const icons = entries.slice(0, count).map(({ master }) => Icon.of(master));
-                return [
-                    BenchmarkCase.async(bench, `renderer.measure ${count} symbols`, {
-                        work: () => run(Renderer.use((renderer) => Effect.forEach(icons, (icon) => renderer.measure(icon, { theme })))),
-                        validate: (bounds) => {
-                            assert.strictEqual(bounds.length, count);
-                            assert.isTrue(bounds.every(Option.exists(({ width, height }) => width > 0 && height > 0)));
-                        },
-                        fingerprint: (bounds) => bounds.map(Option.map(({ x, y, width, height }) => [x, y, width, height])),
-                    }),
-                    BenchmarkCase.async(bench, `renderer.png ${count} symbols`, {
-                        work: () => run(Renderer.use((renderer) => Effect.forEach(icons, (icon) => renderer.png(icon, { theme, frame })))),
-                        validate: (images) => {
-                            const decoded = images.map((bytes) => decode(bytes, { checkCrc: true }));
-                            assert.strictEqual(images.length, count);
-                            assert.isTrue(decoded.every((png) => png.width === 128 && png.height === 128 && png.depth === 8 && png.channels === 4));
-                            assert.isTrue(decoded.every(({ data }) => data.some((channel, index) => index % 4 === 3 && channel > 0) && data.some((channel, index) => index % 4 === 3 && channel === 0) && data.some((channel, index) => index % 4 === 0 && channel > 0)));
-                        },
-                    }),
-                ];
-            });
-            yield* Effect.promise(() => Oracle.scale(bench, rows));
-        }).pipe(Effect.scoped, Effect.runPromise),
-    );
-
-    it('multi-resolution icon containers', { timeout: 900_000 }, ({ bench }) =>
-        Effect.gen(function* () {
-            const context = yield* Layer.build(RENDER_LAYER);
-            const run = Effect.runPromiseWith(context);
-            const runSync = Effect.runSyncWith(context);
-            const icon = Icon.of(Array.headNonEmpty(yield* Effect.provideContext(corpus, context)).master);
-            const icoRows = Array.map(SIZES.ico, (sizes) => [
-                BenchmarkCase.async(bench, `renderer.ico ${sizes.length} resolutions`, {
-                    work: () => run(Renderer.use((renderer) => renderer.ico(icon, { sizes }))),
-                    validate: (bytes) =>
-                        assert.deepStrictEqual(
-                            runSync(Ico.decode(bytes)).map(({ width, height }) => [width, height]),
-                            sizes.map((size) => [size, size]),
-                        ),
-                }),
-            ]);
-            const icnsRows = Array.map(SIZES.icns, (types: Array.NonEmptyReadonlyArray<keyof typeof Icns.types>) => [
-                BenchmarkCase.async(bench, `renderer.icns ${types.length} representations`, {
-                    work: () => run(Renderer.use((renderer) => renderer.icns(icon, { types }))),
-                    validate: (bytes) => {
-                        const { entries } = runSync(Icns.decode(bytes));
-                        assert.strictEqual(entries.length, types.length);
-                        assert.isTrue(entries.every((entry) => Icns.Entry.guards.Image(entry) && types.includes(entry.type)));
-                    },
-                }),
-            ]);
-            yield* Effect.promise(() => Oracle.scale(bench, icoRows));
-            yield* Effect.promise(() => Oracle.scale(bench, icnsRows));
+                ]),
+            );
+            const icon = Icon.of(yield* Effect.provideContext(Master.parse(yield* fs.readFileString(`${SYMBOLS_ROOT}home.svg`)), context));
+            yield* Effect.promise(() =>
+                Workload.measure(
+                    bench,
+                    [Array.make('ic07' as const), Array.make('ic07' as const, 'ic08' as const, 'ic09' as const, 'ic10' as const)].map((types) => [Number.sumAll(types.map((type) => APPLE_ICON_PIXELS[type] ** 2)), types] as const),
+                    (workload) => [
+                        workload('renderer.icns pixels', {
+                            work: (types) => run(Renderer.use((renderer) => renderer.icns(icon, { types, theme }))),
+                            verify: (bytes, types) => {
+                                const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+                                const images = new Map(
+                                    Array.unfold(8, (start) =>
+                                        Option.map(Option.liftPredicate(start, Number.isLessThan(bytes.length)), (offset) => [[String.fromCharCode(...bytes.subarray(offset, offset + 4)), bytes.subarray(offset + 8, offset + view.getUint32(offset + 4))] as const, offset + view.getUint32(offset + 4)] as const),
+                                    ),
+                                );
+                                assert.strictEqual(view.getUint32(4), bytes.length);
+                                assert.deepStrictEqual(
+                                    types.map((type) => Option.map(Option.fromUndefinedOr(images.get(type)), (png) => Struct.pick(decode(png, { checkCrc: true }), ['width', 'height']))),
+                                    types.map((type) => Option.some({ width: APPLE_ICON_PIXELS[type], height: APPLE_ICON_PIXELS[type] })),
+                                );
+                            },
+                            cost: identity,
+                        }),
+                    ],
+                ),
+            );
         }).pipe(Effect.scoped, Effect.runPromise),
     );
 });

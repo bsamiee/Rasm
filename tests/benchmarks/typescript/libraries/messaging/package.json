@@ -1,7 +1,7 @@
 {
     "name": "@rasm/bench-messaging",
     "private": true,
-    "description": "Benchmarks of CloudEvents, schema registry framing and codecs, and webhook verification",
+    "description": "Benchmarks of CloudEvents formats, schema registry codecs, and webhook verification",
     "type": "module",
     "devDependencies": {
         "@bufbuild/protobuf": "catalog:",

@@ -1,5 +1,4 @@
-import { BenchmarkCase } from '@rasm/bench/case';
-import { Oracle } from '@rasm/bench/oracle';
+import { Workload } from '@rasm/bench/workload';
 import { MedialAxis } from '@rasm/vector/decomposition/medial-axis';
 import { Triangulation } from '@rasm/vector/decomposition/triangulation';
 import { Stroke } from '@rasm/vector/painting/stroke';
@@ -10,12 +9,11 @@ import { Transform } from '@rasm/vector/primitives/transform';
 import { PathMeasure } from '@rasm/vector/queries/path-measure';
 import { SpatialIndex } from '@rasm/vector/queries/spatial-index';
 import { Region } from '@rasm/vector/region';
-import { Array, Number, Option, Predicate, Result, Schema } from 'effect';
+import { Array, identity, Number, Option, Predicate, Result, Schema } from 'effect';
 import { assert, describe, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SIZES = { rooms: Array.make(50, 500), disks: Array.make(50, 1000), holes: Array.make(5, 50), bays: Array.make(2, 20), boxes: Array.make(500, 10_000) };
 const TOLERANCE = Schema.decodeSync(Path.Tolerance)(0.05);
 const TRANSFORM = Schema.decodeSync(Transform.Svg)('translate(12,-8) rotate(20) scale(1.25,.85)');
 const RADIUS = 10;
@@ -48,92 +46,94 @@ const lensArea = (a: number, b: number, distance: number) => a ** 2 * Math.acos(
 
 const chordPrimitive = (radius: number, x: number) => x * Math.sqrt(radius ** 2 - x ** 2) + radius ** 2 * Math.asin(x / radius);
 
+const linearithmic = (size: number) => size * Math.log2(size);
+
 const normalized = (hits: readonly (readonly number[])[]) => hits.map((ids) => ids.toSorted(Number.Order));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('@rasm/vector', () => {
-    it('path curve walk and flattening', async ({ bench }) => {
-        const rows = Array.map(
-            Array.make({ size: '400 polygon edges', expected: [-100, -100, 200, 200], path: Path.fromPolygons([Array.makeBy(400, (index) => Point.polar((2 * Math.PI * index) / 400, 100))]) }, { size: '500 plan rooms', expected: [-2, 0, 698, 436], path: Schema.decodeSync(Path.Svg)(plan(500)) }),
-            ({ size, expected, path }) => {
-                const { length } = PathMeasure.of(path);
-                return [
-                    BenchmarkCase.sync(bench, `path.bounds ${size}`, { work: () => bounds(path), validate: (box) => assert.isTrue(boxValues(box).every((value, index) => close(value, Array.getUnsafe(expected, index)))), fingerprint: boxValues }),
-                    BenchmarkCase.sync(bench, `path.transform ${size}`, {
-                        work: () => path.transform(TRANSFORM),
-                        validate: (output) => {
-                            const source = pathShape(path);
-                            const transformed = pathShape(output);
-                            assert.deepStrictEqual(transformed.structure, source.structure);
-                            assert.strictEqual(transformed.points.length, source.points.length);
-                            assert.isTrue(Array.zipWith(source.points, transformed.points, (point, actual) => close(actual.x, TRANSFORM.a * point.x + TRANSFORM.c * point.y + TRANSFORM.e) && close(actual.y, TRANSFORM.b * point.x + TRANSFORM.d * point.y + TRANSFORM.f)).every(Boolean));
-                            assert.closeTo(output.signedArea(), path.signedArea() * (TRANSFORM.a * TRANSFORM.d - TRANSFORM.b * TRANSFORM.c), 1e-5);
-                        },
-                        fingerprint: pathShape,
-                    }),
-                    BenchmarkCase.sync(bench, `path.flatten ${size}`, {
-                        work: () => path.flatten(TOLERANCE),
-                        validate: (output) => {
-                            assert.strictEqual(output.contours.length, path.contours.length);
-                            assert.isTrue(
-                                Array.zipWith(
-                                    path.contours,
-                                    output.contours,
-                                    (source, flat) => source.closed === flat.closed && Point.distance(source.start, flat.start) < 1e-8 && Point.distance(source.segments.at(-1)?.to ?? source.start, flat.segments.at(-1)?.to ?? flat.start) < 1e-8 && flat.segments.every(({ _tag }) => _tag === 'Line'),
-                                ).every(Boolean),
-                            );
-                            assert.isAtLeast(segmentCount(output), segmentCount(path));
-                            assert.closeTo(
-                                Number.sumAll(
-                                    output.contours.map(({ start, closed, segments }) => {
-                                        const points = [start, ...segments.map(({ to }) => to)];
-                                        return Number.sumAll(Array.window(closed ? [...points, start] : points, 2).map(([a, b]) => Math.hypot(a.x - b.x, a.y - b.y)));
-                                    }),
-                                ),
-                                length,
-                                length * 0.01,
-                            );
-                        },
-                        fingerprint: pathShape,
-                    }),
-                ];
-            },
+    it.for([
+        { shape: 'plan rooms', sizes: [50, 500], outline: (rooms: number) => Schema.decodeSync(Path.Svg)(plan(rooms)), extent: (rooms: number) => [-2, 0, 698, (rooms / 25 - 1) * 22 + 18] },
+        { shape: 'polygon edges', sizes: [400, 4000], outline: (edges: number) => Path.fromPolygons([Array.makeBy(edges, (index) => Point.polar((2 * Math.PI * index) / edges, 100))]), extent: () => [-100, -100, 200, 200] },
+    ])('path curve walk and flattening over $shape', async ({ shape, sizes, outline, extent }, { bench }) => {
+        await Workload.measure(
+            bench,
+            sizes.map((size) => [size, { path: outline(size), box: extent(size) }] as const),
+            (workload) => [
+                workload(`path.bounds ${shape}`, { work: ({ path }) => bounds(path), verify: (output, { box }) => assert.isTrue(Array.zipWith(boxValues(output), box, (value, expected) => close(value, expected)).every(Boolean)), digest: boxValues, cost: identity }),
+                workload(`path.transform ${shape}`, {
+                    work: ({ path }) => path.transform(TRANSFORM),
+                    verify: (output, { path }) => {
+                        const source = pathShape(path);
+                        const transformed = pathShape(output);
+                        assert.deepStrictEqual(transformed.structure, source.structure);
+                        assert.strictEqual(transformed.points.length, source.points.length);
+                        assert.isTrue(Array.zipWith(source.points, transformed.points, (point, actual) => close(actual.x, TRANSFORM.a * point.x + TRANSFORM.c * point.y + TRANSFORM.e) && close(actual.y, TRANSFORM.b * point.x + TRANSFORM.d * point.y + TRANSFORM.f)).every(Boolean));
+                        assert.closeTo(output.signedArea(), path.signedArea() * (TRANSFORM.a * TRANSFORM.d - TRANSFORM.b * TRANSFORM.c), 1e-5);
+                    },
+                    digest: pathShape,
+                    cost: identity,
+                }),
+                workload(`path.flatten ${shape}`, {
+                    work: ({ path }) => path.flatten(TOLERANCE),
+                    verify: (output, { path }) => {
+                        const { length } = PathMeasure.of(path);
+                        assert.strictEqual(output.contours.length, path.contours.length);
+                        assert.isTrue(
+                            Array.zipWith(
+                                path.contours,
+                                output.contours,
+                                (source, flat) => source.closed === flat.closed && Point.distance(source.start, flat.start) < 1e-8 && Point.distance(source.segments.at(-1)?.to ?? source.start, flat.segments.at(-1)?.to ?? flat.start) < 1e-8 && flat.segments.every(({ _tag }) => _tag === 'Line'),
+                            ).every(Boolean),
+                        );
+                        assert.isAtLeast(segmentCount(output), segmentCount(path));
+                        assert.closeTo(
+                            Number.sumAll(
+                                output.contours.map(({ start, closed, segments }) => {
+                                    const points = [start, ...segments.map(({ to }) => to)];
+                                    return Number.sumAll(Array.window(closed ? [...points, start] : points, 2).map(([a, b]) => Math.hypot(a.x - b.x, a.y - b.y)));
+                                }),
+                            ),
+                            length,
+                            length * 0.01,
+                        );
+                    },
+                    digest: pathShape,
+                    cost: identity,
+                }),
+            ],
         );
-        await Oracle.scale(bench, rows);
     });
 
     it('SVG parse and analytic path measure', async ({ bench }) => {
         const unit = PathMeasure.of(Schema.decodeSync(Path.Svg)(plan(1))).length;
-        const rows = Array.map(SIZES.rooms, (rooms) => {
-            const source = plan(rooms);
-            return [BenchmarkCase.sync(bench, `path.svg-parse+measure ${rooms} rooms`, { work: () => PathMeasure.of(Schema.decodeSync(Path.Svg)(source)).length, validate: (length) => assert.closeTo(length, unit * rooms, 1e-5) })];
-        });
-        await Oracle.scale(bench, rows);
+        await Workload.measure(
+            bench,
+            [50, 500].map((rooms) => [rooms, { rooms, source: plan(rooms) }] as const),
+            (workload) => [workload('path.svg-parse+measure rooms', { work: ({ source }) => PathMeasure.of(Schema.decodeSync(Path.Svg)(source)).length, verify: (length, { rooms }) => assert.closeTo(length, unit * rooms, 1e-5), cost: identity })],
+        );
     });
 
     it('curve-preserving boolean sweep', async ({ bench }) => {
         const clusterArea = 5 * Math.PI * RADIUS ** 2 - 4 * lensArea(RADIUS, RADIUS, 15);
         const chord = (from: number, to: number) => chordPrimitive(RADIUS, to) - chordPrimitive(RADIUS, from);
         const cutArea = clusterArea - chord(-10, -8) - 4 * chord(5, 7);
-        const rows = Array.map(SIZES.disks, (count) => {
-            const disks = diskField(count);
-            const expected = (clusterArea * count) / 5;
-            const union = Region.unionAll(disks);
-            const cutters = Region.of(
-                Path.concat(
-                    ...disks.map(({ path }) => {
-                        const { x, y } = bounds(path);
-                        return rect(x, y - 2, { width: 2, height: 24 });
-                    }),
-                ),
-            );
-            return [
-                BenchmarkCase.sync(bench, `Region.unionAll ${count} disks`, { work: () => Math.abs(Region.unionAll(disks).path.signedArea()), validate: (area) => assert.closeTo(area, expected, 1e-5 * expected) }),
-                BenchmarkCase.sync(bench, `region.combine ${count} disks`, { work: () => Math.abs(union.combine(cutters, 'difference').path.signedArea()), validate: (area) => assert.closeTo(area, (cutArea * count) / 5, 1e-5 * expected) }),
-            ];
-        });
-        await Oracle.scale(bench, rows);
+        await Workload.measure(
+            bench,
+            [50, 1000].map((count) => {
+                const disks = diskField(count);
+                const cutters = disks.map(({ path }) => {
+                    const { x, y } = bounds(path);
+                    return rect(x, y - 2, { width: 2, height: 24 });
+                });
+                return [count, { clusters: count / 5, disks, union: Region.unionAll(disks), cutters: Region.of(Path.concat(...cutters)) }] as const;
+            }),
+            (workload) => [
+                workload('Region.unionAll disks', { work: ({ disks }) => Math.abs(Region.unionAll(disks).path.signedArea()), verify: (area, { clusters }) => assert.closeTo(area, clusterArea * clusters, 1e-5 * clusterArea * clusters), cost: linearithmic }),
+                workload('region.combine disks', { work: ({ union, cutters }) => Math.abs(union.combine(cutters, 'difference').path.signedArea()), verify: (area, { clusters }) => assert.closeTo(area, cutArea * clusters, 1e-5 * clusterArea * clusters), cost: linearithmic }),
+            ],
+        );
     });
 
     it('curve-preserving stroke offset', { timeout: 900_000 }, async ({ bench }) => {
@@ -141,38 +141,39 @@ describe('@rasm/vector', () => {
         const outer = RADIUS + stroke.width / 2;
         const inner = RADIUS - stroke.width / 2;
         const reference = 5 * Math.PI * (outer ** 2 - inner ** 2) - 4 * (lensArea(outer, outer, 15) - 2 * lensArea(outer, inner, 15) + lensArea(inner, inner, 15));
-        const rows = Array.map(SIZES.disks, (count) => {
-            const source = Path.concat(...diskField(count).map(({ path }) => path));
-            return [BenchmarkCase.sync(bench, `stroke.outline ${count} contours`, { work: () => Math.abs(stroke.outline(Path.make({ contours: source.contours })).path.signedArea()), validate: (area) => assert.closeTo(area, (reference * count) / 5, (1e-5 * reference * count) / 5) })];
-        });
-        await Oracle.scale(bench, rows);
+        await Workload.measure(
+            bench,
+            [50, 1000].map((count) => [count, { area: (reference * count) / 5, contours: diskField(count).flatMap(({ path }) => path.contours) }] as const),
+            (workload) => [workload('stroke.outline contours', { work: ({ contours }) => Math.abs(stroke.outline(Path.make({ contours })).path.signedArea()), verify: (output, { area }) => assert.closeTo(output, area, 1e-5 * area), cost: linearithmic })],
+        );
     });
 
     it('fill rules, Minkowski sums, and triangulation', async ({ bench }) => {
         const sweep = Region.of(rect(0, 0, { width: 2, height: 2 }));
-        const rows = Array.map(SIZES.holes, (count) => {
-            const width = 10 * 20 + 20;
-            const height = Math.ceil(count / 10) * 20 + 20;
-            const path = Path.concat(rect(0, 0, { width, height }), ...Array.makeBy(count, (index) => rect((index % 10) * 20 + 10, Math.floor(index / 10) * 20 + 10, { width: 10, height: 10 })));
-            const region = Region.of(path, 'evenodd');
-            const area = width * height - count * 100;
-            return [
-                BenchmarkCase.sync(bench, `region.resolve ${count} holes`, { work: () => Region.of(path, 'evenodd').resolve().path.signedArea(), validate: (result) => assert.closeTo(Math.abs(result), area, 1e-5) }),
-                BenchmarkCase.sync(bench, `region.minkowski ${count} holes`, { work: () => region.minkowski(sweep, { tolerance: TOLERANCE }).area(), validate: (result) => assert.closeTo(result, (width + 2) * (height + 2) - count * (10 - 2) ** 2, 1e-5) }),
-                BenchmarkCase.sync(bench, `Triangulation.of ${count} holes`, {
-                    work: () => Triangulation.of(region, TOLERANCE),
-                    validate: (result) => {
-                        assert.deepStrictEqual([result.vertices.length, result.indices.length], [4 + 4 * count, 3 * (2 + 6 * count)]);
-                        assert.isBelow(result.deviation, 1e-5);
-                        assert.isTrue(result.indices.every((index) => index >= 0 && index < result.vertices.length));
+        await Workload.measure(
+            bench,
+            [5, 50].map((holes) => {
+                const size = { width: 10 * 20 + 20, height: Math.ceil(holes / 10) * 20 + 20 };
+                const path = Path.concat(rect(0, 0, size), ...Array.makeBy(holes, (index) => rect((index % 10) * 20 + 10, Math.floor(index / 10) * 20 + 10, { width: 10, height: 10 })));
+                return [holes, { holes, path, region: Region.of(path, 'evenodd'), area: size.width * size.height - holes * 100, swept: (size.width + 2) * (size.height + 2) - holes * (10 - 2) ** 2 }] as const;
+            }),
+            (workload) => [
+                workload('region.resolve holes', { work: ({ path }) => Region.of(path, 'evenodd').resolve().path.signedArea(), verify: (output, { area }) => assert.closeTo(Math.abs(output), area, 1e-5), cost: (holes) => linearithmic(4 + 4 * holes) }),
+                workload('region.minkowski holes', { work: ({ region }) => region.minkowski(sweep, { tolerance: TOLERANCE }).area(), verify: (output, { swept }) => assert.closeTo(output, swept, 1e-5), cost: (holes) => linearithmic(4 + 4 * holes) }),
+                workload('Triangulation.of holes', {
+                    work: ({ region }) => Triangulation.of(region, TOLERANCE),
+                    verify: ({ vertices, indices, deviation }, { holes, area }) => {
+                        assert.deepStrictEqual([vertices.length, indices.length], [4 + 4 * holes, 3 * (2 + 6 * holes)]);
+                        assert.isBelow(deviation, 1e-5);
+                        assert.isTrue(indices.every((index) => index >= 0 && index < vertices.length));
                         assert.closeTo(
                             Number.sumAll(
-                                Array.chunksOf(result.indices, 3)
+                                Array.chunksOf(indices, 3)
                                     .filter(Predicate.isTupleOf(3))
                                     .map(([i, j, k]) => {
-                                        const a = Array.getUnsafe(result.vertices, i);
-                                        const b = Array.getUnsafe(result.vertices, j);
-                                        const c = Array.getUnsafe(result.vertices, k);
+                                        const a = Array.getUnsafe(vertices, i);
+                                        const b = Array.getUnsafe(vertices, j);
+                                        const c = Array.getUnsafe(vertices, k);
                                         return Math.abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)) / 2;
                                     }),
                             ),
@@ -180,63 +181,71 @@ describe('@rasm/vector', () => {
                             1e-5,
                         );
                     },
-                    fingerprint: (result) => [result.vertices, result.indices],
+                    digest: ({ vertices, indices }) => [vertices, indices],
+                    cost: (holes) => linearithmic(4 + 4 * holes),
                 }),
-            ];
-        });
-        await Oracle.scale(bench, rows);
+            ],
+        );
     });
 
     it('medial axis of floorplan bays', async ({ bench }) => {
-        const rows = Array.map(SIZES.bays, (count) => {
-            const region = Region.of(Path.concat(...Array.makeBy(count, (index) => rect(index * 100, 0, { width: 80, height: 20 }))));
-            return [
-                BenchmarkCase.sync(bench, `MedialAxis.of ${count} bays`, {
-                    work: () => Result.getOrThrow(MedialAxis.of(region)),
-                    validate: (result) => {
-                        assert.deepStrictEqual([result.branches.length, result.disks.length], [count, count * 2]);
-                        assert.closeTo(PathMeasure.of(result.skeleton).length, count * (80 - 20), 1e-5);
-                        assert.isTrue(Option.exists(result.radius, ({ min, max }) => close(min, 10) && close(max, 10)));
-                        assert.isTrue(result.disks.every(({ center, radius }) => close(radius, 10) && close(center.y, 10) && (close(center.x % 100, 10) || close(center.x % 100, 70))));
+        await Workload.measure(
+            bench,
+            [2, 20].map((bays) => [bays, { bays, region: Region.of(Path.concat(...Array.makeBy(bays, (index) => rect(index * 100, 0, { width: 80, height: 20 })))) }] as const),
+            (workload) => [
+                workload('MedialAxis.of bays', {
+                    work: ({ region }) => Result.getOrThrow(MedialAxis.of(region)),
+                    verify: ({ branches, disks, skeleton, radius }, { bays }) => {
+                        assert.deepStrictEqual([branches.length, disks.length], [bays, bays * 2]);
+                        assert.closeTo(PathMeasure.of(skeleton).length, bays * (80 - 20), 1e-5);
+                        assert.isTrue(Option.exists(radius, ({ min, max }) => close(min, 10) && close(max, 10)));
+                        assert.isTrue(disks.every((disk) => close(disk.radius, 10) && close(disk.center.y, 10) && (close(disk.center.x % 100, 10) || close(disk.center.x % 100, 70))));
                     },
-                    fingerprint: (result) => result.skeleton.contours,
+                    digest: ({ skeleton }) => skeleton.contours,
+                    cost: (bays) => linearithmic(4 * bays),
                 }),
-            ];
-        });
-        await Oracle.scale(bench, rows);
+            ],
+        );
     });
 
     it('Hilbert packing and box queries', async ({ bench, random }) => {
         const queries = random.fork('queries');
         const probes = Array.makeBy(10_000, () => Box.make({ x: queries.float(0, 950), y: queries.float(0, 950), width: 35, height: 35 }));
         const query = Box.make({ x: 400, y: 400, width: 200, height: 200 });
-        const rows = Array.map(SIZES.boxes, (count) => {
-            const source = random.fork(`boxes ${count}`);
-            const boxes = Array.makeBy(count, () => Box.make({ x: source.float(0, 1000), y: source.float(0, 1000), width: source.float(2, 20), height: source.float(2, 20) }));
-            const scan = (probe: Box) => boxes.flatMap((box, id) => (box.intersects(probe) ? [id] : []));
-            const index = SpatialIndex.of(boxes);
-            const expected = scan(query);
-            return [
-                BenchmarkCase.sync(bench, `SpatialIndex.of ${count} boxes`, {
-                    work: () => SpatialIndex.of(boxes),
-                    validate: (built) => {
+        const scan = (boxes: readonly Box[], probe: Box) => boxes.flatMap((box, id) => (box.intersects(probe) ? [id] : []));
+        await Workload.measure(
+            bench,
+            [500, 10_000].map((count) => {
+                const source = random.fork(`boxes ${count}`);
+                const boxes = Array.makeBy(count, () => Box.make({ x: source.float(0, 1000), y: source.float(0, 1000), width: source.float(2, 20), height: source.float(2, 20) }));
+                return [count, { boxes, index: SpatialIndex.of(boxes) }] as const;
+            }),
+            (workload) => [
+                workload('SpatialIndex.of boxes', {
+                    work: ({ boxes }) => SpatialIndex.of(boxes),
+                    verify: (built, { boxes }) => {
                         const hits = normalized(probes.map((probe) => built.search(probe)));
-                        assert.strictEqual(built.size, count);
+                        assert.strictEqual(built.size, boxes.length);
                         assert.isTrue(hits.some(Array.isReadonlyArrayNonEmpty));
-                        assert.deepStrictEqual(hits, probes.map(scan));
+                        assert.deepStrictEqual(
+                            hits,
+                            probes.map((probe) => scan(boxes, probe)),
+                        );
                     },
-                    fingerprint: (built) => normalized(probes.map((probe) => built.search(probe))),
+                    digest: (built) => normalized(probes.map((probe) => built.search(probe))),
+                    cost: linearithmic,
                 }),
-                BenchmarkCase.sync(bench, `index.search ${count} boxes`, {
-                    work: () => index.search(query),
-                    validate: (hits) => {
+                workload('index.search boxes', {
+                    work: ({ index }) => index.search(query),
+                    verify: (hits, { boxes }) => {
                         assert.isTrue(Array.isReadonlyArrayNonEmpty(hits));
-                        assert.deepStrictEqual(hits.toSorted(Number.Order), expected);
+                        assert.deepStrictEqual(hits.toSorted(Number.Order), scan(boxes, query));
                     },
-                    fingerprint: (hits) => hits.toSorted(Number.Order),
+                    digest: (hits) => hits.toSorted(Number.Order),
+                    cost: identity,
+                    faster: { than: workload('scan boxes', { work: ({ boxes }) => scan(boxes, query), verify: (hits) => assert.isTrue(Array.isReadonlyArrayNonEmpty(hits)) }), by: () => 1 },
                 }),
-            ];
-        });
-        await Oracle.scale(bench, rows);
+            ],
+        );
     });
 });

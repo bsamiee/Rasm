@@ -1,12 +1,10 @@
-import { join } from 'node:path';
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
-import { createProjectGraphAsync } from '@nx/devkit';
+import { createProjectFileMapUsingProjectGraph, createProjectGraphAsync } from '@nx/devkit';
 import { readNxJsonFromDisk, resetWorkspaceContext, setWorkspaceRoot } from '@nx/devkit/internal';
-import { BenchCli } from '@rasm/bench/cli';
+import { runBenchmarks } from '@rasm/bench/runner';
 import { NxError } from '@rasm/nx/errors';
-import { ProbeFixture } from '@rasm/testing-nx/probe';
-import { Effect, Struct } from 'effect';
+import { Effect, Record } from 'effect';
 import { suites } from '#/suites';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -17,26 +15,31 @@ const modes = { default: 'gated', update: 'update', profile: 'diagnostic', smoke
 
 if (import.meta.main) {
     runMain(
-        BenchCli.make({
+        runBenchmarks({
             project: import.meta.dirname,
-            name: 'nx-bench',
-            description: 'Measure the Nx graph, affected, sync, cache, batch executors, conformance rules, scaling, and hk lanes',
             ecosystem: 'nx',
-            suites: Struct.keys(suites),
             modes,
-            measure: ({ workspace, suite, mode, paired }) =>
-                suites[suite]({
-                    workspace,
-                    mode,
-                    paired,
-                    nxJson: readNxJsonFromDisk(workspace),
-                    profiles: join(workspace, '.artifacts/bench/nx/profiles'),
-                    loadGraph: Effect.sync(() => setWorkspaceRoot(workspace)).pipe(
-                        Effect.andThen(Effect.sync(resetWorkspaceContext)),
-                        Effect.andThen(Effect.tryPromise({ try: () => createProjectGraphAsync({ exitOnError: false }), catch: NxError.from({ _tag: 'Refused', detail: 'could not construct the project graph' }, workspace) })),
-                        Effect.flatMap((graph) => Effect.map(ProbeFixture.select(graph), (probes) => ({ graph, probes }))),
-                    ),
-                }),
+            suites: Record.map(
+                suites,
+                (measure) =>
+                    ({ workspace, mode, paired, profiles }: { readonly workspace: string; readonly mode: keyof typeof modes; readonly paired: boolean; readonly profiles: string }) =>
+                        measure({
+                            workspace,
+                            mode,
+                            paired,
+                            profiles,
+                            nxJson: readNxJsonFromDisk(workspace),
+                            loadGraph: Effect.tryPromise({
+                                try: async () => {
+                                    setWorkspaceRoot(workspace);
+                                    resetWorkspaceContext();
+                                    const graph = await createProjectGraphAsync({ exitOnError: false });
+                                    return { graph, files: await createProjectFileMapUsingProjectGraph(graph) };
+                                },
+                                catch: NxError.from({ _tag: 'Refused', detail: 'could not construct the project graph' }, workspace),
+                            }),
+                        }),
+            ),
         }).pipe(Effect.provide(layer)),
     );
 }

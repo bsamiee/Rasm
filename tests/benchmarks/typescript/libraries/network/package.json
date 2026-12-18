@@ -1,13 +1,14 @@
 {
     "name": "@rasm/bench-network",
     "private": true,
-    "description": "Benchmarks of SFTP over a loopback multiplexer, HTTP message signatures and event streams, and RPC round trips",
+    "description": "Benchmarks of SFTP over a local control socket, HTTP message signatures and event streams, and RPC calls",
     "type": "module",
     "imports": {
         "#/*": "./*.ts"
     },
     "devDependencies": {
         "@effect/platform-node": "catalog:",
+        "@peculiar/ssh": "catalog:",
         "@rasm/bench": "workspace:*",
         "@rasm/http": "workspace:*",
         "@rasm/rpc": "workspace:*",
