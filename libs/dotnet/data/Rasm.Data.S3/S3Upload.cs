@@ -30,7 +30,7 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
     internal const long MaximumPartSize = 5L << 30;
     private const int MaximumParts = 10_000;
     private static readonly FileStreamOptions s_sequential = new() { Options = FileOptions.Asynchronous | FileOptions.SequentialScan };
-    private static readonly FileStreamOptions s_create = new() { Mode = FileMode.CreateNew, Access = FileAccess.Write, Options = FileOptions.Asynchronous };
+    private static readonly FileStreamOptions s_encode = new() { Mode = FileMode.Open, Access = FileAccess.Write, Options = FileOptions.Asynchronous };
 
     private bool Single
         => Body.Length <= Body switch {
@@ -310,11 +310,12 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
                 select outcome,
             BlobSource.Writer { Encode: var encode } => (
                 from path in use(
-                    IO.lift(static () => FilePath.From(Path.Join(Path.GetTempPath(), Guid.CreateVersion7().ToString("N")))),
-                    static path => IO.lift(() => File.Delete(path)).IfFail(unit).Uninterrupted)
-                from written in Bucket.Answered(path, IO.lift(() => new DigestStream(new FileStream(path, s_create), digest))
+                    Bucket.Answered(typeof(BlobSource.Writer), IO.lift(Path.GetTempFileName)),
+                    static path => Bucket.Answered(path, IO.lift(() => File.Delete(path))).Uninterrupted)
+                from file in IO.lift(FilePath.From(path))
+                from written in Bucket.Answered(file, IO.lift(() => new DigestStream(new FileStream(file, s_encode), digest))
                     .Using(hashing => encode(hashing).Map(_ => (hashing.Digest, ByteCount: hashing.Position))))
-                from outcome in sent(new UploadBody.Local(written.ByteCount, offset => Opened(path, offset)), headers, HashMap((digest, written.Digest)))
+                from outcome in sent(new UploadBody.Local(written.ByteCount, offset => Opened(file, offset)), headers, HashMap((digest, written.Digest)))
                 select outcome).Bracket(),
             BlobSource.Stored { Key: var key } => store.Head(key)
                 .Bind(found => IO.lift(found.ToFin(Fault.Of(DataReason.NotFound, key))))
