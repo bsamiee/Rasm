@@ -23,7 +23,7 @@ internal sealed record ViewportStyleChoice(Guid Id, string Name, Option<DisplayM
     internal IO<Unit> Select(RhinoDoc doc, Guid owner, ViewportTarget target)
         => Viewports.Edit(doc, new ViewportSet.One(target),
             viewport => Style.Map(style => DisplayModes.Ensure(owner, style with { InMenu = false }))
-                .IfNone(() => IO.pure(Id)).Bind(mode => DisplayModes.Select(viewport, mode)), new Redraw.AllViews()).Map(unit);
+                .IfNone(() => IO.pure(Id)).Bind(mode => DisplayModes.Select(viewport, mode)), new Redraw.AllViews()).OnMainThread.Map(unit);
 }
 
 internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, Guid ViewportId, ViewportStyleChoice Current, Seq<ViewportStyleChoice> Styles) {

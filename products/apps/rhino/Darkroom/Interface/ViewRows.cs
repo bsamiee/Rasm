@@ -561,8 +561,8 @@ internal static class ViewRows {
             new View.Fitted(
                 new View.Flex(PhysicalAxis.Horizontal, camera, time) { Gap = Gap.Group, Align = UnitPoint.Leading }.Stretched(PhysicalAxis.Horizontal),
                 new View.Flex(PhysicalAxis.Vertical, camera, time) { Gap = Gap.Inner }),
+            Button(DarkroomWords.Write(LocalText.Culture, "Views.CompareStyles"), Some(ViewportComparison.Open(room))).Stretched(PhysicalAxis.Horizontal),
             new View.Flex(PhysicalAxis.Horizontal, [
-                Button(DarkroomWords.Write(LocalText.Culture, "Views.CompareStyles"), Some(ViewportComparison.Open(room))).Stretched(PhysicalAxis.Horizontal),
                 Button(DarkroomWords.Write(LocalText.Culture, "Views.ViewportStyle"), Some(ChooseViewportStyle(room))).Stretched(PhysicalAxis.Horizontal),
                 .. Conversions.Present(room.View.ShowViewport && room.Picture.Frame.IsSome,
                     Button(DarkroomWords.Write(LocalText.Culture, "Views.ShowPicture"), Some(DarkroomState.Write(room.Document,
