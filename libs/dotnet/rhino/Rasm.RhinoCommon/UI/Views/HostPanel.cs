@@ -93,9 +93,24 @@ public sealed record HostPanel(Guid Id) {
         => (at switch {
             DockPlacement.Last => IO.lift(() => Panels.OpenPanel(Id, makeSelectedPanel: true)),
             DockPlacement.Beside { Panel: var sibling } => Calls.Accepted(() => Panels.OpenPanelAsSibling(Id, sibling, makeSelectedPanel: true)),
-            DockPlacement.Into { DockBar: var bar } => IO.lift(() => Fault.Unless(Panels.OpenPanel(bar, Id, makeSelectedPanel: true) != Guid.Empty, RhinoReason.Declined, bar)),
-            DockPlacement.Floating => Calls.Accepted(() => Panels.FloatPanel(Id, Panels.FloatPanelMode.Show)),
+            DockPlacement.Into { DockBar: var bar } => IO.lift(() =>
+                from known in Fault.Unless(Panels.DockBarIdInUse(bar), RhinoReason.Missing, bar)
+                let placed = Panels.OpenPanel(bar, Id, makeSelectedPanel: true)
+                from accepted in Fault.Unless(placed == bar, RhinoReason.Declined, (Id, Requested: bar, Placed: placed))
+                select unit),
+            DockPlacement.Floating => Float(Panels.FloatPanelMode.Show),
         }).OnMainThread;
+
+    public IO<Unit> Place(RhinoDoc doc, DockPlacement at)
+        => at is DockPlacement.Last ? Show(doc) : WhileActive(doc, Place(at));
+
+    public IO<Unit> Float(Panels.FloatPanelMode mode) => Calls.Accepted(() => Panels.FloatPanel(Id, mode)).OnMainThread;
+
+    public IO<Unit> Float(RhinoDoc doc, Panels.FloatPanelMode mode) => WhileActive(doc, Float(mode));
+
+    private IO<Unit> WhileActive(RhinoDoc doc, IO<Unit> change)
+        => (IO.lift(() => Fault.Unless(!doc.IsHeadless && RhinoDoc.ActiveDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber,
+            RhinoReason.Unavailable, (Id, doc.RuntimeSerialNumber))) >> change).OnMainThread;
 
     public IO<Unit> Mark(RhinoDoc doc, IconResource icon)
         => (from panel in Calls.Of(() => Panels.GetPanel(Id, doc))

@@ -52,13 +52,13 @@ public closed record HostView {
 
     public IO<Unit> Show(RhinoDoc doc)
         => (this switch {
-            Panel panel => panel.Show(Panels.FloatPanelMode.Show),
+            Panel panel => panel.Show(doc, Panels.FloatPanelMode.Show),
             Window window => HostedWindow.Present(window, doc),
             Dialog dialog => dialog.Ask(doc),
             Popover popover => Calls.Of(() => RhinoEtoApp.MainWindowForDocument(doc)).Bind(owner =>
                 Windows.Popped(popover, owner, Some(new Eto.Drawing.RectangleF(owner.PointFromScreen(Eto.Forms.Mouse.Position), Eto.Drawing.SizeF.Empty)), Some(doc))),
             Page page => page.Kind.Open(doc, page.Presentation.Name),
-            PropertiesPage => new HostPanel(PanelIds.ObjectProperties).Place(new DockPlacement.Last()),
+            PropertiesPage => new HostPanel(PanelIds.ObjectProperties).Show(doc),
             Section or Tab or Pane or ContentSection => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, Identity)),
         }).OnMainThread;
 
@@ -73,7 +73,7 @@ public closed record HostView {
         public CommandDefinition Command
             => new(Presentation.Name, new CommandInput.Document(run => run.Mode switch {
                 RunMode.Scripted => Floated(run.Document, Some(Panels.FloatPanelMode.Toggle)),
-                RunMode.Interactive => Show(Panels.FloatPanelMode.Toggle),
+                RunMode.Interactive => Show(run.Document, Panels.FloatPanelMode.Toggle),
             })) {
                 Help = Help,
             };
@@ -86,14 +86,17 @@ public closed record HostView {
                 Accepts = new() { Nothing = new NothingEntry<Option<Panels.FloatPanelMode>>(None, IO.pure(unanswered)) },
             })
                 .Ask(doc)
-                .Bind(mode => mode.Traverse(chosen => Show(chosen)).As().Map(static _ => unit));
+                .Bind(mode => mode.Traverse(chosen => Show(doc, chosen)).As().Map(static _ => unit));
 
         public IO<Unit> Show(Panels.FloatPanelMode mode)
+            => IO.lift(static () => Conversions.Required(RhinoDoc.ActiveDoc)).Bind(doc => Show(doc, mode)).OnMainThread;
+
+        public IO<Unit> Show(RhinoDoc doc, Panels.FloatPanelMode mode)
             => ((Placement, mode) switch {
-                (DockPlacement.Floating, _) => Calls.Accepted(() => Panels.FloatPanel(Identity.GUID, mode)),
-                (_, Panels.FloatPanelMode.Show) => Host.Place(Placement),
-                (_, Panels.FloatPanelMode.Hide) => IO.lift(() => Panels.ClosePanel(Identity.GUID)),
-                (_, Panels.FloatPanelMode.Toggle) => Host.Visible(isSelectedTab: true).Bind(shown => Show(shown ? Panels.FloatPanelMode.Hide : Panels.FloatPanelMode.Show)),
+                (DockPlacement.Floating, _) => Host.Float(doc, mode),
+                (_, Panels.FloatPanelMode.Show) => Host.Place(doc, Placement),
+                (_, Panels.FloatPanelMode.Hide) => Host.Close(doc),
+                (_, Panels.FloatPanelMode.Toggle) => Host.Visible(doc, isSelectedTab: true).Bind(shown => Show(doc, shown ? Panels.FloatPanelMode.Hide : Panels.FloatPanelMode.Show)),
             }).OnMainThread;
     }
 

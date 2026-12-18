@@ -17,6 +17,8 @@ namespace Rasm.RhinoCommon.Toolbars;
 public closed record ToolbarLocator {
     public sealed record Path(FilePath File) : ToolbarLocator;
 
+    public sealed record Id(Guid File) : ToolbarLocator;
+
     public sealed record Name(string Text, bool IgnoringCase = true) : ToolbarLocator;
 
     public sealed record Own : ToolbarLocator;
@@ -59,7 +61,7 @@ public sealed record OpenToolbarFile(Guid Id, string Name, FilePath Path) {
     public IO<Seq<OpenContainer>> Containers
         => Host.Map(file => OpenToolbars.Groups(file).Map(group => new OpenContainer(
                 group.Id, group.Name, Session.Product.ToOption().Filter(product => product == Id)
-                    .Map(_ => ToolbarContainer.DockBarOf(group.Id)).Filter(Panels.DockBarIdInUse)) { File = Some(Id) })
+                    .Map(_ => ToolbarContainer.DockBarOf(group.Id)).Filter(Panels.DockBarIdInUse)) { File = Some(this) })
             .Strict()).OnMainThread;
 
     public IO<Seq<(Guid Id, string Name)>> Toolbars
@@ -74,16 +76,22 @@ public sealed record OpenToolbarFile(Guid Id, string Name, FilePath Path) {
 
     internal static Fin<OpenToolbarFile> Of(ToolbarFile file) => FilePath.From(file.Path).Map(path => new OpenToolbarFile(file.Id, file.Name, path));
 
-    private IO<ToolbarFile> Host => IO.lift(() => Conversions.Required(OpenToolbars.Files.Find(file => file.Id == Id), subject: Id));
+    internal IO<ToolbarFile> Host
+        => IO.lift(() => Conversions.Required(OpenToolbars.Files.Find(file => file.Id == Id && FilePath.From(file.Path).ToOption() == Some(Path)),
+            subject: (Id, Path)));
 }
 
 public sealed record OpenContainer(Guid Id, string Name, Option<Guid> DockBar) {
-    internal Option<Guid> File { get; init; }
+    internal Option<OpenToolbarFile> File { get; init; }
 
     private static readonly NamedCallback s_active = new("Rhino.UI.Internal.TabPanels.NamedCallbacks.AtiveContainerItem");
     private static readonly NamedCallback s_activated = new("Rhino.UI.Internal.TabPanels.NamedCallbacks.SetAtiveContainerItem");
 
-    public Preference<bool> Visible => Preference.Of(Group.Map(static group => group.Visible).OnMainThread, shown => Group.Bind(group => OpenToolbars.Show(group, shown)).OnMainThread);
+    public Preference<bool> Visible => Preference.Of(Group.Map(static group => group.Visible).OnMainThread,
+        shown => Group.Bind(group => when(IO.lift(() => group.Visible != shown), IO.lift(() => {
+            group.Visible = shown;
+            return Fault.Unless(group.Visible == shown, RhinoReason.Declined, (Id, shown));
+        })).As()).OnMainThread);
 
     public Preference<Guid> Active
         => Preference.Of(
@@ -100,11 +108,16 @@ public sealed record OpenContainer(Guid Id, string Name, Option<Guid> DockBar) {
 
     public IO<bool> Docked => Group.Map(static group => group.IsDocked).OnMainThread;
 
-    private IO<Guid> Bar => IO.lift(() => DockBar.ToFin(Fault.Of(RhinoReason.Unsupported, Id)));
+    private IO<Guid> Bar => IO.lift(() => DockBar.Filter(Panels.DockBarIdInUse).ToFin(Fault.Of(RhinoReason.Unavailable, Id))).OnMainThread;
 
     private IO<ToolbarGroup> Group
-        => IO.lift(() => Conversions.Required(OpenToolbars.Files.Filter(file => File.ForAll(id => id == file.Id))
-            .Bind(OpenToolbars.Groups).Find(group => group.Id == Id), subject: Id));
+        => File.Match(
+            Some: file => file.Host.Bind(opened => IO.lift(() => Conversions.Required(OpenToolbars.Groups(opened).Find(group => group.Id == Id), subject: Id))),
+            None: () => IO.lift(() => OpenToolbars.Files.Bind(OpenToolbars.Groups).Filter(group => group.Id == Id).Strict() switch {
+                [] => Fault.Of(RhinoReason.Missing, Id),
+                [var group] => (Fin<ToolbarGroup>)group,
+                _ => Fault.Of(RhinoReason.Repeated, Id),
+            }));
 }
 
 public sealed record WindowLayout(string Name) {
@@ -172,6 +185,7 @@ public static class OpenToolbars {
     public static IO<OpenToolbarFile> Find(ToolbarLocator file)
         => IO.lift(() => file switch {
             ToolbarLocator.Path { File: var path } => Conversions.Required(RhinoApp.ToolbarFiles.FindByPath(path.To()) ?? RhinoApp.ToolbarFiles.Open(path.To()), subject: path),
+            ToolbarLocator.Id { File: var id } => Conversions.Required(Files.Find(held => held.Id == id), subject: id),
             ToolbarLocator.Name { Text: var text, IgnoringCase: var ignoring } => Conversions.Required(RhinoApp.ToolbarFiles.FindByName(text, ignoring), subject: text),
             ToolbarLocator.Own => Session.Product.Bind(Owned),
         }).Bind(static found => IO.lift(OpenToolbarFile.Of(found))).OnMainThread;
@@ -197,12 +211,6 @@ public static class OpenToolbars {
     internal static Seq<ToolbarFile> Files => Conversions.Rows(RhinoApp.ToolbarFiles);
 
     internal static Seq<ToolbarGroup> Groups(ToolbarFile file) => Conversions.Rows(toSeq(Range(0, file.GroupCount)).Map(file.GetGroup));
-
-    internal static IO<Unit> Show(ToolbarGroup group, bool shown)
-        => IO.lift(() => {
-            group.Visible = shown;
-            return Fault.Unless(group.Visible == shown, RhinoReason.Declined, (group.Id, shown));
-        }).OnMainThread;
 
     private static Preference<T> Hosted<T>(Func<T> read, Action<T> write) where T : notnull => Preference.Of(IO.lift(read).OnMainThread, value => IO.lift(() => write(value)).OnMainThread);
 }
