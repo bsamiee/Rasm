@@ -1,6 +1,5 @@
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
@@ -11,43 +10,39 @@ namespace Taraz.CSharp;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class GraphPartitionRule() : CompilationStartAnalyzer(Descriptors.GraphPartition) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        INamedTypeSymbol? graph = host.Type("T:QuikGraph.UndirectedGraph`2");
-        INamedTypeSymbol? edge = host.Type("T:QuikGraph.SUndirectedEdge`1");
-        ImmutableArray<ISymbol> vertices = host.Members("O:QuikGraph.UndirectedGraph`2.AddVertex", "O:QuikGraph.UndirectedGraph`2.AddVertexRange");
-        ImmutableArray<ISymbol> edges = host.Members("O:QuikGraph.UndirectedGraph`2.AddEdge", "O:QuikGraph.UndirectedGraph`2.AddEdgeRange");
-        return graph is null || edge is null || host.Type("T:QuikGraph.Collections.ForestDisjointSet`1") is null
-            ? []
-            : [new AnalyzerAction.MemberReference(host.Members("O:QuikGraph.Algorithms.AlgorithmExtensions.ConnectedComponents"), (found, analysis) => {
-                if (found is IInvocationOperation call && Receiver(call) is { } receiver
-                    && Stripped(receiver) is ILocalReferenceOperation { Local: { Type: INamedTypeSymbol { TypeArguments: [_, var carried] } built } local } read
-                    && Same(built, graph) && Same(carried, edge)
-                    && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(read)
-                        is [IObjectCreationOperation { Arguments.IsEmpty: true, Initializer: null, Type: var made }]
-                    && SymbolEqualityComparer.Default.Equals(made, built)
-                    && Ancestor<IBlockOperation>(call, static _ => true) is { } block
-                    && Populated(read, call, block, vertices, edges))
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.GraphPartition, read.Syntax.GetLocation(), local.Name));
-            })];
+public sealed class IntermediateValueRule() : CompilationStartAnalyzer(Descriptors.IntermediateValue) {
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
+        => [Spectra(host), Derivatives(host), Partitions(host), Sequences(host), Rasters(host), Quantities(host), Windows(host)];
+
+    private static AnalyzerAction.MemberReference Reading(CompilationStart host, ImmutableArray<ISymbol> built,
+        Func<IOperation, OperationAnalysisContext, (Location Site, string Built, string Direct, ImmutableArray<Edit> Edits)?> read)
+        => new(built, (found, analysis) => {
+            if (found.SemanticModel is { } model && !Quoted(found, host) && read(found, analysis) is (var site, var label, var direct, var edits))
+                analysis.ReportDiagnostic(Descriptors.IntermediateValue.With(site, model, edits, analysis.CancellationToken, label, direct));
+        });
+
+    // --- [NUMERICS]
+
+    private static AnalyzerAction.MemberReference Spectra(CompilationStart host) {
+        INamedTypeSymbol? package = host.Type("T:MathNet.Numerics.LinearAlgebra.Matrix`1");
+        ImmutableArray<ISymbol> spectrum = host.Members(
+            "P:MathNet.Numerics.LinearAlgebra.Factorization.Svd`1.S",
+            "P:MathNet.Numerics.LinearAlgebra.Factorization.Svd`1.Rank",
+            "P:MathNet.Numerics.LinearAlgebra.Factorization.Svd`1.L2Norm",
+            "P:MathNet.Numerics.LinearAlgebra.Factorization.Svd`1.ConditionNumber");
+        return Reading(host, host.Members("M:MathNet.Numerics.LinearAlgebra.Matrix`1.Svd(System.Boolean)"), (found, _)
+            => found is IInvocationOperation {
+                Arguments: [{ Parameter: { } choice, Value: { ConstantValue: { HasValue: true, Value: true } } vectors } supplied],
+            } call
+                && InAssemblyOf(call.TargetMethod, package)
+                && Used(call) is { IsEmpty: false } reads
+                && reads.All(read => Part(read) is { } part && Overridden(part.Property).Any(member => Among(member, spectrum)))
+                    ? (Named(call), call.TargetMethod.Name, $"pass `{choice.Name}: false`",
+                        supplied.ArgumentKind is ArgumentKind.Explicit ? [Edits.Replace(vectors.Syntax, $"false")] : [])
+                    : null);
     }
 
-    private static bool Populated(ILocalReferenceOperation read, IInvocationOperation partition,
-        IBlockOperation block, ImmutableArray<ISymbol> vertices, ImmutableArray<ISymbol> edges)
-        => References(partition, read.Local).Where(held => held != read)
-                .Select(held => Consumer(held) is IInvocationOperation { Instance: { } receiver, TargetMethod: var method } call && Stripped(receiver) == held
-                    && (call.Parent is ISimpleAssignmentOperation { Target: IDiscardOperation } discard
-                        ? discard.Parent : call.Parent) is IExpressionStatementOperation { Parent: var scope }
-                    && scope == block && Extent(held) == Extent(partition) && call.Syntax.SpanStart < partition.Syntax.SpanStart
-                        ? method
-                        : null)
-                .ToImmutableArray() is [{ } first, ..] population
-            && Among(first, vertices) && population.Any(method => Among(method, edges)) && population.All(method => Among(method, vertices) || Among(method, edges));
-}
-
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class DerivativeElementRule() : CompilationStartAnalyzer(Descriptors.DerivativeElement) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
+    private static AnalyzerAction.MemberReference Derivatives(CompilationStart host) {
         INamedTypeSymbol? package = host.Type("T:HyperJet.DDScalar");
         ImmutableDictionary<ISymbol, (int Size, IMethodSymbol Direct)> extracts = (
             from type in package?.ContainingNamespace.GetTypeMembers() ?? []
@@ -64,137 +59,104 @@ public sealed class DerivativeElementRule() : CompilationStartAnalyzer(Descripto
                 && rank == form.Rank && Same(element, scalar)
             select (Extract: (ISymbol)extract, Site: (Size: size, Direct: read)))
             .ToImmutableDictionary(static row => row.Extract, static row => row.Site, SymbolEqualityComparer.Default);
-        return [
-            new AnalyzerAction.MemberReference([.. extracts.Keys], (found, analysis) => {
-                if (found is IInvocationOperation { Instance: { } held, Parent: IArrayElementReferenceOperation indexed, SemanticModel: { } model } call
-                    && indexed.ArrayReference == call
-                    && extracts.TryGetValue(Declaration(call.TargetMethod), out (int Size, IMethodSymbol Direct) extract)
-                    && indexed.Indices.Length == extract.Direct.Parameters.Length
-                    && indexed.Indices.All(index => index.ConstantValue is { HasValue: true, Value: int at } && at >= 0 && at < extract.Size)
-                    && !Written(indexed)
-                    && Chain(indexed.Syntax.Parent, static parent => parent is ParenthesizedExpressionSyntax ? parent.Parent : null).LastOrDefault() is not RefExpressionSyntax
-                    && Consumer(indexed) is not (IAddressOfOperation or IArgumentOperation { Parameter.RefKind: not RefKind.None })
-                    && !Quoted(indexed, host))
-                    analysis.ReportDiagnostic(Descriptors.DerivativeElement.With(
-                        indexed.Syntax.GetLocation(), model, [Edits.Replace(indexed.Syntax, $"{held}.{extract.Direct}({indexed.Indices:,})")],
-                        analysis.CancellationToken, extract.Direct.Name));
-            }),
-        ];
+        return Reading(host, [.. extracts.Keys], (found, _)
+            => found is IInvocationOperation { Instance: { } held } call
+                && Used(call) is [{ Parent: IArrayElementReferenceOperation indexed } read] && indexed.ArrayReference == read
+                && extracts.TryGetValue(Declaration(call.TargetMethod), out (int Size, IMethodSymbol Direct) extract)
+                && indexed.Indices.Length == extract.Direct.Parameters.Length
+                && indexed.Indices.All(index => index.ConstantValue is { HasValue: true, Value: int at } && at >= 0 && at < extract.Size)
+                && !Written(indexed)
+                && Chain(indexed.Syntax.Parent, static parent => parent is ParenthesizedExpressionSyntax ? parent.Parent : null).LastOrDefault() is not RefExpressionSyntax
+                && Consumer(indexed) is not (IAddressOfOperation or IArgumentOperation { Parameter.RefKind: not RefKind.None })
+                    ? (read == call ? indexed.Syntax.GetLocation() : Named(call), call.TargetMethod.Name, $"read the coefficient with `{extract.Direct.Name}`",
+                        read == call ? [Edits.Replace(indexed.Syntax, $"{held}.{extract.Direct}({indexed.Indices:,})")] : [])
+                    : null);
     }
-}
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class SvdVectorsRule() : CompilationStartAnalyzer(Descriptors.SvdVectors) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        INamedTypeSymbol? package = host.Type("T:MathNet.Numerics.LinearAlgebra.Matrix`1");
-        ImmutableArray<ISymbol> spectrum = host.Members(
-            "P:MathNet.Numerics.LinearAlgebra.Factorization.Svd`1.S",
-            "P:MathNet.Numerics.LinearAlgebra.Factorization.Svd`1.Rank",
-            "P:MathNet.Numerics.LinearAlgebra.Factorization.Svd`1.L2Norm",
-            "P:MathNet.Numerics.LinearAlgebra.Factorization.Svd`1.ConditionNumber");
-        ImmutableArray<INamedTypeSymbol> queries = [.. new[] { host.Type(typeof(Enumerable)), host.Table(static held => new LanguageExtSymbols(held)).Fin }
-            .OfType<INamedTypeSymbol>()];
-        bool UsesSpectrum(IOperation value)
-            => Chain(value,
-                    static held => held.Parent is IConversionOperation { Conversion.IsIdentity: true, OperatorMethod: null } or IParenthesizedOperation ? held.Parent : null)
-                    .Last() is var provided
-                && provided.Parent switch {
-                    IPropertyReferenceOperation property
-                        => property.Instance == provided && Overridden(property.Property).Any(member => Among(member, spectrum)) && !Quoted(value, host),
-                    IConditionalAccessOperation { Operation: var input, WhenNotNull: IPropertyReferenceOperation property }
-                        => input == provided && Overridden(property.Property).Any(member => Among(member, spectrum)) && !Quoted(value, host),
-                    _ => false,
-                };
-        bool LocalOnly(IInvocationOperation call, ILocalSymbol local)
-            => References(call, local).Where(static read => !Inside<INameOfOperation>(read)).ToImmutableArray() is { IsEmpty: false } reads
-            && reads.All(UsesSpectrum);
-        bool QueryOnly(IInvocationOperation call, SemanticModel model, CancellationToken token)
-            => call.Syntax.Parent is LetClauseSyntax let
-            && let.FirstAncestorOrSelf<QueryExpressionSyntax>() is { } query
-            && model.GetDeclaredSymbol(let, token) is IRangeVariableSymbol range
-            && model.GetOperation(query, token) is ITranslatedQueryOperation { Operation: IInvocationOperation first }
-            && Chain(first, static step => Receiver(step) is { } receiver && Stripped(receiver) is IInvocationOperation { IsImplicit: true } previous ? previous : null)
-                .All(step => Among(step.TargetMethod.ContainingType, queries))
-            && query.DescendantNodes().OfType<IdentifierNameSyntax>()
-                .Where(name => string.Equals(name.Identifier.ValueText, range.Name, StringComparison.Ordinal) && Same(model.GetSymbolInfo(name, token).Symbol, range))
-                .ToImmutableArray() is { IsEmpty: false } reads
-            && reads.All(name => name.Parent is MemberAccessExpressionSyntax { Expression: var subject } access && subject == name
-                && model.GetOperation(access, token) is IPropertyReferenceOperation property
-                && Overridden(property.Property).Any(member => Among(member, spectrum)) && !Quoted(property, host));
-        return [
-            new AnalyzerAction.MemberReference(host.Members("M:MathNet.Numerics.LinearAlgebra.Matrix`1.Svd(System.Boolean)"), (found, analysis) => {
-                if (found is IInvocationOperation {
-                        Arguments: [{ Value: { ConstantValue: { HasValue: true, Value: true } } vectors } supplied], SemanticModel: { } model,
-                    } call
-                    && InAssemblyOf(call.TargetMethod, package)
-                    && !Quoted(call, host)
-                    && (UsesSpectrum(call)
-                        || (call.Parent is IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol: { RefKind: RefKind.None } local } }
-                            && LocalOnly(call, local))
-                        || QueryOnly(call, model, analysis.CancellationToken)))
-                    analysis.ReportDiagnostic(Descriptors.SvdVectors.With(
-                        Named(call), model, supplied.ArgumentKind is ArgumentKind.Explicit ? [Edits.Replace(vectors.Syntax, $"false")] : [], analysis.CancellationToken));
-            }),
-        ];
+    private static AnalyzerAction.MemberReference Partitions(CompilationStart host) {
+        INamedTypeSymbol? graph = host.Type("T:QuikGraph.UndirectedGraph`2");
+        INamedTypeSymbol? edge = host.Type("T:QuikGraph.SUndirectedEdge`1");
+        ImmutableArray<ISymbol> vertices = host.Members("O:QuikGraph.UndirectedGraph`2.AddVertex", "O:QuikGraph.UndirectedGraph`2.AddVertexRange");
+        ImmutableArray<ISymbol> edges = host.Members("O:QuikGraph.UndirectedGraph`2.AddEdge", "O:QuikGraph.UndirectedGraph`2.AddEdgeRange");
+        IMethodSymbol? Added(IOperation held, IInvocationOperation partition)
+            => Consumer(held) is IInvocationOperation { Instance: { } receiver, TargetMethod: var method } call && Stripped(receiver) == held && Discarded(call)
+                && Extent(held) == Extent(partition) && call.Syntax.SpanStart < partition.Syntax.SpanStart && (Among(method, vertices) || Among(method, edges))
+                    ? method
+                    : null;
+
+        return Reading(
+            host,
+            host.Type("T:QuikGraph.Collections.ForestDisjointSet`1") is null ? [] : host.Members("O:QuikGraph.Algorithms.AlgorithmExtensions.ConnectedComponents"),
+            (found, analysis) => found is IInvocationOperation call && Receiver(call) is { } receiver
+                && Stripped(receiver) is ILocalReferenceOperation { Local: { Type: INamedTypeSymbol { TypeArguments: [_, var carried] } built } local } read
+                && Same(built, graph) && Same(carried, edge)
+                && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(read)
+                    is [IObjectCreationOperation { Arguments.IsEmpty: true, Initializer: null, Type: var made } creation]
+                && SymbolEqualityComparer.Default.Equals(made, built)
+                && Ancestor<IBlockOperation>(creation, static _ => true)?.Syntax == Ancestor<IBlockOperation>(call, static _ => true)?.Syntax
+                && References(call, local).Where(held => held != read).Select(held => Added(held, call)).ToImmutableArray() is [{ } first, ..] population
+                && Among(first, vertices) && population.Any(method => Among(method, edges)) && !population.Contains(null)
+                    ? (read.Syntax.GetLocation(), local.Name, "union the pairs with `ForestDisjointSet<T>`", [])
+                    : null);
     }
-}
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class CoalescedStreamRule() : CompilationStartAnalyzer(Descriptors.CoalescedStream) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        INamedTypeSymbol? pooled = host.Type("T:Microsoft.IO.RecyclableMemoryStream");
+    // --- [BUFFERS]
+
+    private static AnalyzerAction.MemberReference Sequences(CompilationStart host) {
         INamedTypeSymbol? index = host.Type("T:System.Index");
+        RuntimeSymbols runtime = host.Table(static held => new RuntimeSymbols(held));
         ImmutableArray<ISymbol> buffers = host.Members("M:Microsoft.IO.RecyclableMemoryStream.GetBuffer");
+        ImmutableArray<ISymbol> lengths = host.Members("P:Microsoft.IO.RecyclableMemoryStream.Length");
         IMethodSymbol? sequence = host.Members("M:Microsoft.IO.RecyclableMemoryStream.GetReadOnlySequence").OfType<IMethodSymbol>().FirstOrDefault();
         IMethodSymbol? copied = host.Members("O:System.Buffers.BuffersExtensions.ToArray").OfType<IMethodSymbol>().FirstOrDefault();
-        RuntimeSymbols runtime = host.Table(static held => new RuntimeSymbols(held));
         ImmutableArray<ISymbol> hashes = host.Members(
             "O:System.IO.Hashing.XxHash32.HashToUInt32", "O:System.IO.Hashing.XxHash64.HashToUInt64", "O:System.IO.Hashing.XxHash3.HashToUInt64",
             "O:System.IO.Hashing.XxHash128.HashToUInt128", "O:System.IO.Hashing.Crc32.HashToUInt32", "O:System.IO.Hashing.Crc64.HashToUInt64");
-        string? Replacement(IInvocationOperation buffer, ISymbol stream)
-            => buffer.Parent switch {
-                var slice when slice switch {
-                    IImplicitIndexerReferenceOperation indexed => indexed.Argument,
-                    IArrayElementReferenceOperation { Indices: [var argument] } => argument,
-                    _ => null,
-                } is IRangeOperation range && (range.LeftOperand is null || Stripped(range.LeftOperand).ConstantValue.Value is 0
-                        || (range.LeftOperand is IConversionOperation { OperatorMethod.ContainingType: var owner, Operand.ConstantValue.Value: 0 } && Same(owner, index)))
-                    && range.RightOperand is { } end && LengthOf(end, stream, pooled, index) => "copy into the final array once",
-                _ => Ancestor<IInvocationOperation>(buffer, call => Among(call.TargetMethod, runtime.Spans)) is { Arguments.Length: 3 } span
-                    && Receiver(span) is { } array && Stripped(array) == buffer
-                    && Argument(span, ordinal: 1)?.ConstantValue.Value is 0
-                    && Argument(span, ordinal: 2) is { } length && LengthOf(length, stream, pooled, index)
-                    && Ancestor<IArgumentOperation>(span, static _ => true) is { Parent: IInvocationOperation hash, Parameter.Ordinal: 0 } input
+        IOperation? Origin(IOperation value, DataFlow flow)
+            => flow.ReachingDefinitions(value, held
+                => held is IConversionOperation { OperatorMethod.ContainingType: var owner, Operand: var operand } && Same(owner, index) ? operand : null) is [var origin] ? origin : null;
+        (IOperation Slice, IOperation? Start, IOperation? End)? Sliced(IOperation read)
+            => read.Parent switch {
+                IImplicitIndexerReferenceOperation { Argument: IRangeOperation range } slice => (slice, range.LeftOperand, range.RightOperand),
+                IArrayElementReferenceOperation { Indices: [IRangeOperation range] } slice => (slice, range.LeftOperand, range.RightOperand),
+                _ => Ancestor<IInvocationOperation>(read, call => Among(call.TargetMethod, runtime.Spans)) is { Arguments.Length: 3 } span
+                    && Receiver(span) is { } array && Stripped(array) == read
+                    && Chain(span.Parent, static held => held.Parent).FirstOrDefault(static held => held is not IConversionOperation { IsImplicit: true })
+                        is IArgumentOperation { Parameter.Ordinal: 0, Parent: IInvocationOperation hash }
                     && Among(hash.TargetMethod, hashes)
-                    && Chain(span.Parent, static parent => parent.Parent).TakeWhile(parent => parent != input)
-                        .All(static parent => parent is IConversionOperation { IsImplicit: true } or IParenthesizedOperation)
-                        ? "hash each segment"
+                        ? (span, Argument(span, ordinal: 1), Argument(span, ordinal: 2))
                         : null,
             };
-        return buffers.IsEmpty || sequence is null ? [] : [
-            new AnalyzerAction.MemberReference(buffers, (operation, analysis) => {
-                if (operation is IInvocationOperation { Instance: { } instance, SemanticModel: { } model } buffer && StableStream(instance) is { } stream
-                    && !Quoted(buffer, host) && Replacement(buffer, stream) is { } replacement)
-                    analysis.ReportDiagnostic(Descriptors.CoalescedStream.With(
-                        buffer.Syntax.GetLocation(), model,
-                        buffer.Parent is IImplicitIndexerReferenceOperation or IArrayElementReferenceOperation && copied is not null
-                            ? [Edits.Replace(buffer.Parent.Syntax, $"{instance}.{sequence}().{copied}()")]
-                            : [],
-                        analysis.CancellationToken, replacement));
-            }),
-        ];
+        bool Unchanged(ISymbol stream, IOperation slice, ImmutableArray<IOperation> taken, DataFlow flow)
+            => stream is ILocalSymbol or IParameterSymbol
+            && References(slice, stream).Where(static use => !Inside<INameOfOperation>(use)).All(use => Extent(use) == Extent(slice) && Consumer(use) switch {
+                IPropertyReferenceOperation read when !Written(read) => true,
+                IInvocationOperation call when Among(call.TargetMethod, buffers) => true,
+                (IPropertyReferenceOperation or IInvocationOperation or IArgumentOperation { Parent: IInvocationOperation }) and var held
+                    => (held is IArgumentOperation { Parent: { } passed } ? passed : held) is var change
+                    && taken.All(origin => !flow.Reaches(origin, change, static _ => false) || !flow.Reaches(change, slice, step => step.Syntax == origin.Syntax)),
+                _ => false,
+            });
+        bool Whole(IInvocationOperation buffer, ISymbol stream, IOperation read, DataFlow flow)
+            => Sliced(read) is (var slice, var start, { } end)
+            && (start is null || Origin(start, flow)?.ConstantValue.Value is 0)
+            && Origin(end, flow) is IPropertyReferenceOperation { Instance: { } measured } length && Among(length.Property, lengths) && Same(Steady(measured), stream)
+            && ((read == buffer && end.Syntax.Span.Contains(length.Syntax.Span)) || Unchanged(stream, slice, [buffer, length], flow));
+
+        return Reading(host, buffers, (found, analysis)
+            => found is IInvocationOperation { Instance: { } instance } buffer && sequence is not null && Steady(instance) is { } stream
+                && Used(buffer) is [var first, ..] reads && Sliced(first) is (var slice, _, { } end)
+                && host.Flow(buffer, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                && reads.All(read => Whole(buffer, stream, read, flow))
+                    ? (buffer.Syntax.GetLocation(), buffer.TargetMethod.Name,
+                        slice == first.Parent ? $"copy `{sequence.Name}` into the final array" : $"hash each segment of `{sequence.Name}`",
+                        slice == buffer.Parent && copied is not null && end.DescendantsAndSelf().Any(part => Among(Target(part), lengths))
+                            ? [Edits.Replace(slice.Syntax, $"{instance}.{sequence}().{copied}()")]
+                            : [])
+                    : null);
     }
 
-    private static bool LengthOf(IOperation operation, ISymbol stream, INamedTypeSymbol? pooled, INamedTypeSymbol? index)
-        => Chain(operation, held => held switch {
-            IConversionOperation { OperatorMethod: null, Type.SpecialType: SpecialType.System_Int32 } conversion => conversion.Operand,
-            IConversionOperation { IsImplicit: true, OperatorMethod: { } member } conversion when Same(member.ContainingType, index) => conversion.Operand,
-            IParenthesizedOperation parens => parens.Operand,
-            _ => null,
-        }).Last() is IPropertyReferenceOperation { Property.Name: nameof(Stream.Length), Instance: { } receiver } end
-            && Same(end.Property.ContainingType, pooled) && Same(StableStream(receiver), stream);
-
-    private static ISymbol? StableStream(IOperation instance)
+    private static ISymbol? Steady(IOperation instance)
         => Stripped(instance) switch {
             ILocalReferenceOperation { Local.RefKind: RefKind.None } local => local.Local,
             IParameterReferenceOperation { Parameter.RefKind: RefKind.None } parameter => parameter.Parameter,
@@ -204,11 +166,8 @@ public sealed class CoalescedStreamRule() : CompilationStartAnalyzer(Descriptors
             } => field,
             _ => null,
         };
-}
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class EncodedHandoffRule() : CompilationStartAnalyzer(Descriptors.EncodedHandoff) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
+    private static AnalyzerAction.MemberReference Rasters(CompilationStart host) {
         INamedTypeSymbol? stream = host.Type(typeof(Stream));
         INamedTypeSymbol? options = host.Type("T:SkiaSharp.SKPngEncoderOptions");
         ImmutableArray<ISymbol> formats = host.Members("F:SkiaSharp.SKEncodedImageFormat.Png", "F:Eto.Drawing.ImageFormat.Png", "P:System.Drawing.Imaging.ImageFormat.Png");
@@ -258,59 +217,58 @@ public sealed class EncodedHandoffRule() : CompilationStartAnalyzer(Descriptors.
                 }
                 where Png(encoded)
                 select encoded).FirstOrDefault();
-        return encoders.IsEmpty || decoders.IsEmpty ? [] : [
-            new AnalyzerAction.MemberReference(decoders, (operation, analysis) => {
-                if (operation is not IMethodReferenceOperation && Target(operation) is IMethodSymbol decoder
-                    && Encoder(operation, host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken)) is { } encoder)
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.EncodedHandoff, operation.Syntax.GetLocation(), Label(decoder), Label(encoder.TargetMethod)));
-            }),
-        ];
+        return Reading(host, encoders.IsEmpty ? [] : decoders, (found, analysis)
+            => found is not IMethodReferenceOperation && Target(found) is IMethodSymbol decoder
+                && Encoder(found, host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken)) is { } encoder
+                    ? (found.Syntax.GetLocation(), Label(encoder.TargetMethod), $"copy the pixels between the rasters in place of `{Label(decoder)}`", [])
+                    : null);
     }
-}
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class QuantityProjectionRule() : CompilationStartAnalyzer(Descriptors.QuantityProjection) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        INamedTypeSymbol? converter = host.Type("T:UnitsNet.UnitConverter");
-        INamedTypeSymbol? extensions = host.Type("T:UnitsNet.QuantityExtensions");
+    // --- [QUANTITIES]
+
+    private static AnalyzerAction.MemberReference Quantities(CompilationStart host) {
         IPropertySymbol? value = host.Members("P:UnitsNet.IQuantity.Value").OfType<IPropertySymbol>().FirstOrDefault();
         ImmutableDictionary<ISymbol, IMethodSymbol> projections = (
             from pair in new[] {
-                (Owner: extensions, Convert: "ToUnit", Read: "As"),
-                (Owner: converter, Convert: "ConvertToUnit", Read: "ConvertValue"),
-            }
+                (Owner: host.Type("T:UnitsNet.QuantityExtensions"), Convert: "ToUnit", Read: "As"),
+                (Owner: host.Type("T:UnitsNet.UnitConverter"), Convert: "ConvertToUnit", Read: "ConvertValue"),
+            }.Concat(
+                from type in value?.ContainingNamespace.GetTypeMembers() ?? []
+                where type is { IsReadOnly: true, IsValueType: true } && InAssemblyOf(type, value?.ContainingType)
+                select (Owner: (INamedTypeSymbol?)type, Convert: "ToUnit", Read: "As"))
             from convert in Members(pair.Owner, pair.Convert)
-            where convert.IsGenericMethod && convert.ReturnType is ITypeParameterSymbol { Ordinal: 0 }
+            where convert.ReturnType is ITypeParameterSymbol { Ordinal: 0, DeclaringMethod: not null } || Same(convert.ReturnType, pair.Owner)
             from read in Members(pair.Owner, pair.Read)
             where read.IsStatic == convert.IsStatic && read.Arity == convert.Arity && read.Parameters.Length == convert.Parameters.Length
-                && SymbolEqualityComparer.Default.Equals(read.ReturnType, value?.Type)
-                && read.Construct([.. convert.TypeArguments]).Parameters.Zip(convert.Parameters, static (left, right)
+                && (read.IsGenericMethod ? read.Construct([.. convert.TypeArguments]) : read).Parameters.Zip(convert.Parameters, static (left, right)
                     => left.RefKind == right.RefKind && SymbolEqualityComparer.Default.Equals(left.Type, right.Type)).All(static matches => matches)
             select (Convert: (ISymbol)convert, Read: read))
             .ToImmutableDictionary(static row => row.Convert, static row => row.Read, SymbolEqualityComparer.Default);
-        return [new AnalyzerAction.MemberReference([.. projections.Keys], (found, analysis) => {
-            if (found is IInvocationOperation {
-                Parent: IPropertyReferenceOperation { Property: { ContainingType: { IsReadOnly: true, IsValueType: true } quantity } property } reference, SemanticModel: { } model,
-            } call
-                && value is not null && InAssemblyOf(quantity, value.ContainingType) && Same(property, quantity.FindImplementationForInterfaceMember(value))
-                && projections.TryGetValue(Declaration(call.TargetMethod), out IMethodSymbol? projection)
-                && Receiver(call) is { } receiver && (call.Instance is null || Same(Stripped(receiver).Type, converter))
-                && !Quoted(reference, host)) {
-                ImmutableArray<IArgumentOperation> given = [.. call.Arguments.Where(argument => argument.Value != receiver && argument.ArgumentKind is ArgumentKind.Explicit)];
-                IMethodSymbol member = Members(quantity, projection.Name).FirstOrDefault(method => !method.IsStatic && method.Parameters.Length == given.Length
-                    && SymbolEqualityComparer.Default.Equals(method.ReturnType, value.Type)
-                    && given.All(argument => argument.Parameter is { Ordinal: > 0 and var ordinal } && ordinal <= method.Parameters.Length
-                        && SymbolEqualityComparer.Default.Equals(method.Parameters[ordinal - 1].Type, argument.Value.Type))) ?? projection;
-                analysis.ReportDiagnostic(Descriptors.QuantityProjection.With(
-                    reference.Syntax.GetLocation(), model, [Edits.Replace(reference.Syntax, $"{receiver}.{member}({given:,})")], analysis.CancellationToken, member.Name));
-            }
-        })];
-    }
-}
+        bool Scalar(IPropertyReferenceOperation? part)
+            => part is { Property: { ContainingType: { IsReadOnly: true, IsValueType: true } quantity } property } && value is not null
+            && InAssemblyOf(quantity, value.ContainingType) && string.Equals(property.Name, value.Name, StringComparison.Ordinal);
 
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class WindowProjectionRule() : CompilationStartAnalyzer(Descriptors.WindowProjection) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
+        return Reading(host, [.. projections.Keys], (found, _) => {
+            if (found is not IInvocationOperation call || Receiver(call) is not { } receiver
+                || !(call.Instance is null || Same(Stripped(receiver).Type, call.TargetMethod.ContainingType))
+                || !projections.TryGetValue(Declaration(call.TargetMethod), out IMethodSymbol? projection)
+                || Used(call) is not [var first, ..] reads || !reads.All(read => Scalar(Part(read))) || Part(first) is not { Property: var scalar } part) return null;
+
+            ImmutableArray<IArgumentOperation> given = [.. call.Arguments.Where(argument => argument.Value != receiver && argument.ArgumentKind is ArgumentKind.Explicit)];
+            int shift = call.Instance is null ? 1 : 0;
+            IMethodSymbol member = Members(scalar.ContainingType, projection.Name).FirstOrDefault(method => !method.IsStatic && method.Parameters.Length == given.Length
+                && SymbolEqualityComparer.Default.Equals(method.ReturnType, scalar.Type)
+                && given.All(argument => argument.Parameter is { Ordinal: var ordinal } && ordinal >= shift && ordinal - shift < method.Parameters.Length
+                    && SymbolEqualityComparer.Default.Equals(method.Parameters[ordinal - shift].Type, argument.Value.Type))) ?? projection;
+            return !SymbolEqualityComparer.Default.Equals(member.ReturnType, scalar.Type) ? null : (
+                first == call ? part.Syntax.GetLocation() : Named(call), call.TargetMethod.Name, $"read the number with `{member.Name}`",
+                first == call ? [Edits.Replace(part.Syntax, $"{receiver}.{member}({given:,})")] : []);
+        });
+    }
+
+    // --- [SEQUENCES]
+
+    private static AnalyzerAction.MemberReference Windows(CompilationStart host) {
         LanguageExtSymbols package = host.Table(static held => new LanguageExtSymbols(held));
         INamedTypeSymbol? super = host.Type("T:SuperLinq.SuperEnumerable");
         INamedTypeSymbol? enumerable = host.Type(typeof(Enumerable));
@@ -369,22 +327,20 @@ public sealed class WindowProjectionRule() : CompilationStartAnalyzer(Descriptor
                 _ => false,
             };
 
-        return projections.Select(pair => new AnalyzerAction.MemberReference([pair.Window], (found, analysis) => {
-            if (found is IInvocationOperation { SemanticModel: { } model } call
+        return Reading(host, [.. projections.Select(static pair => pair.Window)], (found, _)
+            => found is IInvocationOperation call
+                && projections.First(pair => Same(pair.Window, call.TargetMethod)) is var (kind, projection)
                 && call.Arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 1) is { Value.ConstantValue: { HasValue: true, Value: int size and > 0 } } width
                 && Argument(call, ordinal: 0) is { } source && Stable(source)
                 && Consumer(call) is IArgumentOperation { Parameter.Ordinal: 0, Parent: IInvocationOperation projected }
                 && Among(projected.TargetMethod, select)
                 && projected.Arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 1) is { } selector
                 && Lambda(selector.Value) is { Symbol.Parameters: [var window], Body.Operations: [IReturnOperation { ReturnedValue: { } value }] }
-                && (Among(pair.Window, complete) ? size : 1) is var guaranteed
+                && (Among(kind, complete) ? size : 1) is var guaranteed
                 && value.DescendantsAndSelf().All(operation => Projected(operation, window, guaranteed))
                 && Consumed(projected)
-                && !Quoted(call, host))
-                analysis.ReportDiagnostic(Descriptors.WindowProjection.With(
-                    Named(call), model,
-                    [Edits.Replace(projected.Syntax, $"{source}.{pair.Projection}({(width, pair.Projection.Parameters[1])}, {(selector, pair.Projection.Parameters[2])})")],
-                    analysis.CancellationToken));
-        }));
+                    ? (Named(call), call.TargetMethod.Name, $"pass the projection to the `{projection.Name}` overload that reuses one buffer",
+                        [Edits.Replace(projected.Syntax, $"{source}.{projection}({(width, projection.Parameters[1])}, {(selector, projection.Parameters[2])})")])
+                    : null);
     }
 }

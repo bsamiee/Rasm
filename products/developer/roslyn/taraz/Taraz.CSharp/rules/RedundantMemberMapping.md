@@ -2,18 +2,13 @@
 
 Explicit property mapping repeats its mapper's naming strategy.
 
-Roslyn resolves the attribute constructor and argument order. Automatic mapping requires a readable source and a writable target under the effective naming strategy.
+Roslyn resolves the attribute constructor and argument order. Automatic mapping requires a readable source and a target that is writable or set through a constructor parameter. Constructor parameters match without regard to case, so a source with names differing by case alone stays silent.
 
 ## [01]-[REPORTS]
 
 ```csharp
-internal sealed class Profile {
-    public string Name { get; set; } = "";
-}
-
-internal sealed class ProfileDto {
-    public string Name { get; set; } = "";
-}
+internal sealed record Profile(string Name);
+internal sealed record ProfileDto(string Name);
 
 [Mapper]
 internal static partial class ProfileMapper {

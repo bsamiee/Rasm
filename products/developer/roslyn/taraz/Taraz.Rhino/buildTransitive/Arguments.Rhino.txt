@@ -25,3 +25,41 @@ O:Rhino.Runtime.RhinoAccounts.RhinoAccountsManager.GetAuthTokensAsync;secretKey;
 O:Rhino.Runtime.RhinoAccounts.RhinoAccountsManager.RevokeAuthTokenAsync;secretKey;default|literal|M:Rhino.Runtime.RhinoAccounts.SecretKey.#ctor;requires the key supplied by `ExecuteProtectedCodeAsync`
 O:Rhino.Runtime.RhinoAccounts.RhinoAccountsManager.TryGetAuthTokens;secretKey;default|literal|M:Rhino.Runtime.RhinoAccounts.SecretKey.#ctor;requires the key supplied by `ExecuteProtectedCode`
 O:Rhino.Runtime.RhinoAccounts.RhinoAccountsManager.UpdateOpenIDConnectTokenAsync;secretKey;default|literal|M:Rhino.Runtime.RhinoAccounts.SecretKey.#ctor;requires the key supplied by `ExecuteProtectedCodeAsync`
+O:Rhino.DocObjects.ObjectAttributes.SetDisplayModeOverride;mode;=null;dereferences the mode, call `RemoveDisplayModeOverride` to clear the override
+M:Rhino.Geometry.Mesh.Append(System.Collections.Generic.IEnumerable{Rhino.Geometry.Mesh});meshes;=null|each =null;throws on a null sequence or a null mesh
+O:Rhino.Geometry.Matrix.BackSolve;zeroTolerance;<0|=NaN;requires a nonnegative tolerance
+O:Rhino.Geometry.Matrix.BackSolvePoints;zeroTolerance;<0|=NaN;requires a nonnegative tolerance
+M:Rhino.Render.RenderContent.SetParameter(System.String,System.Object);value;direct&exact&!T:System.Boolean&!T:System.Int32&!T:System.Single&!T:System.Double&!T:System.String&!T:System.Byte[]&!T:System.Drawing.Color&!T:Rhino.Display.Color4f&!T:Rhino.Geometry.Vector2d&!T:Rhino.Geometry.Vector3d&!T:Rhino.Geometry.Point2d&!T:Rhino.Geometry.Point3d&!T:Rhino.Geometry.Point4d&!T:System.Guid&!T:Rhino.Geometry.Transform&!T:System.DateTime&!T:Rhino.Render.Fields.Field&!T:Rhino.Render.Variant;cannot represent the value in a Rhino variant
+O:Rhino.Render.RenderMaterial.CreateBasicMaterial;material;P:Rhino.DocObjects.PhysicallyBasedMaterial.Material|after M:Rhino.DocObjects.Material.ToPhysicallyBased;creates a legacy material, call `RenderMaterial.FromMaterial`
+M:Rhino.Render.Sun.GetDateTime(System.DateTimeKind);kind;F:System.DateTimeKind.Unspecified;throws `ArgumentException`
+M:Rhino.Runtime.HostUtils.RegisterDynamicCommand(Rhino.PlugIns.PlugIn,Rhino.Commands.Command);cmd;T:Rhino.Commands.SelCommand|T:Rhino.Commands.TransformCommand;registers the ordinary command kind, call `PlugIn.RegisterCommand`
+M:Rhino.FileIO.File3dmObjectTable.Add(Rhino.Geometry.GeometryBase,Rhino.DocObjects.ObjectAttributes);item;T:Rhino.Geometry.Point&after M:Rhino.Geometry.GeometryBase.SetUserString(System.String,System.String);rebuilds the point from its location and drops its user strings
+M:Grasshopper2.Doc.DocumentMethods.IsolateObject(Grasshopper2.Doc.IDocumentObject,System.Boolean,System.Boolean,System.Boolean,System.Collections.Generic.HashSet{System.Guid},Grasshopper2.Undo.ActionList);obj;T:Grasshopper2.Components.Component&with inputs =true|T:Grasshopper2.Components.Component&with outputs =true;recurses into the parameters without `omit`, isolate each parameter
+M:Grasshopper2.Data.Tree.TryConvert``1(System.Threading.CancellationToken);token;!default&!P:System.Threading.CancellationToken.None;converts under `CancellationToken.None`, call `TryConvert(token, record: null)`
+M:Grasshopper2.Maths.Wrap(System.Int32,System.Int32,System.Int32);max;=min;throws `DivideByZeroException` over an empty range
+M:Grasshopper2.Maths.Ping(System.Int32,System.Int32,System.Int32);max;=min;throws `DivideByZeroException` over an empty range
+M:Grasshopper2.Extensions.IntegerExtensionMethods.Map(Grasshopper2.Parameters.Standard.IndexModifier,System.Int32,System.Int32);length;=1&with map F:Grasshopper2.Parameters.Standard.IndexModifier.Ping;throws `DivideByZeroException` for every index but 0, clip instead
+M:Grasshopper2.Parsing.Result`1.Fail(System.String,System.String,System.Int32,System.Int32);underlying;=null;throws `NullReferenceException` for a null source text
+M:Grasshopper2.Parsing.Result`1.Succeed(`0,System.String,System.Int32,System.Int32);underlying;=null;throws `NullReferenceException` for a null source text
+M:Rhino.Geometry.Mesh.Reduce(System.Int32,System.Boolean,System.Int32,System.Boolean,System.Threading.CancellationToken,System.IProgress{System.Double},System.String@,System.Boolean);threaded;=true;always runs unthreaded, call the overload without inline observers
+M:Rhino.Input.RhinoGet.GetColor(System.String,System.Boolean,System.Drawing.Color@);color;F:System.Drawing.Color.Empty|default;offers transparent black as the color Enter accepts, start from a visible color
+O:Rhino.RhinoDoc.Open;filePath;matches (?i)\.rws\z;returns no document for a worksession, call `Worksession.Open`
+O:Rhino.Runtime.InProcess.RhinoCore.#ctor;args;each matches (?i)^/netfx\z;throws `ArgumentException`, omit the runtime switch
+O:Rhino.FileIO.FilePdf.DrawText;pageNumber;<1;counts pages from 1, pass the number `AddPage` returned
+O:Rhino.FileIO.FilePdf.DrawPolyline;pageNumber;<1;counts pages from 1, pass the number `AddPage` returned
+O:Rhino.FileIO.FilePdf.DrawLine;pageNumber;<1;counts pages from 1, pass the number `AddPage` returned
+O:Rhino.FileIO.FilePdf.DrawBitmap;pageNumber;<1;counts pages from 1, pass the number `AddPage` returned
+O:Grasshopper2.Components.InputAdder.Add;parameter;static;throws `ArgumentException` for the second component, create a parameter per component
+O:Grasshopper2.Components.OutputAdder.Add;parameter;static;throws `ArgumentException` for the second component, create a parameter per component
+O:Grasshopper2.Components.ModularInputAdder.Add;parameter;static;throws `ArgumentException` for the second component, create a parameter per component
+O:Grasshopper2.Components.ModularInputAdder.AddHidden;parameter;static;throws `ArgumentException` for the second component, create a parameter per component
+O:Grasshopper2.Components.ModularOutputAdder.Add;parameter;static;throws `ArgumentException` for the second component, create a parameter per component
+O:Grasshopper2.Components.ModularOutputAdder.AddHidden;parameter;static;throws `ArgumentException` for the second component, create a parameter per component
+O:Grasshopper2.Components.ComponentParameters.AddInput;parameter;static;throws `ArgumentException` for the second component, create a parameter per component
+O:Grasshopper2.Components.ComponentParameters.AddOutput;parameter;static;throws `ArgumentException` for the second component, create a parameter per component
+O:Rhino.Input.Custom.GetBaseClass.AddOption;englishOption;matches [ .-];accepts letters and numbers alone, pass the name through `RhinoGet.StringToCommandOptionName`
+O:Rhino.Input.Custom.GetBaseClass.AddOptionDouble;englishName;matches [ .-];accepts letters and numbers alone, pass the name through `RhinoGet.StringToCommandOptionName`
+O:Rhino.Input.Custom.GetBaseClass.AddOptionInteger;englishName;matches [ .-];accepts letters and numbers alone, pass the name through `RhinoGet.StringToCommandOptionName`
+O:Rhino.Input.Custom.GetBaseClass.AddOptionToggle;englishName;matches [ .-];accepts letters and numbers alone, pass the name through `RhinoGet.StringToCommandOptionName`
+O:Rhino.Input.Custom.GetBaseClass.AddOptionList;englishOptionName;matches [ .-];accepts letters and numbers alone, pass the name through `RhinoGet.StringToCommandOptionName`
+T:Rhino.UI.KeyboardKey;char;>32&<48|>90;gives a character other than the one the key types, write the character

@@ -2,7 +2,7 @@
 
 Callback value passed out through a captured write, so return it in the result.
 
-Overrides of collection mutators carry the same write as the member they override. Nested queries own their own writes.
+Overrides of collection mutators carry the same write as the member they override. Nested queries own their own writes. Counters a callback increments on every run record calls and are left alone.
 
 ## [01]-[REPORTS]
 
@@ -19,6 +19,10 @@ items.Iter(item => {
     int total = item.Count;
     log.Write(total);
 });
+
+int runs = 0;
+items.Iter(_ => runs++);
+Assert.Equal(items.Count, runs);
 
 private readonly List<Row> _rows = new();
 

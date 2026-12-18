@@ -135,28 +135,27 @@ public sealed class PrivatePointerRule() : CompilationStartAnalyzer(Descriptors.
                 && selected.DeclaredAccessibility is not Accessibility.Public
                 && (selected.IsStatic || (Argument(read, 0) is { } operand && Bases(Stripped(operand).Type).Any(receiver => CrossType(type, receiver))))
                     ? Replacement(selected, id) : null;
-
-        return [
-            new AnalyzerAction.Symbol([SymbolKind.Method], (symbol, analysis) => {
-                if (symbol is not IMethodSymbol method)
-                    return;
-
-                if (method is { IsStatic: true, IsExtern: true, ReturnsByRef: false, ReturnsByRefReadonly: false }
-                    && accessors.GetOrAdd(method, Bound) is (var privateName, { } alternate, null))
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.PrivatePointer, method.Locations[0], privateName, Label(alternate)));
-
-                if ((method.GetDllImportData() is { ModuleName: { } module } native ? (Module: module, Entry: native.EntryPointName)
+        IEnumerable<(Location? Site, string? Name, ISymbol? Public)> Declared(IMethodSymbol method, CancellationToken cancelled)
+            => new (Location? Site, string? Name, ISymbol? Public)[] {
+                method is { IsStatic: true, IsExtern: true, ReturnsByRef: false, ReturnsByRefReadonly: false }
+                    && accessors.GetOrAdd(method, Bound) is (var hidden, var alternate, null) ? (method.Locations[0], hidden, alternate) : default,
+                (method.GetDllImportData() is { ModuleName: { } module } native ? (Module: module, Entry: native.EntryPointName)
                     : Marked(method, library) is { ConstructorArguments: [{ Value: string file }] } mark ? (Module: file, Entry: Named(mark, entryOption))
                     : default) is { Module: { } imported } import
                     && string.Equals(Path.GetFileNameWithoutExtension(imported), "rhcommon_c", StringComparison.OrdinalIgnoreCase)
-                    && (import.Entry ?? method.Name) is var entry && imports.TryGetValue(entry, out ISymbol? member))
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.PrivatePointer, method.Locations[0], entry, Label(member)));
+                    && (import.Entry ?? method.Name) is var entry && imports.TryGetValue(entry, out ISymbol? member) ? (method.Locations[0], entry, member) : default,
+            }.Concat(
+                from attribute in method.Parameters.SelectMany(static parameter => parameter.GetAttributes()).Concat(method.GetReturnTypeAttributes())
+                where Same(attribute.AttributeClass, typed)
+                from name in attribute.ConstructorArguments.Select(static argument => argument.Value).OfType<string>()
+                from given in (attribute.ApplicationSyntaxReference?.GetSyntax(cancelled) as AttributeSyntax)?.ArgumentList?.Arguments.Take(1) ?? []
+                select ((Location?)given.GetLocation(), (string?)name, Selection(name)));
 
-                foreach (AttributeData attribute in method.Parameters.SelectMany(static parameter => parameter.GetAttributes()).Concat(method.GetReturnTypeAttributes())
-                    .Where(attribute => Same(attribute.AttributeClass, typed)))
-                    if (attribute is { ConstructorArguments: [{ Value: string name }], ApplicationSyntaxReference: { } applied }
-                        && Selection(name) is { } counterpart && applied.GetSyntax(analysis.CancellationToken) is AttributeSyntax { ArgumentList.Arguments: [var given, ..] })
-                        analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.PrivatePointer, given.GetLocation(), name, Label(counterpart)));
+        return [
+            new AnalyzerAction.Symbol([SymbolKind.Method], (symbol, analysis) => {
+                foreach ((Location? site, string? name, ISymbol? counterpart) in symbol is IMethodSymbol method ? Declared(method, analysis.CancellationToken) : [])
+                    if (counterpart is not null)
+                        analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.PrivatePointer, site, name, Label(counterpart)));
             }),
             new AnalyzerAction.Operation([OperationKind.Invocation], (found, analysis) => {
                 if (found is IInvocationOperation { TargetMethod: { IsExtern: true } method } call

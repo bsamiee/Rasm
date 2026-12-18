@@ -21,20 +21,17 @@ public sealed class CachedInstanceRule() : CompilationStartAnalyzer(Descriptors.
             .. effects.Uses.Where(static use => use is IMethodSymbol { Parameters.Length: 1 }),
             .. host.Members("O:LanguageExt.Prelude.useMaybe", "O:LanguageExt.Prelude.useAsync"),
         ];
-        ImmutableArray<ISymbol> lifts = [
-            .. effects.Lifts,
-            .. host.Members("O:LanguageExt.IO.liftAsync", "O:LanguageExt.IO.liftVAsync"),
-        ];
+        ImmutableArray<ISymbol> style = host.Members("M:Grasshopper2.Eto.Drawing.TextRendering.WithResolutionIndependentText(Eto.Drawing.Font)", "P:Eto.Widget.Style");
+        IFieldSymbol? resolution = host.Members("F:Grasshopper2.Eto.Drawing.TextRendering.ResolutionIndependentStyle").OfType<IFieldSymbol>().SingleOrDefault();
+        ImmutableArray<ISymbol> plain = host.Members("T:Eto.Drawing.SystemFonts", "T:Eto.Drawing.Fonts");
 
-        void Find(IOperation found, OperationAnalysisContext analysis) {
+        void Release(IOperation found, OperationAnalysisContext analysis) {
             if (found.SemanticModel is not { } model) return;
-            IOperation? ReceiverOf(IOperation? instance) => instance is IConditionalAccessInstanceOperation tested
-                ? Ancestor<IConditionalAccessOperation>(tested, access => access.Operation.Syntax == tested.Syntax)?.Operation
-                : instance;
+            bool owning = Among(Target(found), uses);
             IEnumerable<IOperation> resources = found switch {
-                IInvocationOperation call when Among(call.TargetMethod, uses) => call.Arguments.Select(static argument => argument.Value),
-                IInvocationOperation call when ReceiverOf(call.Instance) is { } receiver => [receiver],
-                IMethodReferenceOperation reference when ReceiverOf(reference.Instance) is { } receiver => [receiver],
+                IInvocationOperation call when owning => call.Arguments.Select(static argument => argument.Value),
+                IInvocationOperation { Instance: { } receiver } => [receiver],
+                IMethodReferenceOperation { Instance: { } receiver } => [receiver],
                 IUsingOperation { Resources: not IVariableDeclarationGroupOperation and var resource } => [resource],
                 IUsingOperation { Resources: IVariableDeclarationGroupOperation group } => Initializers(group),
                 IUsingDeclarationOperation declaration => Initializers(declaration.DeclarationGroup),
@@ -45,20 +42,12 @@ public sealed class CachedInstanceRule() : CompilationStartAnalyzer(Descriptors.
                 DataFlow flow = host.Flow(resource, analysis.GetControlFlowGraph(), analysis.CancellationToken);
                 ImmutableArray<ISymbol?> origins = [
                     .. Reached(
-                        [(Value: resource, Origin: false)],
+                        [(Value: resource, Origin: false, Wrapped: owning)],
                         row => row.Origin
-                            ? row.Value switch {
-                                IInvocationOperation call when Among(call.TargetMethod, lifts) && Argument(call, 0) is { } held => [(held, false)],
-                                IAwaitOperation { Operation: var held } => [(held, false)],
-                                IAnonymousFunctionOperation function => function.Body
-                                    .Descendants(static held => held is not (IAnonymousFunctionOperation or ILocalFunctionOperation))
-                                    .OfType<IReturnOperation>().Select(static returned => returned.ReturnedValue).OfType<IOperation>().Select(static value => (value, false)),
-                                _ => [],
-                            }
-                            : flow.ReachingDefinitions(row.Value).Select(static value => (value, true)))
-                        .Where(static row => row.Origin && row.Value is not (IAwaitOperation or IAnonymousFunctionOperation))
-                        .Select(static row => Target(row.Value))
-                        .Where(member => !Among(member, lifts)),
+                            ? Sources(row.Value, row.Wrapped).Select(static value => (value, false, true))
+                            : flow.ReachingDefinitions(row.Value).Select(value => (value, true, row.Wrapped)))
+                        .Where(static row => row.Origin && !Sources(row.Value, row.Wrapped).Any())
+                        .Select(static row => Target(row.Value)),
                 ];
                 if (origins.FirstOrDefault(member => Among(member, sdk.SharedInstances)) is not { } cached) continue;
                 ImmutableArray<Edit> edits = origins.All(member => Among(member, sdk.SharedInstances)) ? found switch {
@@ -80,9 +69,42 @@ public sealed class CachedInstanceRule() : CompilationStartAnalyzer(Descriptors.
             new AnalyzerAction.MemberReference([
                 .. sdk.Disposals,
                 .. uses,
-            ], Find),
-            new AnalyzerAction.Operation([OperationKind.Using, OperationKind.UsingDeclaration], Find),
+            ], Release),
+            new AnalyzerAction.Operation([OperationKind.Using, OperationKind.UsingDeclaration], Release),
+            new AnalyzerAction.MemberReference(style, (found, analysis) => {
+                if ((found switch {
+                    IInvocationOperation call => Receiver(call),
+                    IPropertyReferenceOperation { Instance: var instance, Parent: ISimpleAssignmentOperation set } when set.Target == found
+                        && resolution is { ConstantValue: string name } && set.Value.ConstantValue is { HasValue: true, Value: string requested }
+                        && string.Equals(name, requested, StringComparison.Ordinal) => instance,
+                    _ => null,
+                }) is { } receiver
+                    && host.Flow(receiver, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(receiver)
+                        .Select(Target).FirstOrDefault(member => Among(member?.ContainingType, plain) && Among(member, sdk.SharedInstances)) is { } cached)
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.CachedInstance, receiver.Syntax.GetLocation(), receiver.Syntax, Label(cached)));
+            }),
         ];
+
+        static IEnumerable<IOperation> Sources(IOperation origin, bool wrapped)
+            => origin switch {
+                IInvocationOperation call => Given(call, wrapped),
+                IAwaitOperation { Operation: var awaited } => [awaited],
+                IAnonymousFunctionOperation { Body: var body } => body.Descendants(static held => held is not (IAnonymousFunctionOperation or ILocalFunctionOperation))
+                    .OfType<IReturnOperation>().Select(static returned => returned.ReturnedValue).OfType<IOperation>(),
+                _ => [],
+            };
+
+        static IEnumerable<IOperation> Given(IInvocationOperation call, bool wrapped)
+            => from made in call.TargetMethod.OriginalDefinition.TypeParameters.Concat(call.TargetMethod.OriginalDefinition.ContainingType.TypeParameters)
+               let returned = call.TargetMethod.OriginalDefinition.ReturnType
+               where !made.HasConstructorConstraint && made.ConstraintTypes.All(static type => type.SpecialType is SpecialType.System_IDisposable)
+                   && (wrapped ? Mentions(returned, made) : SymbolEqualityComparer.Default.Equals(returned, made))
+               let sources = call.Arguments.Where(argument => argument.Parameter is { OriginalDefinition.Type: var taken }
+                       && Mentions(taken is INamedTypeSymbol { DelegateInvokeMethod.ReturnType: var produced } ? produced : taken, made))
+                   .Select(static argument => argument.Value)
+                   .Concat(call.Instance is { } receiver && made.TypeParameterKind is TypeParameterKind.Type ? [receiver] : []).ToImmutableArray()
+               where sources.Length is 1
+               select sources[0];
 
         static IEnumerable<IOperation> Initializers(IVariableDeclarationGroupOperation declared)
             => from declaration in declared.Declarations

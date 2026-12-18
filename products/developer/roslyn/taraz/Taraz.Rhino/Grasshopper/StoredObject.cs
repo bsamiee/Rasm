@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
@@ -11,19 +10,33 @@ namespace Taraz.Rhino.Grasshopper;
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class Harvest(OperationKind kind) : CompilationAnalyzer {
-    private readonly ConcurrentBag<ISymbol?> _registered = [];
-    private readonly ConcurrentDictionary<ISymbol, byte> _factories = new(DeclarationComparer.s_shared);
+    private readonly ConcurrentBag<Diagnostic> _findings = [];
     private readonly ConcurrentBag<(ISymbol Member, Diagnostic Finding)> _exported = [];
+    private readonly ConcurrentBag<ISymbol> _registered = [];
+    private readonly ConcurrentBag<ISymbol?> _sources = [];
+    private readonly ConcurrentBag<(ISymbol Source, ISymbol Member)> _supplied = [];
+    private readonly ConcurrentBag<(ITypeSymbol Input, ITypeSymbol Output, Diagnostic Finding)> _pairs = [];
 
-    internal override ImmutableArray<OperationKind> Kinds { get; } = [kind];
+    internal override ImmutableArray<OperationKind> Kinds { get; } = [kind, OperationKind.Invocation];
+
+    internal static bool Exported(ISymbol member)
+        => Containers(member).TakeWhile(static owner => owner is not INamespaceSymbol).All(static owner => owner.DeclaredAccessibility is Accessibility.Public);
+
+    internal void Report(Diagnostic finding) => _findings.Add(finding);
 
     internal void Export(ISymbol member, Diagnostic finding) {
-        if (Containers(member).TakeWhile(static owner => owner is not INamespaceSymbol).All(static owner => owner.DeclaredAccessibility is Accessibility.Public))
-            _exported.Add((member, finding));
+        if (Exported(member)) _exported.Add((member, finding));
     }
 
+    internal void Pair(ITypeSymbol input, ITypeSymbol output, Diagnostic finding) => _pairs.Add((input, output, finding));
+
+    internal void Register(ISymbol member) => _registered.Add(member);
+
     internal void Register(IEnumerable<IOperation> origins) {
-        foreach (IOperation origin in origins) _registered.Add(Binding(origin));
+        foreach (IOperation origin in origins) {
+            if (Binding(origin) is { } bound and not ITypeParameterSymbol) _registered.Add(bound);
+            else _sources.Add(Binding(origin) ?? Target(origin) ?? Variable(origin));
+        }
     }
 
     private static ISymbol? Binding(IOperation operation)
@@ -33,19 +46,44 @@ internal sealed class Harvest(OperationKind kind) : CompilationAnalyzer {
             _ => null,
         };
 
+    private static ISymbol? Receiving(IOperation found, ISymbol container)
+        => Chain(found.Parent, static held => held.Parent).TakeWhile(static held => held is not IBlockOperation).Select(held => held switch {
+            IReturnOperation => Chain(held.Parent, static outer => outer.Parent).Select(static outer => outer switch {
+                IAnonymousFunctionOperation function => function.Symbol,
+                ILocalFunctionOperation function => function.Symbol,
+                _ => null,
+            }).FirstOrDefault(static function => function is not null) ?? Member(container),
+            IArgumentOperation { Parameter: { } parameter } when IsInSource(parameter) => parameter,
+            IFieldInitializerOperation { InitializedFields: [var field, ..] } => field,
+            IPropertyInitializerOperation { InitializedProperties: [var property, ..] } => property,
+            IVariableDeclaratorOperation declarator => declarator.Symbol,
+            ISimpleAssignmentOperation { Target: var target } => Target(target) ?? Variable(target),
+            _ => null,
+        }).FirstOrDefault(static symbol => symbol is not null);
+
     internal override void Analyze(IOperation found, OperationAnalysisContext analysis) {
         if (Binding(found) is (INamedTypeSymbol { IsGenericType: true, IsUnboundGenericType: false } or IMethodSymbol { ContainingType.IsGenericType: true }) and var member
-            && Chain(found.Parent, static held => held.Parent).FirstOrDefault(static held => held is not (IConversionOperation or IDelegateCreationOperation
-                or ISwitchExpressionArmOperation or ISwitchExpressionOperation or IConditionalOperation or IParenthesizedOperation)) is IReturnOperation)
-            _factories.TryAdd(member, 0);
+            && Receiving(found, analysis.ContainingSymbol) is { } source)
+            _supplied.Add((source, member));
+        if (found is IInvocationOperation { TargetMethod: { } called } && (called.IsGenericMethod || called.ContainingType is { IsGenericType: true })) {
+            foreach ((ITypeParameterSymbol parameter, ITypeSymbol given) in Chain(called.ContainingType, static owner => owner.ContainingType)
+                .SelectMany(static owner => owner.TypeParameters.Zip(owner.TypeArguments, static (parameter, given) => (parameter, given)))
+                .Concat(called.TypeParameters.Zip(called.TypeArguments, static (parameter, given) => (parameter, given))))
+                if (given is INamedTypeSymbol { IsGenericType: true } && IsInSource(given)) _supplied.Add((parameter, given));
+        }
     }
 
     internal override void End(CompilationAnalysisContext end) {
-        if (_exported.IsEmpty) return;
-        ImmutableHashSet<ISymbol> direct = _registered.OfType<ISymbol>().ToImmutableHashSet(DeclarationComparer.s_shared);
-        bool indirect = _registered.Any(static held => held is null);
-        foreach ((ISymbol member, Diagnostic finding) in _exported)
-            if (!direct.Contains(member) && !(indirect && _factories.ContainsKey(member))) end.ReportDiagnostic(finding);
+        ImmutableHashSet<ISymbol> registered = _registered.ToImmutableHashSet(DeclarationComparer.s_shared);
+        ImmutableHashSet<ISymbol> sources = _sources.OfType<ISymbol>().ToImmutableHashSet(DeclarationComparer.s_shared);
+        bool unresolved = _sources.Any(static source => source is null) || !sources.IsSubsetOf(_supplied.Select(static given => given.Source));
+        foreach (Diagnostic finding in _findings
+            .Concat(_exported.Where(held => !registered.Contains(held.Member)
+                && !_supplied.Any(given => Same(given.Member, held.Member) && (unresolved || sources.Contains(given.Source)))).Select(static held => held.Finding))
+            .Concat(_pairs.GroupBy(static pair => pair.Input, SymbolEqualityComparer.Default)
+                .SelectMany(static inputs => inputs.GroupBy(static pair => pair.Output, SymbolEqualityComparer.Default))
+                .Where(static same => same.Skip(1).Any()).SelectMany(static same => same.Select(static pair => pair.Finding))))
+            end.ReportDiagnostic(finding);
     }
 }
 
@@ -57,6 +95,8 @@ public sealed class UnstoredObjectRule() : CompilationStartAnalyzer(Descriptors.
         if (host.Table(static held => new GrasshopperSymbols(held)) is not { DocumentObject: { } stored, Reader: { } reader, Stores: [IMethodSymbol store, ..] } sdk) return [];
 
         Harvest hosts = new(OperationKind.TypeOf);
+        bool AcceptsReader(ITypeSymbol type) => host.Compilation.ClassifyCommonConversion(reader, type) is { IsIdentity: true } or { IsImplicit: true, IsReference: true };
+
         return [
             new AnalyzerAction.CompilationEnd(() => hosts),
             new AnalyzerAction.MemberReference(sdk.Restorations, (found, analysis) => {
@@ -66,32 +106,29 @@ public sealed class UnstoredObjectRule() : CompilationStartAnalyzer(Descriptors.
                 hosts.Register(origins.SelectMany(origin => origin is IInvocationOperation made && Among(made.TargetMethod, sdk.Constructions)
                     && made.Instance is { } definition ? flow.ReachingDefinitions(definition) : [origin]));
                 if (origins.Any(sdk.OpenType))
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.UnstoredObject, type.Syntax.GetLocation(), type.Syntax));
+                    hosts.Report(Diagnostic.Create(Descriptors.UnstoredObject, type.Syntax.GetLocation(), type.Syntax));
             }),
             new AnalyzerAction.SymbolStart(start => {
                 if (start.Symbol is not INamedTypeSymbol { TypeKind: TypeKind.Class, IsAbstract: false } made || !made.AllInterfaces.Any(face => Same(face, stored)))
                     return;
 
-                bool AcceptsReader(ITypeSymbol type)
-                    => ((CSharpCompilation)host.Compilation).ClassifyConversion(reader, type) is { IsIdentity: true } or { IsImplicit: true, IsReference: true };
-
-                ConcurrentDictionary<ISymbol, IMethodSymbol> chained = new(SymbolEqualityComparer.Default);
+                ConcurrentBag<(IParameterSymbol Given, IParameterSymbol Received)> passed = [];
                 ConcurrentBag<IMethodSymbol> incomplete = [];
                 start.RegisterOperationBlockAction(body => {
                     if (body.OwningSymbol is not IMethodSymbol method || !Same(method.ContainingType, made)
                         || body.OperationBlocks.FirstOrDefault() is not { } block)
                         return;
 
-                    if (method.MethodKind is MethodKind.Constructor && method.Parameters.Any(parameter => AcceptsReader(parameter.Type))
-                        && Root(block) is IConstructorBodyOperation { Initializer: { } initializer }
+                    if (method.MethodKind is MethodKind.Constructor && Root(block) is IConstructorBodyOperation { Initializer: { } initializer }
                         && initializer.DescendantsAndSelf().OfType<IInvocationOperation>().FirstOrDefault(static call
-                            => call.TargetMethod.MethodKind is MethodKind.Constructor) is { } call
-                        && call.Arguments.Any(argument => argument.Parameter is { Type: var type } && AcceptsReader(type)
-                            && Chain(argument.Value, static value
-                                => value is IConversionOperation { OperatorMethod: null, Conversion.IsReference: true, Operand: var operand } ? operand : null)
-                                .Last() is IParameterReferenceOperation { Parameter: var supplied }
-                            && AcceptsReader(supplied.Type) && Same(supplied.ContainingSymbol, method)))
-                        chained.TryAdd(Declaration(method), call.TargetMethod);
+                            => call.TargetMethod.MethodKind is MethodKind.Constructor) is { } call) {
+                        foreach ((IParameterSymbol given, IParameterSymbol received) in call.Arguments.SelectMany(argument
+                            => argument.Parameter is { } received && AcceptsReader(received.Type)
+                                ? argument.Value.DescendantsAndSelf().OfType<IParameterReferenceOperation>().Select(static read => read.Parameter)
+                                    .Where(given => Same(given.ContainingSymbol, method) && AcceptsReader(given.Type)).Select(given => (given, received))
+                                : []))
+                            passed.Add((given, received));
+                    }
 
                     if (method.IsOverride && Overridden(method).Any(held => Same(held, store))) {
                         DataFlow flow = host.Flow(block, body.GetControlFlowGraph(block), body.CancellationToken);
@@ -105,20 +142,57 @@ public sealed class UnstoredObjectRule() : CompilationStartAnalyzer(Descriptors.
                             incomplete.Add(method);
                     }
                 });
-                start.RegisterSymbolEndAction(end => {
-                    ImmutableArray<IMethodSymbol> constructors =
-                        [.. made.InstanceConstructors.Where(held => held.Parameters is [{ Type: var type, RefKind: RefKind.None }] && AcceptsReader(type))];
+                start.RegisterSymbolEndAction(_ => {
+                    ImmutableArray<IParameterSymbol> readers = [
+                        .. made.InstanceConstructors.Where(held => held.Parameters is [{ Type: var type, RefKind: RefKind.None }] && AcceptsReader(type))
+                            .Select(static held => held.Parameters[0]),
+                    ];
                     bool bypasses = made.BaseType?.InstanceConstructors.Any(held => held.Parameters.Any(given => AcceptsReader(given.Type))) is true
-                        && Reached<IMethodSymbol>(constructors, held
-                            => chained.TryGetValue(Declaration(held), out IMethodSymbol? next) ? [next] : [], SymbolEqualityComparer.Default)
+                        && Reached<IParameterSymbol>(readers, held => passed.Where(step => Same(step.Given, held)).Select(static step => step.Received), SymbolEqualityComparer.Default)
                             .All(held => Same(held.ContainingType, made));
-                    bool broken = constructors.IsEmpty || bypasses || !incomplete.IsEmpty;
+                    bool broken = readers.IsEmpty || bypasses || !incomplete.IsEmpty;
                     if (!broken && !made.IsGenericType) return;
                     Diagnostic finding = Diagnostic.Create(Descriptors.UnstoredObject, made.Locations[0], made.Name);
-                    if (broken) end.ReportDiagnostic(finding);
+                    if (broken) hosts.Report(finding);
                     else hosts.Export(made, finding);
                 });
             }),
         ];
+    }
+}
+
+[DiagnosticAnalyzer(LanguageNames.CSharp)]
+public sealed class CollapsedTreeRule() : CompilationStartAnalyzer(Descriptors.CollapsedTree) {
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
+        ImmutableArray<ISymbol> persistent = host.Members(
+            "P:Grasshopper2.Parameters.IParameter.PersistentDataWeak", "P:Grasshopper2.Parameters.AbstractParameter.PersistentDataWeak",
+            "P:Grasshopper2.Parameters.Parameter.PersistentDataWeak", "P:Grasshopper2.Parameters.Parameter`1.PersistentDataWeak",
+            "P:Grasshopper2.Parameters.IParameter`1.PersistentData", "P:Grasshopper2.Parameters.Parameter`1.PersistentData");
+        ImmutableArray<ISymbol> single = host.Members(
+            "M:Grasshopper2.Data.Garden.TreeFromPears``1(System.Collections.Generic.IEnumerable{Grasshopper2.Data.Pear{``0}})",
+            "M:Grasshopper2.Data.Garden.TreeFromList``1(System.Collections.Generic.IEnumerable{``0}," +
+            "System.Collections.Generic.IEnumerable{Grasshopper2.Data.Meta.MetaData},System.Collections.Generic.IEnumerable{System.Boolean})",
+            "M:Grasshopper2.Data.Garden.ITreeFromIPears(System.Collections.Generic.IEnumerable{Grasshopper2.Data.IPear})", "O:Grasshopper2.Data.Garden.ITreeFromList");
+        ImmutableArray<string> trees = ["P:Grasshopper2.Data.ITree", "P:Grasshopper2.Data.Tree", "P:Grasshopper2.Data.Tree`1"];
+        ImmutableArray<ISymbol> items = host.Members([.. trees.SelectMany(static tree => (string[])[$"{tree}.AllItems", $"{tree}.NonNullItems", $"{tree}.AllPears", $"{tree}.NonNullPears"])]);
+        ImmutableArray<ISymbol> branches = host.Members([.. trees.SelectMany(static tree => (string[])[$"{tree}.PathCount", $"{tree}.Paths", $"{tree}.Twigs", $"{tree}.AllTwigs"])]);
+        ImmutableArray<ISymbol> elementwise = host.Members(
+            $"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.Select)}", $"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.AsEnumerable)}",
+            $"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.ToArray)}", $"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.ToList)}",
+            $"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.Cast)}", $"O:{typeof(ImmutableArray).FullName}.{nameof(ImmutableArray.ToImmutableArray)}");
+
+        return [new AnalyzerAction.MemberReference(persistent, (found, analysis) => {
+            if (found is not IPropertyReferenceOperation { Instance: { } owner, Parent: ISimpleAssignmentOperation { Target: var target, Value: var value } } || target != found
+                || Root(found).Descendants().Any(held => Among(Target(held), branches)))
+                return;
+
+            DataFlow flow = host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken);
+            if (flow.ReachingDefinitions(value).OfType<IInvocationOperation>().FirstOrDefault(made => Among(made.TargetMethod, single) && Argument(made, 0) is { } given
+                && flow.ReachingDefinitions(given, held => held is IInvocationOperation step && Among(step.TargetMethod, elementwise) ? Receiver(step) : null)
+                    .Any(origin => origin is IPropertyReferenceOperation { Instance: { } tree, Property: var view } && Among(view, items)
+                        && flow.ReachingDefinitions(tree).Any(source => source is IPropertyReferenceOperation { Instance: { } holder, Property: var read }
+                            && Among(read, persistent) && flow.SameOrigin(owner, holder, static _ => false)))) is { } rebuilt)
+                analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.CollapsedTree, Named(rebuilt), rebuilt.TargetMethod.Name, found.Syntax));
+        })];
     }
 }

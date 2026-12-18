@@ -25,6 +25,8 @@ internal sealed class ThinktectureSymbols(CompilationStart host) {
     private readonly IFieldSymbol? _private = host.Members("F:Thinktecture.AccessModifier.Private").OfType<IFieldSymbol>().FirstOrDefault();
     private readonly IFieldSymbol? _field = host.Members("F:Thinktecture.MemberKind.Field").OfType<IFieldSymbol>().FirstOrDefault();
 
+    internal bool Present => _valued is not null;
+
     internal INamedTypeSymbol? AdHoc { get; } = host.Type("T:Thinktecture.UnionAttributeBase");
 
     internal INamedTypeSymbol? ValidationError { get; } = host.Type("T:Thinktecture.IValidationError`1");

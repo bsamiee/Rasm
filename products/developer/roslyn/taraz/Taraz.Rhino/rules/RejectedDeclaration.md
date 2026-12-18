@@ -2,13 +2,17 @@
 
 Grasshopper 2 refuses incompatible conversion signatures, generic methods, and conversions with `Merit.Zilch`. A non-generic method on a generic type can register through a delegate bound to the constructed type. The input and output must still differ after binding. Plug-in discovery cannot construct an open conversion repository, and a method obtained from the open type definition still has unbound parameters.
 
-Findings cover constant malformed composite formats, settings missing a name or file or holding a type the reader cannot deserialize, registration arguments the host refuses, and assignments overwriting the sandbox subscription list.
+Grasshopper keeps the first conversion registered for an input and output type. It registers its own conversions before those of a plug-in, and it discovers repositories in parallel, so a second method for the same pair is dropped.
 
-Settings register during construction. Assistant implementations can register directly through their interfaces. A custom format supplied at runtime remains valid when it conforms to the composite-format contract.
+Plug-in assemblies need an assembly `Guid` attribute. Assistants derive `TypeAssistant<T>`, which turns text support on when both `Format` and `Parse` are overridden and storage support when both `Write` and `Read` are.
+
+Preferences list a setting with a `Nomen` from a static field of a non-generic type. Findings also cover constant malformed composite formats, settings missing a name or file or holding a type the reader cannot deserialize, registration arguments the host refuses, parameters added twice, and assignments overwriting the sandbox subscription list. A custom format supplied at runtime is not reported.
+
+Assign a parameter's short code to `FallbackName`. `VariableParameterMaintenance` runs on every load, and a generated `UserName` assigned there replaces the name a user typed.
 
 Check conversion and assistant registration results because Grasshopper can refuse them. Use an `int`-backed enum with integer preset helpers.
 
-Read hashes from a solution started in a validating mode. Disable plug-in resolution for file loads on a headless path. Read an `int` metadata entry before widening it to `BigInteger`. Find unbaked objects with `BakeDataState.None` in a separate search.
+Read hashes from a solution started in a validating mode, through `StartWait` or an awaited `Start`. Disable plug-in resolution for file loads on a headless path. Read an `int` metadata entry before widening it to `BigInteger`. Find unbaked objects with `BakeDataState.None` in a separate search.
 
 ## [01]-[REPORTS]
 

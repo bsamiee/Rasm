@@ -2,7 +2,7 @@
 
 `Map` then `Flatten`, call `Bind`.
 
-Proposed `Bind` calls must resolve to a LanguageExt method with the original result type. Competing extensions or incompatible delegates can prevent the binding.
+Proposed `Bind` calls must resolve to a LanguageExt method with the original result type. Calls with a competing extension or an incompatible delegate stay, as no `Bind` replaces them.
 
 ## [01]-[REPORTS]
 

@@ -31,17 +31,9 @@ public sealed class ArchivePartRule() : CompilationStartAnalyzer(Descriptors.Arc
 
         return [
             new AnalyzerAction.MemberReference(readers, (found, analysis) => {
-                if (found is not IInvocationOperation call) return;
-                IPropertyReferenceOperation? part = Consumer(call) switch {
-                    IPropertyReferenceOperation { Instance: { } instance } read when Stripped(instance) == call => read,
-                    IConditionalAccessOperation { Operation: var instance, WhenNotNull: var body } when Stripped(instance) == call
-                        => body.DescendantsAndSelf().OfType<IPropertyReferenceOperation>()
-                            .FirstOrDefault(static read => read.Instance is IConditionalAccessInstanceOperation),
-                    _ => null,
-                };
-                if (part is not null && actions.TryGetValue(part.Property.OriginalDefinition, out IMethodSymbol? reader)) {
+                if (found is IInvocationOperation call && Part(call) is { } part && actions.TryGetValue(part.Property.OriginalDefinition, out IMethodSymbol? reader)) {
                     string action = reader is not null && !Same(reader, call.TargetMethod)
-                        && (!Among(reader, text) || (Consumer(part) is IPropertyReferenceOperation note && Among(note.Property, notes)))
+                        && (!Among(reader, text) || (Part(part) is { } note && Among(note.Property, notes)))
                         ? Same(reader.ReturnType, call.TargetMethod.ReturnType)
                             ? $"keep the model from {Label(reader)} in a using scope and project the metadata there"
                             : $"use {Label(reader)} when its failure contract applies, or keep the model in a using scope"
@@ -51,4 +43,55 @@ public sealed class ArchivePartRule() : CompilationStartAnalyzer(Descriptors.Arc
             }),
         ];
     }
+}
+
+[DiagnosticAnalyzer(LanguageNames.CSharp)]
+public sealed class SingleUseInstanceRule() : CompilationStartAnalyzer(Descriptors.SingleUseInstance) {
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
+        ImmutableArray<ISymbol> tests = host.Members("O:Grasshopper2.Types.Shapes.Region.ContainsFast");
+        ImmutableArray<ISymbol> regions = host.Members(
+            "O:Grasshopper2.Types.Shapes.Region.#ctor", "O:Grasshopper2.Types.Shapes.Region.op_Implicit", "O:Grasshopper2.Types.Shapes.Region.CreateFromBrep",
+            "O:Grasshopper2.Types.Shapes.Region.CreateFromBreps", "O:Grasshopper2.Types.Shapes.Region.CreateFromCurves");
+        ImmutableArray<ISymbol> copies = host.Members("O:Rhino.Display.PostProcessFrameBufferEventArgs.TryCopyFrameBuffer");
+        ImmutableArray<ISymbol> frames = host.Members("M:Rhino.Display.VideoWriter.AddFrame(System.Byte[],System.Int32)");
+        ImmutableArray<ISymbol> allocators = host.Members("O:System.GC.AllocateArray", "O:System.GC.AllocateUninitializedArray");
+
+        void Recorded(IOperation built, OperationAnalysisContext analysis) {
+            ImmutableArray<IOperation> reads = Used(built);
+            ImmutableArray<IMethodSymbol> takers = [.. reads.Select(Taker).OfType<IMethodSymbol>()];
+            if (takers.Any(taker => Among(taker, copies)) && takers.Any(taker => Among(taker, frames))
+                && reads.All(read => !Apart(read, built) && (Taker(read) is { } taker ? Among(taker, copies) || Among(taker, frames) : Part(read) is not null)))
+                analysis.ReportDiagnostic(Diagnostic.Create(
+                    Descriptors.SingleUseInstance, built.Syntax.GetLocation(), built.Syntax, "a pixel buffer for one frame", "hold one array across frames"));
+        }
+
+        return [
+            new AnalyzerAction.MemberReference(tests.IsEmpty ? [] : regions, (built, analysis) => {
+                ImmutableArray<IOperation> reads = Used(built);
+                if (reads.Select(Asked).OfType<IInvocationOperation>().ToImmutableArray() is [var test] && Among(test.TargetMethod, tests)
+                    && reads.All(read => Asked(read) == test ? !Apart(read, built) : Compared(read)))
+                    analysis.ReportDiagnostic(Diagnostic.Create(
+                        Descriptors.SingleUseInstance, Named(test), Label(test.TargetMethod), "a lookup table for one point", "call `Region.Contains`, or hold the region across points"));
+            }),
+            new AnalyzerAction.Operation(copies.IsEmpty || frames.IsEmpty ? [] : [OperationKind.ArrayCreation], Recorded),
+            new AnalyzerAction.MemberReference(copies.IsEmpty || frames.IsEmpty ? [] : allocators, Recorded),
+        ];
+    }
+
+    private static IMethodSymbol? Taker(IOperation read) => Consumer(read) is IArgumentOperation { Parent: IInvocationOperation call } ? call.TargetMethod : null;
+
+    private static IInvocationOperation? Asked(IOperation read)
+        => read.Parent switch {
+            IInvocationOperation call when call.Instance == read => call,
+            IConditionalAccessOperation { WhenNotNull: IInvocationOperation { Instance: IConditionalAccessInstanceOperation } call } access when access.Operation == read => call,
+            _ => null,
+        };
+
+    private static bool Compared(IOperation read)
+        => Consumer(read) is IIsPatternOperation or IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals };
+
+    private static bool Apart(IOperation read, IOperation built)
+        => read != built && Chain(read.Parent, static held => held.Parent)
+            .TakeWhile(held => !(held is IBlockOperation && held.Syntax.Span.Contains(built.Syntax.Span)))
+            .Any(static held => held is ILoopOperation or IAnonymousFunctionOperation or ILocalFunctionOperation);
 }

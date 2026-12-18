@@ -108,10 +108,10 @@ Public surface is the SDK an outside project reads:
 ## [07]-[ROSLYN_COMPONENTS]
 
 Analyzers, suppressors, code fixes, and source generators load into the compiler and editor, and take their structure from those hosts:
-- Stand-alone Roslyn components are products under `products/developer/roslyn/`, one package carrying every assembly under `analyzers/dotnet/cs/`
+- Stand-alone Roslyn components are products under `products/developer/roslyn/`, one package each, packed under `analyzers/dotnet/roslyn<version>/cs/`
 - Generators reading properties a library's build files set pack inside that library under `analyzers/dotnet/cs/` (`Rasm.RhinoCommon.Shells`)
 - Analyzers, suppressors, and code fixes form one assembly, as compilers instantiate only types marked `[DiagnosticAnalyzer]`, suppressors included
-- Libraries a component reads pack beside it under `analyzers/dotnet/cs/`, as hosts resolve no package dependencies
+- Libraries a component reads pack beside it in its folder, as hosts resolve no package dependencies
 - Types implementing an analyzer, generator, or fix are `internal` or `public`, as hosts refuse to load `file` types
 - Generators emit attributes consumers write as post-initialization output marked `[Embedded]` after `AddEmbeddedAttributeDefinition`
 - Use `dotnet:coding` for analyzer registration, binding, and fixes

@@ -46,7 +46,7 @@ public sealed class StoredCollectionViewTests : CodeFixVerifier<StoredCollection
             """),
             ("/Writes.cs", """
             internal sealed partial class Block {
-                internal void Set(byte value) => source[0] = value;
+                internal void Replace(byte[] next) => source = next;
             }
             """),
         }, },

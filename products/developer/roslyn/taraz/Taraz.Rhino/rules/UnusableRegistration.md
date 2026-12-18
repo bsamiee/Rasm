@@ -4,6 +4,8 @@ Give Rhino a panel it can construct or a provider it can register once. A panel 
 
 Display conduits start disabled. Enable it before discarding its reference, or return the instance to the caller that controls its lifetime.
 
+Return the description of a custom object from its own text. `AddRhinoObject` reads `ShortDescription` before the document holds the object, and `base.ShortDescription` throws without a document object.
+
 ## [01]-[REPORTS]
 
 ```csharp

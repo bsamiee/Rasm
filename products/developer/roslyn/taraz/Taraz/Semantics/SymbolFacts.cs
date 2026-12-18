@@ -107,6 +107,9 @@ internal static class SymbolFacts {
             _ => null,
         };
 
+    internal static bool Backed(ISymbol member)
+        => member is IFieldSymbol || member.ContainingType.GetMembers().OfType<IFieldSymbol>().Any(field => Same(field.AssociatedSymbol, member));
+
     internal static ISymbol Member(ISymbol symbol) => symbol is IMethodSymbol { AssociatedSymbol: { } associated } ? associated : symbol;
 
     internal static IEnumerable<ISymbol> Overridden(ISymbol? member)

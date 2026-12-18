@@ -2,7 +2,7 @@
 
 Query keyword named as a value read inside a query, rename it.
 
-Roslyn identifies query keywords. Each query owns its own reads, including escaped names and parameters of lambdas.
+Reports sit once at the declaration of a local, parameter or range variable some query reads. Overriding and implementing methods keep their parameter names.
 
 ## [01]-[REPORTS]
 

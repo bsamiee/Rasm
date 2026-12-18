@@ -1,7 +1,6 @@
 # [TRZ2005]
 
 `RunScript` and `RunMenuScript` need `Style.ScriptRunner` to run within a command. A helper call or inline UI dispatch keeps the command context. Work queued for a later idle turn runs outside it.
-
 ## [01]-[REPORTS]
 
 ```csharp

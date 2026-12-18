@@ -3,6 +3,7 @@ using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 using Microsoft.CodeAnalysis.Text;
 
@@ -29,9 +30,54 @@ internal static class OperationFacts {
     internal static IOperation? Consumer(IOperation operation)
         => Chain(operation.Parent, static held => held.Parent).FirstOrDefault(static held => held is not IConversionOperation { IsImplicit: true, OperatorMethod: null });
 
+    internal static ImmutableArray<IOperation> Used(IOperation value)
+        => Consumer(value) switch {
+            IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol: { RefKind: RefKind.None } local } }
+                => [.. References(value, local).Where(static read => !Inside<INameOfOperation>(read))],
+            ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property: var range } stored, Parent: IAnonymousObjectCreationOperation { IsImplicit: true } row }
+                when Ancestor<ITranslatedQueryOperation>(row, static _ => true) is { } query
+                => [
+                    .. query.Descendants().OfType<IPropertyReferenceOperation>()
+                        .Where(read => read != stored && SymbolEqualityComparer.Default.Equals(read.Property, range) && !Inside<INameOfOperation>(read)),
+                ],
+            _ => [value],
+        };
+
+    internal static IPropertyReferenceOperation? Part(IOperation value)
+        => Chain(value, static held => held.Parent is IConversionOperation { OperatorMethod: null, Conversion: { IsIdentity: true } or { IsReference: true } } ? held.Parent : null).Last() switch {
+            { Parent: IPropertyReferenceOperation { Instance: var instance } part } held when instance == held => part,
+            { Parent: IConditionalAccessOperation { Operation: var receiver, WhenNotNull: var rest } } held when receiver == held
+                => rest.DescendantsAndSelf().OfType<IConditionalAccessInstanceOperation>().FirstOrDefault()?.Parent as IPropertyReferenceOperation,
+            _ => null,
+        };
+
     internal static bool Discarded(IInvocationOperation call)
         => Consumer(Chain<IOperation>(call, static held => Consumer(held) is IConditionalAccessOperation access && Stripped(access.WhenNotNull) == held ? access : null).Last())
             is IExpressionStatementOperation or ISimpleAssignmentOperation { Target: IDiscardOperation or IParameterReferenceOperation { Parameter.IsDiscard: true } };
+
+    internal static bool Handed(IOperation held, Func<IOperation, bool> subject)
+        => held is IAnonymousFunctionOperation function ? function.Body.Descendants().Any(subject) : !InPlace(held) && subject(held);
+
+    internal static bool Conditional(IOperation held)
+        => held.Parent switch {
+            IConditionalOperation { Condition: var tested } => tested != held,
+            IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalAnd or BinaryOperatorKind.ConditionalOr, RightOperand: var right } => right == held,
+            ICoalesceOperation { WhenNull: var otherwise } => otherwise == held,
+            ICoalesceAssignmentOperation { Value: var otherwise } => otherwise == held,
+            IConditionalAccessOperation { WhenNotNull: var member } => member == held,
+            ILoopOperation or ICatchClauseOperation or ISwitchCaseOperation or ISwitchExpressionArmOperation => true,
+            _ => false,
+        };
+
+    private static bool InPlace(IOperation value)
+        => Consumer(value) switch {
+            IConditionalAccessOperation access when Stripped(access.WhenNotNull) == value => InPlace(access),
+            ISimpleAssignmentOperation assignment => assignment.Target is ILocalReferenceOperation or IDiscardOperation,
+            IMethodReferenceOperation => false,
+            IMemberReferenceOperation or IInvocationOperation or IConditionalAccessOperation or IArrayElementReferenceOperation or IVariableInitializerOperation
+                or IExpressionStatementOperation or IUsingOperation or IIsPatternOperation or IIsNullOperation or IBinaryOperation => true,
+            _ => false,
+        };
 
     internal static bool CapturesText(IOperation expression, INamedTypeSymbol? caller)
         => caller is not null && Chain(expression, static held => held.Parent).Any(held => held.Parent switch {
@@ -56,7 +102,29 @@ internal static class OperationFacts {
         || CapturesText(operation, host.Type(typeof(CallerArgumentExpressionAttribute)));
 
     internal static IOperation Stripped(IOperation operation)
-        => operation is IConversionOperation { IsImplicit: true, OperatorMethod: null } conversion ? Stripped(conversion.Operand) : operation;
+        => operation switch {
+            IConversionOperation { IsImplicit: true, OperatorMethod: null, Operand: var operand } => Stripped(operand),
+            IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.PatternInput }
+                when Ancestor<IRecursivePatternOperation>(operation, static _ => true) is { } pattern && Examined(pattern) is { } tested => Stripped(tested),
+            _ => operation,
+        };
+
+    internal static IOperation? Examined(IPatternOperation pattern)
+        => Chain<IOperation>(pattern, static held => held.Parent is IBinaryPatternOperation or INegatedPatternOperation ? held.Parent : null).Last().Parent switch {
+            IIsPatternOperation test => test.Value,
+            ISwitchExpressionArmOperation { Parent: ISwitchExpressionOperation choice } => choice.Value,
+            IPatternCaseClauseOperation { Parent: ISwitchCaseOperation { Parent: ISwitchOperation choice } } => choice.Value,
+            IPropertySubpatternOperation part => part.Member,
+            _ => null,
+        };
+
+    internal static bool Exits(IOperation? branch)
+        => branch switch {
+            IReturnOperation { IsImplicit: false } or IThrowOperation or IBranchOperation or IExpressionStatementOperation { Operation: IThrowOperation } => true,
+            IBlockOperation { Operations: [.., var last] } => Exits(last),
+            { Syntax: FixedStatementSyntax pinned } when branch.ChildOperations.LastOrDefault() is { } body && body.Syntax == pinned.Statement => Exits(body),
+            _ => false,
+        };
 
     internal static bool Null(IOperation value) => value.ConstantValue is { HasValue: true, Value: null };
 
@@ -231,8 +299,9 @@ internal static class OperationFacts {
             (IParameterReferenceOperation { Parameter: { RefKind: RefKind.None } first }, IParameterReferenceOperation second) => Same(first, second.Parameter),
             (IFieldReferenceOperation { Field: { IsReadOnly: true } first, Instance: var receiver }, IFieldReferenceOperation second)
                 => SymbolEqualityComparer.Default.Equals(first, second.Field) && SameValue(receiver, second.Instance),
-            (IInstanceReferenceOperation first, IInstanceReferenceOperation second)
-                => first.ReferenceKind == second.ReferenceKind && SymbolEqualityComparer.Default.Equals(first.Type, second.Type),
+            (IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } first,
+                IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } second)
+                => SymbolEqualityComparer.Default.Equals(first.Type, second.Type),
             (null, null) => true,
             _ => false,
         };

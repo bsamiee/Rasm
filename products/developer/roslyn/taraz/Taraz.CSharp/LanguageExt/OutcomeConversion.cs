@@ -30,11 +30,11 @@ internal sealed class OptionHandlers(LanguageExtSymbols package) {
                 (_, _, { Length: 2 }, { Parameter: { Name: var named, Type: INamedTypeSymbol handler } }, { Parameter.Type: var accepted } other)
                     when Among(call.TargetMethod, Package.Matches) && handler.DelegateInvokeMethod is { Parameters: [var input] }
                     && SymbolEqualityComparer.Default.Equals(input.Type, call.TargetMethod.ReturnType)
+                    && (call.TargetMethod.ReturnType.NullableAnnotation is NullableAnnotation.None
+                        ? SymbolEqualityComparer.Default
+                        : SymbolEqualityComparer.IncludeNullability) is var annotated
                     && owner.GetMembers().OfType<IMethodSymbol>().Where(member => member is { IsStatic: false, Parameters: [var taken] } && !Same(member, call.TargetMethod)
-                        && SymbolEqualityComparer.Default.Equals(taken.Type, accepted)
-                            && (SymbolEqualityComparer.IncludeNullability.Equals(member.ReturnType, call.TargetMethod.ReturnType)
-                            || (call.TargetMethod.ReturnType.NullableAnnotation is NullableAnnotation.None
-                                && SymbolEqualityComparer.Default.Equals(member.ReturnType, call.TargetMethod.ReturnType)))).ToImmutableArray() is [var fit] =>
+                        && annotated.Equals(taken.Type, accepted) && annotated.Equals(member.ReturnType, call.TargetMethod.ReturnType)).ToImmutableArray() is [var fit] =>
                     (Descriptors.OptionHandlerPassed, Edits.Replace(call.Syntax, $"{receiver}.{fit}({other.Value})"),
                         [call.TargetMethod.Name, named, $"{receiver.Syntax}.{fit.Name}({other.Value.Syntax})"]),
                 _ => null,
@@ -59,6 +59,16 @@ internal sealed class OptionHandlers(LanguageExtSymbols package) {
             || (Among(test.Property, Package.Failed) && Unwraps(absent, tested, token) && Empty(present)))
         && Nulled(element, conditional.Type)
             ? Read(conditional, tested, element)
+            : null;
+
+    internal IOperation? Unboxed(IOperation test)
+        => (test switch {
+            IIsTypeOperation type => type.ValueOperand,
+            IIsPatternOperation match => match.Value,
+            _ => Dispatch(test)?.Subject,
+        }) is { } value
+        && Stripped(value) is IPropertyReferenceOperation { Instance: { } holder, Property: var read } && Same(read, Package.Case)
+            ? holder
             : null;
 
     // --- [SHAPES]
@@ -293,7 +303,7 @@ public sealed class ValidationRoundTripRule() : CompilationStartAnalyzer(Descrip
 public sealed class RedundantNarrowingRule() : CompilationStartAnalyzer(Descriptors.RedundantNarrowing) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
         => host.Table(static held => new LanguageExtSymbols(held)) is { Kind: { } kind } package
-            ? [new AnalyzerAction.Operation([OperationKind.Invocation, OperationKind.Unary, OperationKind.Binary], (operation, analysis) => {
+            ? [new AnalyzerAction.MemberReference([.. package.Narrowings], (operation, analysis) => {
                 if (package.Narrowed(operation) is IConversionOperation { IsImplicit: true, Type: var trait, Operand: { Type: { } held } narrowed }
                     && Same(trait, kind) && !Quoted(operation, host) && SymbolEqualityComparer.Default.Equals(held, operation.Type) && operation.SemanticModel is { } model)
                     analysis.ReportDiagnostic(Descriptors.RedundantNarrowing.With(
@@ -321,6 +331,11 @@ public sealed class OptionHandlerRule() : CompilationStartAnalyzer(Descriptors.O
                     IConditionalOperation conditional => handlers.Tested(conditional, analysis.CancellationToken),
                     _ => null,
                 }, analysis)),
+            new AnalyzerAction.Operation([OperationKind.IsType, OperationKind.IsPattern, OperationKind.SwitchExpression, OperationKind.Switch], (operation, analysis) => {
+                if (handlers.Unboxed(operation) is { Syntax: var holder } && !Quoted(operation, host))
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.OptionHandlerNullable, (Dispatch(operation)?.Subject ?? operation).Syntax.GetLocation(),
+                        holder, $"{holder}.Match(Some: <present>, None: <absent>)"));
+            }),
         ];
     }
 }
@@ -336,16 +351,15 @@ public sealed class MapFlattenRule() : CompilationStartAnalyzer(Descriptors.MapF
                 && Stripped(receiver) is IInvocationOperation map && Among(map.TargetMethod, maps) && Receiver(map) is { } source
                 && map.Arguments.Where(argument => argument.Value != source).ToImmutableArray()
                     is [{ Parameter.Type: INamedTypeSymbol { DelegateInvokeMethod.Parameters.Length: 1 }, Value.Syntax: ExpressionSyntax step }]
-                && source.Syntax is ExpressionSyntax held && !Quoted(flatten, host))
-                analysis.ReportDiagnostic(model.GetSpeculativeSymbolInfo(flatten.Syntax.SpanStart, SyntaxFactory.InvocationExpression(
+                && source.Syntax is ExpressionSyntax held && !Quoted(flatten, host)
+                && model.GetSpeculativeSymbolInfo(flatten.Syntax.SpanStart, SyntaxFactory.InvocationExpression(
                     SyntaxFactory.MemberAccessExpression(SyntaxKind.SimpleMemberAccessExpression,
                         SyntaxFactory.ParenthesizedExpression(held), SyntaxFactory.IdentifierName(binds[0].Name)),
                     SyntaxFactory.ArgumentList(SyntaxFactory.SingletonSeparatedList(SyntaxFactory.Argument(step)))),
                     SpeculativeBindingOption.BindAsExpression).Symbol is IMethodSymbol bind
-                && Among(bind, binds) && SymbolEqualityComparer.IncludeNullability.Equals(bind.ReturnType, flatten.Type)
-                    ? Descriptors.MapFlatten.With(
-                        flatten.Syntax.GetLocation(), model, [Edits.Replace(flatten.Syntax, $"{source}.{bind}({step})")], analysis.CancellationToken, flatten.Syntax)
-                    : Diagnostic.Create(Descriptors.MapFlatten, flatten.Syntax.GetLocation(), flatten.Syntax));
+                && Among(bind, binds) && SymbolEqualityComparer.IncludeNullability.Equals(bind.ReturnType, flatten.Type))
+                analysis.ReportDiagnostic(Descriptors.MapFlatten.With(
+                    flatten.Syntax.GetLocation(), model, [Edits.Replace(flatten.Syntax, $"{source}.{bind}({step})")], analysis.CancellationToken, flatten.Syntax));
         })];
     }
 }
@@ -428,18 +442,28 @@ public sealed class OptionalFailureFieldRule() : CompilationStartAnalyzer(Descri
                     => StoredInputs(input.Parameter, cancellation).FirstOrDefault(),
                 _ => null,
             };
-        return [new AnalyzerAction.Operation([OperationKind.SimpleAssignment, OperationKind.FieldInitializer, OperationKind.PropertyInitializer], (operation, analysis) => {
-            if (Assignment(operation) is ({ } target, var value) && Stored(target)
-                && (Typed(target), value) switch {
-                    ({ SpecialType: SpecialType.System_Boolean }, _) when Tested(value) is { } tested && Optional(tested.Type)
-                        => (Source(tested, analysis.CancellationToken), target),
+        (ISymbol? Member, ISymbol? Flag) Repeated(IOperation operation, CancellationToken cancellation)
+            => Assignment(operation) is ( { } target, var value) && Stored(target)
+                ? (Typed(target), value) switch {
+                    ( { SpecialType: SpecialType.System_Boolean }, _) when Tested(value) is { } tested && Optional(tested.Type) => (Source(tested, cancellation), target),
                     (var type, IConditionalOperation { WhenFalse: { } otherwise } choice) when Optional(type)
                         && (Present(choice.WhenTrue), Present(otherwise)) is (true, false) or (false, true)
-                        && Unnegated(choice.Condition) is { Type.SpecialType: SpecialType.System_Boolean } test
-                        => (target, Source(test, analysis.CancellationToken)),
+                        && Unnegated(choice.Condition) is { Type.SpecialType: SpecialType.System_Boolean } test => (target, Source(test, cancellation)),
                     _ => default,
-                } is ({ } member, { } flag))
-                analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.OptionalFailureField, operation.Syntax.GetLocation(), member.Name, flag.Name));
+                }
+                : default;
+        bool Constructed(IMethodSymbol constructor, ISymbol member, ISymbol flag, bool initialized, CancellationToken cancellation)
+            => constructor.DeclaringSyntaxReferences.Select(reference => reference.GetSyntax(cancellation)).OfType<ConstructorDeclarationSyntax>().All(declared
+                => host.Operation(declared, cancellation) is { } body
+                && (body.Descendants().Any(step => Repeated(step, cancellation) is var (kept, tested) && Same(kept, member) && Same(tested, flag))
+                    || ((initialized || declared.Initializer.IsKind(SyntaxKind.ThisConstructorInitializer))
+                        && !body.Descendants().Any(step => Assignment(step) is ( { } target, _) && (Same(target, member) || Same(target, flag))))));
+        string remedy = package.Fin is null ? "a union with one case per result state" : "a `Fin<T>` or a union with one case per result state";
+        return [new AnalyzerAction.Operation([OperationKind.SimpleAssignment, OperationKind.FieldInitializer, OperationKind.PropertyInitializer], (operation, analysis) => {
+            if (Repeated(operation, analysis.CancellationToken) is ({ } member, { } flag)
+                && member.ContainingType.InstanceConstructors.All(constructor
+                    => Constructed(constructor, member, flag, operation is not ISimpleAssignmentOperation, analysis.CancellationToken)))
+                analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.OptionalFailureField, operation.Syntax.GetLocation(), member.Name, flag.Name, remedy));
         })];
     }
 }

@@ -47,6 +47,12 @@ public sealed class UnusableRegistrationRule() : CompilationStartAnalyzer(Descri
         ImmutableArray<ISymbol> success = host.Members("F:Rhino.PlugIns.LoadReturnCode.Success");
         ImmutableArray<ISymbol> disposal = host.Members("M:Rhino.Render.CustomRenderMeshes.RenderMeshProvider.Dispose", "M:System.IDisposable.Dispose");
         ImmutableArray<ISymbol> enabled = host.Members("P:Rhino.Display.DisplayConduit.Enabled");
+        ImmutableArray<ISymbol> description = host.Members("M:Rhino.DocObjects.RhinoObject.ShortDescription(System.Boolean)");
+        ImmutableArray<INamedTypeSymbol> customs = [
+            .. host.Members(
+                "T:Rhino.DocObjects.Custom.CustomBrepObject", "T:Rhino.DocObjects.Custom.CustomCurveObject", "T:Rhino.DocObjects.Custom.CustomMeshObject",
+                "T:Rhino.DocObjects.Custom.CustomPointObject").OfType<INamedTypeSymbol>(),
+        ];
         INamedTypeSymbol? guid = host.Type(typeof(Guid));
         INamedTypeSymbol? identified = host.Type(typeof(GuidAttribute));
 
@@ -100,6 +106,15 @@ public sealed class UnusableRegistrationRule() : CompilationStartAnalyzer(Descri
                     analysis.ReportDiagnostic(Diagnostic.Create(
                         Descriptors.UnusableRegistration, given.Syntax.GetLocation(), Label(call.TargetMethod), provider.Name,
                         "also qualifies for the plug-in assembly scan after `OnLoad` succeeds", "attempts a second registration"));
+            }),
+            new AnalyzerAction.MemberReference(description, (found, analysis) => {
+                if (found is IInvocationOperation { IsVirtual: false, Instance: IInstanceReferenceOperation } call
+                    && analysis.ContainingSymbol is IMethodSymbol { ContainingType: var made } method && Overridden(method).Any(held => Among(held, description))
+                    && customs.Any(custom => Derives(made, custom))
+                    && Ancestor<ITryOperation>(call, attempt => !attempt.Catches.IsEmpty && attempt.Body.Descendants().Contains(call)) is null
+                    && !host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken).Guarded(call, static (_, _) => true))
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.UnusableRegistration, call.Syntax.GetLocation(), $"{made.Name}.{method.Name}",
+                        call.Syntax, "reads the document copy of the object", "cannot add it because it asks for the description first"));
             }),
             new AnalyzerAction.Operation([OperationKind.ObjectCreation], (found, analysis) => {
                 if (sdk.Conduit is not { } conduit || found is not IObjectCreationOperation { Constructor.IsImplicitlyDeclared: true , Type: INamedTypeSymbol made } creation

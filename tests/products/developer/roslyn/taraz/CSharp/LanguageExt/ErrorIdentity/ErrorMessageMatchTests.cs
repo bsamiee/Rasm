@@ -48,7 +48,7 @@ public sealed class ErrorMessageMatchTests : CodeFixVerifier<ErrorMessageMatchRu
             }
         }
         """,
-        Diagnostic("TRZ1017").WithLocation(0).WithArguments("error"),
-        Diagnostic("TRZ1017").WithLocation(1).WithArguments("failure"),
-        Diagnostic("TRZ1017").WithLocation(2).WithArguments("error"));
+        Diagnostic("TRZ1017").WithLocation(0).WithArguments("error", "an `is` pattern on the exception type or the code its type declares"),
+        Diagnostic("TRZ1017").WithLocation(1).WithArguments("failure", "`IsType<E>()`, `HasException<E>()`, or `HasCode(ErrorCodes.<code>)`"),
+        Diagnostic("TRZ1017").WithLocation(2).WithArguments("error", "`IsType<E>()`, `HasException<E>()`, or `HasCode(ErrorCodes.<code>)`"));
 }

@@ -41,7 +41,7 @@ public sealed class SeqSpreadTests : CodeFixVerifier<SeqSpreadRule, CSharpCodeFi
         """);
 
     [Fact]
-    public Task ReportsWithoutAFixASpreadHoldingACommentOrSeveralPrependedItems() => new CSharpCodeFixTest<SeqSpreadRule, CSharpCodeFix> {
+    public Task ReportsWithoutAFixASpreadHoldingACommentSeveralPrependedItemsOrAnArray() => new CSharpCodeFixTest<SeqSpreadRule, CSharpCodeFix> {
         TestCode = """
         using LanguageExt;
         using static LanguageExt.Prelude;
@@ -49,13 +49,19 @@ public sealed class SeqSpreadTests : CodeFixVerifier<SeqSpreadRule, CSharpCodeFi
         internal static class Accumulated {
             internal static Seq<int> Commented(Seq<int> values) => values.Fold(Seq<int>(), static (held, value) => {|TRZ1005:[.. /* source */ held, value]|});
             internal static Seq<int> Prepended(Seq<int> values) => values.Fold(Seq<int>(), static (held, value) => {|TRZ1005:[value, value * 2, .. held]|});
+            internal static int[] Arrayed(int[] values) {
+                int[] copied = [];
+                foreach (int value in values)
+                    copied = {|TRZ1005:[.. copied, value]|};
+                return copied;
+            }
         }
         """,
         FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
     }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
-    public Task KeepsSpreadsOfArraysSeedsAndOtherSequences() => VerifyAnalyzerAsync(
+    public Task KeepsSpreadsOfSeedsAndOtherSequences() => VerifyAnalyzerAsync(
         """
         using LanguageExt;
         using static LanguageExt.Prelude;
@@ -67,12 +73,6 @@ public sealed class SeqSpreadTests : CodeFixVerifier<SeqSpreadRule, CSharpCodeFi
             private static Seq<int> Capture(Seq<int> values, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(values))] string text = "") =>
                 values.Add(text.Length);
 
-            internal static int[] Arrayed(int[] values) {
-                int[] copied = [];
-                foreach (int value in values)
-                    copied = [.. copied, value];
-                return copied;
-            }
             internal static Seq<int> Seeded(Seq<int> values, Seq<int> seed) => values.Fold(Seq<int>(), (held, value) => [.. seed, value]);
             internal static Seq<int> Copied(int[] values, Seq<int> seed) {
                 Seq<int> held = seed;

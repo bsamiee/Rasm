@@ -92,9 +92,10 @@ public sealed class RedundantMemberMappingTests : CodeFixVerifier<RedundantMembe
 
     [Theory]
     [MemberData(nameof(Strategies))]
-    public Task PreservesAPreferredNestedSnakeCaseSource(PropertyNameMappingStrategy strategy, string field, string container, string member) => new CSharpCodeFixTest<RedundantMemberMappingRule, CSharpCodeFix> {
-        Generators = [typeof(MapperGenerator)],
-        TestCode =
+    public Task PreservesAPreferredNestedSnakeCaseSource(PropertyNameMappingStrategy strategy, string field, string container, string member)
+        => new CSharpCodeFixTest<RedundantMemberMappingRule, CSharpCodeFix> {
+            Generators = [typeof(MapperGenerator)],
+            TestCode =
             $$"""
             using Riok.Mapperly.Abstractions;
 
@@ -114,5 +115,5 @@ public sealed class RedundantMemberMappingTests : CodeFixVerifier<RedundantMembe
                 internal static partial FilmParameters Map(Film source);
             }
             """,
-    }.RunAsync(TestContext.Current.CancellationToken);
+        }.RunAsync(TestContext.Current.CancellationToken);
 }

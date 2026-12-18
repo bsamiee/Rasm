@@ -1,5 +1,7 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
@@ -11,72 +13,121 @@ namespace Taraz.CSharp.Thinktecture;
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ThrowingFactoryRule() : CompilationStartAnalyzer(Descriptors.ThrowingFactory) {
-    private const string Hooked = $"caller data inside `{ThinktectureSymbols.Hook}`";
-
-    private const string Assign = "assign `validationError` and return";
-
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         ThinktectureSymbols generated = host.Table(static held => new ThinktectureSymbols(held));
         Raisers raisers = host.Table(static held => new Raisers(held));
         bool lifting = host.Table(static held => new LanguageExtSymbols(held)).Fin is not null;
-        bool Throwing(IMethodSymbol method)
-            => generated.Factory(method) && SymbolEqualityComparer.Default.Equals(method.ReturnType, method.ContainingType)
-            && method.ContainingType.GetMembers(ThinktectureSymbols.Hook).OfType<IMethodSymbol>().Any(hook => generated.ValidationHook(hook.PartialImplementationPart ?? hook) is not null);
-        string Returned(IMethodSymbol method) => lifting ? $"return `Fin<{method.ContainingType.Name}>` through `Validate`" : "return the error `Validate` gives";
-        (string Call, string Data, string Remedy)? Found(IOperation operation, ISymbol container)
-            => (operation, generated.ValidationHook(container) is not null) switch {
-                (IThrowOperation, true) => ("throw", Hooked, Assign),
-                (IInvocationOperation { TargetMethod: var method }, true) when raisers.Raises(method) || Throwing(method) => (Label(method), Hooked, Assign),
-                (IConversionOperation { OperatorMethod: { Name: WellKnownMemberNames.ExplicitConversionName, ContainingType: var owner } method }, true)
-                    when SymbolEqualityComparer.Default.Equals(method.ReturnType, owner) && generated.Emitted(method)
-                        && (generated.ValueObject(owner) is not null || generated.SmartEnum(owner))
-                    => ($"({owner.Name})", Hooked, Assign),
-                (_, true) => null,
-                _ when Member(Enclosing(container)) is IFieldSymbol { IsStatic: true } or IPropertySymbol { IsStatic: true }
-                    or IMethodSymbol { MethodKind: MethodKind.StaticConstructor }
-                    => null,
-                (IInvocationOperation { TargetMethod: var method } call, _) when Throwing(method)
-                    && call.Arguments.SelectMany(static argument => argument.Value.DescendantsAndSelf()).Select(Variable)
-                        .FirstOrDefault(static held => held is not (null or ILocalSymbol { HasConstantValue: true })) is { } read
-                    => (Label(method), $"`{read.Name}` from the caller", Returned(method)),
-                (IMethodReferenceOperation { Method: var method } group, _) when Throwing(method) => (Label(method), $"`{Passed(group)}` from the caller", Returned(method)),
-                _ => null,
-            };
-        return [
+        (string Call, string Data, string Remedy)? Found(IOperation operation, OperationAnalysisContext analysis)
+            => generated.ValidationHook(analysis.ContainingSymbol) is not null
+                ? raisers.Raises(operation) is { } call
+                    ? (call, $"caller data inside `{ThinktectureSymbols.Hook}`", "assign `validationError` and return")
+                    : null
+                : raisers.Factory(operation) is (var factory, var owner, var given)
+                    && Member(Enclosing(analysis.ContainingSymbol)) is not (IFieldSymbol { IsStatic: true } or IPropertySymbol { IsStatic: true }
+                        or IMethodSymbol { MethodKind: MethodKind.StaticConstructor })
+                    && Runtime(operation, given, host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken)) is { } data
+                    ? (factory, $"runtime value `{data}`", lifting ? $"return `Fin<{owner.Name}>` through `Validate`" : "return the error `Validate` gives")
+                    : null;
+        return !generated.Present ? [] : [
             new AnalyzerAction.Operation([OperationKind.Invocation, OperationKind.MethodReference, OperationKind.Throw, OperationKind.Conversion], (operation, analysis) => {
-                if (Found(operation, analysis.ContainingSymbol) is (var call, var data, var remedy))
+                if (Found(operation, analysis) is (var call, var data, var remedy))
                     analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.ThrowingFactory, operation.Syntax.GetLocation(), call, data, remedy));
             }),
         ];
     }
 
-    private static string Passed(IMethodReferenceOperation group)
-        => (Consumer(group) is IDelegateCreationOperation creation && Consumer(creation) is IArgumentOperation { Parent: IInvocationOperation call }
-            && Receiver(call) is { } receiver
-            ? receiver.Syntax
-            : group.Syntax).ToString();
+    // --- [VALUES]
+
+    private static SyntaxNode? Runtime(IOperation operation, IEnumerable<IOperation> given, DataFlow flow)
+        => operation is IMethodReferenceOperation
+            ? Listed(operation) ? null : (Fed(operation) ?? operation).Syntax
+            : Reached(given, held => flow.ReachingDefinitions(held).SelectMany(origin => origin == held ? Sources(held) : [origin]))
+                .OfType<IParameterReferenceOperation>().FirstOrDefault(read => flow.ReachingDefinitions(read).Contains(read)
+                    && (Ancestor<IAnonymousFunctionOperation>(read, held => Same(held.Symbol, read.Parameter.ContainingSymbol)) is not { } callback || !Listed(callback)))?.Syntax;
+
+    private static IEnumerable<IOperation> Sources(IOperation origin)
+        => origin switch { { ConstantValue.HasValue: true } or IAnonymousFunctionOperation => [],
+            IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out, Parent: { } call } => call.ChildOperations.Where(part => part != origin),
+            IForEachLoopOperation loop => [loop.Collection],
+            IVariableDeclaratorOperation { Parent: IForEachLoopOperation loop } => [loop.Collection],
+            IConditionalAccessInstanceOperation when Ancestor<IConditionalAccessOperation>(origin, static _ => true) is { } access => [access.Operation],
+            IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.PatternInput }
+                => Chain(origin.Parent, static held => held.Parent).Select(static held => held is IIsPatternOperation test ? test.Value : Dispatch(held)?.Subject)
+                    .OfType<IOperation>().Take(1),
+            _ => origin.ChildOperations,
+        };
+
+    private static bool Listed(IOperation callback)
+        => Fed(callback) is { } source && source.DescendantsAndSelf().All(static held => held.ConstantValue.HasValue || held.ChildOperations.Any());
+
+    private static IOperation? Fed(IOperation callback)
+        => Consumer(callback) is IDelegateCreationOperation creation && Consumer(creation) is IArgumentOperation { Parent: IInvocationOperation call } argument
+            && Receiver(call) is { } receiver && receiver != argument.Value
+            ? receiver : null;
 
     // --- [TABLES]
 
-    private sealed class Raisers(CompilationStart host) {
-        private readonly ImmutableArray<IMethodSymbol> _guards = [
-            .. new[] { typeof(ArgumentException), typeof(ArgumentNullException), typeof(ArgumentOutOfRangeException), typeof(ObjectDisposedException) }
-                .Select(host.Type).OfType<INamedTypeSymbol>().SelectMany(static owner => owner.GetMembers().OfType<IMethodSymbol>())
-                .Where(static method => method is { IsStatic: true, ReturnsVoid: true } && method.Name.StartsWith("ThrowIf", StringComparison.Ordinal)),
-        ];
+    internal sealed class Raisers(CompilationStart host) {
+        private readonly ThinktectureSymbols _generated = host.Table(static held => new ThinktectureSymbols(held));
         private readonly INamedTypeSymbol? _ending = host.Type("T:System.Diagnostics.CodeAnalysis.DoesNotReturnAttribute");
-        private readonly ImmutableArray<ISymbol> _lookups = host.Table(static held => new ThinktectureSymbols(held)).Gets;
+        private readonly INamedTypeSymbol? _reference = host.Type(typeof(ReferenceAssemblyAttribute));
+        private readonly ImmutableArray<ISymbol> _refusals = host.Members(
+            "O:System.ArgumentException.ThrowIfNullOrEmpty", "O:System.ArgumentException.ThrowIfNullOrWhiteSpace", "O:System.ArgumentNullException.ThrowIfNull",
+            "O:System.ArgumentOutOfRangeException.ThrowIfZero", "O:System.ArgumentOutOfRangeException.ThrowIfNegative",
+            "O:System.ArgumentOutOfRangeException.ThrowIfNegativeOrZero", "O:System.ArgumentOutOfRangeException.ThrowIfEqual",
+            "O:System.ArgumentOutOfRangeException.ThrowIfNotEqual", "O:System.ArgumentOutOfRangeException.ThrowIfGreaterThan",
+            "O:System.ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual", "O:System.ArgumentOutOfRangeException.ThrowIfLessThan",
+            "O:System.ArgumentOutOfRangeException.ThrowIfLessThanOrEqual", "O:System.ObjectDisposedException.ThrowIf",
+            "O:System.Char.Parse", "O:System.DateTime.ParseExact", "O:System.DateTimeOffset.ParseExact", "O:System.DateOnly.ParseExact",
+            "O:System.TimeOnly.ParseExact", "O:System.TimeSpan.ParseExact", "O:System.Guid.ParseExact");
         private readonly ImmutableArray<ISymbol> _parses = host.Members(
             "M:System.IParsable`1.Parse(System.String,System.IFormatProvider)", "M:System.ISpanParsable`1.Parse(System.ReadOnlySpan{System.Char},System.IFormatProvider)");
+        private readonly ConcurrentDictionary<INamedTypeSymbol, ImmutableArray<string>> _parsers = new(SymbolEqualityComparer.Default);
+        private readonly ConcurrentDictionary<INamedTypeSymbol, bool> _validated = new(SymbolEqualityComparer.Default);
 
-        internal bool Raises(IMethodSymbol method)
+        internal string? Raises(IOperation operation)
+            => operation switch {
+                IThrowOperation => "throw",
+                IInvocationOperation { TargetMethod: var method } when Refuses(method) => Label(method),
+                IConversionOperation { OperatorMethod: { ContainingType: var owner } method } when _generated.SmartEnum(owner) && Converts(method) => $"({owner.Name})",
+                _ => Factory(operation)?.Call,
+            };
+
+        internal (string Call, INamedTypeSymbol Owner, IEnumerable<IOperation> Given)? Factory(IOperation operation)
+            => operation switch {
+                IInvocationOperation { TargetMethod: var method, Arguments: var given } when Creates(method)
+                    => (Label(method), method.ContainingType, given.Select(static argument => argument.Value)),
+                IMethodReferenceOperation { Method: var method } when Creates(method) => (Label(method), method.ContainingType, []),
+                IConversionOperation { OperatorMethod: { ContainingType: var owner } method, Operand: var operand }
+                    when _generated.ValueObject(owner) is not null && Converts(method) && Validated(owner) => ($"({owner.Name})", owner, [operand]),
+                _ => null,
+            };
+
+        private bool Refuses(IMethodSymbol method)
             => Marked(method, _ending) is not null
-            || Among(method, _guards)
-            || Fulfills(method, contract => Among(contract, _lookups))
-            || (method.IsStatic && method.Name is nameof(int.Parse) or nameof(DateTime.ParseExact)
-                    && SymbolEqualityComparer.Default.Equals(method.ReturnType, method.ContainingType)
-                && method.ContainingType.GetMembers().OfType<IMethodSymbol>()
-                    .Any(parse => Fulfills(parse, contract => Among(contract, _parses))));
+            || Among(method, _refusals)
+            || Fulfills(method, contract => Among(contract, _generated.Gets) || Among(contract, _parses))
+            || (method.IsStatic && Parsers(method.ContainingType).Contains(method.Name, StringComparer.Ordinal));
+
+        private ImmutableArray<string> Parsers(INamedTypeSymbol owner)
+            => _parsers.GetOrAdd(owner, type => [
+                .. type.AllInterfaces.SelectMany(static face => face.GetMembers()).Where(member => Among(member, _parses))
+                    .Select(type.FindImplementationForInterfaceMember).OfType<IMethodSymbol>().Select(static parse => parse.Name),
+            ]);
+
+        private bool Creates(IMethodSymbol method)
+            => _generated.Factory(method) && SymbolEqualityComparer.Default.Equals(method.ReturnType, method.ContainingType) && Validated(method.ContainingType);
+
+        private bool Converts(IMethodSymbol method)
+            => method.MethodKind is MethodKind.Conversion && SymbolEqualityComparer.Default.Equals(method.ReturnType, method.ContainingType) && _generated.Emitted(method);
+
+        private bool Validated(INamedTypeSymbol owner)
+            => _validated.GetOrAdd(owner.OriginalDefinition, type => IsInSource(type)
+                ? Members(type, ThinktectureSymbols.Hook).Any(hook => _generated.ValidationHook(hook.PartialImplementationPart ?? hook) is not null)
+                : Marked(type.ContainingAssembly, _reference) is not null
+                    || (type.GetDocumentationCommentId() is { } id && DocumentationCommentId.GetSymbolsForDeclarationId(id, host.Whole).OfType<INamedTypeSymbol>()
+                        .Any(whole => whole.ContainingAssembly.Identity.Equals(type.ContainingAssembly.Identity)
+                            && Members(whole, ThinktectureSymbols.Hook).Any(static hook => hook is { IsStatic: true, Parameters: [{ RefKind: RefKind.Ref }, ..] }))));
     }
 }
 
@@ -85,7 +136,7 @@ public sealed class OneSidedBoundRule() : CompilationStartAnalyzer(Descriptors.O
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         ThinktectureSymbols generated = host.Table(static held => new ThinktectureSymbols(held));
         Infinities infinities = host.Table(static held => new Infinities(held));
-        return [
+        return !generated.Present ? [] : [
             new AnalyzerAction.OperationBlock(block => {
                 if (generated.ValidationHook(block.OwningSymbol) is { Parameters: [var error, .. var inputs] } && infinities.Floating is { } floating) {
                     ImmutableArray<IOperation> operations = [.. block.OperationBlocks.SelectMany(static body => body.DescendantsAndSelf())];
@@ -186,7 +237,7 @@ public sealed class OneSidedBoundRule() : CompilationStartAnalyzer(Descriptors.O
                 IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalOr or BinaryOperatorKind.Or, OperatorMethod: null } either
                     => Condition(either.LeftOperand) | Condition(either.RightOperand),
                 IBinaryOperation binary => Numeric.Compare(binary.OperatorKind, Number(binary.LeftOperand), Number(binary.RightOperand)),
-                IIsPatternOperation { Value: var value, Pattern: var pattern } => Numeric.Pattern(pattern, Number(value), Constant),
+                IIsPatternOperation { Value: var value, Pattern: var pattern } => Matched(value, pattern),
                 IInvocationOperation { Arguments: [{ Value: var value }], TargetMethod: var method } when Held(value) is { } held
                     && Infinities.Tests.FirstOrDefault(row => Fulfills(method, contract => Same(contract, row.Test))) is { Holds: { } holds }
                     => holds(held),
@@ -196,16 +247,28 @@ public sealed class OneSidedBoundRule() : CompilationStartAnalyzer(Descriptors.O
         private IEnumerable<bool?> Assigned(IOperation operation)
             => Stripped(operation) switch {
                 IConditionalOperation branch => Choices(Condition(branch.Condition), branch.WhenTrue, branch.WhenFalse).OfType<IOperation>().SelectMany(Assigned),
-                ISwitchExpressionOperation dispatched => Dispatched(dispatched, Number(dispatched.Value)),
+                ISwitchExpressionOperation dispatched => Dispatched(dispatched),
                 IDefaultValueOperation or { ConstantValue: { HasValue: true, Value: null } } => [true],
                 IObjectCreationOperation => [false],
                 IThrowOperation => [],
                 _ => [null],
             };
 
-        private IEnumerable<bool?> Dispatched(ISwitchExpressionOperation switched, double? value)
+        private bool? Matched(IOperation subject, IPatternOperation pattern)
+            => subject.Type?.SpecialType is SpecialType.System_Boolean
+                ? Numeric.Pattern(pattern, Bit(Condition(subject)), static held => Bit(held.ConstantValue.Value as bool?))
+                : Numeric.Pattern(pattern, Number(subject), Constant);
+
+        private static double? Bit(bool? held)
+            => held switch {
+                true => 1d,
+                false => 0d,
+                null => null,
+            };
+
+        private IEnumerable<bool?> Dispatched(ISwitchExpressionOperation switched)
             => switched.Arms.Aggregate((Matches: Enumerable.Empty<bool?>(), Remaining: true), (held, arm) =>
-                held.Remaining && (Numeric.Pattern(arm.Pattern, value, Constant) & (arm.Guard is null ? true : Condition(arm.Guard))) is var match && match is not false
+                held.Remaining && (Matched(switched.Value, arm.Pattern) & (arm.Guard is null ? true : Condition(arm.Guard))) is var match && match is not false
                     ? (held.Matches.Concat(Assigned(arm.Value)), match is null)
                     : held).Matches;
 

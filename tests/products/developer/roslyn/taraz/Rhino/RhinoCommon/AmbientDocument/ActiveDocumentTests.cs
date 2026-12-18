@@ -19,8 +19,8 @@ public sealed class ActiveDocumentTests : CodeFixVerifier<ActiveDocumentRule, Rh
         }
         """,
         [
-            Diagnostic().WithLocation(0).WithArguments("RhinoDoc.ActiveDoc", "event"),
-            Diagnostic().WithLocation(1).WithArguments("RhinoEtoApp.MainWindow", "e.Document"),
+            Diagnostic().WithLocation(0).WithArguments("RhinoDoc.ActiveDoc", "event", "use `event`"),
+            Diagnostic().WithLocation(1).WithArguments("RhinoEtoApp.MainWindow", "e.Document", "use `e.Document`"),
         ],
         """
         using Rhino;
@@ -63,8 +63,8 @@ public sealed class ActiveDocumentTests : CodeFixVerifier<ActiveDocumentRule, Rh
         """,
         FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
         ExpectedDiagnostics = {
-            Diagnostic().WithLocation(0).WithArguments("RhinoApp.RunScript", "doc"),
-            Diagnostic().WithLocation(1).WithArguments("SweepOneRail.PerformSweep", "doc"),
+            Diagnostic().WithLocation(0).WithArguments("RhinoApp.RunScript", "doc", "use `doc`"),
+            Diagnostic().WithLocation(1).WithArguments("SweepOneRail.PerformSweep", "doc", "set `AngleToleranceRadians` from the tolerances of `doc`"),
         },
     }.RunAsync(TestContext.Current.CancellationToken);
 

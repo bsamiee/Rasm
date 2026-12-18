@@ -1,7 +1,5 @@
 using System.Collections.Concurrent;
-using System.Collections.Frozen;
 using System.Collections.Immutable;
-using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -22,7 +20,7 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
     internal override GeneratedCodeAnalysisFlags GeneratedCodeAnalysis => GeneratedCodeAnalysisFlags.Analyze;
 
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        Folds folds = host.Table(static held => new Folds(held));
+        Folds folds = host.Table(held => new Folds(held, held.Compilation.GetEntryPoint(token)));
         ConcurrentDictionary<INamedTypeSymbol, ConcurrentQueue<(ISymbol Member, IOperation? Read, ISymbol Reader)>> sightings = new(SymbolEqualityComparer.Default);
         return [new AnalyzerAction.SymbolStart(scope => Scoped(scope, folds, sightings)), new AnalyzerAction.CompilationEnd(() => new Assembled(folds))];
     }
@@ -32,9 +30,10 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
     private static void Scoped(
         SymbolStartAnalysisContext scope, Folds folds, ConcurrentDictionary<INamedTypeSymbol, ConcurrentQueue<(ISymbol Member, IOperation? Read, ISymbol Reader)>> sightings) {
         INamedTypeSymbol type = (INamedTypeSymbol)scope.Symbol;
-        ImmutableArray<ISymbol> owned = [.. type.GetMembers().Where(Candidate)];
-        ImmutableArray<ISymbol> candidates = [.. owned, .. Containers(type.ContainingType).OfType<INamedTypeSymbol>()
-            .SelectMany(static outer => outer.GetMembers().Where(Candidate))];
+        IEnumerable<ISymbol> Private(INamedTypeSymbol owner)
+            => owner.GetMembers().Where(member => member.DeclaredAccessibility is Accessibility.Private && folds.Eligible(member));
+        ImmutableArray<ISymbol> owned = [.. Private(type)];
+        ImmutableArray<ISymbol> candidates = [.. owned, .. Containers(type.ContainingType).OfType<INamedTypeSymbol>().SelectMany(Private)];
         if (candidates.IsEmpty) return;
 
         scope.RegisterOperationAction(analysis => {
@@ -80,7 +79,6 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
         internal override void End(CompilationAnalysisContext end) {
             CancellationToken token = end.CancellationToken;
             ILookup<ISymbol, Sighting> seen = _seen.ToLookup(static row => row.Member, static row => row.Seen, DeclarationComparer.s_shared);
-            IMethodSymbol? entry = end.Compilation.GetEntryPoint(token);
             bool Pinned(ISymbol member)
                 => member.DeclaringSyntaxReferences.Any(site => folds.Linked(site.SyntaxTree))
                 || seen[member].Any(use => use is not Sighting.Read read || folds.Linked(read.Site.SyntaxTree));
@@ -116,7 +114,7 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
                             && (value is not IDelegateCreationOperation { Target: IMethodReferenceOperation method } || Invoked(use.Access, method)))));
             ImmutableArray<(IMethodSymbol Method, IMethodSymbol Target)> relays = [
                 .. from method in _held.Keys.OfType<IMethodSymbol>()
-                   where folds.Eligible(method, entry) && !Pinned(method)
+                   where folds.Eligible(method) && !Pinned(method)
                    from value in Values(method)
                    from target in Relays(method, value)
                    let reads = Reads(method)
@@ -134,7 +132,7 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
             ISymbol? Reader(ISymbol member) => Lone(member) is [var read] ? read.Reader : null;
             IEnumerable<Diagnostic> folded = (
                 from member in seen.Select(static bucket => bucket.Key)
-                where member.DeclaredAccessibility is not Accessibility.Private && folds.Eligible(member, entry) && !relays.Any(relay => Same(relay.Method, member))
+                where member.DeclaredAccessibility is not Accessibility.Private && folds.Eligible(member) && !relays.Any(relay => Same(relay.Method, member))
                     && !Pinned(member)
                 from read in Lone(member)
                 where !relays.Any(relay => Same(relay.Method, read.Reader)) && !Cyclic(member, Reader)
@@ -177,20 +175,6 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
 
     private static string Title(ISymbol symbol)
         => symbol is IMethodSymbol { MethodKind: MethodKind.Constructor or MethodKind.StaticConstructor } constructor ? constructor.ContainingType.Name : Member(symbol).Name;
-
-    private static bool Candidate(ISymbol symbol)
-        => symbol is { DeclaredAccessibility: Accessibility.Private, IsImplicitlyDeclared: false, ContainingType.IsExtension: false }
-        && symbol.GetAttributes().IsEmpty && symbol switch {
-            IFieldSymbol field => field.IsConst || field is { IsStatic: true, IsReadOnly: true },
-            IPropertySymbol property => property is {
-                IsIndexer: false, SetMethod: null, IsVirtual: false, IsAbstract: false, IsOverride: false, ReturnsByRef: false, ReturnsByRefReadonly: false,
-            } && (property.IsStatic || !property.ContainingType.IsValueType) && !Backed(property),
-            IMethodSymbol method => method is {
-                MethodKind: MethodKind.Ordinary, IsExtern: false, IsVirtual: false, IsAbstract: false, IsOverride: false, IsExtensionMethod: false,
-                IsPartialDefinition: false, PartialDefinitionPart: null, ReturnsByRef: false, ReturnsByRefReadonly: false,
-            } && method.GetReturnTypeAttributes().IsEmpty && method.Parameters.All(Plain) && (method.IsStatic || !method.ContainingType.IsValueType),
-            _ => false,
-        };
 
     private static bool Plain(IParameterSymbol parameter)
         => parameter is { RefKind: RefKind.None, IsParams: false, HasExplicitDefaultValue: false } && parameter.GetAttributes().IsEmpty;
@@ -390,7 +374,7 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
         && bound.TypeArguments.Zip(invocation.TargetMethod.TypeArguments, static (actual, expected) => SymbolEqualityComparer.IncludeNullability.Equals(actual, expected))
             .All(static same => same);
 
-    private static bool Forwarding(IPropertySymbol property, IOperation returned, ImmutableArray<INamedTypeSymbol> cells, CancellationToken token) {
+    private static bool Forwarding(IPropertySymbol property, IOperation returned, ImmutableArray<ISymbol> cells, CancellationToken token) {
         bool Rooted(IOperation value)
             => Chain(value, static held => held switch {
                 IConditionalAccessInstanceOperation conditional
@@ -479,39 +463,32 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
 
     // --- [TABLES]
 
-    private sealed record Folds(CompilationStart Host) {
-        private static readonly ImmutableArray<Type> s_cells = [typeof(Lazy<>), typeof(ThreadLocal<>), typeof(AsyncLocal<>), typeof(StrongBox<>)];
-
-        private static readonly ImmutableArray<string> s_channels = ["T:System.Threading.Channels.Channel`1", "T:System.Threading.Channels.Channel`2"];
-
-        private static readonly ImmutableArray<Type> s_sets = [typeof(HashSet<>), typeof(FrozenSet<>), typeof(ImmutableHashSet<>)];
-
-        private static readonly ImmutableArray<Type> s_callers = [typeof(CallerMemberNameAttribute), typeof(CallerLineNumberAttribute), typeof(CallerFilePathAttribute)];
-
-        internal ImmutableArray<INamedTypeSymbol> Cells { get; } = [
-            .. s_cells.Select(Host.Type).OfType<INamedTypeSymbol>(),
-            .. Host.Members(s_channels).OfType<INamedTypeSymbol>(),
+    private sealed record Folds(CompilationStart Host, IMethodSymbol? Entry) {
+        internal ImmutableArray<ISymbol> Cells { get; } = [
+            .. Host.Members(
+                "T:System.Lazy`1", "T:System.Threading.ThreadLocal`1", "T:System.Threading.AsyncLocal`1", "T:System.Runtime.CompilerServices.StrongBox`1",
+                "T:System.Threading.Channels.Channel`1", "T:System.Threading.Channels.Channel`2"),
             .. Host.Table(static held => new LanguageExtSymbols(held)).Atoms,
         ];
 
-        internal ImmutableArray<INamedTypeSymbol> Sets { get; } = [.. s_sets.Select(Host.Type).OfType<INamedTypeSymbol>()];
+        internal ImmutableArray<ISymbol> Sets { get; } = Host.Members(
+            "T:System.Collections.Generic.HashSet`1", "T:System.Collections.Frozen.FrozenSet`1", "T:System.Collections.Immutable.ImmutableHashSet`1");
 
-        internal ImmutableArray<IMethodSymbol> Contains { get; } = [
-            .. s_sets.Append(typeof(ICollection<>)).Select(Host.Type).Append(Host.Type(id: "T:System.Collections.Generic.IReadOnlySet`1"))
-                .SelectMany(static owner => Members(owner, nameof(ICollection<>.Contains))),
-            .. new[] { Host.Type(typeof(Enumerable)), Host.Type(id: "T:System.MemoryExtensions") }
-                .SelectMany(static owner => Members(owner, nameof(Enumerable.Contains))).Where(static method => method.Parameters.Length is 2),
-        ];
+        internal ImmutableArray<ISymbol> Contains { get; } = Host.Members(
+            "O:System.Collections.Generic.HashSet`1.Contains", "O:System.Collections.Frozen.FrozenSet`1.Contains", "O:System.Collections.Immutable.ImmutableHashSet`1.Contains",
+            "O:System.Collections.Generic.ICollection`1.Contains", "O:System.Collections.Generic.IReadOnlySet`1.Contains",
+            "M:System.Linq.Enumerable.Contains``1(System.Collections.Generic.IEnumerable{``0},``0)",
+            "M:System.MemoryExtensions.Contains``1(System.Span{``0},``0)", "M:System.MemoryExtensions.Contains``1(System.ReadOnlySpan{``0},``0)");
 
-        internal ImmutableArray<IMethodSymbol> Factories { get; } = [
-            .. Members(Host.Type(typeof(FrozenSet)), nameof(FrozenSet.ToFrozenSet)),
-            .. Members(Host.Type(typeof(ImmutableHashSet)), nameof(ImmutableHashSet.ToImmutableHashSet)),
-            .. Members(Host.Type(typeof(Enumerable)), "ToHashSet", nameof(Enumerable.ToArray)),
-        ];
+        internal ImmutableArray<ISymbol> Factories { get; } = Host.Members(
+            "O:System.Collections.Frozen.FrozenSet.ToFrozenSet", "O:System.Collections.Immutable.ImmutableHashSet.ToImmutableHashSet",
+            "O:System.Linq.Enumerable.ToHashSet", "O:System.Linq.Enumerable.ToArray");
 
-        internal INamedTypeSymbol? Captioned { get; } = Host.Type(typeof(CallerArgumentExpressionAttribute));
+        internal INamedTypeSymbol? Captioned { get; } = Host.Type(id: "T:System.Runtime.CompilerServices.CallerArgumentExpressionAttribute");
 
-        internal ImmutableArray<INamedTypeSymbol> Callers { get; } = [.. s_callers.Select(Host.Type).OfType<INamedTypeSymbol>()];
+        internal ImmutableArray<ISymbol> Callers { get; } = Host.Members(
+            "T:System.Runtime.CompilerServices.CallerMemberNameAttribute", "T:System.Runtime.CompilerServices.CallerLineNumberAttribute",
+            "T:System.Runtime.CompilerServices.CallerFilePathAttribute");
 
         internal bool Closed { get; } = !HasFriendAssembly(Host);
 
@@ -521,24 +498,23 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
             => Containers(symbol).TakeWhile(static held => held is not INamespaceSymbol).Any(held => held.DeclaredAccessibility is Accessibility.Private
                 || (Closed && held.DeclaredAccessibility is Accessibility.Internal or Accessibility.ProtectedAndInternal));
 
-        internal bool Eligible(ISymbol symbol, IMethodSymbol? entry)
+        internal bool Eligible(ISymbol symbol)
             => symbol is {
-                IsImplicitlyDeclared: false, IsVirtual: false, IsAbstract: false, IsOverride: false,
-                ContainingType: { IsExtension: false, IsAnonymousType: false, TypeKind: not TypeKind.Enum },
+                IsImplicitlyDeclared: false, IsExtern: false, IsVirtual: false, IsAbstract: false, IsOverride: false,
+                ContainingType: { IsExtension: false, IsAnonymousType: false, TypeKind: not TypeKind.Enum } owner,
             }
-            && symbol.GetAttributes().IsEmpty && Hidden(symbol) && !Contracted(symbol)
-            && symbol switch {
+            && (symbol.IsStatic || !owner.IsValueType) && symbol.GetAttributes().IsEmpty && Hidden(symbol) && symbol switch {
                 IFieldSymbol field => field.IsConst || field is { IsStatic: true, IsReadOnly: true },
                 IPropertySymbol property => property is {
-                    IsIndexer: false, SetMethod: null, IsPartialDefinition: false, PartialDefinitionPart: null, ExplicitInterfaceImplementations.IsEmpty: true,
-                }
-                    && !Backed(property),
-                IMethodSymbol method => method is {
-                    MethodKind: MethodKind.Ordinary, IsExtensionMethod: false, IsPartialDefinition: false, PartialDefinitionPart: null,
+                    IsIndexer: false, SetMethod: null, ReturnsByRef: false, ReturnsByRefReadonly: false, IsPartialDefinition: false, PartialDefinitionPart: null,
                     ExplicitInterfaceImplementations.IsEmpty: true,
-                } && method.Parameters.All(Plain) && !Same(method, entry),
+                } && !Backed(property),
+                IMethodSymbol method => method is {
+                    MethodKind: MethodKind.Ordinary, IsExtensionMethod: false, ReturnsByRef: false, ReturnsByRefReadonly: false,
+                    IsPartialDefinition: false, PartialDefinitionPart: null,
+                } && method.GetReturnTypeAttributes().IsEmpty && method.Parameters.All(Plain) && !Same(method, Entry),
                 _ => false,
-            };
+            } && !Contracted(symbol);
 
         internal bool Linked(SyntaxTree tree)
             => Host.Options.AnalyzerConfigOptionsProvider.GetOptions(tree).TryGetValue(key: "build_metadata.Compile.Link", out string? link) && !string.IsNullOrEmpty(link);

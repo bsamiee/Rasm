@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
@@ -21,9 +22,54 @@ public sealed class UncommittedChangeRule() : CompilationStartAnalyzer(Descripto
         INamedTypeSymbol? guid = host.Type(typeof(Guid));
         ISymbol? documentOf = host.Members("P:Rhino.DocObjects.RhinoObject.Document").FirstOrDefault();
         ISymbol? privateCopy = host.Members("M:Rhino.Runtime.CommonObject.EnsurePrivateCopy").FirstOrDefault();
+        INamedTypeSymbol? texture = host.Type("T:Rhino.DocObjects.Texture");
+        INamespaceSymbol? lists = host.Type("T:Rhino.Geometry.Collections.MeshVertexList")?.ContainingNamespace;
         ImmutableArray<ISymbol> effects = [
             .. sdk.GeometryEdits.Concat(sdk.AttributeEdits).Where(member => !Overridden(member).Any(held => Among(held, immediate))),
+            .. host.Members("O:Rhino.DocObjects.Texture.SetAlphaBlendValues", "O:Rhino.DocObjects.Texture.SetRGBBlendValues"),
         ];
+        ConcurrentDictionary<IMethodSymbol, bool> commits = new(DeclarationComparer.s_shared);
+
+        static IOperation? Element(IOperation held)
+            => held switch {
+                IArrayElementReferenceOperation array => array.ArrayReference,
+                IVariableDeclaratorOperation { Parent: IForEachLoopOperation loop } => loop.Collection,
+                _ => null,
+            };
+
+        bool Listed(ITypeSymbol? type) => Same(type?.ContainingNamespace, lists);
+
+        IOperation? Shape(IOperation held)
+            => held is IPropertyReferenceOperation { Instance: { } owner } part && (Listed(part.Type) || Listed(owner.Type)) ? owner : Element(held);
+
+        bool Commits(IMethodSymbol method, CancellationToken cancellation) {
+            return commits.GetOrAdd(method, held => Reached<IMethodSymbol>([held], called => Called(called).Where(IsInSource), DeclarationComparer.s_shared)
+                .Any(called => called is { IsAbstract: true } or { IsVirtual: true } || Called(called).Any(next => Overridden(next).Any(commit => Among(commit, sdk.Commits)))));
+
+            IEnumerable<IMethodSymbol> Called(IMethodSymbol held)
+                => (held.PartialImplementationPart ?? held).DeclaringSyntaxReferences
+                    .SelectMany(declared => host.Operation(declared.GetSyntax(cancellation), cancellation)?.Descendants() ?? [])
+                    .Select(Target).OfType<IMethodSymbol>();
+        }
+
+        static bool Elsewhere(IOperation found, Func<IOperation, bool> settles)
+            => Ancestor<IOperation>(found, static held => held is IAnonymousFunctionOperation or ILocalFunctionOperation) is { Syntax.Span: var function }
+            && Root(found).Descendants().Any(held => !function.Contains(held.Syntax.Span) && settles(held));
+
+        Diagnostic? Copied(DataFlow flow, IOperation found, ISymbol member, IOperation edited) {
+            ImmutableArray<IOperation> origins = flow.ReachingDefinitions(edited, Element);
+            ImmutableArray<ISymbol> stores = [
+                .. from origin in origins
+                   from store in Target(origin) is { } giver && sdk.TextureStores.TryGetValue(Declaration(giver), out ImmutableArray<ISymbol> writes) ? writes.Take(1) : []
+                   select store,
+            ];
+            bool Read(IOperation held)
+                => (Variable(held) is not null || held is IArrayElementReferenceOperation)
+                && flow.ReachingDefinitions(held, Element).Any(origin => origins.Any(source => source.Syntax == origin.Syntax));
+            bool Leaves(IOperation held) => Handed(held, Read);
+            return stores is [var remedy, ..] && stores.Length == origins.Length && flow.Exits(found, Leaves) && !Elsewhere(found, Leaves)
+                ? Diagnostic.Create(Descriptors.UncommittedChange, found.Syntax.GetLocation(), Label(member), edited.Syntax, Label(remedy)) : null;
+        }
 
         void Find(IOperation found, OperationAnalysisContext analysis) {
             (IOperation? edited, ISymbol? member, IOperation? assigned) = found switch {
@@ -32,11 +78,17 @@ public sealed class UncommittedChangeRule() : CompilationStartAnalyzer(Descripto
                 IIncrementOrDecrementOperation { Target: IMemberReferenceOperation write } => (write.Instance, write.Member, null),
                 _ => (null, null, null),
             };
-            if (edited is null || member is null || (!Among(member, sdk.ObjectStates) && !Bases(edited.Type).Any(type => Among(type, holders)))) return;
+            if (edited is null || member is null
+                || (!Among(member, sdk.ObjectStates) && !Listed(edited.Type) && !Bases(edited.Type).Any(type => Among(type, holders) || Same(type, texture)))) return;
 
             DataFlow flow = host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken);
+            if (Same(edited.Type, texture)) {
+                if (Copied(flow, found, member, edited) is { } lost) analysis.ReportDiagnostic(lost);
+                return;
+            }
+
             (IOperation? changed, ISymbol? state, IOperation? payload) = Among(member, sdk.ObjectStates) ? (edited, member, assigned)
-                : flow.ReachingDefinitions(edited) is [IPropertyReferenceOperation { Property: var stateProperty, Instance: { } objectOwner } stateRead]
+                : flow.ReachingDefinitions(edited, Shape) is [IPropertyReferenceOperation { Property: var stateProperty, Instance: { } objectOwner } stateRead]
                     && Among(stateProperty, sdk.ObjectStates)
                     ? (objectOwner, stateProperty, stateRead) : default;
             if (changed is null || state is null
@@ -44,11 +96,7 @@ public sealed class UncommittedChangeRule() : CompilationStartAnalyzer(Descripto
                     && !flow.Before(found, step => step is IInvocationOperation { TargetMethod: var method, Instance: { } receiver }
                         && Overridden(method).Any(held => Same(held, privateCopy))
                         && flow.ReachingDefinitions(receiver) is [var copy] && copy.Syntax == payload.Syntax).FromEntry)
-                || flow.ReachingDefinitions(changed, static held => held switch {
-                    IArrayElementReferenceOperation array => array.ArrayReference,
-                    IVariableDeclaratorOperation { Parent: IForEachLoopOperation loop } => loop.Collection,
-                    _ => null,
-                }) is not { IsEmpty: false } origins
+                || flow.ReachingDefinitions(changed, Element) is not { IsEmpty: false } origins
                 || !origins.All(origin => Target(origin) is { } giver && (Among(giver, sdk.ObjectGivers) || Same(giver.ContainingType, table)))) return;
 
             ImmutableArray<object> identity = flow.Identity(changed);
@@ -70,8 +118,12 @@ public sealed class UncommittedChangeRule() : CompilationStartAnalyzer(Descripto
                             ? Object(next)
                             : arguments.FirstOrDefault(argument => Same(argument.Parameter?.Type, sdk.Document)) is { Value: var document } && Owns(document)
                                 && arguments.FirstOrDefault(argument => Same(argument.Parameter?.Type, guid)) is { Value: var key } && Object(key),
-                    _ => DataFlow.SameIdentity(flow.Identity(origin), identity),
+                    _ => DataFlow.SameIdentity(flow.Identity(origin), identity) || Keyed(origin),
                 };
+            bool Keyed(IOperation key)
+                => Same(key.Type, guid) && flow.Identity(key) is { IsEmpty: false } sought
+                && origins.All(origin => origin is IInvocationOperation find && Among(find.TargetMethod, sdk.ObjectFinds)
+                    && Argument(find, 0) is { } finding && DataFlow.SameIdentity(flow.Identity(finding), sought));
             bool Persists(IOperation held)
                 => held is IInvocationOperation { TargetMethod: var method, Instance: { } receiver } call && Overridden(method).Any(commit => Among(commit, sdk.Commits))
                 && (method.Parameters.IsEmpty ? Object(receiver)
@@ -79,8 +131,23 @@ public sealed class UncommittedChangeRule() : CompilationStartAnalyzer(Descripto
                         && Owns(document) && Argument(call, 0) is { } key && Object(key)
                         && Argument(call, 1) is { } replacement && Typed(state) is INamedTypeSymbol type && Derives(method.Parameters[1].Type, type) && !value.IsEmpty
                         && DataFlow.SameIdentity(flow.Identity(replacement), value));
-            if (!identity.IsEmpty && flow.Escapes(found, Persists))
-                analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.UncommittedChange, found.Syntax.GetLocation(), Label(member), changed.Syntax));
+            bool Ours(IOperation held) => Object(held) || DataFlow.SameIdentity(flow.Identity(held), value);
+            bool Given(IMethodSymbol method, ImmutableArray<IArgumentOperation> arguments)
+                => !InAssemblyOf(method, sdk.RhinoObject)
+                && (IsInSource(method)
+                    ? (method.MethodKind is MethodKind.LocalFunction || arguments.Any(argument => Ours(argument.Value))) && Commits(method, analysis.CancellationToken)
+                    : arguments.Any(argument => InAssemblyOf(argument.Parameter?.Type, sdk.RhinoObject) && Ours(argument.Value)));
+            bool Settles(IOperation held)
+                => held switch {
+                    IAnonymousFunctionOperation function => function.Body.Descendants().Any(Settles),
+                    IInvocationOperation call => Persists(call) || Given(call.TargetMethod, call.Arguments),
+                    IObjectCreationOperation { Constructor: { } made, Arguments: var arguments }
+                        => !InAssemblyOf(made, sdk.RhinoObject) && arguments.Any(argument => Ours(argument.Value)),
+                    _ => Variable(held) is not null && Consumer(held) is not IArgumentOperation && Handed(held, Ours),
+                };
+            if (!identity.IsEmpty && flow.Escapes(found, Settles) && !Elsewhere(found, Settles))
+                analysis.ReportDiagnostic(Diagnostic.Create(
+                    Descriptors.UncommittedChange, found.Syntax.GetLocation(), Label(member), changed.Syntax, Label(sdk.Commits[0])));
         }
 
         return sdk.ObjectStates.IsEmpty || sdk.Commits.IsEmpty ? [] : [

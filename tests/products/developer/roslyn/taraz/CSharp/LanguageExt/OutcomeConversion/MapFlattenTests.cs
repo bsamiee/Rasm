@@ -76,7 +76,7 @@ public sealed class MapFlattenTests : CodeFixVerifier<MapFlattenRule, CSharpCode
 
             internal static class Cache {
                 internal static Option<int> Miss(Option<string> key) =>
-                    {|TRZ1012:key.Map<Option<int>>(static _ => default).Flatten()|};
+                    key.Map<Option<int>>(static _ => default).Flatten();
             }
             """,
             FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },

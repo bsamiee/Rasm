@@ -1,6 +1,5 @@
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
@@ -11,8 +10,6 @@ namespace Taraz.CSharp.Mapperly;
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class RedundantMemberMappingRule() : CompilationStartAnalyzer(Descriptors.RedundantMemberMapping) {
-    internal override GeneratedCodeAnalysisFlags GeneratedCodeAnalysis => GeneratedCodeAnalysisFlags.Analyze;
-
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         MapperlySymbols mappers = host.Table(static held => new MapperlySymbols(held));
         INamedTypeSymbol? obsolete = host.Type(typeof(ObsoleteAttribute));
@@ -29,43 +26,45 @@ public sealed class RedundantMemberMappingRule() : CompilationStartAnalyzer(Desc
                 || (!string.Equals(member.Name, output, StringComparison.Ordinal)
                     && !output.StartsWith(member.Name + "_", StringComparison.Ordinal)
                     && !input.StartsWith(member.Name, StringComparison.Ordinal)));
-        return [
-            new AnalyzerAction.Operation([OperationKind.Attribute], (operation, analysis) => {
-                if (operation is IAttributeOperation {
-                        Syntax: AttributeSyntax { Parent.Parent: MethodDeclarationSyntax method } written, SemanticModel: { } model,
-                        Operation: IObjectCreationOperation { Constructor.ContainingType: var attribute, Initializer: null, Arguments: [var first, var second] },
-                    }
-                    && Same(attribute, mappers.Property)
-                    && (first.Parameter?.Ordinal is 0 ? (first.Value, second.Value) : (second.Value, first.Value)) is
-                        ({ ConstantValue.Value: string fromName } left, { ConstantValue.Value: string toName } right)
-                    && model.GetDeclaredSymbol(method, analysis.CancellationToken) is IMethodSymbol {
-                        IsPartialDefinition: true, IsGenericMethod: false,
-                        ContainingType: var owner, Parameters: [{ RefKind: RefKind.None, Type: INamedTypeSymbol source }],
-                        ReturnType: INamedTypeSymbol target,
-                    } symbol
-                    && mappers.Mapper(owner) is { } mapper
-                    && source.BaseType?.SpecialType is SpecialType.System_Object or SpecialType.System_ValueType
-                    && target.BaseType?.SpecialType is SpecialType.System_Object or SpecialType.System_ValueType
-                    && target.InstanceConstructors is [{ Parameters.IsEmpty: true }]
-                    && !Same(source, target)
-                    && Marked(symbol, mappers.Include) is null
-                    && !mappers.Widened(mapper)
-                    && mappers.Naming(mapper) is var strategy
-                    && (Same(strategy, mappers.CaseInsensitive) ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal) is var comparer
-                    && (comparer.Equals(fromName, toName) || Snake(source, fromName, toName, strategy))
-                    && !symbol.GetAttributes().Any(other => other.ConstructorArguments is [{ Value: string ignored }, ..]
-                        && ((Same(other.AttributeClass, mappers.IgnoreSource) && comparer.Equals(ignored, fromName))
-                            || (Same(other.AttributeClass, mappers.IgnoreTarget) && comparer.Equals(ignored, toName))))
-                    && MemberOf(source, fromName, comparer) is { } input
-                    && input is IFieldSymbol { DeclaredAccessibility: Accessibility.Public }
-                        or IPropertySymbol { GetMethod.DeclaredAccessibility: Accessibility.Public }
-                    && MemberOf(target, toName, StringComparer.Ordinal) is { } output
-                    && output is IFieldSymbol { IsReadOnly: false, DeclaredAccessibility: Accessibility.Public }
-                        or IPropertySymbol { SetMethod.DeclaredAccessibility: Accessibility.Public }
-                    && string.Equals(input.Name, fromName, StringComparison.Ordinal)
-                    && Names(left, input) && Names(right, output))
-                    analysis.ReportDiagnostic(Descriptors.RedundantMemberMapping.With(
-                        written.GetLocation(), model, [Edits.Remove(written, analysis.CancellationToken)], analysis.CancellationToken, fromName, toName));
+        return !mappers.Present ? [] : [
+            new AnalyzerAction.Symbol([SymbolKind.NamedType], (symbol, analysis) => {
+                foreach ((IMethodSymbol mapping, AttributeData mark) in
+                    from method in mappers.Mapper(symbol) is null ? [] : ((INamedTypeSymbol)symbol).GetMembers().OfType<IMethodSymbol>()
+                    where method is { IsPartialDefinition: true, IsGenericMethod: false } && Marked(method, mappers.Include) is null
+                    from attribute in method.GetAttributes()
+                    where Same(attribute.AttributeClass, mappers.Property) && attribute.NamedArguments.IsEmpty
+                    select (method, attribute))
+                    if (mark.ApplicationSyntaxReference?.GetSyntax(analysis.CancellationToken) is AttributeSyntax written
+                        && host.Operation(written, analysis.CancellationToken) is IAttributeOperation {
+                            SemanticModel: { } model, Operation: IObjectCreationOperation { Arguments: [var first, var second] },
+                        }
+                        && (first.Parameter?.Ordinal is 0 ? (first.Value, second.Value) : (second.Value, first.Value)) is
+                            ({ ConstantValue.Value: string fromName } left, { ConstantValue.Value: string toName } right)
+                        && mapping is { Parameters: [{ RefKind: RefKind.None, Type: INamedTypeSymbol source }], ReturnType: INamedTypeSymbol target }
+                        && mappers.Mapper(symbol) is { } mapper
+                        && source.BaseType?.SpecialType is SpecialType.System_Object or SpecialType.System_ValueType
+                        && target.BaseType?.SpecialType is SpecialType.System_Object or SpecialType.System_ValueType
+                        && !Same(source, target)
+                        && !mappers.Widened(mapper)
+                        && mappers.Naming(mapper) is var strategy
+                        && target.InstanceConstructors.Where(static made => made.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal)
+                            .SelectMany(static made => made.Parameters).ToImmutableArray() is var parameters
+                        && (Same(strategy, mappers.CaseInsensitive) ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal) is var comparer
+                        && (comparer.Equals(fromName, toName) || (parameters.IsEmpty && Snake(source, fromName, toName, strategy)))
+                        && !mapping.GetAttributes().Any(other => other.ConstructorArguments is [{ Value: string ignored }, ..]
+                            && ((Same(other.AttributeClass, mappers.IgnoreSource) && comparer.Equals(ignored, fromName))
+                                || (Same(other.AttributeClass, mappers.IgnoreTarget) && comparer.Equals(ignored, toName))))
+                        && MemberOf(source, fromName, parameters.IsEmpty ? comparer : StringComparer.OrdinalIgnoreCase) is { } input
+                        && input is IFieldSymbol { DeclaredAccessibility: Accessibility.Public }
+                            or IPropertySymbol { GetMethod.DeclaredAccessibility: Accessibility.Public }
+                        && MemberOf(target, toName, parameters.IsEmpty ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase) is { } output
+                        && (output is IFieldSymbol { IsReadOnly: false, DeclaredAccessibility: Accessibility.Public }
+                                or IPropertySymbol { SetMethod.DeclaredAccessibility: Accessibility.Public }
+                            || parameters.Any(parameter => string.Equals(parameter.Name, toName, StringComparison.OrdinalIgnoreCase)))
+                        && string.Equals(input.Name, fromName, StringComparison.Ordinal) && string.Equals(output.Name, toName, StringComparison.Ordinal)
+                        && Names(left, input) && Names(right, output))
+                        analysis.ReportDiagnostic(Descriptors.RedundantMemberMapping.With(
+                            written.GetLocation(), model, [Edits.Remove(written, analysis.CancellationToken)], analysis.CancellationToken, fromName, toName));
             }),
         ];
     }

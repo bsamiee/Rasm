@@ -1,6 +1,6 @@
 # [TRZ2044]
 
-Static Rhino document events skip headless documents. A handler waiting for a particular headless document will never receive a matching event. Use an event watcher with headless delivery enabled and dispose it when the subscription ends.
+Static Rhino document events skip headless documents. Work that a handler runs after proving the event document equal to a headless one never runs, whatever else the condition tests. Use an event watcher with headless delivery enabled and dispose it when the subscription ends.
 
 ## [01]-[REPORTS]
 

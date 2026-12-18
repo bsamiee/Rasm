@@ -78,7 +78,7 @@ public sealed class EnumScanRule() : CompilationStartAnalyzer(Descriptors.EnumSc
                     => [Edits.Replace(call.Syntax, $"{find}({key}, out _)")],
                 _ => [],
             };
-        return [
+        return !generated.Present ? [] : [
             new AnalyzerAction.MemberReference([.. scans.Required, .. scans.Present, .. scans.Optional], (operation, analysis) => {
                 if (operation is IInvocationOperation call && !Quoted(call, host) && Receiver(call) is { } receiver
                     && (Stripped(receiver) is IInvocationOperation { TargetMethod: var filter } filtered && Among(filter, scans.Filters)

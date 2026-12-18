@@ -71,9 +71,6 @@ internal sealed class CallGraph(CompilationStart host) {
 
     internal IEnumerable<IMethodSymbol> Targets(IOperation value, OperationAnalysisContext analysis)
         => Stripped(value) switch {
-            IConditionalAccessInstanceOperation tested
-                when Ancestor<IConditionalAccessOperation>(tested, static _ => true) is { Operation: var receiver }
-                => Targets(receiver, analysis),
             var held when Handled(held) is { } body => [body],
             var held => host.Flow(held, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(held).Select(Handled).OfType<IMethodSymbol>(),
         };
@@ -108,7 +105,7 @@ internal sealed class CallGraph(CompilationStart host) {
 
     private static ImmutableArray<ISymbol> Bodies(IMethodSymbol method) => IsInSource(method) && FixedDispatch(method) ? [Node(method)] : [];
 
-    private IEnumerable<Edge> Leaving(ISymbol body, Func<ISymbol, bool> stops, Func<Edge, bool>? skip)
+    internal IEnumerable<Edge> Leaving(ISymbol body, Func<ISymbol, bool> stops, Func<Edge, bool>? skip)
         => stops(body)
             ? []
             : Edges[body].Concat(body is IMethodSymbol { MethodKind: MethodKind.Constructor, ContainingType: var made } ? Edges[Node(made)] : [])

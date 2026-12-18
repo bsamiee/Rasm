@@ -2,7 +2,7 @@
 
 Suppresses `CA1508` on switch arms over a union.
 
-`union` switches test the value a union holds. Dataflow analysis follows the union itself and reads each arm as always matching.
+Arms testing a union read the value it holds. Dataflow analysis follows the union itself and reads the arm as always matching. Tuple arms qualify when they test a union element.
 
 ## [01]-[SUPPRESSES]
 

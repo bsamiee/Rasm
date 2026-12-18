@@ -47,10 +47,11 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
     internal (ImmutableArray<IOperation> Nearest, bool FromEntry) Before(IOperation use, Func<IOperation, bool> matches)
         => new Reaching(Holding(use)._graph, held => matches(held) ? [matches] : [], token).Arriving(use, matches);
 
-    internal bool Reaches(IOperation start, IOperation use, Func<IOperation, bool> stops) {
+    internal bool Reaches(IOperation start, IOperation use, Func<IOperation, bool> stops, Func<IOperation, bool, bool>? rejected = null) {
         DataFlow scope = Holding(start);
         ImmutableArray<Place> sites = [.. scope._graph.Located(use)];
-        return scope.Forward(start, along: null, stops, (_, edge) => edge.Condition is not { } condition || !scope.Contradicted(start, condition, edge.Outcome))
+        return scope.Forward(start, along: null, stops, (_, edge) => edge.Condition is not { } condition
+                || !(scope.Contradicted(start, condition, edge.Outcome) || (rejected is not null && scope.Proved(condition, edge.Outcome, rejected))))
             .Any(run => sites.Any(site => site.Block == run.Step.Block && site.Index >= run.Index && site.Index <= run.Index + run.Length));
     }
 
@@ -72,8 +73,8 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
             ? Ancestor<IObjectCreationOperation>(assignment, static _ => true)?.Syntax == made.Syntax
             : instance is not null && ReachingDefinitions(instance).Any(origin => origin.Syntax == made.Syntax));
 
-    internal bool Exits(IOperation open, Func<IOperation, bool> closes, Func<IOperation, bool>? nests = null)
-        => Left(open, closes, nests).Any(static step => step.Within != s_unwound);
+    internal bool Exits(IOperation open, Func<IOperation, bool> closes, Func<IOperation, bool>? nests = null, Func<IOperation, bool, bool>? rejected = null)
+        => Left(open, closes, nests, rejected).Any(static step => step.Within != s_unwound);
 
     internal DataFlow Holding(IOperation operation)
         => _graph.Laid.Places.Contains(operation) ? this
@@ -156,7 +157,11 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
             IConditionalOperation { WhenTrue: var chosen, WhenFalse: { } otherwise } => Through(chosen, otherwise),
             ISwitchExpressionOperation { Arms: var arms }
                 => Through([.. arms.Where(static arm => arm.Guard?.ConstantValue is not { HasValue: true, Value: false }).Select(static arm => arm.Value)]),
-            IPatternOperation pattern when Tested(pattern) is { } tested => Through(tested),
+            IPatternOperation pattern when Examined(pattern) is { } tested => Through(tested),
+            IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.PatternInput } when Stripped(held) is var tested && tested != held => Through(tested),
+            IConditionalAccessInstanceOperation
+                when Ancestor<IConditionalAccessOperation>(held, access => access.WhenNotNull.DescendantsAndSelf().Contains(held)) is { Operation: var receiver }
+                => Through(receiver),
             IFlowCaptureReferenceOperation => Through([.. Definitions(held).OfType<IFlowCaptureOperation>().Select(capture => _graph.Source.Original(capture.Value))]),
             IArgumentOperation { Parameter.RefKind: RefKind.Ref, Value: var passed } => Through(passed).Concat(Ended()),
             _ when Variable(held) is { } variable && Incoming(held, variable) is ( { IsEmpty: false } writes, var open)
@@ -174,15 +179,6 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
             (ITupleOperation { Elements: var targets }, ITupleOperation { Elements: var values }) when targets.Length == values.Length
                 => targets.Zip(values, (left, right) => Paired(left, right, variable)).FirstOrDefault(static found => found is not null),
             _ => Same(Variable(target), variable) ? value : null,
-        };
-
-    private static IOperation? Tested(IPatternOperation pattern)
-        => Chain<IOperation>(pattern, static held => held.Parent is IBinaryPatternOperation or INegatedPatternOperation ? held.Parent : null).Last().Parent switch {
-            IIsPatternOperation test => test.Value,
-            ISwitchExpressionArmOperation { Parent: ISwitchExpressionOperation choice } => choice.Value,
-            IPatternCaseClauseOperation { Parent: ISwitchCaseOperation { Parent: ISwitchOperation choice } } => choice.Value,
-            IPropertySubpatternOperation part => part.Member,
-            _ => null,
         };
 
     // --- [PATHS]
@@ -243,13 +239,23 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
                 LeftOperand: { Type.SpecialType: SpecialType.System_Boolean } left, RightOperand: { Type.SpecialType: SpecialType.System_Boolean } right,
             } when (left.ConstantValue.HasValue ? (left, right) : (right, left)) is ( { ConstantValue: { HasValue: true, Value: bool said } }, var tested)
                 => Proved(tested, outcome == said == (compared is BinaryOperatorKind.Equals), proves),
-            IIsPatternOperation { Value: { Type.SpecialType: SpecialType.System_Boolean } tested, Pattern: var pattern }
-                when Chain(pattern, static item => (item as INegatedPatternOperation)?.Pattern).ToImmutableArray()
-                    is [.., IConstantPatternOperation { Value.ConstantValue: { HasValue: true, Value: bool said } }] patterns
-                => Proved(tested, outcome == said == (patterns.Length % 2 is 1), proves),
+            IIsPatternOperation { Pattern: var pattern } => Held(pattern, outcome, proves),
             { } held when Variable(held) is not null
                 => ReachingDefinitions(held).RemoveAll(origin => origin.ConstantValue is { HasValue: true, Value: bool known } && known != outcome) is { IsEmpty: false } origins
                     && origins.All(origin => origin.Syntax.Span.End <= held.Syntax.SpanStart && Proved(origin, outcome, proves)),
+            _ => false,
+        };
+
+    private bool Held(IPatternOperation pattern, bool outcome, Func<IOperation, bool, bool> proves)
+        => proves(pattern, outcome) || pattern switch {
+            INegatedPatternOperation { Pattern: var negated } => Held(negated, !outcome, proves),
+            IBinaryPatternOperation { OperatorKind: var joined, LeftPattern: var left, RightPattern: var right } => outcome == (joined is BinaryOperatorKind.And)
+                ? Held(left, outcome, proves) || Held(right, outcome, proves)
+                : Held(left, outcome, proves) && Held(right, outcome, proves),
+            IRecursivePatternOperation { DeconstructionSubpatterns: var positions, PropertySubpatterns: var parts }
+                => outcome && positions.Concat(parts.Select(static part => part.Pattern)).Any(part => Held(part, outcome, proves)),
+            IConstantPatternOperation { Value.ConstantValue: { HasValue: true, Value: bool said } }
+                => Examined(pattern) is { Type.SpecialType: SpecialType.System_Boolean } tested && Proved(tested, outcome == said, proves),
             _ => false,
         };
 
@@ -266,17 +272,15 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
             ISimpleAssignmentOperation { Target: ILocalReferenceOperation or IParameterReferenceOperation } assignment
                 when assignment.Value == value || Stripped(assignment.Value) == value
                 => Reads(assignment),
+            IConversionOperation { OperatorMethod: null, Conversion: { IsIdentity: true } or { IsReference: true } } converted => [converted],
             _ when value is IArgumentOperation { Parameter.RefKind: RefKind.Out } => Reads(value),
             _ => [],
         });
 
-    internal bool SameOrigin(IOperation? first, IOperation? second, Func<IPropertySymbol, bool> stable) {
-        static IOperation? ReceiverOf(IOperation held)
-            => held is IConditionalAccessInstanceOperation ? Ancestor<IConditionalAccessOperation>(held, static _ => true)?.Operation : null;
-
-        return (first, second) switch {
+    internal bool SameOrigin(IOperation? first, IOperation? second, Func<IPropertySymbol, bool> stable)
+        => (first, second) switch {
             (null, null) => true,
-            ( { } left, { } right) when (ReachingDefinitions(left, ReceiverOf), ReachingDefinitions(right, ReceiverOf)) is ([var a], [var b]) => (a, b) switch {
+            ( { } left, { } right) when (ReachingDefinitions(left), ReachingDefinitions(right)) is ([var a], [var b]) => (a, b) switch {
                 (IPropertyReferenceOperation { Arguments.IsEmpty: true } x, IPropertyReferenceOperation y) when Same(x.Property, y.Property) && stable(x.Property)
                     => SameOrigin(x.Instance, y.Instance, stable),
                 (IFieldReferenceOperation { Field.IsReadOnly: true } x, IFieldReferenceOperation y) when Same(x.Field, y.Field)
@@ -285,12 +289,11 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
             },
             _ => false,
         };
-    }
 
     internal ImmutableArray<object> Identity(IOperation value)
         => ReachingDefinitions(value) is [var origin]
             ? origin switch {
-                IMemberReferenceOperation { Instance: null or IInstanceReferenceOperation, Member: var member } => [member],
+                IMemberReferenceOperation { Instance: null or IInstanceReferenceOperation { ReferenceKind: not InstanceReferenceKind.PatternInput }, Member: var member } => [member],
                 IMemberReferenceOperation { Instance: { } owner, Member: var member } => Identity(owner) is { IsEmpty: false } held ? held.Add(member) : [],
                 _ => Variable(origin) is { } variable ? [variable] : [origin.Syntax],
             }
@@ -304,12 +307,13 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
 
     // --- [CONDITIONS]
 
-    internal static (IOperation Left, IOperation Right)? Compared(IOperation operation, ISymbol? referenceEquals)
+    internal static (IOperation Left, IOperation Right, bool Equal)? Compared(IOperation operation, ImmutableArray<ISymbol> equalities)
         => Stripped(operation) switch {
-            IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals, LeftOperand: var left, RightOperand: var right }
-                => (left, right),
-            IInvocationOperation call when Same(call.TargetMethod, referenceEquals) && Argument(call, 0) is { } left && Argument(call, 1) is { } right
-                => (left, right),
+            IBinaryOperation { OperatorKind: (BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals) and var kind, LeftOperand: var left, RightOperand: var right }
+                => (left, right, kind is BinaryOperatorKind.Equals),
+            IInvocationOperation call when Fulfills(call.TargetMethod, held => Among(held, equalities))
+                && (call.Instance ?? Argument(call, 0)) is { } left && Argument(call, call.Instance is null ? 1 : 0) is { } right
+                => (left, right, true),
             _ => null,
         };
 

@@ -10,7 +10,8 @@
     </ItemGroup>
 
     <ItemGroup Label="Banned Symbols">
-        <AdditionalFiles Include="$(MSBuildThisFileDirectory)BannedSymbols.txt" />
-        <AdditionalFiles Include="$(MSBuildThisFileDirectory)BannedSymbols.Library.txt" Condition="'$(OutputType)' == 'Library' and '$(TargetExt)' == '.dll'" />
+        <AdditionalFiles Include="$(MSBuildThisFileDirectory)BannedSymbols.txt" Visible="false" />
+        <AdditionalFiles Include="$(MSBuildThisFileDirectory)Arguments.txt" Visible="false" />
+        <AdditionalFiles Include="$(MSBuildThisFileDirectory)BannedSymbols.Library.txt" Visible="false" Condition="'$(OutputType)' == 'Library' and '$(TargetExt)' == '.dll'" />
     </ItemGroup>
 </Project>

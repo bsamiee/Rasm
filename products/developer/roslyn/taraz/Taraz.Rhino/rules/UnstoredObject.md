@@ -7,19 +7,18 @@ Register a constructed host such as `typeof(Offset<int>)`. A generic factory can
 ## [01]-[REPORTS]
 
 ```csharp
-internal sealed class Offset() : Component(Nomen.Empty) {
-    public override void Store(IWriter writer) { }
-}
+internal Offset(IReader reader) : base(Nomen.Empty) { }
+
+public override void Store(IWriter writer) => writer.Integer32("Count", _count);
 ```
 
 ## [02]-[KEEPS]
 
 ```csharp
-internal sealed class Offset : Component {
-    internal Offset() : base(Nomen.Empty) { }
+internal Offset(IReader reader) : base(reader) => _count = reader.Integer32("Count");
 
-    internal Offset(IReader reader) : base(reader) { }
-
-    public override void Store(IWriter writer) => base.Store(writer);
+public override void Store(IWriter writer) {
+    writer.Integer32("Count", _count);
+    base.Store(writer);
 }
 ```

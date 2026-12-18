@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.CSharp.LanguageExt;
@@ -74,7 +76,17 @@ internal sealed class LanguageExtSymbols(CompilationStart host) {
         "O:LanguageExt.Prelude.atomic", "O:LanguageExt.Prelude.atomicIO", "O:LanguageExt.Prelude.snapshot", "O:LanguageExt.Prelude.serial");
 
     internal ImmutableArray<ISymbol> Runs { get; } = host.Members(
-        "O:LanguageExt.IO`1.Run", "O:LanguageExt.IO`1.RunAsync", "O:LanguageExt.IOExtensions.RunSafe", "O:LanguageExt.IOExtensions.RunSafeAsync");
+        "O:LanguageExt.IO`1.Run", "O:LanguageExt.IO`1.RunAsync", "O:LanguageExt.IOExtensions.Run", "O:LanguageExt.IOExtensions.RunAsync",
+        "O:LanguageExt.IOExtensions.RunSafe", "O:LanguageExt.IOExtensions.RunSafeAsync",
+        "O:LanguageExt.EffExtensions.Run", "O:LanguageExt.EffExtensions.RunAsync", "O:LanguageExt.EffExtensions.RunUnsafe", "O:LanguageExt.EffExtensions.RunUnsafeAsync");
+
+    internal ImmutableArray<ISymbol> Environments { get; } = host.Members("O:LanguageExt.EnvIO.New");
+
+    internal ISymbol? Token { get; } = host.Members("F:LanguageExt.EnvIO.Token").FirstOrDefault();
+
+    internal INamedTypeSymbol? Fork { get; } = host.Type("T:LanguageExt.ForkIO`1");
+
+    internal INamedTypeSymbol? Trampoline { get; } = host.Type("T:LanguageExt.Trampoline`1");
 
     internal INamedTypeSymbol? Ref { get; } = host.Type("T:LanguageExt.Ref`1");
 
@@ -93,6 +105,12 @@ internal sealed class LanguageExtSymbols(CompilationStart host) {
     internal ImmutableArray<ISymbol> Failed { get; } = host.Members(
         "P:LanguageExt.Option`1.IsNone", "P:LanguageExt.Fin`1.IsFail", "P:LanguageExt.Either`2.IsLeft", "P:LanguageExt.Validation`2.IsFail");
 
+    internal ImmutableArray<ISymbol> SuccessCases { get; } = host.Members(
+        "T:LanguageExt.Fin`1.Succ", "T:LanguageExt.Either`2.Right", "T:LanguageExt.Validation`2.Success");
+
+    internal ImmutableArray<ISymbol> FailureCases { get; } = host.Members(
+        "T:LanguageExt.Fin`1.Fail", "T:LanguageExt.Either`2.Left", "T:LanguageExt.Validation`2.Fail");
+
     internal ImmutableArray<ISymbol> Matches { get; } = host.Members(
         "O:LanguageExt.Fin`1.Match", "O:LanguageExt.Option`1.Match", "O:LanguageExt.Either`2.Match", "O:LanguageExt.Validation`2.Match", "O:LanguageExt.Try`1.Match");
 
@@ -102,19 +120,34 @@ internal sealed class LanguageExtSymbols(CompilationStart host) {
 
     internal ImmutableArray<ISymbol> Somes { get; } = host.Members("O:LanguageExt.Prelude.Some");
 
+    internal ImmutableArray<ISymbol> Pures { get; } = host.Members(
+        "O:LanguageExt.IO.pure", "O:LanguageExt.Fin.Succ", "O:LanguageExt.Prelude.Some", "O:LanguageExt.Prelude.Pure", "O:LanguageExt.Prelude.Right",
+        "O:LanguageExt.Prelude.Success", "O:LanguageExt.Prelude.FinSucc", "O:LanguageExt.Prelude.SuccessEff", "O:LanguageExt.Either.Right", "O:LanguageExt.Eff`1.Pure");
+
     internal IMethodSymbol? Add { get; } = host.Members("M:LanguageExt.Seq`1.Add(`0)").OfType<IMethodSymbol>().FirstOrDefault();
 
     internal IMethodSymbol? Cons { get; } = host.Members("M:LanguageExt.Prelude.Cons``1(``0,LanguageExt.Seq{``0})").OfType<IMethodSymbol>().FirstOrDefault();
 
-    internal ImmutableArray<ISymbol> Leaves { get; } = host.Members(
-        "P:LanguageExt.Common.Error.Head", "O:LanguageExt.Common.Error.AsIterable", "O:LanguageExt.Common.Error.FoldM", "O:LanguageExt.Common.Error.ForAllM",
-        "P:LanguageExt.Common.ManyErrors.Errors");
+    internal ImmutableArray<ISymbol> Leaves { get; } = host.Members("O:LanguageExt.Common.Error.FoldM", "O:LanguageExt.Common.Error.ForAllM");
 
-    internal ImmutableArray<ISymbol> Filters { get; } = host.Members("O:LanguageExt.Iterable`1.Filter", "O:LanguageExt.Iterable`1.Where");
+    internal ImmutableArray<ISymbol> Parts { get; } = host.Members("P:LanguageExt.Common.Error.Head", "O:LanguageExt.Common.Error.Filter");
+
+    internal ImmutableArray<ISymbol> Searches { get; } = host.Members(
+        "O:LanguageExt.Common.Error.IsType", "O:LanguageExt.Common.Error.HasCode", "O:LanguageExt.Common.Error.Is");
 
     internal ImmutableArray<ISymbol> Throws { get; } = host.Members("M:LanguageExt.Common.Error.Throw", "M:LanguageExt.Common.Error.Throw``1");
 
     internal ImmutableArray<ISymbol> Uses { get; } = host.Members("O:LanguageExt.Prelude.use");
+
+    internal ImmutableArray<ISymbol> Leases { get; } = host.Members("O:LanguageExt.Prelude.use", "O:LanguageExt.Prelude.useAsync");
+
+    internal ISymbol? Bracket { get; } = host.Members("M:LanguageExt.IO`1.Bracket").FirstOrDefault();
+
+    internal ISymbol? BracketFail { get; } = host.Members("M:LanguageExt.IO`1.BracketFail").FirstOrDefault();
+
+    private readonly ImmutableArray<ISymbol> _scopes = host.Members("M:LanguageExt.IO`1.Bracket", "M:LanguageExt.IO`1.BracketFail", "O:LanguageExt.IO`1.Fork");
+    private readonly ImmutableArray<ISymbol> _steps
+        = host.Members("O:LanguageExt.IO`1.Bind", "O:LanguageExt.IO`1.Map", "O:LanguageExt.IO`1.Select", "O:LanguageExt.IO`1.SelectMany");
 
     internal ImmutableArray<ISymbol> TryLifts { get; } = host.Members("O:LanguageExt.Try.lift");
 
@@ -124,13 +157,43 @@ internal sealed class LanguageExtSymbols(CompilationStart host) {
 
     internal ImmutableArray<ISymbol> Catches { get; } = host.Members("O:LanguageExt.IO`1.Catch");
 
+    internal ImmutableArray<ISymbol> Suspensions { get; } = host.Members(
+        "O:LanguageExt.IO.pure", "O:LanguageExt.IO`1.Uninterruptible", "O:LanguageExt.IO`1.Timeout", "O:LanguageExt.IO`1.ApplyBack");
+
+    internal ImmutableArray<ISymbol> Alternatives { get; } = host.Members(
+        "O:LanguageExt.IO`1.Catch", "O:LanguageExt.IO`1.IfFail", "O:LanguageExt.IO`1.Match", "O:LanguageExt.IO`1.Combine");
+
+    internal ImmutableArray<ISymbol> Recoveries { get; } = host.Members(
+        "O:LanguageExt.Prelude.catch", "O:LanguageExt.Prelude.expected", "O:LanguageExt.Prelude.expectedOf", "O:LanguageExt.Prelude.expectedFold",
+        "O:LanguageExt.Prelude.expectedOfFold", "O:LanguageExt.FallibleExtensions.Catch", "O:LanguageExt.FallibleExtensions.CatchIO",
+        "O:LanguageExt.FallibleExtensionsE.Catch", "O:LanguageExt.IO`1.Catch", "O:LanguageExt.IO`1.IfFail", "O:LanguageExt.Eff`1.IfFail",
+        "O:LanguageExt.Eff`1.IfFailEff", "O:LanguageExt.Eff`2.IfFail", "O:LanguageExt.Eff`2.IfFailEff", "O:LanguageExt.Fin`1.IfFail");
+
+    internal ImmutableArray<ISymbol> Refusals { get; } = host.Members(
+        "O:LanguageExt.IO.fail", "O:LanguageExt.Fin.Fail", "O:LanguageExt.Try.Fail", "O:LanguageExt.Eff.Fail", "O:LanguageExt.Eff`1.Fail", "O:LanguageExt.Eff`2.Fail",
+        "O:LanguageExt.Prelude.Fail", "O:LanguageExt.Prelude.fail", "O:LanguageExt.Prelude.error", "O:LanguageExt.Prelude.FailEff", "O:LanguageExt.Prelude.FinFail",
+        "O:LanguageExt.Prelude.raise", "O:LanguageExt.Traits.Fallible.fail", "O:LanguageExt.Traits.Fallible.error", "O:LanguageExt.Common.Error.Throw",
+        "M:LanguageExt.Fin`1.Fail.#ctor(LanguageExt.Common.Error)");
+
     internal ImmutableArray<INamedTypeSymbol> Failures { get; } = [.. new[] { host.Type(typeof(Exception)), host.Type("T:LanguageExt.Common.Error") }.OfType<INamedTypeSymbol>()];
 
-    private ImmutableHashSet<ISymbol> Narrowings => field ??= [
+    internal ImmutableHashSet<ISymbol> Narrowings => field ??= [
         with(SymbolEqualityComparer.Default),
         .. Methods("As", WellKnownMemberNames.UnaryPlusOperatorName, WellKnownMemberNames.RightShiftOperatorName)
+            .Concat(from owner in _owners
+                    from block in owner.GetTypeMembers()
+                    where block.IsExtension
+                    from member in block.GetMembers().OfType<IMethodSymbol>()
+                    where member.Name is WellKnownMemberNames.UnaryPlusOperatorName or WellKnownMemberNames.RightShiftOperatorName
+                    select member)
             .Where(method => method.Parameters is [{ Type: var carrier }, .. var lowered] && Same(carrier, Kind) && lowered.All(parameter => Same(parameter.Type, _lower))),
     ];
+
+    internal ImmutableArray<ISymbol> Sequences => field.IsDefault ? field = [
+        .. _owners.SelectMany(static owner => owner.GetTypeMembers().Where(static nested => nested.IsExtension).Prepend(owner))
+            .SelectMany(static owner => owner.GetMembers(WellKnownMemberNames.RightShiftOperatorName))
+            .Where(static member => member is IMethodSymbol { MethodKind: MethodKind.UserDefinedOperator }),
+    ] : field;
 
     internal static INamedTypeSymbol? Module(INamedTypeSymbol? carrier) => carrier?.ContainingNamespace.GetTypeMembers(carrier.Name, 0).FirstOrDefault();
 
@@ -170,6 +233,46 @@ internal sealed class LanguageExtSymbols(CompilationStart host) {
             IBinaryOperation { OperatorMethod: { } method } binary when Narrowings.Contains(Declaration(method)) => binary.LeftOperand,
             _ => null,
         };
+
+    internal IOperation? Bound(IOperation read, CancellationToken token)
+        => read switch {
+            { Syntax: IdentifierNameSyntax name, SemanticModel: { } model } when model.GetSymbolInfo(name, token).Symbol is IRangeVariableSymbol { DeclaringSyntaxReferences: [var declared] }
+                => Chain(declared.GetSyntax(token) switch {
+                    FromClauseSyntax { Expression: var source } => source,
+                    LetClauseSyntax { Expression: var value } => value,
+                    _ => null,
+                }, static held => (held as ParenthesizedExpressionSyntax)?.Expression).LastOrDefault() is { } given
+                    ? Root(read).Descendants().FirstOrDefault(held => held.Syntax == given)
+                    : null,
+            IParameterReferenceOperation { IsImplicit: false, Parameter: { } parameter }
+                when Ancestor<IAnonymousFunctionOperation>(read, held => Same(held.Symbol, parameter.ContainingSymbol)) is { Symbol.Parameters.Length: 1 } step
+                && Consumer(step) is IDelegateCreationOperation creation && Consumer(creation) is IArgumentOperation { Parameter: { } taken, Parent: IInvocationOperation call }
+                && (call.Instance is not null || taken.Ordinal > 0) && InAssemblyOf(call.TargetMethod, Prelude) => Receiver(call),
+            _ => null,
+        };
+
+    internal IInvocationOperation? Leased(IOperation read, CancellationToken token)
+        => read.Parent is IPropertyReferenceOperation { Syntax: var outer } && outer == read.Syntax ? null
+            : Chain(Bound(read, token), held => Narrowed(held) ?? (Stripped(held) is var bare && bare != held ? bare : null))
+                .OfType<IInvocationOperation>().FirstOrDefault(call => Among(call.TargetMethod, Leases));
+
+    internal IOperation? Opened(IOperation acquired)
+        => Lambda(acquired) is { } thunk ? Sole(thunk.Body)
+            : Stripped(acquired) is not IInvocationOperation { Arguments: [{ Value: var given }], TargetMethod: var lift } ? null
+            : Among(lift, Pures) ? Stripped(given)
+            : Among(lift, Lifts) && Lambda(given) is { } lifted ? Sole(lifted.Body)
+            : null;
+
+    internal IInvocationOperation? Scope(IOperation lease)
+        => Chain(lease.Parent, held => Closes(held) || !Sequenced(held) ? null : held.Parent).LastOrDefault(Closes) as IInvocationOperation;
+
+    private bool Closes(IOperation held) => held is IInvocationOperation { TargetMethod: var method } && (Among(method, _scopes) || Among(method, Runs));
+
+    private bool Sequenced(IOperation held)
+        => held is IArgumentOperation or IDelegateCreationOperation or IAnonymousFunctionOperation or IBlockOperation or IReturnOperation or IConversionOperation
+            or IConditionalOperation or ISwitchExpressionOperation or ISwitchExpressionArmOperation or ITranslatedQueryOperation
+        || (held is IBinaryOperation { OperatorMethod: { } method } && InAssemblyOf(method, Prelude))
+        || (held is IInvocationOperation call && Among(call.TargetMethod, _steps)) || Narrowed(held) is not null;
 
     private bool Carried(ITypeSymbol? type, ImmutableHashSet<ISymbol> carriers)
         => type is not null

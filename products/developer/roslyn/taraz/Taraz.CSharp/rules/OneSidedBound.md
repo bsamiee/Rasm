@@ -2,7 +2,7 @@
 
 Validation bounds allow an infinite value.
 
-False conjuncts and true alternatives settle a branch even when another condition depends on caller data. An infinity that a conjunct forces onto another input follows that input through the rest of the conjunction, so a chain of comparisons ending at a finite bound keeps both ends closed.
+False conjuncts and true alternatives decide a branch even when another condition depends on caller data. A `switch` over a Boolean test takes the arm its result selects. An infinity that a conjunct forces onto another input follows that input through the rest of the conjunction, so a chain of comparisons ending at a finite bound keeps both ends closed.
 
 ## [01]-[REPORTS]
 

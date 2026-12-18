@@ -2,7 +2,7 @@
 
 `UnsafeAccessor` names a member its target does not have.
 
-Overloads with a different type parameter count, or a by-value return in place of a reference, cannot satisfy the accessor.
+Overloads with a different type parameter count, or a by-value return in place of a reference, cannot satisfy the accessor. Types named by `UnsafeAccessorType` compare by that name.
 
 ## [01]-[REPORTS]
 

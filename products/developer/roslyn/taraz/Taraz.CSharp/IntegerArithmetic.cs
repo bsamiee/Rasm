@@ -2,12 +2,71 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Numerics;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
+using Taraz.CSharp.LanguageExt;
 
 namespace Taraz.CSharp;
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+internal sealed class SignSymbols(CompilationStart host) {
+    private readonly INamedTypeSymbol? _enumerable = host.Type(typeof(Enumerable));
+    private readonly INamedTypeSymbol? _prelude = host.Table(static held => new LanguageExtSymbols(held)).Prelude;
+    private readonly ImmutableArray<ISymbol> _measures = [
+        .. new[] { typeof(Array), typeof(string), typeof(Span<>), typeof(ReadOnlySpan<>), typeof(Memory<>), typeof(ReadOnlyMemory<>),
+                typeof(ICollection<>), typeof(IReadOnlyCollection<>), typeof(System.Collections.ICollection) }
+            .Select(host.Type).OfType<INamedTypeSymbol>().SelectMany(static type => type.GetMembers().OfType<IPropertySymbol>())
+            .Where(static property => property.Name is nameof(Array.Length) or nameof(Array.LongLength) or nameof(ICollection<>.Count)),
+        .. host.Members(
+            "O:System.Linq.Enumerable.Count", "O:System.Linq.Enumerable.LongCount",
+            "O:System.Math.Abs", "O:System.Int32.Abs", "O:System.Int64.Abs", "O:System.IntPtr.Abs", "O:System.Int128.Abs"),
+    ];
+
+    private bool Position(IOperation origin)
+        => origin is IParameterReferenceOperation { Parameter: { Ordinal: var ordinal, ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.AnonymousFunction } function } }
+        && Ancestor<IArgumentOperation>(origin, argument => Same(Lambda(argument.Value)?.Symbol, function)) is {
+            Parameter.OriginalDefinition.Type: INamedTypeSymbol { DelegateInvokeMethod.Parameters: [_, _] pair }, Parent: IInvocationOperation { TargetMethod: var method },
+        }
+        && pair[ordinal].Type.SpecialType is SpecialType.System_Int32 && pair[1 - ordinal].Type is ITypeParameterSymbol
+        && (Same(method.ContainingType, _enumerable) || InAssemblyOf(method, _prelude));
+
+    internal bool Nonnegative(DataFlow flow, IOperation value)
+        => Stripped(value) switch {
+            { Type.SpecialType: SpecialType.System_UInt32 } => true,
+            IBinaryOperation {
+                OperatorKind: BinaryOperatorKind.Add or BinaryOperatorKind.Multiply or BinaryOperatorKind.Divide, OperatorMethod: null,
+                LeftOperand: var left, RightOperand: var right,
+            } => Nonnegative(flow, left) && Nonnegative(flow, right),
+            var held => flow.ReachingDefinitions(held, Grown) is { IsEmpty: false } origins && origins.All(origin
+                => Small(origin) >= 0 || Position(origin)
+                || origin.Type?.SpecialType is SpecialType.System_Byte or SpecialType.System_UInt16 or SpecialType.System_Char
+                || (Target(origin) is { } measure && Fulfilled(measure).Any(member => Among(member, _measures)))),
+        };
+
+    internal static int? Small(IOperation value)
+        => (Stripped(value) is IConversionOperation { IsImplicit: true, Operand: var given } ? Stripped(given) : Stripped(value)).ConstantValue is { HasValue: true, Value: var constant }
+            ? constant switch {
+                sbyte held => held,
+                byte held => held,
+                short held => held,
+                ushort held => held,
+                int held => held,
+                uint held when held <= int.MaxValue => (int)held,
+                long held when held is >= int.MinValue and <= int.MaxValue => (int)held,
+                ulong held when held <= int.MaxValue => (int)held,
+                _ => null,
+            }
+            : null;
+
+    private static IOperation? Grown(IOperation held)
+        => held switch {
+            IIncrementOrDecrementOperation { Kind: OperationKind.Increment, OperatorMethod: null, Target: var target } => target,
+            ICompoundAssignmentOperation { OperatorKind: BinaryOperatorKind.Add, OperatorMethod: null, Target: var target, Value: var added } when Small(added) >= 0 => target,
+            _ => null,
+        };
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -35,6 +94,53 @@ internal static class Numeric {
             IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.Or } either => Pattern(either.LeftPattern, value, number) | Pattern(either.RightPattern, value, number),
             _ => null,
         };
+
+    internal static bool? Condition(IOperation condition, ISymbol variable, double value)
+        => Stripped(condition) switch {
+            IUnaryOperation { OperatorKind: UnaryOperatorKind.Not, OperatorMethod: null, Operand: var operand } => !Condition(operand, variable, value),
+            IBinaryOperation { OperatorKind: (BinaryOperatorKind.ConditionalAnd or BinaryOperatorKind.ConditionalOr) and var joined, LeftOperand: var left, RightOperand: var right }
+                => (Condition(left, variable, value), Condition(right, variable, value)) switch {
+                    (null, var other) => other,
+                    (var other, null) => other,
+                    (var first, var second) => joined is BinaryOperatorKind.ConditionalAnd ? first & second : first | second,
+                },
+            IBinaryOperation { OperatorKind: var kind, LeftOperand: var left, RightOperand: var right } when Same(Variable(Stripped(left)), variable)
+                => Compare(kind, value, Constant(right) ?? 0d),
+            IBinaryOperation { OperatorKind: var kind, LeftOperand: var left, RightOperand: var right } when Same(Variable(Stripped(right)), variable)
+                => Compare(kind, Constant(left) ?? 0d, value),
+            IIsPatternOperation { Value: var tested, Pattern: var pattern } when Same(Variable(Stripped(tested)), variable)
+                => Pattern(pattern, value, static operand => Constant(operand) ?? 0d),
+            _ => null,
+        };
+
+    internal static double? Constant(IOperation value)
+        => Stripped(value).ConstantValue is { HasValue: true, Value: IConvertible stated and not (string or char or bool) } ? stated.ToDouble(CultureInfo.InvariantCulture) : null;
+
+    internal static bool Relational(IOperation operation)
+        => operation is IRelationalPatternOperation or IBinaryOperation {
+            OperatorKind: BinaryOperatorKind.LessThan or BinaryOperatorKind.LessThanOrEqual or BinaryOperatorKind.GreaterThan or BinaryOperatorKind.GreaterThanOrEqual,
+        };
+
+    internal static bool Unsigned(ITypeSymbol? type)
+        => type?.SpecialType is SpecialType.System_Byte or SpecialType.System_UInt16 or SpecialType.System_Char
+            or SpecialType.System_UInt32 or SpecialType.System_UInt64 or SpecialType.System_UIntPtr;
+
+    internal static bool Screened(IOperation site, ISymbol variable, INamedTypeSymbol? exception)
+        => References(site, variable).Any(read => Consumer(read) switch {
+            IArgumentOperation { Parameter.RefKind: not RefKind.Out, Parent: IInvocationOperation { TargetMethod: var method } call }
+                => method.ReturnType.SpecialType is SpecialType.System_Boolean || (method.ReturnsVoid
+                    && (call.Syntax.SpanStart < site.Syntax.SpanStart || (exception is not null && Derives(method.ContainingType, exception)))),
+            IInvocationOperation { TargetMethod.ReturnType.SpecialType: SpecialType.System_Boolean } => true,
+            _ => false,
+        });
+
+    internal static IOperation? Scaled(IOperation held)
+        => held switch {
+            ICompoundAssignmentOperation { OperatorMethod: null, Target: var target, Value.ConstantValue.HasValue: true } => target,
+            IBinaryOperation { OperatorMethod: null, LeftOperand: var left, RightOperand.ConstantValue.HasValue: true } => left,
+            IBinaryOperation { OperatorMethod: null, LeftOperand.ConstantValue.HasValue: true, RightOperand: var right } => right,
+            _ => null,
+        };
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -42,64 +148,43 @@ internal static class Numeric {
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class IntegralParityRule() : CompilationStartAnalyzer(Descriptors.IntegralParity) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        ImmutableArray<IPropertySymbol> measures = [
-            .. new[] { typeof(Array), typeof(string), typeof(Span<>), typeof(ReadOnlySpan<>), typeof(Memory<>), typeof(ReadOnlyMemory<>),
-                    typeof(ICollection<>), typeof(IReadOnlyCollection<>), typeof(System.Collections.ICollection) }
-                .Select(host.Type).OfType<INamedTypeSymbol>().SelectMany(static type => type.GetMembers().OfType<IPropertySymbol>())
-                .Where(static property => property.Name is nameof(Array.Length) or nameof(Array.LongLength) or nameof(ICollection<>.Count)),
-        ];
-        return [new AnalyzerAction.SyntaxNode([SyntaxKind.ModuloExpression], (node, analysis) => {
-            if (node is BinaryExpressionSyntax {
-                    Parent: BinaryExpressionSyntax or IsPatternExpressionSyntax or ParenthesizedExpressionSyntax,
-                } remainder
-                && analysis.SemanticModel.GetOperation(remainder, analysis.CancellationToken) is IBinaryOperation {
-                    IsLifted: false, OperatorMethod: null, ConstantValue.HasValue: false,
-                    Type.SpecialType: SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_IntPtr,
+        INamedTypeSymbol? wide = host.Type("T:System.Int128");
+        SignSymbols signs = host.Table(static held => new SignSymbols(held));
+        return [new AnalyzerAction.Operation([OperationKind.Binary], (found, analysis) => {
+            if (found is IBinaryOperation {
+                    OperatorKind: BinaryOperatorKind.Remainder, IsLifted: false, ConstantValue.HasValue: false, SemanticModel: { } model, Type: { } type,
                     LeftOperand: var dividend, RightOperand: var divisor,
                 } arithmetic
-                && Small(divisor) is 2 or -2
-                && Stripped(dividend) is { Type.SpecialType: not (SpecialType.System_Byte or SpecialType.System_UInt16 or SpecialType.System_Char or SpecialType.System_UInt32) }
-                    && !(Stripped(dividend) is IPropertyReferenceOperation property && Fulfilled(property.Property).Any(member => Among(member, measures)))
-                && Chain<IOperation>(arithmetic, static held => held.Parent is IConversionOperation { IsImplicit: true, OperatorMethod: null } ? held.Parent : null)
-                    .Last().Parent is
-                    { Syntax: ExpressionSyntax { ContainsDirectives: false } tested } test
-                && Test(test, arithmetic, value: 1) is { } odd && Test(test, arithmetic, value: 0) is { } even && even != odd
-                && Test(test, arithmetic, value: -1) is { } negative && negative != odd
-                && !Quoted(test, host))
+                && (arithmetic.OperatorMethod is null
+                    ? type.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_IntPtr
+                    : Same(type, wide))
+                && SignSymbols.Small(divisor) is 2 or -2
+                && Used(arithmetic) is [var reduced] && Consumer(reduced) is { Syntax: ExpressionSyntax { ContainsDirectives: false } tested } test
+                && Test(test, reduced, value: 1) is { } odd && Test(test, reduced, value: 0) is { } even && even != odd
+                && Test(test, reduced, value: -1) is { } negative && negative != odd
+                && !Signed(test, arithmetic) && !Quoted(test, host)
+                && !signs.Nonnegative(host.Flow(arithmetic, analysis.GetControlFlowGraph(), analysis.CancellationToken), dividend))
                 analysis.ReportDiagnostic(Descriptors.IntegralParity.With(
-                    tested.GetLocation(), analysis.SemanticModel,
-                    [odd ? Edits.Replace(tested, $"{remainder} != 0") : Edits.Replace(tested, $"{remainder} == 0")],
-                    analysis.CancellationToken, tested, dividend.Syntax, FormattableString.Invariant($"{remainder} {(odd ? "!=" : "==")} 0")));
+                    tested.GetLocation(), model,
+                    [odd ? Edits.Replace(tested, $"{reduced.Syntax} != 0") : Edits.Replace(tested, $"{reduced.Syntax} == 0")],
+                    analysis.CancellationToken, tested, dividend.Syntax, FormattableString.Invariant($"{reduced.Syntax} {(odd ? "!=" : "==")} 0")));
         })];
     }
 
-    private static int? Small(IOperation value)
-        => Stripped(value).ConstantValue is { HasValue: true, Value: var constant }
-            ? constant switch {
-                sbyte held => held,
-                byte held => held,
-                short held => held,
-                ushort held => held,
-                int held => held,
-                uint held when held <= int.MaxValue => (int)held,
-                long held when held is >= int.MinValue and <= int.MaxValue => (int)held,
-                ulong held when held <= int.MaxValue => (int)held,
-                _ => null,
-            }
-            : null;
+    private static bool Signed(IOperation test, IOperation arithmetic)
+        => Chain(test, static held => Consumer(held) is IConditionalOperation { Type: not null } or IUnaryOperation { OperatorKind: UnaryOperatorKind.Not }
+                or IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalAnd or BinaryOperatorKind.ConditionalOr } ? Consumer(held) : null)
+            .Last().Descendants().OfType<IBinaryOperation>().Any(held => held != arithmetic && OperationShape.Equivalent(held, arithmetic));
 
     private static bool? Test(IOperation test, IOperation reduced, int value)
         => test switch {
-            IIsPatternOperation matched => Numeric.Pattern(matched.Pattern, value, static operand => Small(operand)),
-            IBinaryOperation { IsLifted: false, OperatorMethod: null } comparison
-                when comparison.LeftOperand.Type?.SpecialType is SpecialType.System_Int32 or SpecialType.System_UInt32
-                    or SpecialType.System_Int64 or SpecialType.System_UInt64 or SpecialType.System_IntPtr or SpecialType.System_UIntPtr
+            IIsPatternOperation matched => Numeric.Pattern(matched.Pattern, value, static operand => SignSymbols.Small(operand)),
+            IBinaryOperation { IsLifted: false } comparison when comparison.OperatorMethod is null || Same(comparison.LeftOperand.Type, reduced.Type)
                 => comparison.LeftOperand.Syntax.Span.Contains(reduced.Syntax.Span)
-                    ? Numeric.Compare(comparison.OperatorKind, value, Small(comparison.RightOperand))
-                    : Numeric.Compare(comparison.OperatorKind, Small(comparison.LeftOperand), value),
+                    ? Numeric.Compare(comparison.OperatorKind, value, SignSymbols.Small(comparison.RightOperand))
+                    : Numeric.Compare(comparison.OperatorKind, SignSymbols.Small(comparison.LeftOperand), value),
             _ => null,
         };
-
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
@@ -125,11 +210,9 @@ public sealed class WidenedProductRule() : CompilationStartAnalyzer(Descriptors.
         bool Product(IOperation input, IOperation factor, int held)
             => !Scale(input) && !Scale(factor) && factor.ConstantValue switch {
                 { HasValue: false } => Bits(input.Type) + Bits(factor.Type) > held,
-                { Value: IConvertible signed and (sbyte or short or int or long) }
-                    when signed.ToInt64(CultureInfo.InvariantCulture) is < 0 and var negative
-                    => input.Type?.SpecialType is SpecialType.System_Byte or SpecialType.System_UInt16 or SpecialType.System_UInt32 or SpecialType.System_Char
-                        ? ((BigInteger.One << Bits(input.Type)) - 1) * -new BigInteger(negative) > BigInteger.One << held
-                        : (BigInteger.One << Bits(input.Type)) * -new BigInteger(negative) >= BigInteger.One << held,
+                { Value: IConvertible stated and not char } when new BigInteger(stated.ToDecimal(CultureInfo.InvariantCulture)) is var scale
+                    => ((BigInteger.One << Bits(input.Type)) - (Numeric.Unsigned(input.Type) ? 1 : 0)) * BigInteger.Abs(scale)
+                        > (BigInteger.One << held) - (Numeric.Unsigned(input.Type) == (scale.Sign < 0) ? 0 : 1),
                 _ => false,
             };
         bool Overflows(IBinaryOperation formed)
@@ -145,7 +228,11 @@ public sealed class WidenedProductRule() : CompilationStartAnalyzer(Descriptors.
                     Type: { } target, SemanticModel: { } model,
                     Operand: IBinaryOperation { OperatorMethod: null, IsLifted: false, ConstantValue.HasValue: false, Type: { } narrow } formed,
                 } widened
-                && Bits(narrow) is > 0 and var held && Bits(target) > held + 1 && Overflows(formed) && !Quoted(widened, host))
+                && Bits(narrow) is > 0 and var held
+                && (target.SpecialType is SpecialType.System_Double or SpecialType.System_Decimal
+                    ? formed is { OperatorKind: BinaryOperatorKind.Multiply, LeftOperand.ConstantValue.HasValue: false, RightOperand.ConstantValue.HasValue: false }
+                    : Bits(target) > held + 1)
+                && Overflows(formed) && !Quoted(widened, host))
                 analysis.ReportDiagnostic(widened.Syntax
                     is CastExpressionSyntax { Type: var written, Expression: ParenthesizedExpressionSyntax { Expression: BinaryExpressionSyntax product } }
                     && product == formed.Syntax
@@ -155,6 +242,254 @@ public sealed class WidenedProductRule() : CompilationStartAnalyzer(Descriptors.
                             analysis.CancellationToken, formed.Syntax, narrow.ToDisplayString(s_shown), target.ToDisplayString(s_shown))
                         : Diagnostic.Create(
                             Descriptors.WidenedProduct, formed.Syntax.GetLocation(), formed.Syntax, narrow.ToDisplayString(s_shown), target.ToDisplayString(s_shown)));
+        })];
+    }
+}
+
+[DiagnosticAnalyzer(LanguageNames.CSharp)]
+public sealed class UnorderedComparisonRule() : CompilationStartAnalyzer(Descriptors.UnorderedComparison) {
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
+        INamedTypeSymbol? contract = host.Type("T:System.Numerics.IFloatingPointIeee754`1");
+        INamedTypeSymbol? exception = host.Type(typeof(Exception));
+        ImmutableArray<ISymbol> readers = host.Members(
+            "O:System.Double.Parse", "O:System.Double.TryParse", "O:System.Single.Parse", "O:System.Single.TryParse", "O:System.Half.Parse", "O:System.Half.TryParse",
+            "M:System.Convert.ToDouble(System.String)", "M:System.Convert.ToDouble(System.String,System.IFormatProvider)",
+            "M:System.Convert.ToSingle(System.String)", "M:System.Convert.ToSingle(System.String,System.IFormatProvider)",
+            "O:System.Xml.XmlConvert.ToDouble", "O:System.Xml.XmlConvert.ToSingle",
+            "O:System.BitConverter.ToDouble", "O:System.BitConverter.ToSingle", "O:System.BitConverter.ToHalf",
+            "O:System.BitConverter.Int64BitsToDouble", "O:System.BitConverter.UInt64BitsToDouble", "O:System.BitConverter.Int32BitsToSingle",
+            "O:System.BitConverter.UInt32BitsToSingle", "O:System.BitConverter.Int16BitsToHalf", "O:System.BitConverter.UInt16BitsToHalf",
+            "O:System.IO.BinaryReader.ReadDouble", "O:System.IO.BinaryReader.ReadSingle", "O:System.IO.BinaryReader.ReadHalf",
+            "O:System.Buffers.Binary.BinaryPrimitives.ReadDoubleBigEndian", "O:System.Buffers.Binary.BinaryPrimitives.ReadDoubleLittleEndian",
+            "O:System.Buffers.Binary.BinaryPrimitives.ReadSingleBigEndian", "O:System.Buffers.Binary.BinaryPrimitives.ReadSingleLittleEndian",
+            "O:System.Buffers.Binary.BinaryPrimitives.ReadHalfBigEndian", "O:System.Buffers.Binary.BinaryPrimitives.ReadHalfLittleEndian",
+            "P:System.Half.NaN");
+
+        bool Floating(ISymbol? variable) => Typed(variable) is { } type && type.AllInterfaces.Any(face => Same(face, contract));
+
+        ISymbol? Source(IOperation origin)
+            => (origin is IArgumentOperation { Parameter.RefKind: RefKind.Out, Parent: IInvocationOperation call } ? call.TargetMethod : Target(origin)) is { } member
+                && (Undefined(origin) || Among(member, readers)) ? member : null;
+
+        IEnumerable<(ISymbol Variable, IOperation Test, IOperation? Passing, IOperation? Refusing)> Refusals(IOperation choice)
+            => choice switch {
+                IConditionalOperation { Condition: var condition, WhenTrue: var yes, WhenFalse: var no }
+                    => from variable in Bounded(condition).Where(Floating).Distinct(SymbolEqualityComparer.Default).OfType<ISymbol>()
+                       let held = Numeric.Condition(condition, variable, double.NaN)
+                       where held is not null
+                       select (variable, condition, held is true ? yes : no, held is true ? no : yes),
+                ISwitchExpressionOperation { Value: var value, Arms: var arms } when Variable(Stripped(value)) is { } variable && Floating(variable)
+                    && arms.FirstOrDefault(static arm => arm.Guard is null && Unordered(arm.Pattern) is true) is { } passing
+                    => from arm in arms.TakeWhile(arm => arm != passing)
+                       where arm.Pattern.DescendantsAndSelf().Any(Numeric.Relational)
+                       select (variable, (IOperation)arm.Pattern, (IOperation?)passing.Value, (IOperation?)arm.Value),
+                _ => [],
+            };
+
+        bool Checked(IOperation choice, ISymbol variable)
+            => Numeric.Screened(choice, variable, exception) || References(choice, variable).Any(read => Consumer(read) switch {
+                IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals, LeftOperand: var left, RightOperand: var right }
+                    => Same(Variable(Stripped(left)), Variable(Stripped(right))),
+                IIsPatternOperation { Pattern: var pattern } => Stated(pattern),
+                ISwitchExpressionOperation { Arms: var arms } => arms.Any(static arm => Stated(arm.Pattern)),
+                _ => false,
+            });
+
+        return contract is null ? [] : [new AnalyzerAction.Operation([OperationKind.Conditional, OperationKind.SwitchExpression], (choice, analysis) => {
+            foreach (Diagnostic finding in
+                from row in Refusals(choice)
+                from refusing in row.Refusing is { } branch ? [branch] : Enumerable.Empty<IOperation>()
+                let last = Last(refusing)
+                let leaves = last is IThrowOperation or IReturnOperation or IBranchOperation
+                where !Checked(choice, row.Variable) && !Quoted(choice, host)
+                let flow = host.Flow(choice, analysis.GetControlFlowGraph(), analysis.CancellationToken)
+                from source in (
+                    from read in References(choice, row.Variable)
+                    where Extent(read) == Extent(choice) && read.Syntax.SpanStart >= row.Test.Syntax.Span.End && !Written(read)
+                        && !refusing.Syntax.Span.Contains(read.Syntax.Span) && (leaves || row.Passing?.Syntax.Span.Contains(read.Syntax.Span) is true)
+                        && Consumer(read) is var use && use is not (IIsPatternOperation or IBinaryOperation { Type.SpecialType: SpecialType.System_Boolean })
+                        && (last is IThrowOperation || use is IConversionOperation { OperatorMethod: null, Type.SpecialType: >= SpecialType.System_SByte and <= SpecialType.System_Decimal })
+                        && !flow.Guarded(read, (condition, outcome) => Numeric.Condition(condition, row.Variable, double.NaN) == !outcome)
+                    from origin in flow.ReachingDefinitions(read, Numeric.Scaled)
+                    select Source(origin)).OfType<ISymbol>().Take(1)
+                select Diagnostic.Create(Descriptors.UnorderedComparison, row.Test.Syntax.GetLocation(), row.Test.Syntax, Label(source), row.Variable.Name))
+                analysis.ReportDiagnostic(finding);
+        })];
+    }
+
+    private static IEnumerable<ISymbol?> Bounded(IOperation condition)
+        => condition.DescendantsAndSelf().SelectMany(static held => held switch {
+            IBinaryOperation { LeftOperand: var left, RightOperand: var right } when Numeric.Relational(held) => [Variable(Stripped(left)), Variable(Stripped(right))],
+            IIsPatternOperation { Value: var value, Pattern: var pattern } when pattern.DescendantsAndSelf().Any(Numeric.Relational)
+                => [Variable(Stripped(value))],
+            _ => Enumerable.Empty<ISymbol?>(),
+        });
+
+    private static bool? Unordered(IPatternOperation pattern) => Numeric.Pattern(pattern, double.NaN, static _ => 0d);
+
+    private static bool Undefined(IOperation value) => value.ConstantValue is { HasValue: true, Value: double.NaN or float.NaN };
+
+    private static bool Stated(IPatternOperation pattern) => pattern.DescendantsAndSelf().OfType<IConstantPatternOperation>().Any(static held => Undefined(held.Value));
+
+    private static IOperation Last(IOperation branch) => branch is IBlockOperation { Operations: [.., var last] } ? Last(last) : Stripped(branch);
+}
+
+[DiagnosticAnalyzer(LanguageNames.CSharp)]
+public sealed class CheckedRangeFoldRule() : CompilationStartAnalyzer(Descriptors.CheckedRangeFold) {
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
+        SignSymbols signs = host.Table(static held => new SignSymbols(held));
+        bool Proven(DataFlow flow, IOperation value)
+            => (!Numeric.Unsigned(value.Type) && signs.Nonnegative(flow, value)) || flow.Guarded(value, (condition, outcome) => (Variable(Stripped(value)), Stripped(value), condition) switch {
+                ( { } variable, _, _) => Numeric.Condition(condition, variable, -1d) == !outcome && Numeric.Condition(condition, variable, long.MinValue) == !outcome,
+                (_, IBinaryOperation { OperatorKind: BinaryOperatorKind.Subtract } shifted, IBinaryOperation compared) when Numeric.Relational(compared)
+                    => (SameValue(shifted.LeftOperand, compared.LeftOperand) && SameValue(shifted.RightOperand, compared.RightOperand))
+                        || (SameValue(shifted.LeftOperand, compared.RightOperand) && SameValue(shifted.RightOperand, compared.LeftOperand)),
+                (_, IBinaryOperation { OperatorKind: BinaryOperatorKind.Subtract, LeftOperand: var minuend, RightOperand: var offset }, IIsPatternOperation)
+                    when Variable(Stripped(minuend)) is { } variable && Numeric.Constant(offset) is { } limit
+                    => Numeric.Condition(condition, variable, limit - 1d) == !outcome,
+                _ => false,
+            });
+
+        return [new AnalyzerAction.Operation([OperationKind.Binary], (found, analysis) => {
+            if (found is IBinaryOperation { OperatorMethod: null, IsLifted: false, LeftOperand: var left, RightOperand: var right } && Numeric.Relational(found) && !Quoted(found, host)
+                && new[] { Folded(left, right), Folded(right, left) }.OfType<IOperation>().ToImmutableArray() is { IsEmpty: false } folds
+                && host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                && folds.FirstOrDefault(value => !Proven(flow, value)) is { } unproven)
+                analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.CheckedRangeFold, found.Syntax.GetLocation(), found.Syntax, unproven.Syntax));
+        })];
+    }
+
+    private static IOperation? Folded(IOperation operand, IOperation limit)
+        => Stripped(operand) switch {
+            IConversionOperation { IsChecked: true } folded when limit.ConstantValue.HasValue || Reinterpreted(Stripped(limit)) is not null => Reinterpreted(folded),
+            IBinaryOperation {
+                OperatorKind: BinaryOperatorKind.Subtract, OperatorMethod: null, IsChecked: true, IsLifted: false, RightOperand.ConstantValue.HasValue: true,
+                Type.SpecialType: SpecialType.System_UInt32 or SpecialType.System_UInt64 or SpecialType.System_UIntPtr,
+            } shifted when limit.ConstantValue.HasValue => shifted,
+            _ => null,
+        };
+
+    private static IOperation? Reinterpreted(IOperation operation)
+        => operation is IConversionOperation {
+            IsImplicit: false, OperatorMethod: null, ConstantValue.HasValue: false, Operand: { Type.SpecialType: var from } value, Type.SpecialType: var to,
+        } && (from, to) is
+            (SpecialType.System_SByte or SpecialType.System_Int16 or SpecialType.System_Int32, SpecialType.System_UInt32 or SpecialType.System_UInt64 or SpecialType.System_UIntPtr)
+            or (SpecialType.System_Int64 or SpecialType.System_IntPtr, SpecialType.System_UInt64 or SpecialType.System_UIntPtr)
+            ? value : null;
+}
+
+[DiagnosticAnalyzer(LanguageNames.CSharp)]
+public sealed class LateRangeTestRule() : CompilationStartAnalyzer(Descriptors.LateRangeTest) {
+    private static readonly ImmutableArray<string> s_numbers = ["System.Math", "System.MathF", "System.Double", "System.Single", "System.Decimal"];
+
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
+        INamedTypeSymbol? exception = host.Type(typeof(Exception));
+        ImmutableArray<ISymbol> roundings = [
+            .. from owner in s_numbers
+               from member in host.Members($"O:{owner}.Round", $"O:{owner}.Floor", $"O:{owner}.Ceiling", $"O:{owner}.Truncate")
+               select member,
+        ];
+        IOperation? Rounded(IOperation held) => held is IInvocationOperation call && Among(call.TargetMethod, roundings) ? Receiver(call) : Numeric.Scaled(held);
+
+        return [new AnalyzerAction.Operation([OperationKind.Conversion], (found, analysis) => {
+            if (found is IConversionOperation {
+                    IsImplicit: false, ConstantValue.HasValue: false, Operand: { Type.SpecialType: var from } source,
+                    Type.SpecialType: >= SpecialType.System_SByte and <= SpecialType.System_UInt64,
+                } converted
+                && (converted.OperatorMethod is null ? converted.IsChecked && from is SpecialType.System_Double or SpecialType.System_Single : from is SpecialType.System_Decimal)
+                && Used(converted) is { IsEmpty: false } reads && !reads.Any(Written)
+                && reads.Select(Ranged).FirstOrDefault(static test => test is not null) is { } ranged
+                && !Quoted(converted, host) && Ancestor<ITryOperation>(converted, static attempt => !attempt.Catches.IsEmpty) is null
+                && host.Flow(converted, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                && flow.ReachingDefinitions(source, Rounded).OfType<IParameterReferenceOperation>().FirstOrDefault() is { Parameter: var given }
+                && source.DescendantsAndSelf().Select(Variable).OfType<ISymbol>().Append(given).ToImmutableArray() is var variables
+                && !variables.Any(variable => Numeric.Screened(converted, variable, exception))
+                && !flow.Guarded(converted, (condition, _) => condition.DescendantsAndSelf().Any(held => Among(Variable(held), variables))))
+                analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.LateRangeTest, converted.Syntax.GetLocation(), converted.Syntax, ranged.Syntax, given.Name));
+        })];
+    }
+
+    private static IOperation? Ranged(IOperation read)
+        => Consumer(read) switch {
+            IIsPatternOperation { Pattern: var pattern } test when pattern.DescendantsAndSelf().Where(Numeric.Relational).Skip(1).Any() => test,
+            IBinaryOperation compared when Numeric.Relational(compared)
+                && Chain<IOperation>(compared, static held => Consumer(held) is IUnaryOperation { OperatorKind: UnaryOperatorKind.Not }
+                    or IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalAnd or BinaryOperatorKind.ConditionalOr } ? Consumer(held) : null).Last() is var whole
+                && whole.DescendantsAndSelf().OfType<IBinaryOperation>().Any(other => other != compared && Numeric.Relational(other)
+                    && (OperationShape.Equivalent(Stripped(other.LeftOperand), read) || OperationShape.Equivalent(Stripped(other.RightOperand), read))) => whole,
+            _ => null,
+        };
+}
+
+[DiagnosticAnalyzer(LanguageNames.CSharp)]
+public sealed class EnumRangeRule() : CompilationStartAnalyzer(Descriptors.EnumRange) {
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
+        ImmutableArray<(ISymbol Method, decimal Least, decimal Greatest)> conversions = [
+            .. from row in new (string Name, decimal Least, decimal Greatest)[] {
+                   (nameof(Convert.ToSByte), sbyte.MinValue, sbyte.MaxValue), (nameof(Convert.ToByte), byte.MinValue, byte.MaxValue),
+                   (nameof(Convert.ToInt16), short.MinValue, short.MaxValue), (nameof(Convert.ToUInt16), ushort.MinValue, ushort.MaxValue),
+                   (nameof(Convert.ToInt32), int.MinValue, int.MaxValue), (nameof(Convert.ToUInt32), uint.MinValue, uint.MaxValue),
+                   (nameof(Convert.ToInt64), long.MinValue, long.MaxValue), (nameof(Convert.ToUInt64), ulong.MinValue, ulong.MaxValue),
+               }
+               from method in host.Members($"M:System.Convert.{row.Name}(System.Object)", $"M:System.Convert.{row.Name}(System.Object,System.IFormatProvider)")
+               select (method, row.Least, row.Greatest),
+        ];
+        ImmutableArray<ISymbol> widths = host.Members(
+            "O:System.Enum.GetUnderlyingType", "M:System.Enum.GetTypeCode", "M:System.Type.GetEnumUnderlyingType", "O:System.Type.GetTypeCode", "O:System.Convert.GetTypeCode",
+            "O:System.Runtime.CompilerServices.Unsafe.SizeOf");
+
+        return [new AnalyzerAction.MemberReference([.. conversions.Select(static row => row.Method)], (found, analysis) => {
+            if (found is IInvocationOperation { TargetMethod: var method } call
+                && call.Arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 0) is { Value: var boxed }
+                && Stripped(boxed).Type is { } type
+                && conversions.First(held => Same(held.Method, method)) is var row
+                && (type switch {
+                    INamedTypeSymbol { EnumUnderlyingType: not null } declared => declared.GetMembers().OfType<IFieldSymbol>()
+                        .FirstOrDefault(member => member.ConstantValue is IConvertible stated
+                            && stated.ToDecimal(CultureInfo.InvariantCulture) is var value && (value < row.Least || value > row.Greatest))?.Name,
+                    { SpecialType: SpecialType.System_Enum } or ITypeParameterSymbol when Open(type) && Exposed(analysis.ContainingSymbol)
+                        && !Root(call).Descendants().OfType<IInvocationOperation>().Any(read => Among(read.TargetMethod, widths)) => row.Least < 0m ? "ulong.MaxValue" : "-1",
+                    _ => null,
+                }) is { } outside
+                && !Quoted(call, host) && Ancestor<ITryOperation>(call, static attempt => !attempt.Catches.IsEmpty) is null)
+                analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.EnumRange, call.Syntax.GetLocation(), call.Syntax, type.ToDisplayString(s_shown), outside));
+        })];
+    }
+
+    private static bool Open(ITypeSymbol type)
+        => type is { SpecialType: SpecialType.System_Enum }
+        || (type is ITypeParameterSymbol { ConstraintTypes: var bounds } && bounds.Any(static bound => bound.SpecialType is SpecialType.System_Enum));
+}
+
+[DiagnosticAnalyzer(LanguageNames.CSharp)]
+public sealed class EpsilonDivisorRule() : CompilationStartAnalyzer(Descriptors.EpsilonDivisor) {
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
+        ImmutableArray<ISymbol> floors = host.Members(
+            "O:System.Math.Max", "O:System.MathF.Max", "O:System.Double.Max", "O:System.Single.Max", "O:System.Double.MaxNumber", "O:System.Single.MaxNumber");
+        ImmutableArray<ISymbol> clamps = host.Members("O:System.Math.Clamp", "O:System.Double.Clamp", "O:System.Single.Clamp");
+
+        double? Least(DataFlow flow, IOperation divisor)
+            => flow.ReachingDefinitions(divisor) is [var origin] ? origin switch {
+                IInvocationOperation { TargetMethod: var method, Arguments: var given } when Among(method, floors)
+                    => given.Select(static argument => Numeric.Constant(argument.Value)).FirstOrDefault(static limit => limit > 0d),
+                IInvocationOperation { TargetMethod: var method, Arguments: var given } when Among(method, clamps)
+                    => given.Where(static argument => argument.Parameter?.Ordinal is 1).Select(static argument => Numeric.Constant(argument.Value)).FirstOrDefault(static limit => limit > 0d),
+                IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, LeftOperand: var left, RightOperand: var right } => Numeric.Constant(left) ?? Numeric.Constant(right),
+                IBinaryOperation { OperatorKind: BinaryOperatorKind.Multiply, LeftOperand: var left, RightOperand: var right }
+                    => Numeric.Constant(left) is { } factor ? Math.Abs(factor) * Least(flow, right) : Numeric.Constant(right) is { } scale ? Math.Abs(scale) * Least(flow, left) : null,
+                _ => null,
+            } : null;
+
+        return [new AnalyzerAction.Operation([OperationKind.Binary], (found, analysis) => {
+            if (found is IBinaryOperation {
+                    OperatorKind: BinaryOperatorKind.Divide, OperatorMethod: null, IsLifted: false, ConstantValue.HasValue: false, Type.SpecialType: var type,
+                    LeftOperand: var dividend, RightOperand: var divisor,
+                }
+                && type switch { SpecialType.System_Double => double.MaxValue, SpecialType.System_Single => float.MaxValue, _ => 0d } is > 0d and var greatest
+                && Numeric.Constant(dividend) is { } numerator and not 0d && !Quoted(found, host)
+                && Least(host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken), divisor) is > 0d and var least
+                && Math.Abs(numerator) / least > greatest)
+                analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.EpsilonDivisor, divisor.Syntax.GetLocation(), divisor.Syntax, dividend.Syntax));
         })];
     }
 }

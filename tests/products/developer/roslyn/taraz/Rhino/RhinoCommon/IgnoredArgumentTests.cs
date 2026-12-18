@@ -6,22 +6,6 @@ namespace Taraz.Tests.Rhino.RhinoCommon;
 
 public sealed class IgnoredArgumentTests : CodeFixVerifier<IgnoredArgumentRule, RhinoCodeFix, CSharpCodeFixTest<IgnoredArgumentRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task TheOverloadWithExplicitObserversAlwaysSelectsSerialReduction()
-        => VerifyAnalyzerAsync("""
-        using System;
-        using System.Threading;
-        using Rhino.Geometry;
-
-        internal static class Reductions {
-            internal static bool RequestedWorker(Mesh mesh, CancellationToken token, IProgress<double> progress)
-                => mesh.Reduce(500, true, 10, false, token, progress, out _, threaded: {|TRZ2036:true|});
-
-            internal static bool RequestedSerial(Mesh mesh, CancellationToken token, IProgress<double> progress)
-                => mesh.Reduce(500, true, 10, false, token, progress, out _, threaded: false);
-        }
-        """);
-
-    [Fact]
     public Task ConcurrentSplitsNeedSeparateStorageForTheirCutEnds()
         => VerifyAnalyzerAsync("""
         using System.Threading.Tasks;

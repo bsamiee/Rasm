@@ -30,7 +30,8 @@ public sealed class WidenedProductTests : CodeFixVerifier<WidenedProductRule, CS
         internal static class Sizes {
             internal static long Area(int width, int height) => {|TRZ3039:width * height|};
             internal static long Bytes(int count) => count * sizeof(double);
-            internal static long Seconds(int hours) => hours * 3_600;
+            internal static long Seconds(int hours) => {|TRZ3039:hours * 3_600|};
+            internal static double Mean(int sum, int weight) => {|TRZ3039:sum * weight|};
             internal static long Negate(int value) => {|TRZ3039:-1 * value|};
             internal static long Twice(int value) => {|TRZ3039:value << 1|};
             internal static nuint Native(int width, int height) => (nuint)({|TRZ3039:(width + 1) * height|});
@@ -42,7 +43,7 @@ public sealed class WidenedProductTests : CodeFixVerifier<WidenedProductRule, CS
     }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
-    public Task OnlyAnIntegerConversionAfterTheProductCanBeTooLate() => VerifyAnalyzerAsync(
+    public Task OnlyAProductThatCanLeaveItsTypeIsWidenedTooLate() => VerifyAnalyzerAsync(
         """
         internal static class Sizes {
             internal static long Seconds(short hours) => hours * 3_600;
@@ -50,7 +51,7 @@ public sealed class WidenedProductTests : CodeFixVerifier<WidenedProductRule, CS
             internal static long Unchanged(int value) => value * 1;
             internal static long Masked(int value) => value << 32;
             internal static long Signed(short row, short column) => row * column;
-            internal static double Mean(int sum, int weight) => sum * weight;
+            internal static double Doubled(int sum) => sum * 2;
             internal static int Area(int width, int height) => width * height;
         }
         """);

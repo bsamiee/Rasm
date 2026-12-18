@@ -1,6 +1,6 @@
 # [TRZ2302]
 
-`StartWait` on the UI thread, call `Start` or move it to a pool thread.
+`SolutionServer.StartWait` solves on its calling thread. Commands, dispatched callbacks, Eto control events, and `Process` of a `ThreadingState.UiSingleThreaded` component run on the UI thread. Call `Start` there or move the wait to a pool thread.
 
 ## [01]-[REPORTS]
 

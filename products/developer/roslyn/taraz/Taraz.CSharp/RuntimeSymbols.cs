@@ -158,8 +158,6 @@ internal sealed class RuntimeSymbols(CompilationStart host) {
 
     internal INamedTypeSymbol? AccessorType { get; } = host.Type("T:System.Runtime.CompilerServices.UnsafeAccessorTypeAttribute");
 
-    internal INamedTypeSymbol? AccessorKind { get; } = host.Type("T:System.Runtime.CompilerServices.UnsafeAccessorKind");
-
     internal ImmutableArray<ISymbol> Spans { get; } = host.Members($"O:{typeof(MemoryExtensions).FullName}.{nameof(MemoryExtensions.AsSpan)}");
 
     internal ImmutableArray<IMethodSymbol> Releases { get; } = [
@@ -170,11 +168,38 @@ internal sealed class RuntimeSymbols(CompilationStart host) {
     private readonly INamedTypeSymbol _disposable = host.Compilation.GetSpecialType(SpecialType.System_IDisposable);
     private readonly INamedTypeSymbol? _asynchronous = host.Type("T:System.IAsyncDisposable");
     private readonly INamedTypeSymbol? _task = host.Type(typeof(Task));
+    private readonly INamedTypeSymbol? _promise = host.Type(typeof(Task<>));
+    private readonly INamedTypeSymbol? _answer = host.Type("T:System.Threading.Tasks.ValueTask`1");
+    private readonly INamedTypeSymbol? _machine = host.Type("T:System.Runtime.CompilerServices.AsyncStateMachineAttribute");
     private readonly ConcurrentDictionary<ITypeSymbol, bool> _resources = new(SymbolEqualityComparer.Default);
 
     internal bool Releasing(ITypeSymbol? type)
         => type is not null && _resources.GetOrAdd(type, held => !Bases(held).Any(parent => Same(parent, _task))
             && (Disposes(held) || held.AllInterfaces.Any(Disposes)));
+
+    internal bool Frees(IMethodSymbol method) => Fulfills(method, contract => Among(contract, Releases));
+
+    internal IOperation? Released(IOperation release)
+        => Stripped(release) switch {
+            IDelegateCreationOperation { Target: IMethodReferenceOperation { Method: var method, Instance: { } instance } } when Frees(method) => instance,
+            IDelegateCreationOperation { Target: IAnonymousFunctionOperation function }
+                when (Sole(function.Body) switch { IAwaitOperation awaited => awaited.Operation, var direct => direct })
+                    is IInvocationOperation { Instance: { } released } called && Frees(called.TargetMethod) => released,
+            _ => null,
+        };
+
+    internal bool Suspends(ITypeSymbol? type)
+        => type is not null && Releases.FirstOrDefault(static contract => !contract.ReturnsVoid) is { } asynchronous
+        && type.FindImplementationForInterfaceMember(asynchronous) is IMethodSymbol held && (held.IsAsync || Marked(held, _machine) is not null);
+
+    internal bool Detached(ITypeSymbol? type)
+        => type switch {
+            IArrayTypeSymbol { ElementType: var element } => Detached(element),
+            ITypeSymbol { TypeKind: TypeKind.Enum } or { SpecialType: >= SpecialType.System_Boolean and <= SpecialType.System_String } => true,
+            INamedTypeSymbol { TypeArguments: [var value] } held => Detached(value)
+                && (held.OriginalDefinition.SpecialType is SpecialType.System_Nullable_T || Same(held, _promise) || Same(held, _answer)),
+            _ => false,
+        };
 
     private bool Disposes(ITypeSymbol face) => Same(face, _disposable) || Same(face, _asynchronous);
 

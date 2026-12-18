@@ -2,7 +2,7 @@
 
 Constructor open beside a factory that refuses its arguments, make it private.
 
-Throws in another method or a deferred callback do not validate constructor arguments. Constructed types must match the result, type arguments included.
+Constructors validate through a `throw`, a guard call (`ArgumentNullException.ThrowIfNull`), or a method they call that throws. Throws in a deferred callback do not validate constructor arguments. Constructed types must match the result, type arguments included.
 
 ## [01]-[REPORTS]
 

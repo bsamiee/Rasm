@@ -12,21 +12,19 @@ namespace Taraz;
 internal static class TemplateRows {
     private static readonly CSharpParseOptions s_options = new(LanguageVersion.Preview);
 
-    private static readonly SourceText s_imports = SourceText.From(
-        """
-        global using System; global using System.Collections.Generic; global using System.Collections.Immutable; global using System.IO;
-        global using System.Linq; global using System.Threading; global using System.Threading.Tasks;
-        """);
-
-    private static readonly ImmutableArray<(string Name, SourceText Text)> s_sources = [
-        .. typeof(TemplateRows).Assembly.GetManifestResourceNames().Where(static name => name.EndsWith(".cs", StringComparison.Ordinal)).Select(static name => (name, Read(name))),
+    private static readonly ImmutableArray<SyntaxTree> s_trees = [
+        CSharpSyntaxTree.ParseText(
+            """
+            global using System; global using System.Collections.Generic; global using System.Collections.Immutable; global using System.IO;
+            global using System.Linq; global using System.Threading; global using System.Threading.Tasks;
+            """,
+            s_options, cancellationToken: CancellationToken.None),
+        .. typeof(TemplateRows).Assembly.GetManifestResourceNames().Where(static name => name.EndsWith(".cs", StringComparison.Ordinal))
+            .Select(static name => CSharpSyntaxTree.ParseText(Read(name), s_options, name, cancellationToken: CancellationToken.None)),
     ];
 
     internal static Compilation Compiled(CompilationStart host, CancellationToken token) {
-        Compilation rows = host.Compilation.RemoveAllSyntaxTrees().AddSyntaxTrees([
-            CSharpSyntaxTree.ParseText(s_imports, s_options, cancellationToken: token),
-            .. s_sources.Select(source => CSharpSyntaxTree.ParseText(source.Text, s_options, source.Name, token)),
-        ]);
+        Compilation rows = host.Compilation.RemoveAllSyntaxTrees().AddSyntaxTrees(s_trees);
         return rows.RemoveSyntaxTrees(rows.SyntaxTrees.Skip(1).Where(tree => {
             SemanticModel model = rows.GetSemanticModel(tree);
             return tree.GetCompilationUnitRoot(token).Usings.Any(import =>

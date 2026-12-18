@@ -70,7 +70,10 @@ internal sealed class MapperlySymbols(CompilationStart host) {
         => _mappings.GetOrAdd(method, held =>
             held is { MethodKind: MethodKind.Ordinary, ContainingType: { } owner } && Mapper(owner) is { } mapper ? Discover(held, owner, mapper) : default);
 
-    private ILookup<string, (IMethodSymbol Mapping, AttributeData Attribute)> Uses(INamedTypeSymbol owner)
+    internal IEnumerable<(IMethodSymbol Mapping, AttributeData Attribute)> Uses(IMethodSymbol projection)
+        => _usesByName.GetOrAdd(projection.ContainingType, Named)[Marked(projection, _named)?.ConstructorArguments is [{ Value: string named }] ? named : projection.Name];
+
+    private ILookup<string, (IMethodSymbol Mapping, AttributeData Attribute)> Named(INamedTypeSymbol owner)
         => (from mapping in owner.GetMembers().OfType<IMethodSymbol>()
             where mapping.IsPartialDefinition
             from attribute in mapping.GetAttributes()
@@ -79,8 +82,7 @@ internal sealed class MapperlySymbols(CompilationStart host) {
             select (Name: name, Mapping: mapping, Attribute: attribute)).ToLookup(static row => row.Name, static row => (row.Mapping, row.Attribute), StringComparer.Ordinal);
 
     internal bool Maps(IMethodSymbol projection, ISymbol first)
-        => (Marked(projection, _named)?.ConstructorArguments is [{ Value: string named }] ? named : projection.Name) is var name
-        && _usesByName.GetOrAdd(projection.ContainingType, Uses)[name].All(use => Marked(use.Mapping, Include) is null
+        => Uses(projection).All(use => Marked(use.Mapping, Include) is null
             && !use.Mapping.GetAttributes().Any(attribute => Same(attribute.AttributeClass, IgnoreSource)
                 && attribute.ConstructorArguments is [{ Value: string ignored }, ..]
                 && string.Equals(first.Name, ignored, StringComparison.Ordinal)));
@@ -98,10 +100,9 @@ internal sealed class MapperlySymbols(CompilationStart host) {
             ( { IsPartialDefinition: true }, _, _) => (true, false),
             (_, var mark, _) when mark.Option(_ignored).Value is not true
                 && Enabled(mapper, _automatic, otherwise: true) is var auto
-                && (Marked(method, _named)?.ConstructorArguments is [{ Value: string named }] ? named : method.Name) is var name
-                && _usesByName.GetOrAdd(owner, Uses)[name] is var uses =>
-                (mark is not null || uses.Any() || (auto && method is { ReturnsVoid: false, Parameters: [{ RefKind: RefKind.None }] }),
-                    uses.Any() && (mark.Option(_chosen).Value is false || (!auto && mark is null))
+                && Uses(method).ToImmutableArray() is var uses =>
+                (mark is not null || !uses.IsEmpty || (auto && method is { ReturnsVoid: false, Parameters: [{ RefKind: RefKind.None }] }),
+                    !uses.IsEmpty && (mark.Option(_chosen).Value is false || (!auto && mark is null))
                     && DirectLeaf(owner, method, mapper, auto)
                     && uses.All(use => Same(use.Attribute.AttributeClass, _fromSource) && WholeSource(method, use.Mapping, use.Attribute))),
             _ => default,

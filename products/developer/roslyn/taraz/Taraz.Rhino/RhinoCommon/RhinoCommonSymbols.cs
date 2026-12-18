@@ -45,6 +45,111 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
         ]),
         ("Surface", ["SetDomain"]),
         ("TextEntity", ["Transform"]),
+        ("Collections.BrepFaceList", [
+            "ClearPerFaceColors", "Flip", "RemoveAt", "RemoveSlits", "ShrinkFaces", "SplitBipolarFaces", "SplitClosedFaces", "SplitFaceAtTangents", "SplitFacesAtTangents",
+            "SplitKinkyFace", "SplitKinkyFaces", "StandardizeFaceSurface", "StandardizeFaceSurfaces",
+        ]),
+        ("Collections.BrepEdgeList", ["MergeAllEdges", "MergeEdge", "RemoveNakedMicroEdges", "SplitEdgeAtParameters", "SplitKinkyEdge"]),
+        ("Collections.MeshFaceList", [
+            "AddFace", "AddFaces", "Clear", "ConvertNonPlanarQuadsToTriangles", "ConvertQuadsToTriangles", "ConvertTrianglesToQuads", "CullDegenerateFaces", "DeleteFaces",
+            "ExtractDuplicateFaces", "ExtractFaces", "Insert", "MergeAdjacentFaces", "RemoveAt", "RemoveZeroAreaFaces", "SetFace",
+        ]),
+        ("Collections.MeshTextureCoordinateList", [
+            "Add", "AddRange", "Clear", "NormalizeTextureCoordinates", "ReverseTextureCoordinates", "SetTextureCoordinate", "SetTextureCoordinates", "TransposeTextureCoordinates",
+        ]),
+        ("Collections.MeshVertexColorList", ["Add", "AddRange", "AppendColors", "Clear", "CreateMonotoneMesh", "SetColor", "SetColors"]),
+        ("Collections.MeshVertexList", [
+            "Add", "AddVertices", "Align", "Clear", "CombineIdentical", "CullUnused", "Hide", "HideAll", "Remove", "SetVertex", "Show", "ShowAll",
+        ]),
+        ("Collections.MeshVertexNormalList", ["Add", "AddRange", "Clear", "ComputeNormals", "Flip", "SetNormal", "SetNormals", "UnitizeNormals"]),
+    ];
+    private static readonly ImmutableArray<string> s_compactions = [
+        "O:Rhino.Geometry.Brep.Compact", "O:Rhino.Geometry.Brep.Join", "O:Rhino.Geometry.Brep.JoinEdges", "O:Rhino.Geometry.Brep.MergeCoplanarFaces",
+        "O:Rhino.Geometry.Brep.MergeCylindricalFaces", "O:Rhino.Geometry.Brep.PrepareForBooleans", "O:Rhino.Geometry.Collections.BrepFaceList.RemoveAt",
+        "M:Rhino.Geometry.Collections.BrepFaceList.SplitKinkyFaces(System.Double,System.Boolean)", "O:Rhino.Geometry.Collections.BrepEdgeList.RemoveNakedMicroEdges",
+    ];
+    private static readonly ImmutableArray<(string Index, ImmutableArray<string> Edits)> s_renumbering = [
+        ("P:Rhino.Geometry.BrepFace.FaceIndex", [.. s_compactions, "O:Rhino.Geometry.Brep.CullUnusedFaces"]),
+        ("P:Rhino.Geometry.BrepEdge.EdgeIndex", [.. s_compactions, "O:Rhino.Geometry.Brep.CullUnusedEdges"]),
+        ("P:Rhino.Geometry.BrepVertex.VertexIndex", [.. s_compactions, "O:Rhino.Geometry.Brep.CullUnusedVertices"]),
+        ("P:Rhino.Geometry.BrepTrim.TrimIndex", [.. s_compactions, "O:Rhino.Geometry.Brep.CullUnusedTrims"]),
+        ("P:Rhino.Geometry.BrepLoop.LoopIndex", [.. s_compactions, "O:Rhino.Geometry.Brep.CullUnusedLoops"]),
+        ("O:Rhino.Geometry.Collections.MeshVertexList.Add", [
+            "O:Rhino.Geometry.Mesh.Compact", "O:Rhino.Geometry.Collections.MeshVertexList.CombineIdentical", "O:Rhino.Geometry.Collections.MeshVertexList.CullUnused",
+            "O:Rhino.Geometry.Collections.MeshVertexList.Remove",
+        ]),
+        ("O:Rhino.Geometry.Collections.MeshFaceList.AddFace", [
+            "O:Rhino.Geometry.Collections.MeshFaceList.CullDegenerateFaces", "O:Rhino.Geometry.Collections.MeshFaceList.DeleteFaces",
+            "O:Rhino.Geometry.Collections.MeshFaceList.RemoveAt",
+        ]),
+        ("M:Rhino.DocObjects.Tables.NamedViewTable.FindByName(System.String)", ["O:Rhino.DocObjects.Tables.NamedViewTable.Delete"]),
+    ];
+    private static readonly ImmutableArray<(string Owner, ImmutableArray<string> Edits)> s_components = [
+        ("BrepCurveList", ["Add"]),
+        ("BrepEdgeList", ["Add", "MergeAllEdges", "MergeEdge", "RemoveNakedMicroEdges", "SplitEdgeAtParameters", "SplitKinkyEdge"]),
+        ("BrepFaceList", [
+            "Add", "AddConeFace", "AddRuledFace", "ClearPerFaceColors", "ExtractFace", "Flip", "RemoveAt", "RemoveSlits", "ShrinkFaces", "SplitBipolarFaces", "SplitClosedFaces",
+            "SplitFaceAtTangents", "SplitFacesAtTangents", "SplitKinkyFace", "SplitKinkyFaces", "StandardizeFaceSurface", "StandardizeFaceSurfaces",
+        ]),
+        ("BrepLoopList", ["Add", "AddOuterLoop", "AddPlanarFaceLoop"]),
+        ("BrepTrimList", ["Add", "AddCurveOnFace", "AddSingularTrim", "MatchEnds"]),
+        ("BrepVertexList", ["Add", "AddPointOnFace"]),
+        ("MeshFaceList", [
+            "AddFace", "AddFaces", "Clear", "ConvertNonPlanarQuadsToTriangles", "ConvertQuadsToTriangles", "ConvertTrianglesToQuads", "CullDegenerateFaces", "DeleteFaces",
+            "Destroy", "ExtractDuplicateFaces", "ExtractFaces", "Insert", "MergeAdjacentFaces", "RemoveAt", "RemoveZeroAreaFaces", "SetFace",
+        ]),
+        ("MeshFaceNormalList", ["AddFaceNormal", "Clear", "ComputeFaceNormals", "Destroy", "SetFaceNormal", "UnitizeFaceNormals"]),
+        ("MeshNgonList", [
+            "AddNgon", "AddNgons", "AddPlanarNgons", "Clear", "Insert", "RemoveAllNgons", "RemoveAt", "RemoveNgons", "ReverseOuterBoundary", "SetNgon",
+        ]),
+        ("MeshPrincipalCurvatureList", ["Add", "Clear", "Destroy", "SetSurfaceCurvature"]),
+        ("MeshTextureCoordinateList", [
+            "Add", "AddRange", "Clear", "Destroy", "NormalizeTextureCoordinates", "ReverseTextureCoordinates", "SetTextureCoordinate", "SetTextureCoordinates",
+            "TransposeTextureCoordinates",
+        ]),
+        ("MeshTopologyEdgeList", ["CollapseEdge", "SplitEdge", "SwapEdge"]),
+        ("MeshTopologyVertexList", []),
+        ("MeshVertexColorList", ["Add", "AddRange", "AppendColors", "Clear", "CreateMonotoneMesh", "Destroy", "SetColor", "SetColors"]),
+        ("MeshVertexList", [
+            "Add", "AddVertices", "Align", "Clear", "CombineIdentical", "CullUnused", "Destroy", "Hide", "HideAll", "Remove", "SetVertex", "Show", "ShowAll",
+        ]),
+        ("MeshVertexNormalList", ["Add", "AddRange", "Clear", "ComputeNormals", "Destroy", "Flip", "SetNormal", "SetNormals", "UnitizeNormals"]),
+        ("MeshVertexStatusList", ["Add", "AddRange", "Clear", "Destroy"]),
+        ("NurbsCurveKnotList", ["ClampEnd", "CreatePeriodicKnots", "CreateUniformKnots", "InsertKnot", "RemoveKnotAt", "RemoveKnots", "RemoveMultipleKnots"]),
+        ("NurbsCurvePointList", ["ChangeEndWeights", "MakeNonRational", "MakeRational", "SetPoint", "SetWeight"]),
+        ("NurbsSurfaceKnotList", ["ClampEnd", "CreatePeriodicKnots", "CreateUniformKnots", "InsertKnot", "RemoveKnots", "RemoveKnotsAt", "RemoveMultipleKnots"]),
+        ("NurbsSurfacePointList", ["SetControlPoint", "SetPoint", "SetWeight"]),
+        ("SubDEdgeList", ["Add", "FindOrAdd", "SetEdgeTags"]),
+        ("SubDFaceList", ["Add", "ClearPerFaceColors"]),
+        ("SubDVertexList", ["Add", "SetVertexTags"]),
+    ];
+    private static readonly ImmutableArray<(string Table, ImmutableArray<string> Edits)> s_tables = [
+        ("BitmapTable", ["AddBitmap", "Delete", "DeleteBitmap"]),
+        ("DimStyleTable", ["Add", "Delete", "Modify", "PurgeUnused", "SetCurrent", "SetCurrentDimensionStyleIndex"]),
+        ("GroupTable", ["Add", "AddToGroup", "ChangeGroupName", "Delete", "Hide", "Lock", "PurgeUnused", "Show", "Undelete", "Unlock"]),
+        ("HatchPatternTable", ["Add", "Delete", "Modify", "PurgeUnused", "Rename"]),
+        ("InstanceDefinitionTable", [
+            "Add", "Compact", "CreateFromFile", "Delete", "DestroySourceArchive", "MakeSourcePathRelative", "Modify", "ModifyGeometry", "ModifyInsertionPlane",
+            "ModifyInsertionPoint", "ModifySourceArchive", "Purge", "PurgeUnused", "RefreshLinkedBlock", "Undelete", "UndoModify", "UpdateLinkedInstanceDefinition",
+        ]),
+        ("LayerTable", [
+            "Add", "AddPath", "AddReferenceLayer", "CreateLayer", "Delete", "Duplicate", "ForceLayerVisible", "Modify", "Purge", "PurgeUnused", "SetCurrentLayerIndex",
+            "SortByLayerName", "Undelete", "UndoModify",
+        ]),
+        ("LightTable", ["Add", "Delete", "Modify", "Undelete"]),
+        ("LinetypeTable", [
+            "Add", "AddReferenceLinetype", "Delete", "LoadDefaultLinetypes", "Modify", "PurgeUnused", "SetCurrentLinetypeIndex", "Undelete", "UndoModify",
+        ]),
+        ("MarkupTable", ["Add", "AddReferenceMarkup", "Create", "Delete", "Duplicate", "Modify"]),
+        ("MaterialTable", ["Add", "Delete", "DeleteAt", "Modify", "ResetMaterial"]),
+        ("NamedConstructionPlaneTable", ["Add", "Delete"]),
+        ("NamedLayerStateTable", ["Delete", "Import", "Rename", "Restore", "Save"]),
+        ("NamedPositionTable", ["Append", "Delete", "Rename", "Restore", "Save", "Update"]),
+        ("NamedSelectionTable", ["Append", "Delete", "Rename", "Save"]),
+        ("NamedViewTable", ["Add", "Delete", "Rename"]),
+        ("PageViewGroupTable", ["Add", "Delete", "Modify", "Undelete", "UndoModify"]),
+        ("SectionStyleTable", ["Add", "AddReferenceSectionStyle", "Delete", "Modify"]),
+        ("StringTable", ["Delete", "SetString"]),
     ];
     private readonly INamespaceSymbol? _interface = host.Type("T:Rhino.UI.Dialogs") is { ContainingNamespace: var space } ? host.Compilation.GetCompilationNamespace(space) : null;
 
@@ -66,11 +171,7 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
 
     internal INamedTypeSymbol? Conduit { get; } = host.Type("T:Rhino.Display.DisplayConduit");
 
-    internal INamedTypeSymbol? Panel { get; } = host.Type("T:Rhino.UI.IPanel");
-
     internal INamedTypeSymbol? Control { get; } = host.Type("T:Eto.Forms.Control");
-
-    internal INamedTypeSymbol? Widget { get; } = host.Type("T:Eto.Widget");
 
     internal ImmutableArray<INamedTypeSymbol> Draws { get; } = [
         .. host.Members("T:Rhino.Display.DrawEventArgs", "T:Rhino.Input.Custom.GetPointDrawEventArgs").OfType<INamedTypeSymbol>(),
@@ -80,7 +181,9 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
 
     internal ImmutableArray<ISymbol> ActiveDocument { get; } = host.Members("P:Rhino.RhinoDoc.ActiveDoc");
 
-    internal ISymbol? ReferenceComparison { get; } = host.Members("M:System.Object.ReferenceEquals(System.Object,System.Object)").FirstOrDefault();
+    internal ImmutableArray<ISymbol> Equalities { get; } = host.Members(
+        "M:System.Object.ReferenceEquals(System.Object,System.Object)", "M:System.Object.Equals(System.Object,System.Object)",
+        "M:System.Object.Equals(System.Object)", "M:System.IEquatable`1.Equals(`0)");
 
     internal ImmutableArray<ISymbol> MainWindow { get; } = host.Members("P:Rhino.UI.RhinoEtoApp.MainWindow");
 
@@ -88,7 +191,7 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
 
     internal ImmutableArray<ISymbol> Serials { get; } = host.Members("P:Rhino.RhinoDoc.RuntimeSerialNumber");
 
-    internal ImmutableDictionary<ISymbol, ImmutableArray<ISymbol>> DocumentOverloads { get; } = Pairs(
+    internal ImmutableDictionary<ISymbol, ImmutableArray<ISymbol>> DocumentOverloads => field ??= Pairs(
         from active in host.Members(
             "O:Rhino.RhinoApp.RunScript", "O:Rhino.RhinoApp.SetFocusToMainWindow",
             "O:Rhino.UI.StatusBar.ShowProgressMeter", "O:Rhino.UI.StatusBar.UpdateProgressMeter", "O:Rhino.UI.StatusBar.HideProgressMeter",
@@ -96,7 +199,7 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
             "O:Rhino.Input.RhinoGet.GetPointOnMesh", "O:Rhino.Render.RenderContentType.NewContentFromTypeId").OfType<IMethodSymbol>()
         from stated in active.ContainingType.GetMembers(active.Name).OfType<IMethodSymbol>()
         where stated.Parameters.Length == active.Parameters.Length + 1 && stated.Parameters.Any(document =>
-            (document.Type.SpecialType is SpecialType.System_UInt32 || Same(document.Type, host.Type("T:Rhino.RhinoDoc")))
+            (document.Type.SpecialType is SpecialType.System_UInt32 || Same(document.Type, Document))
             && stated.Arity == active.Arity && stated.IsStatic == active.IsStatic
             && SymbolEqualityComparer.Default.Equals(stated.ReturnType, active.ReturnType)
             && stated.Parameters.Where(parameter => parameter.Ordinal != document.Ordinal)
@@ -108,45 +211,7 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
 
     internal ImmutableArray<ISymbol> Objects { get; } = host.Members("P:Rhino.RhinoDoc.Objects");
 
-    internal ImmutableDictionary<ISymbol, ImmutableArray<ISymbol>> Tables { get; } = Pairs(
-        from row in new[] {
-            (Component: "T:Rhino.DocObjects.Layer", Table: "P:Rhino.RhinoDoc.Layers"),
-            (Component: "T:Rhino.DocObjects.Material", Table: "P:Rhino.RhinoDoc.Materials"),
-            (Component: "T:Rhino.DocObjects.Linetype", Table: "P:Rhino.RhinoDoc.Linetypes"),
-            (Component: "T:Rhino.DocObjects.DimensionStyle", Table: "P:Rhino.RhinoDoc.DimStyles"),
-            (Component: "T:Rhino.DocObjects.InstanceDefinition", Table: "P:Rhino.RhinoDoc.InstanceDefinitions"),
-        }
-        from component in host.Members(row.Component)
-        from table in host.Members(row.Table)
-        select (component, table));
-
-    internal ImmutableArray<ISymbol> Indexes { get; } = host.Members("P:Rhino.DocObjects.ModelComponent.Index", "P:Rhino.DocObjects.InstanceDefinition.Index");
-
-    internal ImmutableArray<ISymbol> AttributeIndexes { get; } = host.Members(
-        "P:Rhino.DocObjects.ObjectAttributes.LayerIndex", "P:Rhino.DocObjects.ObjectAttributes.LinetypeIndex", "P:Rhino.DocObjects.ObjectAttributes.MaterialIndex");
-
-    internal ImmutableArray<ISymbol> TableProperties => field.IsDefault ? field = [.. Tables.Values.SelectMany(static held => held), .. Objects] : field;
-
-    private ImmutableHashSet<ISymbol> IndexParameters
-        => field ??= [
-            with(SymbolEqualityComparer.Default),
-            .. from table in TableProperties.OfType<IPropertySymbol>()
-               from type in Bases(table.Type)
-               from member in type.GetMembers()
-               from parameter in member switch {
-                   IMethodSymbol { MethodKind: MethodKind.Ordinary, IsStatic: false } method => method.Parameters,
-                   IPropertySymbol { IsIndexer: true } indexer => indexer.Parameters,
-                   _ => [],
-               }
-               where parameter.Type.SpecialType is SpecialType.System_Int32 && parameter.Name.EndsWith("index", StringComparison.OrdinalIgnoreCase)
-                   && !parameter.Name.StartsWith("start", StringComparison.OrdinalIgnoreCase)
-               select parameter.OriginalDefinition,
-        ];
-
-    internal ImmutableArray<ISymbol> IndexSinks
-        => field.IsDefault
-            ? field = [.. IndexParameters.Select(static parameter => parameter.ContainingSymbol).Concat(AttributeIndexes).Distinct(SymbolEqualityComparer.Default)]
-            : field;
+    internal ImmutableArray<ISymbol> RuntimeData { get; } = host.Members("P:Rhino.RhinoDoc.RuntimeData");
 
     internal ImmutableArray<ISymbol> ObjectStates { get; } = host.Members("P:Rhino.DocObjects.RhinoObject.Attributes", "P:Rhino.DocObjects.RhinoObject.Geometry");
 
@@ -166,6 +231,20 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
 
     internal ImmutableArray<ISymbol> Commits { get; } = host.Members(
         "O:Rhino.DocObjects.RhinoObject.CommitChanges", "O:Rhino.DocObjects.Tables.ObjectTable.ModifyAttributes", "O:Rhino.DocObjects.Tables.ObjectTable.Replace");
+
+    internal ImmutableArray<ISymbol> ObjectFinds { get; } = host.Members(
+        "M:Rhino.DocObjects.Tables.ObjectTable.FindId(System.Guid)", "M:Rhino.DocObjects.Tables.ObjectTable.Find(System.Guid)");
+
+    internal ImmutableDictionary<ISymbol, ImmutableArray<ISymbol>> TextureStores { get; } = Pairs(
+        from texture in host.Members("T:Rhino.DocObjects.Texture")
+        from owner in host.Members(
+            "T:Rhino.DocObjects.Material", "T:Rhino.DocObjects.PhysicallyBasedMaterial", "T:Rhino.Display.DisplayMaterial", "T:Rhino.Display.DisplayAttributeMaterial")
+            .OfType<INamedTypeSymbol>()
+        from read in owner.GetMembers().OfType<IMethodSymbol>()
+        where read.Name.StartsWith("Get", StringComparison.Ordinal) && Same(read.ReturnType is IArrayTypeSymbol { ElementType: var element } ? element : read.ReturnType, texture)
+        from write in owner.GetMembers($"Set{read.Name[3..].TrimEnd('s')}").OfType<IMethodSymbol>()
+        where write.Parameters is [{ Type: var given }, ..] && Same(given, texture)
+        select ((ISymbol)read, (ISymbol)write));
 
     // --- [COMMANDS]
 
@@ -188,8 +267,6 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
         (Command: "SelNone", Members: host.Members("O:Rhino.DocObjects.Tables.ObjectTable.UnselectAll")),
         (Command: "Zoom Extents", Members: host.Members("O:Rhino.Display.RhinoViewport.ZoomExtents")),
         (Command: "Zoom Selected", Members: host.Members("O:Rhino.Display.RhinoViewport.ZoomExtentsSelected")),
-        (Command: "Render", Members: host.Members("M:Rhino.Render.RenderPipeline.Render")),
-        (Command: "CloseRenderWindow", Members: host.Members("M:Rhino.Render.RenderPipeline.CloseWindow")),
     }.ToImmutableDictionary(static row => row.Command, static row => row.Members, StringComparer.OrdinalIgnoreCase);
 
     internal ImmutableArray<ISymbol> Deletions { get; } = host.Members("E:Rhino.RhinoDoc.DeleteRhinoObject");
@@ -217,6 +294,13 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
                 || method.Name is "Delete" or "DeleteGrip" or "DeleteGrips" or "Duplicate" or "GripUpdate" or "ModifyAttributes" or "ModifyRenderMaterial"
                     or "ModifyTextureMapping" or "Replace" or "ReplaceInstanceObject" or "Transform" or "TransformWithHistory" or "Undelete" or "Purge"
                     or "Hide" or "Show" or "Lock" or "Unlock")) ?? [],
+    ];
+
+    internal ImmutableArray<ISymbol> TableEdits { get; } = [
+        .. from row in s_tables
+           from name in row.Edits
+           from edit in host.Members($"O:Rhino.DocObjects.Tables.{row.Table}.{name}")
+           select edit,
     ];
 
     // --- [THREADS]
@@ -254,13 +338,20 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
         .. host.Type(typeof(Thread))?.InstanceConstructors ?? [],
     ];
 
+    internal ImmutableArray<ISymbol> Concurrency { get; } = host.Members(
+        $"O:{typeof(Parallel).FullName}.{nameof(Parallel.For)}", $"O:{typeof(Parallel).FullName}.{nameof(Parallel.ForEach)}",
+        $"O:{typeof(Parallel).FullName}.{nameof(Parallel.Invoke)}", "O:System.Threading.Tasks.Parallel.ForAsync", "O:System.Threading.Tasks.Parallel.ForEachAsync",
+        $"O:{typeof(Timer).FullName}.#ctor", "O:System.TimeProvider.CreateTimer");
+
     internal ImmutableArray<ISymbol> ThreadBound { get; } = host.Members(
         "M:Rhino.Runtime.InProcess.RhinoCore.Run", "M:Rhino.Runtime.InProcess.RhinoCore.RaiseIdle", "M:Rhino.Runtime.InProcess.RhinoCore.DoIdle",
         "M:Rhino.Runtime.InProcess.RhinoCore.DoEvents", "O:Rhino.Runtime.InProcess.RhinoCore.InvokeInHostContext", "M:Rhino.Runtime.Skin.OpenNewDocument(System.String)",
         "M:Eto.Forms.Application.RunIteration",
         "O:Rhino.Display.ViewRecorder.Start", "O:Rhino.Display.ViewRecorder.StartScreenRegion", "O:Rhino.Runtime.Notifications.Notification.ExecuteAssemblyProtectedCode",
         "O:Rhino.Runtime.Notifications.Notification.ShowModal",
-            "O:Rhino.Runtime.Notifications.Notification.HideModal", "O:Rhino.Runtime.Notifications.Notification.RemoveMetadata");
+            "O:Rhino.Runtime.Notifications.Notification.HideModal", "O:Rhino.Runtime.Notifications.Notification.RemoveMetadata",
+        "O:Rhino.Geometry.ClippingDrawingInputs.AddFromDocument", "O:Grasshopper2.Doc.FileUtility.PickNewSaveBackupFolder",
+        "P:Grasshopper2.Components.Standard.ConstraintEquations.Network", "P:Grasshopper2.Components.Standard.ConstraintGeometry.Sketch");
 
     internal ImmutableArray<ISymbol> Watchers { get; } = [.. host.Type("T:Rhino.EventWatcher")?.GetMembers().OfType<IEventSymbol>() ?? []];
 
@@ -306,8 +397,9 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
 
     internal ImmutableArray<ISymbol> OtherTests { get; } = [
         .. host.Type(typeof(OperatingSystem))?.GetMembers()
-            .Where(static member => member is IMethodSymbol { IsStatic: true, Parameters.IsEmpty: true, ReturnType.SpecialType: SpecialType.System_Boolean })
-            .Except(host.Members("M:System.OperatingSystem.IsMacOS"), SymbolEqualityComparer.Default) ?? [],
+            .Where(static member => member is IMethodSymbol { IsStatic: true, ReturnType.SpecialType: SpecialType.System_Boolean, Parameters: var versions }
+                && versions.All(static version => version.Type.SpecialType is SpecialType.System_Int32))
+            .Except(host.Members("M:System.OperatingSystem.IsMacOS", "O:System.OperatingSystem.IsMacOSVersionAtLeast"), SymbolEqualityComparer.Default) ?? [],
         .. host.Members(
             "P:Rhino.Runtime.HostUtils.RunningOnWindows", "P:Rhino.Runtime.HostUtils.RunningOnLinux", "P:Rhino.Runtime.HostUtils.RunningOniOS",
             "P:Eto.Platform.IsWpf", "P:Eto.Platform.IsWinForms", "P:Eto.OperatingSystemPlatform.IsWindows", "P:Eto.OperatingSystemPlatform.IsLinux"),
@@ -354,6 +446,7 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
             "O:Rhino.Display.DisplayPipeline.PushModelTransform", "O:Rhino.Display.DisplayPipeline.PushDepthTesting", "O:Rhino.Display.DisplayPipeline.PushDepthWriting",
             "O:Rhino.Display.DisplayPipeline.PushClipTesting", "O:Rhino.Display.DisplayPipeline.PushCullFaceMode", "O:Rhino.Display.DisplayPipeline.Push2dProjection",
             "O:Rhino.Runtime.ViewCaptureWriter.PushClipPath", "O:Rhino.FileIO.TextLog.PushIndent", "O:Rhino.Render.RenderContent.BeginChange",
+            "O:Rhino.Render.RenderContent.BeginCreateDynamicFields",
             "O:Rhino.Render.PostEffects.PostEffect.BeginChange", "O:Rhino.Render.RenderMaterialTable.BeginChange", "O:Rhino.Render.RenderEnvironmentTable.BeginChange",
             "O:Rhino.Render.RenderTextureTable.BeginChange", "O:Rhino.RhinoDoc.BeginUndoRecord", "O:Rhino.FileIO.BinaryArchiveWriter.BeginWrite3dmChunk",
             "O:Rhino.FileIO.BinaryArchiveReader.BeginRead3dmChunk", "P:Rhino.DocObjects.Tables.ViewTable.RedrawEnabled", "P:Rhino.RhinoDoc.UndoRecordingEnabled",
@@ -370,7 +463,31 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
 
     internal ImmutableArray<ISymbol> Streams { get; } = host.Members("T:Rhino.FileIO.TextLog", "T:Rhino.FileIO.BinaryArchiveWriter", "T:Rhino.FileIO.BinaryArchiveReader");
 
+    internal IMethodSymbol? EndEncoding { get; } = host.Members("M:Metal.IMTLCommandEncoder.EndEncoding").OfType<IMethodSymbol>().FirstOrDefault();
+
+    internal ImmutableArray<ISymbol> Encoders { get; } = [
+        .. from encoder in host.Members("T:Metal.IMTLCommandEncoder")
+           from owner in host.Members("T:Metal.IMTLCommandBuffer", "T:Metal.IMTLParallelRenderCommandEncoder", "T:Metal.MTLCommandBuffer_Extensions").OfType<INamedTypeSymbol>()
+           from made in owner.GetMembers()
+           where made is IPropertySymbol or IMethodSymbol { MethodKind: MethodKind.Ordinary } && Typed(made)?.AllInterfaces.Any(face => Same(face, encoder)) is true
+           select made,
+    ];
+
     // --- [GEOMETRY]
+
+    internal ImmutableDictionary<ISymbol, ImmutableArray<ISymbol>> Renumbering { get; } = Pairs(
+        from row in s_renumbering
+        from index in host.Members(row.Index)
+        from edit in host.Members(row.Edits)
+        select (index, edit));
+
+    internal ImmutableArray<ISymbol> OptionalCompactions { get; } = host.Members(
+        "O:Rhino.Geometry.Brep.Join", "O:Rhino.Geometry.Brep.JoinEdges", "M:Rhino.Geometry.Collections.BrepFaceList.SplitKinkyFaces(System.Double,System.Boolean)",
+        "M:Rhino.Geometry.Collections.BrepEdgeList.RemoveNakedMicroEdges(System.Double,System.Boolean)");
+
+    internal ImmutableArray<ISymbol> Removals { get; } = host.Members(
+        "M:Rhino.DocObjects.Tables.NamedViewTable.Delete(System.Int32)", "O:Rhino.Geometry.Collections.BrepFaceList.RemoveAt",
+        "O:Rhino.Geometry.Collections.MeshFaceList.RemoveAt", "M:Rhino.Geometry.Collections.MeshVertexList.Remove(System.Int32,System.Boolean)");
 
     internal ImmutableArray<ISymbol> Collapses { get; } = host.Members("O:Rhino.Geometry.Mesh.CollapseFacesByEdgeLength");
 
@@ -385,6 +502,16 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
         "M:Rhino.Geometry.Vector3d.VectorAngle(Rhino.Geometry.Vector3d,Rhino.Geometry.Vector3d)",
         "M:Rhino.Geometry.Vector3d.VectorAngle(Rhino.Geometry.Vector3d,Rhino.Geometry.Vector3d,Rhino.Geometry.Plane)",
         "M:Rhino.Geometry.Arc.ClosestParameter(Rhino.Geometry.Point3d)", "P:Rhino.Geometry.Box.Area", "P:Rhino.Geometry.Box.Volume");
+
+    internal ImmutableArray<ISymbol> Validities { get; } = host.Members("P:Rhino.Geometry.Interval.IsValid", "P:Rhino.Geometry.Box.IsValid", "P:Rhino.Geometry.Point3d.IsValid");
+
+    internal ImmutableArray<ISymbol> UnsetPoints { get; } = host.Members(
+        "M:Rhino.Geometry.Brep.ClosestPoint(Rhino.Geometry.Point3d)", "M:Rhino.Geometry.Mesh.ClosestPoint(Rhino.Geometry.Point3d)",
+        "M:Rhino.Geometry.SubD.ClosestPoint(Rhino.Geometry.Point3d)", "M:Rhino.Geometry.Curve.PointAtLength(System.Double)",
+        "M:Rhino.Geometry.Curve.PointAtNormalizedLength(System.Double)");
+
+    internal ImmutableArray<ISymbol> PointDistances { get; } = host.Members(
+        "M:Rhino.Geometry.Point3d.DistanceTo(Rhino.Geometry.Point3d)", "M:Rhino.Geometry.Point3d.DistanceToSquared(Rhino.Geometry.Point3d)");
 
     internal ImmutableArray<ISymbol> ReductionObservers { get; } = host.Members(
         "P:Rhino.Geometry.ReduceMeshParameters.CancelToken", "P:Rhino.Geometry.ReduceMeshParameters.ProgressReporter");
@@ -419,6 +546,14 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
             ])
             : field;
 
+    internal ImmutableArray<ISymbol> Components { get; } = host.Members([.. s_components.Select(static row => $"T:Rhino.Geometry.Collections.{row.Owner}")]);
+
+    internal ImmutableArray<ISymbol> ComponentEdits { get; } = host.Members([
+        .. from row in s_components
+           from edit in row.Edits
+           select $"O:Rhino.Geometry.Collections.{row.Owner}.{edit}",
+    ]);
+
     internal ImmutableHashSet<ISymbol> NullResults => field ??= [with(SymbolEqualityComparer.Default), .. host.Members(s_nullIds.Value)];
 
     internal ImmutableArray<ISymbol> EmptyResults { get; } = host.Members("O:Rhino.Geometry.Curve.JoinCurves");
@@ -435,8 +570,6 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
     internal bool InterfaceType(ITypeSymbol? type)
         => type?.ContainingNamespace is { } space && Containers(host.Compilation.GetCompilationNamespace(space)).Any(held => Same(held, _interface));
 
-    internal bool TableIndex(IParameterSymbol parameter) => IndexParameters.Contains(parameter.OriginalDefinition);
-
     private static ImmutableDictionary<ISymbol, ImmutableArray<ISymbol>> Pairs(IEnumerable<(ISymbol Key, ISymbol Value)> rows)
         => rows.GroupBy(static row => row.Key, static row => row.Value, SymbolEqualityComparer.Default)
             .ToImmutableDictionary(static row => row.Key, static row => row.ToImmutableArray(), SymbolEqualityComparer.Default);
@@ -451,9 +584,19 @@ internal sealed class EffectSdk(CompilationStart host) {
     internal ImmutableArray<ISymbol> Lifts { get; } = host.Members("O:LanguageExt.IO.lift", "O:LanguageExt.IO.pure");
 
     internal ImmutableArray<ISymbol> Sequences { get; } = [
-        .. host.Members("O:LanguageExt.IOExtensions.op_RightShift").OfType<IMethodSymbol>()
-            .Where(method => method.Parameters is [_, { Type: var next }] && !Same(next, host.Type("T:LanguageExt.Lower"))),
+        .. from lower in new[] { host.Type("T:LanguageExt.Lower") }
+           from method in host.Members("O:LanguageExt.IOExtensions.op_RightShift").OfType<IMethodSymbol>()
+           where method.Parameters is [_, { Type: var next }] && !Same(next, lower)
+           select method,
     ];
+
+    internal ImmutableArray<ISymbol> Binds { get; } = host.Members(
+        "O:LanguageExt.IO`1.Bind", "O:LanguageExt.IO`1.SelectMany", "O:LanguageExt.IOExtensions.SelectMany", "O:LanguageExt.MonadExtensions.Bind",
+        "O:LanguageExt.MonadExtensions.SelectMany");
+
+    internal ImmutableArray<ISymbol> Masks { get; } = host.Members("O:LanguageExt.Prelude.uninterruptible", "O:LanguageExt.IO`1.Uninterruptible");
+
+    internal INamedTypeSymbol? Unit { get; } = host.Type("T:LanguageExt.Unit");
 
     internal ImmutableArray<ISymbol> Uses { get; } = host.Members("O:LanguageExt.Prelude.use");
 

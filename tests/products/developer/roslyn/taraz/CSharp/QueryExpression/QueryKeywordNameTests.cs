@@ -6,31 +6,31 @@ namespace Taraz.Tests.CSharp.QueryExpression;
 
 public sealed class QueryKeywordNameTests : CodeFixVerifier<QueryKeywordNameRule, CSharpCodeFix, CSharpCodeFixTest<QueryKeywordNameRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task AKeywordReadInsideNestedQueriesIsReportedOnlyOnce() => VerifyAnalyzerAsync(
+    public Task AKeywordReadInsideQueriesIsReportedOnceAtItsDeclaration() => VerifyAnalyzerAsync(
         """
         using System;
         using System.Linq;
 
         internal static class Reads {
-            internal static int[] Shifted(int[] values, int @on, int @On) => [
+            internal static int[] Shifted(int[] values, int {|TRZ3049:@on|}, int @On) => [
                 @on,
                 .. from row in values
-                   from value in (from item in values select item + {|TRZ3049:@on|})
+                   from value in (from item in values select item + @on)
                    select row + value + @On,
             ];
 
             internal static int[] Grouped(int[] values) {
-                int @by = 2;
-                return [.. from value in values where value > {|TRZ3049:@by|} select value];
+                int {|TRZ3049:@by|} = 2;
+                return [.. from value in values where value > @by select value];
             }
 
             internal static int[] Named(int[] values) => [.. from value in values select Math.Clamp(value, min: Raised(@by: 2), max: 9)];
 
-            internal static int[] Range(int[] values) => [.. from @select in values select {|TRZ3049:@select|}];
+            internal static int[] Range(int[] values) => [.. from {|TRZ3049:@select|} in values select @select];
 
             private static int Raised(int @by) => @by + 1;
 
-            internal static Func<int[], int[]> Lifted() => @from => [.. from value in {|TRZ3049:@from|} select value];
+            internal static Func<int[], int[]> Lifted() => {|TRZ3049:@from|} => [.. from value in @from select value];
         }
         """);
 }

@@ -26,7 +26,7 @@ public sealed class WrappedMappingResultTests : CodeFixVerifier<WrappedMappingRe
             internal static partial class Enabled {
                 internal static partial Response Map(Request source);
 
-                private static Fin<Snapshot> {|TRZ1302:Convert|}(Ready item) => new Snapshot(item.Count);
+                private static {|TRZ1302:Fin<Snapshot>|} Convert(Ready item) => new Snapshot(item.Count);
 
                 [UserMapping(Ignore = true)]
                 internal static Fin<Snapshot> Ignored(Snapshot snapshot) => snapshot;
@@ -37,7 +37,7 @@ public sealed class WrappedMappingResultTests : CodeFixVerifier<WrappedMappingRe
                 internal static Fin<Snapshot> Helper(Ready item) => new Snapshot(item.Count);
 
                 [UserMapping]
-                internal static Fin<Snapshot> {|TRZ1302:Included|}(Snapshot snapshot) => snapshot;
+                internal static {|TRZ1302:Fin<Snapshot>|} Included(Snapshot snapshot) => snapshot;
 
                 [UserMapping]
                 internal static int Execute(Job input) => {|TRZ1302:input.Work.Run()|};
@@ -46,7 +46,7 @@ public sealed class WrappedMappingResultTests : CodeFixVerifier<WrappedMappingRe
                 internal static string Inspect(Job input) => input.Work.GetType().Name;
 
                 [UserMapping]
-                internal static int {|TRZ1302:Count|}(Fin<int> input) => input.IfFail(0);
+                internal static int Count({|TRZ1302:Fin<int>|} input) => input.IfFail(0);
             }
             """,
     }.RunAsync(TestContext.Current.CancellationToken);

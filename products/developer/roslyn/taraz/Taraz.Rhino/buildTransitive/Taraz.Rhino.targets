@@ -2,8 +2,8 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Symbol Lists">
-        <AdditionalFiles Include="$(MSBuildThisFileDirectory)BannedSymbols.Rhino.txt" />
-        <AdditionalFiles Include="$(MSBuildThisFileDirectory)DefinedOutputs.Rhino.txt" />
-        <AdditionalFiles Include="$(MSBuildThisFileDirectory)Arguments.Rhino.txt" />
+        <AdditionalFiles Include="$(MSBuildThisFileDirectory)BannedSymbols.Rhino.txt" Visible="false" />
+        <AdditionalFiles Include="$(MSBuildThisFileDirectory)DefinedOutputs.Rhino.txt" Visible="false" />
+        <AdditionalFiles Include="$(MSBuildThisFileDirectory)Arguments.Rhino.txt" Visible="false" />
     </ItemGroup>
 </Project>

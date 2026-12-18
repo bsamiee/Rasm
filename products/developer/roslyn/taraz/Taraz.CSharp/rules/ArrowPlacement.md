@@ -4,6 +4,8 @@ Expression body arrow on the wrong line, move it.
 
 When `indent_size` is tab and the file uses spaces, `tab_width` supplies the width. A clause on the final line can reuse the preceding line break.
 
+Turn off `IDE0055` beside `TRZ3050`, as it formats line breaks and indentation around the arrow.
+
 ## [01]-[REPORTS]
 
 ```csharp

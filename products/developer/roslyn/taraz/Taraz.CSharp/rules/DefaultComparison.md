@@ -1,6 +1,6 @@
 # [TRZ3016]
 
-Type parameter `default` read as absence, return `Option`.
+Type parameter `default` read as absence, state absence in the result of its producer.
 
 Calls through `IEqualityComparer` or `IComparer` can use `default(T)` as a sentinel. Analysis follows each supplied value back to its origins.
 

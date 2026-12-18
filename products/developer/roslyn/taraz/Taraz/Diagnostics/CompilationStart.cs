@@ -49,10 +49,7 @@ internal sealed partial class CompilationStart(Compilation compilation, Analyzer
 
     internal ImmutableArray<ISymbol> Members(params ImmutableArray<string> ids) => [.. ids.SelectMany(id => Resolved(id))];
 
-    internal T Table<T>(Func<CompilationStart, T> build) where T : class {
-        if (_tables.TryGetValue(typeof(T), out object? cached)) return (T)cached;
-        lock (_tables) return (T)_tables.GetOrAdd(typeof(T), _ => build(this));
-    }
+    internal T Table<T>(Func<CompilationStart, T> build) where T : class => (T)_tables.GetOrAdd(typeof(T), _ => build(this));
 
     private ImmutableArray<ISymbol> Resolved(string id) => _resolved.GetOrAdd(id, Found);
 

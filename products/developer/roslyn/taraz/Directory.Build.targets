@@ -41,8 +41,13 @@
     </Target>
 
     <Target Name="PackAnalyzers">
+        <PropertyGroup>
+            <_RoslynVersion>@(PackageVersion->WithMetadataValue('Identity', 'Microsoft.CodeAnalysis.CSharp')->'%(Version)')</_RoslynVersion>
+            <_RoslynVersion>$(_RoslynVersion.Split('-')[0])</_RoslynVersion>
+            <_RoslynVersion>$([System.Version]::Parse('$(_RoslynVersion)').ToString(2))</_RoslynVersion>
+        </PropertyGroup>
         <ItemGroup>
-            <TfmSpecificPackageFile Include="$(TargetPath)" PackagePath="analyzers/dotnet/cs" />
+            <TfmSpecificPackageFile Include="$(TargetPath)" PackagePath="analyzers/dotnet/roslyn$(_RoslynVersion)/cs" /> <!-- Hosts older than the referenced compiler skip the folder -->
         </ItemGroup>
     </Target>
 </Project>

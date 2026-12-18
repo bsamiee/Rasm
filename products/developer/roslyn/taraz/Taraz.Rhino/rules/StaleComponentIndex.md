@@ -1,6 +1,6 @@
 # [TRZ2049]
 
-Topology edits can invalidate Brep component indices. Removing an entry from `NamedViewTable` can shift later positions. Resolve the index after editing its collection. A saved index can still describe the earlier position in a log or record.
+Compacting a Brep or mesh renumbers its components. Removing an entry from `NamedViewTable` or a face list shifts later positions and keeps earlier ones. Resolve the index after editing its collection. A saved index can still describe the earlier position in a log or record.
 
 ## [01]-[REPORTS]
 

@@ -2,7 +2,7 @@
 
 Throwing wrapper declared in another file with a `Try` sibling, call the `Try` form.
 
-`All` callers share the analysis of the same declaration. Both the conditional expression and the early return form must forward the same receiver and arguments.
+Conditional expressions and early returns both count when they forward the same receiver and arguments. The `Try` member can have any name when its parameters and output match the wrapper.
 
 ## [01]-[REPORTS]
 

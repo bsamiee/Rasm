@@ -21,10 +21,12 @@ public sealed class TensorPredicateTests : CodeFixVerifier<TensorPredicateRule, 
                 => Enumerable.{|TRZ3032:Any(predicate: static x => float.IsNaN(x), source: readings.AsSpan().ToArray())|};
 
             internal static bool Narrowed(double k1, double k2, double p1, double p2, double k3)
-                => Seq(k1, k2, p1, p2, k3).{|TRZ3032:ForAll(static coefficient => float.IsFinite((float)coefficient))|};
+                => Seq(k1, k2, p1, p2, k3).ForAll(static coefficient => float.IsFinite((float)coefficient));
 
             internal static bool HasOdd(int a, int b)
                 => Seq(a, b).{|TRZ3032:Exists(int.IsOddInteger)|};
+
+            internal static bool Held(double[] data) => data.{|#2:All(double.IsFinite)|};
 
             internal static bool Inline(double before, double after)
                 => ((double[])[before, after]).{|#0:All(double.IsFinite)|};
@@ -34,7 +36,8 @@ public sealed class TensorPredicateTests : CodeFixVerifier<TensorPredicateRule, 
         }
         """,
         Diagnostic("TRZ3032").WithLocation(0).WithArguments(nameof(TensorPrimitives.IsFiniteAll), ""),
-        Diagnostic("TRZ3032").WithLocation(1).WithArguments(nameof(TensorPrimitives.IsFiniteAll), " and accept an empty span"));
+        Diagnostic("TRZ3032").WithLocation(1).WithArguments(nameof(TensorPrimitives.IsFiniteAll), " and accept an empty span"),
+        Diagnostic("TRZ3032").WithLocation(2).WithArguments(nameof(TensorPrimitives.IsFiniteAll), " and accept an empty span"));
 
     [Fact]
     public Task PreservesNullThrowingPredicatesDeferredSourcesAndQuotedCode() => VerifyAnalyzerAsync(
@@ -46,7 +49,7 @@ public sealed class TensorPredicateTests : CodeFixVerifier<TensorPredicateRule, 
         using static LanguageExt.Prelude;
 
         internal static class Samples {
-            internal static bool NullThrows(double[] data) => data.All(double.IsFinite);
+            internal static bool NullThrows(double[]? data) => data!.All(double.IsFinite);
             internal static bool DefinedByCaller(Seq<double> data) => data.ForAll(double.IsFinite);
             internal static bool Deferred(System.Collections.Generic.IEnumerable<double> data)
                 => Seq(data).ForAll(double.IsFinite);

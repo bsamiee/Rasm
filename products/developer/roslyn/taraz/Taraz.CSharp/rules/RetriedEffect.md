@@ -2,7 +2,7 @@
 
 Effect or disposable inside a function that reruns on conflict or race, so keep the function pure or build the resource once.
 
-Analysis follows overridden members and interface implementations, and recognizes synchronous and asynchronous resources.
+Interface calls count when every implementation in the project has an effect. Guards and asserts that only throw (`ArgumentNullException.ThrowIfNull`, `Debug.Assert`) count as none.
 
 ## [01]-[REPORTS]
 

@@ -280,7 +280,7 @@ internal sealed record Site(Draft Draft, Edit Edit, ImmutableArray<(SyntaxNode H
         ];
         return names.All(name => name.Symbol is not IErrorTypeSymbol && (name.Origin is { } origin
             ? Alike(Named(origin), name.Symbol) || Edit.Rebound.Any(member => Same(member, name.Symbol))
-            : name.Symbol is not null))
+            : name.Symbol is not null || bound.GetOperation(name.Name.Parent!, Draft.Token) is INameOfOperation))
             && Edit.Members.All(member => names.Any(name => name.Origin is null && name.Symbol is { } resolved && (member switch {
                 IParameterSymbol parameter when resolved is IParameterSymbol target
                     => Same(parameter, target) || (name.Name.Parent is not NameColonSyntax && parameter.Ordinal == target.Ordinal

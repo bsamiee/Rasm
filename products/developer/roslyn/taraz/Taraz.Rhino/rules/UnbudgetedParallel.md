@@ -1,6 +1,6 @@
 # [TRZ2305]
 
-`Parallel` loop inside `Process`, call `ParallelBudget`.
+Grasshopper already solves components in parallel. `Parallel` loops and executed `AsParallel` queries reached from `Process` take pool threads outside the solver budget. Call `ParallelBudget.For` to share it.
 
 ## [01]-[REPORTS]
 

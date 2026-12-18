@@ -38,3 +38,5 @@ M:Grasshopper2.Data.Tree`1.Split(Grasshopper2.Data.Rules.SiteRule,Grasshopper2.D
 M:Grasshopper2.Data.Tree`1.Split(System.Collections.Generic.IEnumerable{Grasshopper2.Data.Rules.SiteRule},Grasshopper2.Data.Tree{`0}@,Grasshopper2.Data.Tree{`0}@);Swaps its path and item branches and ignores the rules at 9.4, partition the twigs through `rule.IsMatch(path)`
 M:Grasshopper2.Undo.Record.Undo(Grasshopper2.Doc.Document);Throws outside the undo state and bypasses the history, call `document.Undo.Undo(node)`
 M:Grasshopper2.Undo.Record.Redo(Grasshopper2.Doc.Document);Throws outside the redo state and bypasses the history, call `document.Undo.Redo(node)`
+M:Rhino.Geometry.AngularDimension.GetDisplayLines(Rhino.DocObjects.DimensionStyle,System.Double,Rhino.Geometry.Line[]@,Rhino.Geometry.Arc[]@);Returns true with unset lines and arcs at 9.4, build them from `Get3dPoints`
+M:Rhino.RhinoApp.InvokeAndWait(System.Action);Shares one completion flag between callers, so a concurrent call can wait forever. Post through `InvokeOnUiThread` and await a `TaskCompletionSource`

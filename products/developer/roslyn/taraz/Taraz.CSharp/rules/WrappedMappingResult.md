@@ -1,8 +1,10 @@
 # [TRZ1302]
 
-Mapping method builds or unwraps a result, map success types.
+Mapping method holds a failure, map success types.
 
-Analysis distinguishes running an effect from inspecting it and follows synchronous, asynchronous, safe, and unsafe runners on effect types.
+Each wrapped return type, wrapped parameter type, runner, unwrapping call, and thrown exception reports at its own location. Inspecting an effect without running it stays silent.
+
+Projects without LanguageExt receive findings for thrown exceptions alone, with advice to validate the source before the mapping.
 
 ## [01]-[REPORTS]
 

@@ -17,11 +17,16 @@ public sealed class UnsetSentinelRule() : CompilationStartAnalyzer(Descriptors.U
                 .Where(static method => method.Parameters is [{ Type.SpecialType: SpecialType.System_Double }]),
         ];
         ImmutableArray<ISymbol> validity = host.Members("M:Rhino.RhinoMath.IsValidDouble(System.Double)", "M:Rhino.RhinoMath.IsValidSingle(System.Single)");
+        ImmutableArray<ISymbol> points = [.. sdk.Unsets, .. sdk.UnsetPoints];
+        ImmutableArray<ISymbol> selections = host.Members("O:System.Linq.Enumerable.Select");
+
+        static bool Denotes(DataFlow flow, IOperation value, IOperation read)
+            => (SameValue(Stripped(read), Stripped(value)) && flow.Definitions(Stripped(read)).SequenceEqual(flow.Definitions(Stripped(value))))
+            || (flow.ReachingDefinitions(value) is [var source] && flow.ReachingDefinitions(read) is [var tested] && source.Syntax == tested.Syntax);
+
         ISymbol? Unset(DataFlow flow, IOperation value) {
             ImmutableArray<IOperation> sources = flow.ReachingDefinitions(value);
-            bool Subject(IOperation read)
-                => (SameValue(Stripped(read), Stripped(value)) && flow.Definitions(Stripped(read)).SequenceEqual(flow.Definitions(Stripped(value))))
-                    || (sources is [var source] && flow.ReachingDefinitions(read) is [var tested] && source.Syntax == tested.Syntax);
+            bool Subject(IOperation read) => Denotes(flow, value, read);
             bool Sentinel(IOperation other)
                 => flow.ReachingDefinitions(other) is [var origin] && Among(Target(origin), sdk.Unsets) && Same(origin.Type, Stripped(value).Type);
             bool Valid(IOperation condition, bool outcome)
@@ -31,38 +36,85 @@ public sealed class UnsetSentinelRule() : CompilationStartAnalyzer(Descriptors.U
                     IBinaryOperation { OperatorMethod: null, OperatorKind: var kind, LeftOperand: var left, RightOperand: var right }
                         when kind is BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals && outcome == (kind is BinaryOperatorKind.NotEquals)
                         => (Subject(left) && Sentinel(right)) || (Subject(right) && Sentinel(left)),
+                    IPropertyReferenceOperation { Property: var stated, Instance: { } tested } when outcome && Among(stated, sdk.Validities)
+                        => sources is [IPropertyReferenceOperation { Instance: { } measured }] && flow.SameOrigin(tested, measured, static _ => false),
                     IIsPatternOperation { Value: var read, Pattern: var pattern } when Subject(read)
                         => outcome == (pattern is INegatedPatternOperation)
                             && (pattern is INegatedPatternOperation negated ? negated.Pattern : pattern)
                                 is IConstantPatternOperation { Value: var literal } && Sentinel(literal),
                     _ => false,
                 };
-            return sources.Select(Target).OfType<ISymbol>().FirstOrDefault(member => sentinels.Contains(Declaration(member))) is { } unset
+            bool Built(IOperation source)
+                => source is IPropertyReferenceOperation { Instance: { } owner }
+                && flow.ReachingDefinitions(owner) is [IObjectCreationOperation { Arguments: { IsEmpty: false } given }] && given.All(argument => Unset(flow, argument.Value) is null);
+            return sources.Where(source => !Built(source)).Select(Target).OfType<ISymbol>().FirstOrDefault(member => sentinels.Contains(Declaration(member))) is { } unset
                 && !flow.Guarded(value, Valid) ? unset : null;
         }
 
+        ISymbol? Unplaced(DataFlow flow, IOperation distance, IOperation compared, IOperation point) {
+            bool Sentinel(IOperation other) => flow.ReachingDefinitions(other) is [var origin] && Among(Target(origin), sdk.Unsets);
+            bool Valid(IOperation condition, bool outcome)
+                => Stripped(condition) is IPropertyReferenceOperation { Property: var stated, Instance: { } tested }
+                    ? outcome && Among(stated, sdk.Validities) && Denotes(flow, point, tested)
+                    : DataFlow.Compared(condition, []) is (var left, var right, var equal) && outcome != equal
+                        && ((Denotes(flow, point, left) && Sentinel(right)) || (Denotes(flow, point, right) && Sentinel(left)));
+            return flow.ReachingDefinitions(point) is { IsEmpty: false } origins && origins.All(origin => Among(Target(origin), points))
+                && !flow.Guarded(distance, Valid) && !flow.Guarded(compared, Valid) ? Target(origins[0]) : null;
+        }
+
+        IEnumerable<IOperation> Elements(DataFlow flow, IOperation predicate)
+            => Consumer(predicate) is IDelegateCreationOperation made && Consumer(made) is IArgumentOperation { Parent: IInvocationOperation call } && Receiver(call) is { } sequence
+                ? flow.ReachingDefinitions(sequence).SelectMany(IEnumerable<IOperation> (origin) => origin switch {
+                    ICollectionExpressionOperation { Elements: var items } => items,
+                    IArrayCreationOperation { Initializer.ElementValues: var items } => items,
+                    IInvocationOperation map when Among(map.TargetMethod, selections) && Argument(map, 1) is { } selector && Lambda(selector) is { } projection
+                        && Sole(projection.Body) is { } item => [item],
+                    _ => [],
+                })
+                : [];
+
+        IEnumerable<IOperation> Tested(DataFlow flow, IOperation found)
+            => found switch {
+                IInvocationOperation { Arguments: [{ Value: var tested }] }
+                    => Ancestor<IAnonymousFunctionOperation>(found, static _ => true) is { Symbol.Parameters: [var element] } predicate && Same(Variable(Stripped(tested)), element)
+                        ? Elements(flow, predicate) : [tested],
+                IMethodReferenceOperation => Elements(flow, found),
+                _ => [],
+            };
+
+        static bool Compares(BinaryOperatorKind kind)
+            => kind is BinaryOperatorKind.LessThan or BinaryOperatorKind.LessThanOrEqual or BinaryOperatorKind.GreaterThan or BinaryOperatorKind.GreaterThanOrEqual;
+
+        static bool Measures(BinaryOperatorKind kind)
+            => Compares(kind)
+            || kind is BinaryOperatorKind.Add or BinaryOperatorKind.Subtract or BinaryOperatorKind.Multiply or BinaryOperatorKind.Divide or BinaryOperatorKind.Remainder;
+
         return sentinels.IsEmpty ? [] : [
-            new AnalyzerAction.Operation([OperationKind.Binary, OperationKind.Unary], (operation, analysis) => {
+            new AnalyzerAction.Operation([OperationKind.Binary, OperationKind.CompoundAssignment, OperationKind.Unary], (operation, analysis) => {
                 ImmutableArray<IOperation> operands = operation switch {
-                    IBinaryOperation {
-                        OperatorMethod: null,
-                        OperatorKind: BinaryOperatorKind.Add or BinaryOperatorKind.Subtract or BinaryOperatorKind.Multiply or BinaryOperatorKind.Divide
-                            or BinaryOperatorKind.Remainder or BinaryOperatorKind.LessThan or BinaryOperatorKind.LessThanOrEqual
-                            or BinaryOperatorKind.GreaterThan or BinaryOperatorKind.GreaterThanOrEqual, LeftOperand: var left, RightOperand: var right,
-                    } => [left, right],
+                    { Type.SpecialType: SpecialType.System_String } => [],
+                    IBinaryOperation { OperatorMethod: null, OperatorKind: var kind, LeftOperand: var left, RightOperand: var right } when Measures(kind) => [left, right],
+                    ICompoundAssignmentOperation { OperatorMethod: null, OperatorKind: var kind, Target: var target, Value: var value } when Measures(kind) => [target, value],
                     IUnaryOperation { OperatorMethod: null, OperatorKind: UnaryOperatorKind.Plus or UnaryOperatorKind.Minus, Operand: var operand } => [operand],
                     _ => [],
                 };
                 foreach (Diagnostic finding in from value in operands
+                    where Stripped(value) is not (ILiteralOperation or IBinaryOperation or IUnaryOperation)
                     let flow = host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken)
-                    from unset in Unset(flow, value) is { } member ? new[] { member } : []
-                    select Diagnostic.Create(Descriptors.UnsetSentinel, value.Syntax.GetLocation(), operation.Syntax, Label(unset), "an ordinary number"))
+                    from unset in (Unset(flow, value) is { } member ? new[] { (Member: member, Read: operation, As: "an ordinary number") } : []).Concat(
+                        from distance in operation is IBinaryOperation { OperatorKind: var compared } && Compares(compared)
+                            ? flow.ReachingDefinitions(value).OfType<IInvocationOperation>() : []
+                        where Among(distance.TargetMethod, sdk.PointDistances)
+                        from point in new[] { distance.Instance, Argument(distance, 0) }.OfType<IOperation>()
+                        from missing in Unplaced(flow, distance, value, point) is { } origin ? new[] { origin } : []
+                        select (Member: missing, Read: (IOperation)distance, As: "a point at distance zero"))
+                    select Diagnostic.Create(Descriptors.UnsetSentinel, value.Syntax.GetLocation(), unset.Read.Syntax, Label(unset.Member), unset.As))
                     analysis.ReportDiagnostic(finding);
             }),
             new AnalyzerAction.MemberReference(tests, (found, analysis) => {
-                if (found is IInvocationOperation { Arguments: [{ Value: var tested }] } call
-                    && Unset(host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken), tested) is { } unset)
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.UnsetSentinel, call.Syntax.GetLocation(), call.Syntax, Label(unset), "an ordinary number"));
+                if (host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                    && Tested(flow, found).Select(tested => Unset(flow, tested)).OfType<ISymbol>().FirstOrDefault() is { } unset)
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.UnsetSentinel, found.Syntax.GetLocation(), found.Syntax, Label(unset), "an ordinary number"));
             }),
         ];
     }

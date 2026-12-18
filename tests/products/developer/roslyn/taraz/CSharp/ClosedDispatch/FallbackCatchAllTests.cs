@@ -23,8 +23,8 @@ public sealed class FallbackCatchAllTests : CodeFixVerifier<CatchAllArmRule, CSh
                 internal static int Excluded(Mode mode) => mode switch { Mode.First => 1, Mode.Second => 2, {|#1:not (Mode.First or Mode.Second) => 3|} };
             }
             """,
-            Diagnostic("TRZ3004").WithLocation(0).WithArguments("Mode", "`Mode.Second`, `Mode.Third`"),
-            Diagnostic("TRZ3004").WithLocation(1).WithArguments("Mode", "`Mode.Third`"));
+            Diagnostic("TRZ3004").WithLocation(0).WithArguments("Catch-all arm", "Mode", "name `Mode.Second` and `Mode.Third` in arms of their own"),
+            Diagnostic("TRZ3004").WithLocation(1).WithArguments("Catch-all arm", "Mode", "name `Mode.Third` in an arm of its own"));
 
     [Fact]
     public Task ReportsTheFallbackBranchOfAConditionalChainOverAProjectEnum()
@@ -60,11 +60,11 @@ public sealed class FallbackCatchAllTests : CodeFixVerifier<CatchAllArmRule, CSh
                 internal static int Separate(Mode mode, Mode other) => mode is Mode.First ? 0 : mode is Mode.Second ? -1 : {|#4:(int)other|};
             }
             """,
-            Diagnostic("TRZ3004").WithLocation(0).WithArguments("Mode", "`Mode.Third`"),
-            Diagnostic("TRZ3004").WithLocation(1).WithArguments("Mode", "`Mode.Third`"),
-            Diagnostic("TRZ3004").WithLocation(2).WithArguments("Mode", "`Mode.Third`"),
-            Diagnostic("TRZ3004").WithLocation(3).WithArguments("Mode", "`Mode.Third`"),
-            Diagnostic("TRZ3004").WithLocation(4).WithArguments("Mode", "`Mode.Third`"));
+            Diagnostic("TRZ3004").WithLocation(0).WithArguments("Fallback branch", "Mode", "name `Mode.Third` in an arm of its own"),
+            Diagnostic("TRZ3004").WithLocation(1).WithArguments("Fallback branch", "Mode", "name `Mode.Third` in an arm of its own"),
+            Diagnostic("TRZ3004").WithLocation(2).WithArguments("Fallback branch", "Mode", "name `Mode.Third` in an arm of its own"),
+            Diagnostic("TRZ3004").WithLocation(3).WithArguments("Fallback branch", "Mode", "name `Mode.Third` in an arm of its own"),
+            Diagnostic("TRZ3004").WithLocation(4).WithArguments("Fallback branch", "Mode", "name `Mode.Third` in an arm of its own"));
 
     [Fact]
     public Task OnlyOneUncoveredSdkValueCanBeNamedUnambiguously()
@@ -80,8 +80,8 @@ public sealed class FallbackCatchAllTests : CodeFixVerifier<CatchAllArmRule, CSh
                 internal static int Chain(SeekOrigin origin) => origin == SeekOrigin.Begin ? 0 : origin == SeekOrigin.Current ? 1 : {|#1:2|};
             }
             """,
-            Diagnostic("TRZ3004").WithLocation(0).WithArguments("SeekOrigin", "`SeekOrigin.End`"),
-            Diagnostic("TRZ3004").WithLocation(1).WithArguments("SeekOrigin", "`SeekOrigin.End`"));
+            Diagnostic("TRZ3004").WithLocation(0).WithArguments("Catch-all arm", "SeekOrigin", "name `SeekOrigin.End` in an arm of its own"),
+            Diagnostic("TRZ3004").WithLocation(1).WithArguments("Fallback branch", "SeekOrigin", "name `SeekOrigin.End` in an arm of its own"));
 
     [Fact]
     public Task AWeekdayChainCanGroupSeveralUnlistedDays()
@@ -169,5 +169,5 @@ public sealed class FallbackCatchAllTests : CodeFixVerifier<CatchAllArmRule, CSh
 
             private static string Describe(int code, [CallerArgumentExpression(nameof(code))] string text = "") => text;
         }
-        """, Diagnostic("TRZ3004").WithLocation(0).WithArguments("ProgressStage", "`ProgressStage.Complete`"));
+        """, Diagnostic("TRZ3004").WithLocation(0).WithArguments("Catch-all arm", "ProgressStage", "name `ProgressStage.Complete` in an arm of its own"));
 }

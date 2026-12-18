@@ -19,7 +19,7 @@ public sealed class ErrorTypeTestTests : CodeFixVerifier<ErrorTypeTestRule, CSha
             internal static Expected? Optional(Error error) => {|TRZ1003:error as Expected|};
             internal static string TypeMember(Error error) => nameof(error.GetType);
             internal static bool Aggregate(Error error) => error is ManyErrors;
-            internal static bool HeadTested(Error error) => error.Head is Expected;
+            internal static bool HeadTested(Error error) => {|TRZ1003:error.Head is Expected|};
             internal static bool Boxed(object value) => value is Expected;
         }
         """);
@@ -45,17 +45,17 @@ public sealed class ErrorTypeTestTests : CodeFixVerifier<ErrorTypeTestRule, CSha
         """);
 
     [Fact]
-    public Task IgnoresTypeTestsOnLeavesTheErrorIteratesAndReportsThemOnAnotherSequence() => VerifyAnalyzerAsync(
+    public Task ReportsTypeTestsOnEntriesOfASequenceWhichCanHoldManyErrors() => VerifyAnalyzerAsync(
         """
         using System.Linq;
         using LanguageExt.Common;
         using static LanguageExt.Prelude;
 
         internal static class Iterated {
-            internal static bool Leaves(Error error) => error.AsIterable().Where(static leaf => leaf.Code > 0).Any(static leaf => leaf is Expected);
+            internal static bool Leaves(Error error) => error.AsIterable().Where(static leaf => leaf.Code > 0).Any(static leaf => {|TRZ1003:leaf is Expected|});
             internal static bool Looped(Error error) {
                 foreach (Error leaf in error.AsIterable())
-                    if (leaf is Expected)
+                    if ({|TRZ1003:leaf is Expected|})
                         return true;
                 return false;
             }

@@ -36,21 +36,16 @@ internal static class TextChanges {
 
     internal static ImmutableArray<Edit> Read(Diagnostic diagnostic) {
         IReadOnlyList<Location> locations = diagnostic.AdditionalLocations;
-        if (locations.Count is 0 || locations.Any(static location => !location.IsInSource)) return [];
-
-        ImmutableArray<Edit>.Builder edits = ImmutableArray.CreateBuilder<Edit>(diagnostic.Properties.Count);
-        int offset = 0;
-        foreach (int index in Enumerable.Range(0, diagnostic.Properties.Count)) {
-            if (!diagnostic.Properties.TryGetValue(Key(index), out string? text) || text is null) return [];
-
-            int count = text.Count(static mark => mark is Edit.Operand);
-            if (count >= locations.Count - offset) return [];
-
-            edits.Add(new(locations[offset], text, [.. Enumerable.Range(offset + 1, count).Select(at => locations[at])]));
-            offset += count + 1;
-        }
-
-        return offset == locations.Count ? edits.MoveToImmutable() : [];
+        ImmutableArray<(string Text, int Width)> stored = [
+            .. Enumerable.Range(0, diagnostic.Properties.Count).Select(index => diagnostic.Properties.TryGetValue(Key(index), out string? text) ? text : null)
+                .TakeWhile(static text => text is not null).OfType<string>().Select(static text => (text, 1 + text.Count(static mark => mark is Edit.Operand))),
+        ];
+        return locations.Count == stored.Sum(static edit => edit.Width) && locations.All(static location => location.IsInSource)
+            ? [
+                .. stored.Select((edit, index) => (edit.Text, edit.Width, Start: stored.Take(index).Sum(static prior => prior.Width)))
+                    .Select(edit => new Edit(locations[edit.Start], edit.Text, [.. locations.Skip(edit.Start + 1).Take(edit.Width - 1)])),
+            ]
+            : [];
     }
 
     // --- [COMPOSITION]

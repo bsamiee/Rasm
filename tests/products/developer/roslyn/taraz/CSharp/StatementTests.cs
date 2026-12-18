@@ -228,7 +228,7 @@ public sealed class StatementTests : CodeFixVerifier<StatementRule, CSharpCodeFi
 
             internal static void DifferentBranch(Span<int> destination, bool fill, Action<Span<int>> publish) {
                 {|TRZ3119:for|} (int index = 0; index < destination.Length; index++) {
-                    {|TRZ3119:if|} (fill)
+                    if (fill)
                         destination.Fill(index);
                     else
                         publish(destination);
@@ -293,14 +293,14 @@ public sealed class StatementTests : CodeFixVerifier<StatementRule, CSharpCodeFi
             }
 
             internal static void Duplicate(bool refresh, Action draw) {
-                {|TRZ3119:if|} (refresh) {
+                if (refresh) {
                     draw();
                     draw();
                 }
             }
 
             internal static void Unused(bool refresh, Action draw) {
-                {|TRZ3119:if|} (refresh)
+                if (refresh)
                     Opaque(draw);
             }
 

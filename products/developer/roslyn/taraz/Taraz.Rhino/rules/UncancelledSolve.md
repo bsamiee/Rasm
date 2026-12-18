@@ -1,6 +1,6 @@
 # [TRZ2311]
 
-Loops a solve reaches must observe the solution token when their iteration count can depend on input or changing state. Token reads elsewhere in the component leave the loop unchecked. Check cancellation in the loop or in a helper it calls.
+Loops a solve reaches must observe the solution token when their iteration count can depend on input or changing state. Token reads elsewhere in the component leave the loop unchecked. Check cancellation in the loop or in a helper it calls, on the solution token, a parameter receiving it, or a source linked to it. Loops with constant bounds and a constant step are exempt.
 
 ## [01]-[REPORTS]
 

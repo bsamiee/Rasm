@@ -100,7 +100,7 @@ internal static class Program {
 
     private static IO<T> Read<T>(string json, JsonTypeInfo<T> type) => IO.lift(() => Optional(JsonSerializer.Deserialize(json, type)).ToFin(Error.New($"{type.Type.Name} JSON is null")));
 
-    private static bool Unanswered(Error error) => error.IsExpected || error.HasException<HttpRequestException>() || error.HasException<McpException>();
+    private static bool Unanswered(Error error) => (error.IsExpected && !error.Is(Errors.Cancelled)) || error.HasException<HttpRequestException>() || error.HasException<McpException>();
 
     private static string Loader(IEnumerable<Slot> slots)
         => string.Create(CultureInfo.InvariantCulture, $$"""

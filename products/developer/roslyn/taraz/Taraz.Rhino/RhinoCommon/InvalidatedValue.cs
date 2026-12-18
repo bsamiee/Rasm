@@ -32,76 +32,68 @@ public sealed class LocationBeforeTwoPointRule() : CompilationStartAnalyzer(Desc
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class StaleComponentIndexRule() : CompilationStartAnalyzer(Descriptors.StaleComponentIndex) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        INamedTypeSymbol? brep = host.Type("T:Rhino.Geometry.Brep");
-        ImmutableArray<ISymbol> indexes = host.Members(
-            "P:Rhino.Geometry.BrepFace.FaceIndex", "P:Rhino.Geometry.BrepEdge.EdgeIndex", "P:Rhino.Geometry.BrepVertex.VertexIndex",
-            "P:Rhino.Geometry.BrepTrim.TrimIndex", "P:Rhino.Geometry.BrepLoop.LoopIndex", "M:Rhino.DocObjects.Tables.NamedViewTable.FindByName(System.String)");
-        ImmutableArray<ISymbol> removals = host.Members("O:Rhino.DocObjects.Tables.NamedViewTable.Delete");
-        ImmutableHashSet<ISymbol> merges = [
-            with(SymbolEqualityComparer.Default),
-            .. host.Members("O:Rhino.Geometry.Brep.MergeCoplanarFaces", "O:Rhino.Geometry.Brep.MergeCylindricalFaces"),
-        ];
-        ImmutableHashSet<ISymbol> topology = [
-            with(SymbolEqualityComparer.Default),
-            .. host.Members("O:Rhino.Geometry.Brep.Compact", "O:Rhino.Geometry.Brep.PrepareForBooleans"),
-            .. merges,
-        ];
-        ImmutableDictionary<ISymbol, int> optional = (
-            from row in new[] {
-                (Member: "M:Rhino.Geometry.Brep.JoinEdges(System.Int32,System.Int32,System.Double,System.Boolean)", Compact: 3),
-                (Member: "M:Rhino.Geometry.Collections.BrepFaceList.SplitKinkyFaces(System.Double,System.Boolean)", Compact: 1),
-            }
-            from member in host.Members(row.Member)
-            select (member, row.Compact)).ToImmutableDictionary(static row => row.member, static row => row.Compact, SymbolEqualityComparer.Default);
+        RhinoCommonSymbols sdk = host.Table(static held => new RhinoCommonSymbols(held));
+        ImmutableArray<INamedTypeSymbol> shapes = [.. host.Members("T:Rhino.Geometry.Brep", "T:Rhino.Geometry.Mesh").OfType<INamedTypeSymbol>()];
 
-        IOperation? BrepOf(DataFlow flow, IOperation receiver)
-            => flow.ReachingDefinitions(receiver) switch {
-                [var owner] when Same(owner.Type, brep) => owner,
-                [IPropertyReferenceOperation { Instance: { } owner }] when Same(owner.Type, brep) => owner,
+        IOperation? Whole(DataFlow flow, IOperation collection)
+            => flow.ReachingDefinitions(collection) switch {
+                [IPropertyReferenceOperation { Property.IsIndexer: false, Instance: { } shape } list] when !Among(list.Type, shapes) && Among(shape.Type, shapes) => shape,
+                [var table] => table,
                 _ => null,
             };
 
-        (IOperation Collection, IOperation? Brep)? Collection(DataFlow flow, IOperation source)
-            => source switch {
-                IInvocationOperation { Instance: { } table } => (table, null),
-                IPropertyReferenceOperation { Instance: { } component }
-                    when flow.ReachingDefinitions(component) is [IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } list }]
-                    && BrepOf(flow, list) is { } owner => (list, owner),
+        static IOperation? Collection(DataFlow flow, IOperation index)
+            => index switch {
+                IInvocationOperation { Instance: { } table } => table,
+                IPropertyReferenceOperation { Instance: { } component } => flow.ReachingDefinitions(component) switch {
+                    [IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } list }] => list,
+                    [IVariableDeclaratorOperation { Parent: IForEachLoopOperation { Collection: var list } }] => list,
+                    _ => null,
+                },
                 _ => null,
             };
 
-        bool Invalidates(DataFlow flow, IOperation read, IOperation source, IOperation collection, IOperation? owner, IInvocationOperation edit) {
-            ISymbol member = Declaration(edit.TargetMethod);
-            return edit.Instance is { } receiver
-                && (owner is null
-                    ? Among(member, removals) && DataFlow.SameIdentity(flow.Identity(collection), flow.Identity(receiver))
-                    : (topology.Contains(member) || (optional.TryGetValue(member, out int compact)
-                        && Argument(edit, compact) is { ConstantValue: not { HasValue: true, Value: false } }))
-                        && BrepOf(flow, receiver) is { } edited && DataFlow.SameIdentity(flow.Identity(owner), flow.Identity(edited)))
-                && flow.Reaches(source, edit, static _ => false) && flow.Reaches(edit, read, held => held.Syntax == source.Syntax)
-                && (!(merges.Contains(member) || Among(member, removals))
-                    || !flow.Guarded(read, (condition, outcome) => !outcome && flow.ReachingDefinitions(condition).Any(origin => origin.Syntax == edit.Syntax)));
+        bool Above(DataFlow flow, IInvocationOperation removal, IOperation index) {
+            bool Saved(IOperation value) => flow.ReachingDefinitions(value) is [var origin] && origin.Syntax == index.Syntax;
+            return Among(removal.TargetMethod, sdk.Removals) && Argument(removal, 0) is { } removed
+                && ((flow.ReachingDefinitions(removed) is [IBinaryOperation {
+                    OperatorMethod: null, OperatorKind: BinaryOperatorKind.Add, LeftOperand: var start, RightOperand.ConstantValue: { HasValue: true, Value: int and > 0 },
+                }] && Saved(start))
+                    || flow.Guarded(removal, (condition, outcome) => Stripped(condition) is IBinaryOperation { OperatorMethod: null, LeftOperand: var left, RightOperand: var right } test
+                        && (test.OperatorKind, outcome) switch {
+                            (BinaryOperatorKind.GreaterThan, true) or (BinaryOperatorKind.LessThanOrEqual, false) => Removed(left) && Saved(right),
+                            (BinaryOperatorKind.LessThan, true) or (BinaryOperatorKind.GreaterThanOrEqual, false) => Saved(left) && Removed(right),
+                            _ => false,
+                        }));
+
+            bool Removed(IOperation value)
+                => SameValue(Stripped(value), Stripped(removed)) && flow.Definitions(Stripped(value)).SequenceEqual(flow.Definitions(Stripped(removed)));
         }
 
-        return indexes.IsEmpty ? [] : [
-            new AnalyzerAction.MemberReference(indexes, (found, analysis) => {
-                if (found is IPropertyReferenceOperation or IInvocationOperation
+        bool Invalidates(DataFlow flow, IOperation read, IOperation index, ImmutableArray<object> identity, IInvocationOperation edit)
+            => Among(edit.TargetMethod, sdk.Renumbering[Declaration(Target(index)!)])
+            && !(Among(edit.TargetMethod, sdk.OptionalCompactions)
+                && Argument(edit, edit.TargetMethod.Parameters.Length - 1) is { ConstantValue: { HasValue: true, Value: false } })
+            && edit.Instance is { } receiver && Whole(flow, receiver) is { } edited && DataFlow.SameIdentity(identity, flow.Identity(edited))
+            && !Above(flow, edit, index)
+            && flow.Reaches(index, edit, static _ => false) && flow.Reaches(edit, read, held => held.Syntax == index.Syntax)
+            && !flow.Guarded(read, (condition, outcome) => !outcome && flow.ReachingDefinitions(condition).Any(origin => origin.Syntax == edit.Syntax));
+
+        return sdk.Renumbering.IsEmpty ? [] : [
+            new AnalyzerAction.MemberReference([.. sdk.Renumbering.Keys], (found, analysis) => {
+                if ((found is IPropertyReferenceOperation || (found is IInvocationOperation call && !Discarded(call)))
                     && host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
-                    && Collection(flow, found) is (var collection, var owner)
-                    && flow.Identity(collection) is { IsEmpty: false } identity)
+                    && Collection(flow, found) is { } collection && Whole(flow, collection) is { } whole && flow.Identity(whole) is { IsEmpty: false } identity)
                     foreach (Diagnostic finding in
                         from value in flow.Copies(found)
-                        from use in Consumer(value) is IArgumentOperation { Parent: IPropertyReferenceOperation {
-                            Property.IsIndexer: true, Instance: { } list,
-                        } read }
-                            && DataFlow.SameIdentity(identity, flow.Identity(list))
-                            && flow.ReachingDefinitions(value) is [var held] && held.Syntax == found.Syntax
-                                ? new[] { (Read: read, Owner: owner is null ? list : BrepOf(flow, list) ?? list) }
-                                : []
-                        from edit in flow.Before(use.Read, candidate => candidate is IInvocationOperation mutation
-                            && Invalidates(flow, use.Read, found, collection, owner, mutation)).Nearest.OfType<IInvocationOperation>().Take(1)
+                        where flow.ReachingDefinitions(value) is [var held] && held.Syntax == found.Syntax
+                        from read in Consumer(value) is IArgumentOperation { Parent: IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } list } subscript }
+                            && DataFlow.SameIdentity(flow.Identity(collection), flow.Identity(list))
+                            ? new[] { (Use: subscript, Owner: Whole(flow, list) ?? list) } : []
+                        from edit in flow.Before(read.Use, step => step is IInvocationOperation change && Invalidates(flow, read.Use, found, identity, change))
+                            .Nearest.OfType<IInvocationOperation>().Take(1)
                         select Diagnostic.Create(
-                            Descriptors.StaleComponentIndex, value.Syntax.GetLocation(), value.Syntax, Label(edit.TargetMethod), use.Owner.Syntax))
+                            Descriptors.StaleComponentIndex, value.Syntax.GetLocation(), value.Syntax, Label(edit.TargetMethod), read.Owner.Syntax))
                         analysis.ReportDiagnostic(finding);
             }),
         ];

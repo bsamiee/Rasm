@@ -26,6 +26,10 @@ internal readonly record struct Operand(IOperation Value, ImmutableArray<ISymbol
         => variable.ContainingSymbol is IMethodSymbol { MethodKind: MethodKind.AnonymousFunction, IsStatic: true } ? "static " : "";
 }
 
+internal readonly record struct Piece(string Literal, SyntaxNode? Operand = null, ITypeSymbol? Type = null) {
+    public override string ToString() => Literal + Operand + Type?.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
+}
+
 internal sealed record Bindings(
     ImmutableDictionary<int, Operand> Operands,
     ImmutableDictionary<int, ITypeSymbol> Types,
@@ -33,6 +37,9 @@ internal sealed record Bindings(
     internal static readonly Bindings s_empty = new([], [], ImmutableDictionary.Create<ISymbol, ISymbol>(SymbolEqualityComparer.Default));
 
     internal ISymbol Mapped(ISymbol symbol) => Locals.TryGetValue(symbol, out ISymbol? mapped) ? mapped : symbol;
+
+    internal ITypeSymbol Substituted(ITypeSymbol type, IMethodSymbol owner)
+        => type is ITypeParameterSymbol { Ordinal: var ordinal } && Same(type.ContainingSymbol, owner) && Types.TryGetValue(ordinal, out ITypeSymbol? actual) ? actual : type;
 }
 
 internal sealed class BoundTemplate(DiagnosticDescriptor rule, IMethodSymbol owner, IAnonymousFunctionOperation written, IAnonymousFunctionOperation wanted) {
@@ -83,13 +90,13 @@ internal sealed class BoundTemplate(DiagnosticDescriptor rule, IMethodSymbol own
                 Location.Create(subject.Syntax.SyntaxTree, TextSpan.FromBounds(found.Sites[0].SpanStart, found.Sites[^1].Span.End)), model,
                 [Edits.Replace(found.Sites[0], Rendered(found.Text)) with { Members = Required }, .. found.Sites.Skip(1).Select(site => Edits.Remove(site, token))], token,
                 Shown(string.Join(" ", found.Sites.Select(static site => site.ToString()))),
-                Shown(string.Concat(found.Text.Select(static piece => piece.Literal + piece.Operand?.ToString()))))
+                Shown(string.Concat(found.Text)))
             : null;
 
-    private (ImmutableArray<SyntaxNode> Sites, ImmutableArray<(string Literal, SyntaxNode? Operand)> Text)? Whole(IOperation subject, CancellationToken token)
+    private (ImmutableArray<SyntaxNode> Sites, ImmutableArray<Piece> Text)? Whole(IOperation subject, CancellationToken token)
         => Matches(Root, subject, Bindings.s_empty).FirstOrDefault(Sound) is { } match ? ([subject.Syntax], Pieces(match, token)) : null;
 
-    private (ImmutableArray<SyntaxNode> Sites, ImmutableArray<(string Literal, SyntaxNode? Operand)> Text)? Run(IOperation subject, CancellationToken token) {
+    private (ImmutableArray<SyntaxNode> Sites, ImmutableArray<Piece> Text)? Run(IOperation subject, CancellationToken token) {
         ILocalSymbol? returned = Steps is [.., IReturnOperation { ReturnedValue: { } value }] ? (Stripped(value) as ILocalReferenceOperation)?.Local : null;
         ImmutableArray<IOperation> pattern = returned is null ? Steps : Steps.RemoveAt(Steps.Length - 1);
         IOperation statement = subject.Parent is IExpressionStatementOperation expression ? expression : subject;
@@ -105,11 +112,11 @@ internal sealed class BoundTemplate(DiagnosticDescriptor rule, IMethodSymbol own
                 .Any(outside => Variable(outside) is { } read && !Same(read, kept) && match.Locals.Values.Contains(read, SymbolEqualityComparer.Default)) ? null
             : siblings.Skip(start + pattern.Length).FirstOrDefault() is IReturnOperation { ReturnedValue: ILocalReferenceOperation { Local: var result } } closing
                 && Same(result, kept)
-                ? (sites.Add(closing.Syntax), [("return ", null), .. Pieces(match, token), (";", null)])
+                ? (sites.Add(closing.Syntax), [new("return "), .. Pieces(match, token), new(";")])
             : kept is ILocalSymbol { DeclaringSyntaxReferences: [var declared, ..] }
                 && declared.GetSyntax(token).Parent is VariableDeclarationSyntax { Type: var type }
-                ? (sites, [("", type), ($" {Rewrite.Identifier(kept)} = ", null), .. Pieces(match, token), (";", null)])
-            : (sites, [.. Pieces(match, token), (";", null)]);
+                ? (sites, [new("", type), new($" {Rewrite.Identifier(kept)} = "), .. Pieces(match, token), new(";")])
+            : (sites, [new(returned is null && Steps is [.., IReturnOperation] ? "return " : ""), .. Pieces(match, token), new(";")]);
     }
 
     private bool Sound(Bindings match) {
@@ -289,29 +296,37 @@ internal sealed class BoundTemplate(DiagnosticDescriptor rule, IMethodSymbol own
 
     // --- [RENDERING]
 
-    private ImmutableArray<(string Literal, SyntaxNode? Operand)> Pieces(Bindings match, CancellationToken token) {
+    private ImmutableArray<Piece> Pieces(Bindings match, CancellationToken token) {
         SourceText text = Wanted.SyntaxTree.GetText(token);
-        ImmutableArray<(int Start, int End, string Prefix, SyntaxNode? Operand)> uses = [
-            .. from row in Placed
-               let operand = match.Operands[row.Key]
-               from use in row
-               orderby use.SpanStart
-               let access = operand.Implied && use.Parent is MemberAccessExpressionSyntax member && member.Expression == use ? member : null
-               select (use.SpanStart, access?.Name.SpanStart ?? use.Span.End, operand.Implied && access is null ? "this" : operand.Prefix,
-                   operand.Implied ? null : operand.Value.Syntax),
+        ImmutableArray<(int Start, int End, Piece Held)> uses = [
+            .. (from row in Placed
+                let operand = match.Operands[row.Key]
+                from use in row
+                let access = operand.Implied && use.Parent is MemberAccessExpressionSyntax member && member.Expression == use ? member : null
+                select (use.SpanStart, access?.Name.SpanStart ?? use.Span.End,
+                    operand.Implied ? new Piece(access is null ? "this" : "") : new Piece(operand.Prefix, operand.Value.Syntax)))
+                .Concat(
+                    from name in Wanted.Body.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>()
+                    where !name.IsVar && !(name.Parent is MemberAccessExpressionSyntax access && access.Name == name)
+                    let type = wanted.SemanticModel?.GetSymbolInfo(name, token).Symbol as ITypeSymbol
+                    where type is not null
+                    select (name.SpanStart, name.Span.End, new Piece("", Type: match.Substituted(type, owner))))
+                .OrderBy(static use => use.SpanStart),
         ];
         return [
-            .. uses.Select((row, index) => (
-                text.ToString(TextSpan.FromBounds(index is 0 ? Wanted.Body.SpanStart : uses[index - 1].End, row.Start)) + row.Prefix, row.Operand)),
-            (text.ToString(TextSpan.FromBounds(uses.IsEmpty ? Wanted.Body.SpanStart : uses[^1].End, Wanted.Body.Span.End)), null),
+            .. uses.Select((row, index) => row.Held with {
+                Literal = text.ToString(TextSpan.FromBounds(index is 0 ? Wanted.Body.SpanStart : uses[index - 1].End, row.Start)) + row.Held.Literal,
+            }),
+            new(text.ToString(TextSpan.FromBounds(uses.IsEmpty ? Wanted.Body.SpanStart : uses[^1].End, Wanted.Body.Span.End))),
         ];
     }
 
-    private static Rewrite Rendered(ImmutableArray<(string Literal, SyntaxNode? Operand)> pieces) {
+    private static Rewrite Rendered(ImmutableArray<Piece> pieces) {
         Rewrite text = new(pieces.Sum(static piece => piece.Literal.Length), pieces.Length);
-        foreach ((string literal, SyntaxNode? operand) in pieces) {
+        foreach ((string literal, SyntaxNode? operand, ITypeSymbol? type) in pieces) {
             text.AppendLiteral(literal);
             if (operand is not null) text.AppendFormatted(operand);
+            if (type is not null) text.AppendFormatted(type);
         }
 
         return text;
@@ -324,25 +339,25 @@ internal sealed class BoundTemplate(DiagnosticDescriptor rule, IMethodSymbol own
 
 public abstract class TemplateAnalyzer(params DiagnosticDescriptor[] rules) : CompilationStartAnalyzer(rules) {
     internal sealed override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        ILookup<bool, BoundTemplate> templates = TemplateRows.Bound(host, token)
-            .ToLookup(static template => template.Root is not (IBinaryOperation or IUnaryOperation) && Target(template.Root) is not null);
+        ILookup<bool, BoundTemplate> templates = TemplateRows.Bound(host, token).ToLookup(static template => Target(template.Root) is not null);
+        ILookup<ISymbol, BoundTemplate> members = templates[true].ToLookup(static template => Declaration(Target(template.Root)!), SymbolEqualityComparer.Default);
         ILookup<(OperationKind, BinaryOperatorKind, SpecialType, int), BoundTemplate> shapes = templates[false].ToLookup(static template => Key(template.Root));
         bool folds = templates[false].All(static template => Folds(template.Root) && Combination.Of(template.Root) is null or { Terms.Length: 1 });
+        IEnumerable<BoundTemplate> Rows(IOperation operation) => Target(operation) is { } target ? members[Declaration(target)] : shapes[Key(operation)];
         void Report(IEnumerable<BoundTemplate> candidates, IOperation operation, OperationAnalysisContext analysis) {
             if (operation is not { ConstantValue.HasValue: false, IsImplicit: false } || operation.Type is IErrorTypeSymbol) return;
             foreach (BoundTemplate template in candidates) {
                 analysis.CancellationToken.ThrowIfCancellationRequested();
                 if (template.Find(operation, host, analysis.CancellationToken) is not { } finding) continue;
                 if (Consumer(operation) is IUnaryOperation { IsImplicit: false, ConstantValue.HasValue: false } parent
-                    && shapes[Key(parent)].Any(outer => outer.Covers(parent, finding.Descriptor))) return;
+                    && Rows(parent).Any(outer => outer.Covers(parent, finding.Descriptor))) return;
                 analysis.ReportDiagnostic(finding);
                 return;
             }
         }
 
         return [
-            .. templates[true].GroupBy(static template => Declaration(Target(template.Root)!), SymbolEqualityComparer.Default)
-                .Select(rows => new AnalyzerAction.MemberReference([rows.Key], (operation, analysis) => Report(rows, operation, analysis))),
+            .. members.Select(rows => new AnalyzerAction.MemberReference([Target(rows.First().Root)!], (operation, analysis) => Report(rows, operation, analysis))),
             new AnalyzerAction.Operation([.. templates[false].SelectMany(static template => Kinds(template.Root)).Distinct()], (operation, analysis) => {
                 if ((!folds || Folds(operation)) && !Nested(operation)) Report(shapes[Key(operation)], operation, analysis);
             }),

@@ -19,10 +19,10 @@ public sealed class DuplicateBodyRule() : CompilationStartAnalyzer(Descriptors.D
 
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         IMethodSymbol? current = Members(host.Type(typeof(MethodBase)), nameof(MethodBase.GetCurrentMethod)).FirstOrDefault();
+        IMethodSymbol? entry = host.Compilation.GetEntryPoint(token);
         return [new AnalyzerAction.SymbolStart(scope => {
             if (!((INamedTypeSymbol)scope.Symbol).GetMembers().OfType<IMethodSymbol>().Where(Candidate).Skip(1).Any()) return;
 
-            IMethodSymbol? entry = scope.Compilation.GetEntryPoint(scope.CancellationToken);
             ConcurrentBag<Body> bodies = [];
             scope.RegisterOperationBlockAction(block => {
                 if (block.OwningSymbol is IMethodSymbol method && !Same(method, entry)
@@ -159,12 +159,50 @@ public sealed class ValueFactoryOverloadRule() : CompilationStartAnalyzer(Descri
 public sealed class FuncEquivalentDelegateRule() : CompilationStartAnalyzer(Descriptors.FuncEquivalentDelegate) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         Standard standard = host.Table(static held => new Standard(held));
+        INamedTypeSymbol? imported = host.Type("T:System.Runtime.InteropServices.LibraryImportAttribute");
+        INamedTypeSymbol? generated = host.Type("T:System.Runtime.InteropServices.Marshalling.GeneratedComInterfaceAttribute");
+        ConcurrentBag<INamedTypeSymbol> restated = [];
+        ConcurrentBag<ITypeSymbol> marshaled = [];
         return [
-            new AnalyzerAction.Symbol([SymbolKind.NamedType], (symbol, analysis) => {
-                if (symbol is INamedTypeSymbol { TypeKind: TypeKind.Delegate } type && standard.Restates(type))
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.FuncEquivalentDelegate, type.Locations.FirstOrDefault(), type.Name));
+            new AnalyzerAction.Symbol([SymbolKind.NamedType], (symbol, _) => {
+                if (symbol is INamedTypeSymbol { TypeKind: TypeKind.Delegate } type && standard.Restates(type)) restated.Add(type);
             }),
+            new AnalyzerAction.Symbol([SymbolKind.Method], (symbol, _) => {
+                if (symbol is IMethodSymbol method && (method.IsExtern || method.ContainingType.IsComImport
+                    || (Marked(method, imported) ?? Marked(method.ContainingType, generated)) is not null))
+                    foreach (ITypeSymbol type in Passed(method)) marshaled.Add(type);
+            }),
+            new AnalyzerAction.CompilationEnd(() => new Unmarshaled(restated, marshaled, host.Members(
+                "O:System.Runtime.InteropServices.Marshal.GetFunctionPointerForDelegate", "O:System.Runtime.InteropServices.Marshal.GetDelegateForFunctionPointer"))),
         ];
+    }
+
+    private static IEnumerable<ITypeSymbol> Passed(IMethodSymbol method) => method.Parameters.Select(static parameter => parameter.Type).Prepend(method.ReturnType);
+
+    private sealed class Unmarshaled(ConcurrentBag<INamedTypeSymbol> restated, ConcurrentBag<ITypeSymbol> marshaled, ImmutableArray<ISymbol> pointers) : CompilationAnalyzer {
+        internal override ImmutableArray<OperationKind> Kinds => [OperationKind.Invocation];
+
+        internal override void Analyze(IOperation found, OperationAnalysisContext analysis) {
+            if (found is IInvocationOperation call && Among(call.TargetMethod, pointers))
+                foreach (ITypeSymbol type in call.TargetMethod.TypeArguments
+                    .Concat(call.Arguments.Select(static argument => Stripped(argument.Value) is ITypeOfOperation named ? named.TypeOperand : Stripped(argument.Value).Type).OfType<ITypeSymbol>()))
+                    marshaled.Add(type);
+        }
+
+        internal override void End(CompilationAnalysisContext end) {
+            ImmutableHashSet<ISymbol> native = [with(DeclarationComparer.s_shared), .. Reached<ITypeSymbol>(marshaled, Held, SymbolEqualityComparer.Default)];
+            foreach (INamedTypeSymbol type in restated.Where(type => !native.Contains(type)))
+                end.ReportDiagnostic(Diagnostic.Create(Descriptors.FuncEquivalentDelegate, type.Locations.FirstOrDefault(), type.Name));
+        }
+
+        private static IEnumerable<ITypeSymbol> Held(ITypeSymbol type)
+            => type switch {
+                IArrayTypeSymbol array => [array.ElementType],
+                IPointerTypeSymbol pointer => [pointer.PointedAtType],
+                INamedTypeSymbol { DelegateInvokeMethod: { } invoke } => Passed(invoke),
+                INamedTypeSymbol when IsInSource(type) => type.GetMembers().OfType<IFieldSymbol>().Where(static field => !field.IsStatic).Select(static field => field.Type),
+                _ => [],
+            };
     }
 
     private sealed class Standard(CompilationStart host) {
@@ -198,17 +236,21 @@ public sealed class FuncEquivalentDelegateRule() : CompilationStartAnalyzer(Desc
 public sealed class SameNameEnumMappingRule() : CompilationStartAnalyzer(Descriptors.SameNameEnumMapping) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         Names names = host.Table(static held => new Names(held));
+        string advice = host.Type("T:Riok.Mapperly.Abstractions.MapEnumAttribute") is null
+            ? "delete the same-named copy"
+            : "delete the same-named copy, or map through `[MapEnum(EnumMappingStrategy.ByName)]` where both enums stay";
         return [
-            new AnalyzerAction.Operation([OperationKind.SwitchExpression], (found, analysis) => Report(names.Switched((ISwitchExpressionOperation)found, analysis), analysis)),
-            new AnalyzerAction.MemberReference(names.Parses, (found, analysis) => Report(names.Parsed(found, analysis), analysis)),
-            new AnalyzerAction.MemberReference(names.Listings, (found, analysis) => Report(names.Searched(found, analysis), analysis)),
+            new AnalyzerAction.Operation([OperationKind.SwitchExpression], (found, analysis)
+                => Report(names.Switched((ISwitchExpressionOperation)found, analysis), advice, analysis)),
+            new AnalyzerAction.MemberReference(names.Parses, (found, analysis) => Report(names.Parsed(found, analysis), advice, analysis)),
+            new AnalyzerAction.MemberReference(names.Listings, (found, analysis) => Report(names.Searched(found, analysis), advice, analysis)),
         ];
     }
 
-    private static void Report((IOperation Site, ITypeSymbol Source, ITypeSymbol Target)? mapped, OperationAnalysisContext analysis) {
+    private static void Report((IOperation Site, ITypeSymbol Source, ITypeSymbol Target)? mapped, string advice, OperationAnalysisContext analysis) {
         if (mapped is ( { } site, { } source, { } target) && !Same(source, target))
             analysis.ReportDiagnostic(Diagnostic.Create(
-                Descriptors.SameNameEnumMapping, site.Syntax.GetLocation(), source.ToDisplayString(s_shown), target.ToDisplayString(s_shown)));
+                Descriptors.SameNameEnumMapping, site.Syntax.GetLocation(), source.ToDisplayString(s_shown), target.ToDisplayString(s_shown), advice));
     }
 
     private sealed class Names(CompilationStart host) {
@@ -246,14 +288,15 @@ public sealed class SameNameEnumMappingRule() : CompilationStartAnalyzer(Descrip
         // --- [FORMS]
 
         internal (IOperation Site, ITypeSymbol Source, ITypeSymbol Target)? Switched(ISwitchExpressionOperation switched, OperationAnalysisContext analysis)
-            => switched.Arms.Where(static arm => arm.Pattern is not IDiscardPatternOperation).ToImmutableArray() switch {
+            => switched.Arms.Where(static arm => !(arm is { Guard: null, Pattern: IDiscardPatternOperation, Value: var fallback } && Stripped(fallback) is IThrowOperation))
+                .ToImmutableArray() switch {
                 { Length: < 2 } => null,
-                var arms when arms.Select(Paired).ToImmutableArray() is [(var source, var target), ..] pairs
-                    && pairs.All(pair => pair is ( { } read, { } written) && Same(read, switched.Value.Type) && Same(written, switched.Type)) => (switched, source, target),
-                var arms when switched.Type is { TypeKind: TypeKind.Enum } target && arms.All(arm => Renamed(arm, target))
-                    && Named(switched.Value, analysis) is { } source => (switched, source, target),
-                _ => null,
-            };
+                    var arms when arms.Select(Paired).ToImmutableArray() is [(var source, var target), ..] pairs
+                        && pairs.All(pair => pair is ( { } read, { } written) && Same(read, switched.Value.Type) && Same(written, switched.Type)) => (switched, source, target),
+                    var arms when switched.Type is { TypeKind: TypeKind.Enum } target && arms.All(arm => Renamed(arm, target))
+                        && Named(switched.Value, analysis) is { } source => (switched, source, target),
+                    _ => null,
+                };
 
         internal (IOperation Site, ITypeSymbol Source, ITypeSymbol Target)? Parsed(IOperation found, OperationAnalysisContext analysis)
             => found is IInvocationOperation call && Listed(call) is { TypeKind: TypeKind.Enum } target
@@ -340,16 +383,34 @@ public sealed class SameNameEnumMappingRule() : CompilationStartAnalyzer(Descrip
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ShadowedNameRule() : CompilationStartAnalyzer(Descriptors.ShadowedName) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
-        => [
-            new AnalyzerAction.SyntaxNode([SyntaxKind.QualifiedName, SyntaxKind.SimpleMemberAccessExpression, SyntaxKind.AliasQualifiedName], static (node, analysis) => {
-                if (node is ExpressionSyntax use && Written(use) is (var left, { } right) && !use.AncestorsAndSelf().Any(static held
-                    => held is UsingDirectiveSyntax || (held.Parent is BaseNamespaceDeclarationSyntax space && space.Name == held))
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
+        ConcurrentDictionary<SyntaxTree, ImmutableHashSet<string>> local = new();
+        ConcurrentDictionary<string, bool> shared = new(StringComparer.Ordinal);
+        bool Declares(SyntaxTree tree, string name, CancellationToken cancellation)
+            => local.GetOrAdd(tree, source => [
+                    with(StringComparer.Ordinal),
+                    .. source.GetRoot(cancellation).DescendantTokens()
+                        .Where(static mark => mark.IsKind(SyntaxKind.IdentifierToken) && mark.Parent is not SimpleNameSyntax).Select(static mark => mark.ValueText),
+                ]).Contains(name)
+            || shared.GetOrAdd(name, held => host.Compilation.ContainsSymbolsWithName(held, SymbolFilter.TypeAndMember, cancellation));
+
+        return [
+            new AnalyzerAction.SyntaxNode([SyntaxKind.QualifiedName, SyntaxKind.SimpleMemberAccessExpression, SyntaxKind.AliasQualifiedName], (node, analysis) => {
+                if (node is ExpressionSyntax use && Written(use) is (var left, { } right) && Declares(use.SyntaxTree, right.Identifier.ValueText, analysis.CancellationToken)
+                    && !use.AncestorsAndSelf().Any(static held
+                        => held is UsingDirectiveSyntax || (held.Parent is BaseNamespaceDeclarationSyntax space && space.Name == held))
                     && Hidden(use, left, right, analysis.SemanticModel, analysis.CancellationToken) is { } hider)
                     analysis.ReportDiagnostic(Diagnostic.Create(
                         Descriptors.ShadowedName, use.GetLocation(), use, hider.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)));
             }),
         ];
+    }
+
+    private static bool Fixed(ISymbol hider)
+        => hider is IParameterSymbol { ContainingSymbol: IMethodSymbol method } parameter
+            ? Fulfilled(method).OfType<IMethodSymbol>().Any(held => !IsInSource(held) && held.Parameters.ElementAtOrDefault(parameter.Ordinal) is { } named
+                && string.Equals(named.Name, parameter.Name, StringComparison.Ordinal))
+            : Fulfilled(hider).Any(static held => !IsInSource(held));
 
     private static (ExpressionSyntax? Left, SimpleNameSyntax? Right) Written(ExpressionSyntax use)
         => use switch {
@@ -379,32 +440,54 @@ public sealed class ShadowedNameRule() : CompilationStartAnalyzer(Descriptors.Sh
                 : model.LookupSymbols(use.SpanStart, name: right.Identifier.ValueText))
                 .FirstOrDefault(found => Same(found.ContainingAssembly, model.Compilation.Assembly) && found is not (INamespaceSymbol or IAliasSymbol) && !Same(found, target)
                     && (found is IMethodSymbol || !Same(Typed(found), target))
-                    && (found is not INamedTypeSymbol named || named.Arity == right.Arity))
+                    && (found is not INamedTypeSymbol named || named.Arity == right.Arity) && !Fixed(found))
             : null;
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class AliasDeclarationRule() : CompilationStartAnalyzer(Descriptors.AliasDeclaration) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        ConcurrentDictionary<SyntaxTree, ILookup<string, SimpleNameSyntax>> names = new();
-        IEnumerable<INamedTypeSymbol> Named(UsingDirectiveSyntax directive, string alias, string type, SyntaxNodeAnalysisContext analysis)
-            => (from tree in directive.GlobalKeyword.IsKind(SyntaxKind.GlobalKeyword) ? analysis.Compilation.SyntaxTrees : [directive.SyntaxTree]
-                let index = names.GetOrAdd(tree, source => source.GetRoot(analysis.CancellationToken).DescendantNodes(static node => node is not UsingDirectiveSyntax)
-                    .OfType<SimpleNameSyntax>().ToLookup(static name => name.Identifier.ValueText, StringComparer.Ordinal))
-                let model = host.Model(tree)
-                from name in string.Equals(alias, type, StringComparison.Ordinal) ? index[type] : index[alias].Concat(index[type])
-                select model.GetSymbolInfo(name, analysis.CancellationToken).Symbol).OfType<INamedTypeSymbol>();
-        bool Separates(UsingDirectiveSyntax directive, SyntaxNodeAnalysisContext analysis)
-            => analysis.SemanticModel.GetDeclaredSymbol(directive, analysis.CancellationToken) is { Name: var alias, Target: INamedTypeSymbol held } && !IsInSource(held)
-            && Named(directive, alias, held.Name, analysis).ToImmutableArray() is var named
-            && named.Any(type => Same(type, held))
-            && named.Any(type => !Same(type, held) && !IsInSource(type) && string.Equals(type.Name, held.Name, StringComparison.Ordinal)
-                && !SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, held.ContainingAssembly));
+        ConcurrentBag<(UsingDirectiveSyntax Directive, SyntaxToken Name, INamespaceOrTypeSymbol Target)> declared = [];
         return [
             new AnalyzerAction.SyntaxNode([SyntaxKind.UsingDirective], (node, analysis) => {
-                if (node is UsingDirectiveSyntax { Alias.Name.Identifier: { IsMissing: false } alias } directive && !Separates(directive, analysis))
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.AliasDeclaration, alias.GetLocation(), alias.ValueText));
+                if (node is UsingDirectiveSyntax { Alias.Name.Identifier: { IsMissing: false } name } directive
+                    && analysis.SemanticModel.GetDeclaredSymbol(directive, analysis.CancellationToken) is { Target: var target })
+                    declared.Add((directive, name, target));
             }),
+            new AnalyzerAction.CompilationEnd(() => new Separation(host, declared)),
         ];
+    }
+
+    private sealed class Separation(
+        CompilationStart host, ConcurrentBag<(UsingDirectiveSyntax Directive, SyntaxToken Name, INamespaceOrTypeSymbol Target)> declared) : CompilationAnalyzer {
+        internal override ImmutableArray<OperationKind> Kinds => [];
+
+        internal override void Analyze(IOperation found, OperationAnalysisContext analysis) { }
+
+        internal override void End(CompilationAnalysisContext end) {
+            ImmutableArray<(UsingDirectiveSyntax Directive, INamedTypeSymbol Target, ImmutableArray<SyntaxTree> Scope)> separable = [
+                .. from row in declared
+                   from target in External(row.Target)
+                   select (row.Directive, target,
+                       row.Directive.GlobalKeyword.IsKind(SyntaxKind.GlobalKeyword) ? end.Compilation.SyntaxTrees.ToImmutableArray() : [row.Directive.SyntaxTree]),
+            ];
+            ImmutableHashSet<string> written = [with(StringComparer.Ordinal), .. declared.Select(static row => row.Name.ValueText), .. separable.Select(static row => row.Target.Name)];
+            ILookup<SyntaxTree, INamedTypeSymbol> used = (
+                from tree in separable.SelectMany(static row => row.Scope).Distinct()
+                from name in tree.GetRoot(end.CancellationToken).DescendantNodes(static node => node is not UsingDirectiveSyntax).OfType<SimpleNameSyntax>()
+                where written.Contains(name.Identifier.ValueText) || written.Contains($"{name.Identifier.ValueText}Attribute")
+                from type in External(host.Model(tree).GetSymbolInfo(name, end.CancellationToken).Symbol)
+                select (Tree: tree, Type: type)).ToLookup(static row => row.Tree, static row => row.Type);
+            bool Separates(INamedTypeSymbol target, ImmutableArray<SyntaxTree> scope)
+                => scope.SelectMany(tree => used[tree]).ToImmutableArray() is var types && types.Any(type => Same(type, target))
+                && types.Any(type => !Same(type, target) && type.Arity == target.Arity && string.Equals(type.Name, target.Name, StringComparison.Ordinal));
+            ImmutableHashSet<UsingDirectiveSyntax> kept = [.. separable.Where(row => Separates(row.Target, row.Scope)).Select(static row => row.Directive)];
+            foreach (SyntaxToken alias in declared.Where(row => !kept.Contains(row.Directive)).Select(static row => row.Name))
+                end.ReportDiagnostic(Diagnostic.Create(Descriptors.AliasDeclaration, alias.GetLocation(), alias.ValueText));
+        }
+
+        private static ImmutableArray<INamedTypeSymbol> External(ISymbol? symbol)
+            => (symbol is IMethodSymbol { MethodKind: MethodKind.Constructor, ContainingType: var built } ? built : symbol) is INamedTypeSymbol { ContainingType: null } type
+                && !IsInSource(type) ? [type] : [];
     }
 }

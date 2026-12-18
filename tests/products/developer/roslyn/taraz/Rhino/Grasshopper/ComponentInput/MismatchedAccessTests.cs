@@ -38,9 +38,9 @@ public sealed class MismatchedAccessTests : CodeFixVerifier<MismatchedAccessRule
             }
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("GetTree", 0, "Item", "GetItem"),
-        Diagnostic().WithLocation(1).WithArguments("GetItem", 1, "Twig", "GetTwig"),
-        Diagnostic().WithLocation(2).WithArguments("GetTwig", 2, "Tree", "GetTree"));
+        Diagnostic("TRZ2307").WithLocation(0).WithArguments("GetTree", 0, "Item", "GetItem"),
+        Diagnostic("TRZ2307").WithLocation(1).WithArguments("GetItem", 1, "Twig", "GetTwig"),
+        Diagnostic("TRZ2307").WithLocation(2).WithArguments("GetTwig", 2, "Tree", "GetTree"));
 
     [Fact]
     public Task AnUncertainSlotDoesNotHideTheNextDefiniteMismatch()

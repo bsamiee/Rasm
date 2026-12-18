@@ -1,6 +1,8 @@
 # [TRZ3047]
 
-Fourth nesting level, rebuild the nested steps as one chain.
+Nesting level past the limit, rebuild the nested steps as one chain.
+
+Members nest at most 3 levels deep, or as deep as `taraz_nesting_depth` in `.editorconfig` states for their file.
 
 Diagnostics show the nested construct's first line up to its opening brace, across source line endings.
 

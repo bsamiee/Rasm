@@ -2,108 +2,110 @@
 
 Rule ID | Category | Severity | Notes
 --------|----------|----------|-------
-TRZ1026 | LanguageExt | Error | IndexedIter. Include the Foldable module entry point.
-TRZ1027 | LanguageExt | Error | QuadraticTraversal. Identify the outer effect of a traversal.
-TRZ1028 | LanguageExt | Error | EarlyRun. Recognize an explicitly empty environment.
-TRZ1029 | LanguageExt | Error | DiscardedValue. Require a discard and an unobservable computation.
-TRZ1109 | Thinktecture | Error | SpanKeyLookup. Preserve named and reordered arguments.
-TRZ1303 | Mapperly | Error | RedundantMemberMapping. Use bound mapping attributes and accessors.
-TRZ3023 | CSharp | Error | ForwardingMethod. Reuse bound declarations along forwarding chains.
-TRZ3024 | CSharp | Error | BorrowedMemoryEscape. Require evidence for every owner.
-TRZ3025 | CSharp | Error | AdvancedBufferView. Follow from-end indices and coalescing assignments.
-TRZ3026 | CSharp | Error | SvdVectors. Distinguish a name from a vector read.
-TRZ3027 | CSharp | Error | IntegralParity. Resolve count and length contracts.
-TRZ3028 | CSharp | Error | GraphPartition. Limit graph construction to the partitioning block.
-TRZ3029 | CSharp | Error | CoalescedStream. Recognize both zero-based range forms.
-TRZ3030 | CSharp | Error | WindowProjection. Include left and right partial windows.
-TRZ3031 | CSharp | Error | ClockProjection. Recognize UTC DateTime projections.
-TRZ3032 | CSharp | Error | TensorPredicate. Resolve the generic math contract.
-TRZ3033 | CSharp | Error | QuantityProjection. Match scalar conversions by signature.
-TRZ3035 | CSharp | Error | DerivativeElement. Match the derivative rank.
-TRZ3036 | CSharp | Error | KdTreeCosine. Follow the selected distance through locals.
-TRZ3037 | CSharp | Error | DuplicateBody. Group bound bodies by signature and operations.
-TRZ3038 | CSharp | Error | StaleInitializer. Preserve initializer evaluation and accessor contracts.
-TRZ3039 | CSharp | Error | WidenedProduct. Apply the shift count mask before computing the width.
-TRZ3040 | CSharp | Error | DroppedOutcome. Follow the successful side of a guard.
-TRZ3041 | CSharp | Error | MissingAccessorTarget. Match generic arity and return passing mode.
-TRZ3042 | CSharp | Error | BypassedFactory. Scope constructor validation to construction.
-TRZ3043 | CSharp | Error | TeardownConstruction. Share getter storage analysis.
-TRZ3044 | CSharp | Error | DisposableProperty. Ignore returns inside local functions.
-TRZ3045 | CSharp | Error | NamedValue. Keep captured switch syntax.
-TRZ3046 | CSharp | Error | UnownedTemporary. Include asynchronous disposal contracts.
-TRZ3047 | CSharp | Error | NestingDepth. Read the diagnostic label from the source line.
-TRZ3048 | CSharp | Error | DroppedStructEdit. Recognize defensive copies and source writes.
-TRZ3049 | CSharp | Error | QueryKeywordName. Use the compiler query vocabulary.
-TRZ3050 | CSharp | Error | ArrowPlacement. Use the configured tab width and nearby line break.
-TRZ3111 | CSharp | Error | TrySiblingAcross. Analyze each forwarding method once.
-TRZ3124 | CSharp | Error | DegreesToRadians. Include half-precision angles.
-TRZ3125 | CSharp | Error | RadiansToDegrees. Include half-precision angles.
-TRZ3126 | CSharp | Error | Fill. Include descending full-buffer loops.
-TRZ3127 | CSharp | Error | SaturatingConversion. Cover narrower signed and unsigned destinations.
-TRZ3128 | CSharp | Error | StaticAppKitState. Distinguish runtime access from compile-time names.
-
-### Removed Rules
-
-Rule ID | Category | Severity | Notes
---------|----------|----------|-------
-TRZ1021 | Code.LanguageExt | Error | PreludeShadow
-TRZ3010 | Code.CSharp | Error | QualifiedName
-TRZ3022 | Code.CSharp | Error | AliasQualifier
-TRZ3116 | Code.CSharp | Error | EscapeCharacter
-
-### Changed Rules
-
-Rule ID | New Category | New Severity | Old Category | Old Severity | Notes
---------|--------------|--------------|--------------|--------------|-------
-TRZ1001 | LanguageExt | Error | Code.LanguageExt | Error | Category drops the package prefix
-TRZ1003 | LanguageExt | Error | Code.LanguageExt | Error | Category drops the package prefix
-TRZ1004 | LanguageExt | Error | Code.LanguageExt | Error | Category drops the package prefix
-TRZ1005 | LanguageExt | Error | Code.LanguageExt | Error | Category drops the package prefix
-TRZ1007 | LanguageExt | Error | Code.LanguageExt | Error | Category drops the package prefix
-TRZ1008 | LanguageExt | Error | Code.LanguageExt | Error | Category drops the package prefix
-TRZ1009 | LanguageExt | Error | Code.LanguageExt | Error | Category drops the package prefix
-TRZ1011 | LanguageExt | Error | Code.LanguageExt | Error | Category drops the package prefix
-TRZ1012 | LanguageExt | Error | Code.LanguageExt | Error | Category drops the package prefix
-TRZ1013 | LanguageExt | Error | Code.LanguageExt | Error | Category drops the package prefix
-TRZ1015 | LanguageExt | Error | Code.LanguageExt | Error | Category drops the package prefix
-TRZ1017 | LanguageExt | Error | Code.LanguageExt | Error | Category drops the package prefix
-TRZ1018 | LanguageExt | Error | Code.LanguageExt | Error | Category drops the package prefix
-TRZ1019 | LanguageExt | Error | Code.LanguageExt | Error | Category drops the package prefix
-TRZ1020 | LanguageExt | Error | Code.LanguageExt | Error | Category drops the package prefix
-TRZ1022 | LanguageExt | Error | Code.LanguageExt | Error | Category drops the package prefix
-TRZ1023 | LanguageExt | Error | Code.LanguageExt | Error | Category drops the package prefix
-TRZ1024 | LanguageExt | Error | Code.LanguageExt | Error | Category drops the package prefix
-TRZ1101 | Thinktecture | Error | Code.Thinktecture | Error | Category drops the package prefix
-TRZ1104 | Thinktecture | Error | Code.Thinktecture | Error | Category drops the package prefix
-TRZ1107 | Thinktecture | Error | Code.Thinktecture | Error | Category drops the package prefix
-TRZ1108 | Thinktecture | Error | Code.Thinktecture | Error | Category drops the package prefix
-TRZ1301 | Mapperly | Error | Code.Mapperly | Error | Category drops the package prefix
-TRZ1302 | Mapperly | Error | Code.Mapperly | Error | Category drops the package prefix
-TRZ3001 | CSharp | Error | Code.CSharp | Error | Category drops the package prefix
-TRZ3002 | CSharp | Error | Code.CSharp | Error | Category drops the package prefix
-TRZ3004 | CSharp | Error | Code.CSharp | Error | Category drops the package prefix
-TRZ3007 | CSharp | Error | Code.CSharp | Error | Category drops the package prefix
-TRZ3009 | CSharp | Error | Code.CSharp | Error | Category drops the package prefix
-TRZ3012 | CSharp | Error | Code.CSharp | Error | Category drops the package prefix
-TRZ3013 | CSharp | Error | Code.CSharp | Error | Category drops the package prefix
-TRZ3014 | CSharp | Error | Code.CSharp | Error | Category drops the package prefix
-TRZ3015 | CSharp | Error | Code.CSharp | Error | Category drops the package prefix
-TRZ3016 | CSharp | Error | Code.CSharp | Error | Category drops the package prefix
-TRZ3017 | CSharp | Error | Code.CSharp | Error | Category drops the package prefix
-TRZ3018 | CSharp | Error | Code.CSharp | Error | Category drops the package prefix
-TRZ3020 | CSharp | Error | Code.CSharp | Error | Category drops the package prefix
-TRZ3021 | CSharp | Error | Code.CSharp | Error | Category drops the package prefix
-TRZ3101 | CSharp | Error | Code.CSharp | Error | Category drops the package prefix
-TRZ3102 | CSharp | Error | Code.CSharp | Error | Category drops the package prefix
-TRZ3103 | CSharp | Error | Code.CSharp | Error | Category drops the package prefix
-TRZ3104 | CSharp | Error | Code.CSharp | Error | Category drops the package prefix
-TRZ3105 | CSharp | Error | Code.CSharp | Error | Category drops the package prefix
-TRZ3110 | CSharp | Error | Code.CSharp | Error | Category drops the package prefix
-TRZ3115 | CSharp | Error | Code.CSharp | Error | Category drops the package prefix
-TRZ3117 | CSharp | Error | Code.CSharp | Error | Category drops the package prefix
-TRZ3118 | CSharp | Error | Code.CSharp | Error | Category drops the package prefix
-TRZ3119 | CSharp | Error | Code.CSharp | Error | Category drops the package prefix
-TRZ3120 | CSharp | Error | Code.CSharp | Error | Category drops the package prefix
-TRZ3121 | CSharp | Error | Code.CSharp | Error | Category drops the package prefix
-TRZ3122 | CSharp | Error | Code.CSharp | Error | Category drops the package prefix
-TRZ3123 | CSharp | Error | Code.CSharp | Error | Category drops the package prefix
+TRZ1001 | LanguageExt | Error | ResultLift
+TRZ1003 | LanguageExt | Error | ErrorTypeTest
+TRZ1004 | LanguageExt | Error | ValidationRoundTrip
+TRZ1005 | LanguageExt | Error | SeqSpread
+TRZ1007 | LanguageExt | Error | RedundantNarrowing
+TRZ1008 | LanguageExt | Error | OptionHandlerPassed
+TRZ1009 | LanguageExt | Error | OptionHandlerNullable
+TRZ1011 | LanguageExt | Error | LiftedContinuation
+TRZ1012 | LanguageExt | Error | MapFlatten
+TRZ1013 | LanguageExt | Error | CatchPredicate
+TRZ1015 | LanguageExt | Error | UnsharedGate
+TRZ1017 | LanguageExt | Error | ErrorMessageMatch
+TRZ1018 | LanguageExt | Error | ErrorMessageTemplate
+TRZ1019 | LanguageExt | Error | FinInEffect
+TRZ1020 | LanguageExt | Error | OptionalFailureField
+TRZ1022 | LanguageExt | Error | ReadThenSwap
+TRZ1023 | LanguageExt | Error | ThrownFailureInLift
+TRZ1024 | LanguageExt | Error | TriedDispose
+TRZ1026 | LanguageExt | Error | IndexedIter
+TRZ1027 | LanguageExt | Error | QuadraticTraversal
+TRZ1028 | LanguageExt | Error | EarlyRun
+TRZ1029 | LanguageExt | Error | DiscardedValue
+TRZ1030 | LanguageExt | Error | RecoveredCancellation
+TRZ1031 | LanguageExt | Error | DroppedRelease
+TRZ1032 | LanguageExt | Error | SynchronousRelease
+TRZ1033 | LanguageExt | Error | LeaseIdentity
+TRZ1034 | LanguageExt | Error | UnjoinedRace
+TRZ1035 | LanguageExt | Error | StagedRelease
+TRZ1036 | LanguageExt | Error | WrappedAction
+TRZ1104 | Thinktecture | Error | ThrowingFactory
+TRZ1107 | Thinktecture | Error | OneSidedBound
+TRZ1108 | Thinktecture | Error | EnumScan
+TRZ1109 | Thinktecture | Error | SpanKeyLookup
+TRZ1301 | Mapperly | Error | MemberPathMapping
+TRZ1302 | Mapperly | Error | WrappedMappingResult
+TRZ1303 | Mapperly | Error | RedundantMemberMapping
+TRZ3001 | CSharp | Error | SingleReader
+TRZ3002 | CSharp | Error | CoveredCatchAll
+TRZ3004 | CSharp | Error | FallbackCatchAll
+TRZ3007 | CSharp | Error | TypeParameterTest
+TRZ3009 | CSharp | Error | ShadowedName
+TRZ3012 | CSharp | Error | ForwardingProperty
+TRZ3013 | CSharp | Error | ValueFactoryOverload
+TRZ3014 | CSharp | Error | AliasDeclaration
+TRZ3015 | CSharp | Error | FoldedMember
+TRZ3016 | CSharp | Error | DefaultComparison
+TRZ3017 | CSharp | Error | FuncEquivalentDelegate
+TRZ3018 | CSharp | Error | MutableState
+TRZ3020 | CSharp | Error | SameNameEnumMapping
+TRZ3023 | CSharp | Error | ForwardingMethod
+TRZ3024 | CSharp | Error | BorrowedMemoryEscape
+TRZ3025 | CSharp | Error | AdvancedBufferView
+TRZ3027 | CSharp | Error | IntegralParity
+TRZ3031 | CSharp | Error | ClockProjection
+TRZ3032 | CSharp | Error | TensorPredicate
+TRZ3037 | CSharp | Error | DuplicateBody
+TRZ3038 | CSharp | Error | StaleInitializer
+TRZ3039 | CSharp | Error | WidenedProduct
+TRZ3040 | CSharp | Error | DroppedOutcome
+TRZ3041 | CSharp | Error | MissingAccessorTarget
+TRZ3042 | CSharp | Error | BypassedFactory
+TRZ3043 | CSharp | Error | TeardownConstruction
+TRZ3044 | CSharp | Error | DisposableProperty
+TRZ3045 | CSharp | Error | NamedValue
+TRZ3046 | CSharp | Error | UnownedTemporary
+TRZ3047 | CSharp | Error | NestingDepth
+TRZ3048 | CSharp | Error | DroppedStructEdit
+TRZ3049 | CSharp | Error | QueryKeywordName
+TRZ3050 | CSharp | Error | ArrowPlacement
+TRZ3051 | CSharp | Error | RefusedArgument
+TRZ3052 | CSharp | Error | UntestedResult
+TRZ3053 | CSharp | Error | UnremovedHandler
+TRZ3055 | CSharp | Error | IntermediateValue
+TRZ3056 | CSharp | Error | FinalizerDispose
+TRZ3057 | CSharp | Error | AllocatedTypeCast
+TRZ3101 | CSharp | Error | TypeNameText
+TRZ3102 | CSharp | Error | Sentinel
+TRZ3103 | CSharp | Error | SentinelRecord
+TRZ3104 | CSharp | Error | CapturedWrite
+TRZ3110 | CSharp | Error | TrySibling
+TRZ3111 | CSharp | Error | TrySiblingAcross
+TRZ3117 | CSharp | Error | TrailingComma
+TRZ3118 | CSharp | Error | StoredCollectionView
+TRZ3119 | CSharp | Error | Statement
+TRZ3120 | CSharp | Error | Suppression
+TRZ3121 | CSharp | Error | QueryBind
+TRZ3122 | CSharp | Error | FoldedSum
+TRZ3123 | CSharp | Error | RetriedEffect
+TRZ3124 | CSharp | Error | DegreesToRadians
+TRZ3125 | CSharp | Error | RadiansToDegrees
+TRZ3126 | CSharp | Error | Fill
+TRZ3127 | CSharp | Error | SaturatingConversion
+TRZ3128 | CSharp | Error | StaticAppKitState
+TRZ3129 | CSharp | Error | ValueEquality
+TRZ3130 | CSharp | Error | DeclaredSignature
+TRZ3131 | CSharp | Error | UnorderedComparison
+TRZ3132 | CSharp | Error | DroppedComparer
+TRZ3133 | CSharp | Error | CheckedRangeFold
+TRZ3134 | CSharp | Error | LateRangeTest
+TRZ3135 | CSharp | Error | EnumRange
+TRZ3136 | CSharp | Error | EpsilonDivisor
+TRZ3137 | CSharp | Error | EmptySequence
+TRZ3138 | CSharp | Error | CachedCompilation
+TRZ3139 | CSharp | Error | UnassignedMemberRead
+TRZ3140 | CSharp | Error | RecursiveToString
+TRZ3141 | CSharp | Error | EventReplacement
+TRZ3142 | CSharp | Error | ParallelWrite

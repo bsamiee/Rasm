@@ -34,7 +34,7 @@ public sealed class ClockProjectionTests : CodeFixVerifier<TemplateRule, CSharpC
         """);
 
     [Fact]
-    public Task ReportsReadsWhoseProjectionNamesWhatTheFileLacksWithoutAFix() => new CSharpCodeFixTest<TemplateRule, CSharpCodeFix> {
+    public Task QualifiesATypeTheFileDoesNotImportAndLeavesAnExtensionItCannotReach() => new CSharpCodeFixTest<TemplateRule, CSharpCodeFix> {
         TestCode = """
         using System;
         using NodaTime;
@@ -50,7 +50,26 @@ public sealed class ClockProjectionTests : CodeFixVerifier<TemplateRule, CSharpC
             internal static DateTimeZone Zone(TimeProvider clock) => {|TRZ3031:clock.ToZonedClock().Zone|};
         }
         """,
-        FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
+        FixedState = {
+            Sources = {
+                """
+                using System;
+                using NodaTime;
+                using NodaTime.Extensions;
+
+                internal sealed class ReadingClock : TimeProvider {
+                    public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch;
+
+                    internal Instant Offset() => {|TRZ3031:GetUtcNow().ToInstant()|};
+                }
+
+                internal static class Timeline {
+                    internal static DateTimeZone Zone(TimeProvider clock) => NodaTime.TimeZones.BclDateTimeZone.FromTimeZoneInfo(clock.LocalTimeZone);
+                }
+                """,
+            },
+            MarkupHandling = MarkupMode.Allow,
+        },
     }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]

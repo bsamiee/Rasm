@@ -37,6 +37,28 @@ public sealed class MemberPathMappingTests : CodeFixVerifier<MemberPathMappingRu
                 private static string Trimmed(Entry source) => source.Label.Value.Trim();
             }
             """,
+        FixedCode =
+            """
+            using Riok.Mapperly.Abstractions;
+
+            internal sealed record Name(string Value);
+            internal sealed record Entry(Name Label);
+            internal sealed record Row(string Text);
+            internal sealed record Caption(string Text);
+
+            [Mapper(AutoUserMappings = false, RequiredMappingStrategy = RequiredMappingStrategy.Target)]
+            internal static partial class Listing {
+                [MapProperty(nameof(@Entry.Label.Value), nameof(Row.Text))]
+                internal static partial Row Map(Entry source);
+
+                internal static string Read(Entry source) => source.Label.Value;
+
+                [MapPropertyFromSource(nameof(Caption.Text), Use = nameof(Trimmed))]
+                internal static partial Caption Clean(Entry source);
+
+                private static string Trimmed(Entry source) => source.Label.Value.Trim();
+            }
+            """,
         ExpectedDiagnostics = {
             Diagnostic("TRZ1301").WithLocation(0).WithArguments("Label.Value"),
         },

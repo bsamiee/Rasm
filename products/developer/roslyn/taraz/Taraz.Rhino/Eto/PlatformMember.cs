@@ -3,7 +3,6 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 using Taraz.Rhino.Grasshopper;
-using Taraz.Rhino.RhinoCommon;
 
 namespace Taraz.Rhino.Eto;
 
@@ -12,12 +11,7 @@ namespace Taraz.Rhino.Eto;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class PlatformTwinRule() : CompilationStartAnalyzer(Descriptors.PlatformTwin) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        RhinoCommonSymbols sdk = host.Table(static held => new RhinoCommonSymbols(held));
-        ImmutableArray<ISymbol> style = host.Members("M:Grasshopper2.Eto.Drawing.TextRendering.WithResolutionIndependentText(Eto.Drawing.Font)", "P:Eto.Widget.Style");
-        IFieldSymbol? resolution = host.Members("F:Grasshopper2.Eto.Drawing.TextRendering.ResolutionIndependentStyle").OfType<IFieldSymbol>().SingleOrDefault();
-        ImmutableArray<ISymbol> systemFonts = host.Members("T:Eto.Drawing.SystemFonts");
-        ImmutableArray<ISymbol> cachedFonts = [.. systemFonts, .. host.Members("T:Eto.Drawing.Fonts")];
-        ImmutableArray<ISymbol> osFonts = host.Members("T:Grasshopper2.Eto.Drawing.OsFonts");
+        ImmutableArray<ISymbol> logical = host.Members("M:Grasshopper2.Eto.Drawing.TextRendering.WithResolutionIndependentText(Eto.Drawing.Font)");
         INamedTypeSymbol? standardFonts = host.Type("T:Grasshopper2.Eto.Drawing.StandardFonts");
         INamedTypeSymbol? font = host.Type("T:Eto.Drawing.Font");
         ImmutableArray<ISymbol> lineHeights = host.Members("P:Eto.Drawing.Font.LineHeight");
@@ -37,28 +31,11 @@ public sealed class PlatformTwinRule() : CompilationStartAnalyzer(Descriptors.Pl
                 IUnaryOperation { OperatorKind: UnaryOperatorKind.Not, OperatorMethod: null, Operand: var inner } => Modifiers(inner, negative, positive),
                 var test => Among(Target(test), mac) && Among(Target(Stripped(positive)), command) && Among(Target(Stripped(negative)), control),
             };
-        bool Selection(IOperation found)
-            => Stripped(found) is IConditionalOperation { Condition: var test, WhenTrue: var onMac, WhenFalse: { } elsewhere }
-            && Modifiers(test, onMac, elsewhere);
         bool LogicalFont(IOperation origin)
             => Target(origin) is IMethodSymbol method && Same(method.ReturnType, font)
-            && (Same(method.ContainingType, standardFonts) || Among(method, style));
+            && (Same(method.ContainingType, standardFonts) || Among(method, logical));
 
         return [
-            new AnalyzerAction.MemberReference(style, (found, analysis) => {
-                if ((found switch {
-                    IInvocationOperation call => Receiver(call),
-                    IPropertyReferenceOperation { Instance: var instance, Parent: ISimpleAssignmentOperation set } when set.Target == found
-                        && resolution is { ConstantValue: string name } && set.Value.ConstantValue is { HasValue: true, Value: string requested }
-                        && string.Equals(name, requested, StringComparison.Ordinal) => instance,
-                    _ => null,
-                }) is { } receiver
-                    && host.Flow(receiver, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(receiver)
-                        .Select(Target).FirstOrDefault(member => Among(member?.ContainingType, cachedFonts) && Among(member, sdk.SharedInstances)) is { } cached)
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.PlatformTwin, receiver.Syntax.GetLocation(), receiver.Syntax,
-                        Among(cached.ContainingType, systemFonts) && osFonts is [var owned] ? owned.Name : font?.Name ?? "Font",
-                        "the resolution-independent style mutates a font shared by other callers"));
-            }),
             new AnalyzerAction.MemberReference(lineHeights, (found, analysis) => {
                 if (computeLineHeight is not null && found is IPropertyReferenceOperation { Instance: { } receiver }
                     && host.Flow(receiver, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(receiver) is { IsEmpty: false } origins
@@ -67,22 +44,22 @@ public sealed class PlatformTwinRule() : CompilationStartAnalyzer(Descriptors.Pl
                         "the Grasshopper font is measured in logical pixels"));
             }),
             new AnalyzerAction.MemberReference(redraws, (found, analysis) => {
-                if (redrawImmediately is not null && Overridden(analysis.ContainingSymbol).Any(member => Among(member, process))
+                if (redrawImmediately is not null && found is IInvocationOperation && Overridden(analysis.ContainingSymbol).Any(member => Among(member, process))
                     && !Inside<IAnonymousFunctionOperation>(found) && !Inside<ILocalFunctionOperation>(found))
                     analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.PlatformTwin, found.Syntax.GetLocation(), found.Syntax, Label(redrawImmediately),
                         "Grasshopper schedules viewport redraws"));
             }),
-            new AnalyzerAction.MemberReference(flags, (found, analysis) => {
-                if (includes is not null && found is IInvocationOperation { Instance: { } keys } call && Same(Stripped(keys).Type, command.FirstOrDefault()?.ContainingType)
-                    && Argument(call, 0) is { } mask && Selection(mask))
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.PlatformTwin, call.Syntax.GetLocation(), call.Syntax, Label(includes),
-                        "the SDK tests the platform modifier while allowing additional modifiers"));
-            }),
-            new AnalyzerAction.Operation([OperationKind.Binary], (found, analysis) => {
-                if (equals is not null && found is IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals, OperatorMethod: null } comparison
-                    && (Selection(comparison.LeftOperand) || Selection(comparison.RightOperand)))
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.PlatformTwin, comparison.Syntax.GetLocation(), comparison.Syntax, Label(equals),
-                        "the SDK tests for exactly the platform modifier"));
+            new AnalyzerAction.MemberReference(command, (found, analysis) => {
+                if (Consumer(found) is IConditionalOperation { Condition: var test, WhenTrue: var onMac, WhenFalse: { } elsewhere } selection && Modifiers(test, onMac, elsewhere)
+                    && ((IOperation Site, ISymbol Member, string Reason)?)(Consumer(selection) switch {
+                        IArgumentOperation { Parent: IInvocationOperation { Instance: { } keys } call }
+                            when includes is not null && Among(call.TargetMethod, flags) && Same(Stripped(keys).Type, Target(found)?.ContainingType)
+                            => (call, includes, "the SDK tests the platform modifier while allowing additional modifiers"),
+                        IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals, OperatorMethod: null } comparison when equals is not null
+                            => (comparison, equals, "the SDK tests for exactly the platform modifier"),
+                        _ => null,
+                    }) is var (site, member, reason))
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.PlatformTwin, site.Syntax.GetLocation(), site.Syntax, Label(member), reason));
             }),
         ];
     }

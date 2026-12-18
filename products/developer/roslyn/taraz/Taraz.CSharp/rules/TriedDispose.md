@@ -1,17 +1,21 @@
 # [TRZ1024]
 
-`Try.lift` over a release run on the spot drops the release failure, so acquire through `use` and release where its scope ends.
+`Try.lift` over a release run on the spot drops the release failure, so acquire through `use` and close the scope with `Bracket()`.
 
-Delegates must name the release method or perform release as their only operation. Nested or conditional releases do not describe the whole action.
+Resources must be created in the same member, as a caller owns the release of one it passes in. Delegates must name the release method or perform release as their only operation.
 
 ## [01]-[REPORTS]
 
 ```csharp
-internal static Fin<Unit> Released(IDisposable resource) => Try.lift(resource.Dispose).Run();
+static Fin<Unit> Closed() {
+    MemoryStream stream = new();
+    return Try.lift(stream.Dispose).Run();
+}
 ```
 
 ## [02]-[KEEPS]
 
 ```csharp
-internal static Fin<Unit> Deleted(string path) => Try.lift(() => File.Delete(path)).Run();
+static Fin<Unit> Released(IDisposable resource) => Try.lift(resource.Dispose).Run();
+static Fin<Unit> Deleted(string path) => Try.lift(() => File.Delete(path)).Run();
 ```

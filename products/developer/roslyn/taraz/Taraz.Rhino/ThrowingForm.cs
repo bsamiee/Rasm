@@ -16,8 +16,13 @@ public sealed class UncheckedKeyReadRule() : CompilationStartAnalyzer(Descriptor
         ISymbol? implicitEnum = host.Members("M:Rhino.Collections.ArchivableDictionary.GetEnumValue``1").SingleOrDefault();
         INamedTypeSymbol? missing = host.Type(typeof(KeyNotFoundException));
         ImmutableArray<ISymbol> projections = host.Members($"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.Select)}");
-        ImmutableArray<ISymbol> contains = host.Members($"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.Contains)}");
-        ImmutableDictionary<ISymbol, (IMethodSymbol Attempt, ImmutableArray<ISymbol> Tests, IPropertySymbol? Keys)> contracts = (
+        ImmutableArray<ISymbol> contains = host.Members(
+            $"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.Contains)}", "M:System.Collections.Generic.ICollection`1.Contains(`0)");
+        ImmutableArray<ISymbol> dropped = host.Members("M:Rhino.PersistentSettings.DeleteChild(System.String)");
+        ImmutableArray<ISymbol> deleted = host.Members(
+            "M:Rhino.PersistentSettings.DeleteItem(System.String)", "M:Rhino.Collections.ArchivableDictionary.Remove(System.String)",
+            "O:Rhino.Collections.ArchivableDictionary.RemoveEnumValue", "M:Rhino.Collections.ArchivableDictionary.Clear");
+        ImmutableDictionary<ISymbol, (IMethodSymbol Attempt, ImmutableArray<ISymbol> Tests, ImmutableArray<ISymbol> Removals, IPropertySymbol? Keys)> contracts = (
             from owner in new[] { settings, archive }.OfType<INamedTypeSymbol>()
             let methods = owner.GetMembers().OfType<IMethodSymbol>().Where(static method => method is { IsStatic: false, DeclaredAccessibility: Accessibility.Public })
                 .ToLookup(static method => method.Name, StringComparer.Ordinal)
@@ -46,12 +51,14 @@ public sealed class UncheckedKeyReadRule() : CompilationStartAnalyzer(Descriptor
                 && parameters[1] is { RefKind: RefKind.Out, Type: var result } && SymbolEqualityComparer.Default.Equals(result, getter.ReturnType)
                 && (implicitKey || getter.Parameters.Zip(parameters.RemoveAt(1), static (left, right)
                     => left.RefKind == right.RefKind && SymbolEqualityComparer.Default.Equals(left.Type, right.Type)).All(static same => same))
-            select (Read: read, Contract: (Attempt: attempt, Tests: Same(read, child) ? [attempt] : tests, Keys: Same(read, child) ? children : values))
+            select (Read: read, Contract: Same(read, child)
+                ? (Attempt: attempt, Tests: [attempt], Removals: dropped, Keys: children)
+                : (Attempt: attempt, Tests: tests, Removals: deleted, Keys: values))
         ).ToImmutableDictionary(static row => row.Read, static row => row.Contract, SymbolEqualityComparer.Default);
 
         return [new AnalyzerAction.MemberReference([.. contracts.Keys], (found, analysis) => {
             if (Target(found) is not { } member
-                || !contracts.TryGetValue(Declaration(member), out (IMethodSymbol Attempt, ImmutableArray<ISymbol> Tests, IPropertySymbol? Keys) contract)
+                || !contracts.TryGetValue(Declaration(member), out (IMethodSymbol Attempt, ImmutableArray<ISymbol> Tests, ImmutableArray<ISymbol> Removals, IPropertySymbol? Keys) contract)
                 || Quoted(found, host) || Handled(found, missing))
                 return;
 
@@ -66,30 +73,33 @@ public sealed class UncheckedKeyReadRule() : CompilationStartAnalyzer(Descriptor
                 return;
 
             DataFlow flow = host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken);
-            IOperation Owner(IOperation instance)
-                => instance is IConditionalAccessInstanceOperation
-                    && Ancestor<IConditionalAccessOperation>(instance, static _ => true) is { Operation: var conditional } ? conditional : instance;
-            ImmutableArray<IOperation> owners = flow.ReachingDefinitions(Owner(receiver));
             ImmutableArray<IOperation> keys = read.Key is { } key ? flow.ReachingDefinitions(key) : [];
-            bool SameOrigins(ImmutableArray<IOperation> source, IOperation argument)
-                => source is [var first] && flow.ReachingDefinitions(argument) is [var second] && (SameValue(first, second) || first.Syntax == second.Syntax
-                    || (first.ConstantValue is { HasValue: true, Value: var constant } && second.ConstantValue is { HasValue: true, Value: var other } && Equals(constant, other)));
-            bool SameKey(IOperation argument)
-                => read.Inferred is { } inferred
-                    ? flow.ReachingDefinitions(argument) is [{ ConstantValue: { HasValue: true, Value: string stated } }] && string.Equals(inferred, stated, StringComparison.Ordinal)
-                    : SameOrigins(keys, argument);
+            bool Owned(IOperation owner) => flow.SameOrigin(receiver, owner, static _ => true);
+            bool Spelled(ImmutableArray<IOperation> origins, object? text) => origins is [{ ConstantValue: { HasValue: true, Value: var stated } }] && Equals(stated, text);
+            bool SameKey(IOperation stated)
+                => read.Inferred is { } inferred ? Spelled(flow.ReachingDefinitions(stated), inferred)
+                : keys is [{ ConstantValue: { HasValue: true, Value: var text } }] ? Spelled(flow.ReachingDefinitions(stated), text)
+                : flow.SameOrigin(read.Key, stated, static _ => true);
             bool Listed(IOperation source)
-                => flow.ReachingDefinitions(source) is [IPropertyReferenceOperation { Instance: { } owner } property]
-                    && Same(property.Property, contract.Keys) && SameOrigins(owners, Owner(owner));
-            bool Tested(IOperation condition, bool outcome)
-                => outcome && Stripped(condition) is IInvocationOperation test
-&& ((test.Instance is { } tested && SameOrigins(owners, Owner(tested)) && Argument(test, 0) is { } stated && SameKey(stated)
+                => flow.ReachingDefinitions(source) is [IPropertyReferenceOperation { Instance: { } owner } property] && Same(property.Property, contract.Keys) && Owned(owner);
+            bool Tested(IOperation held)
+                => Stripped(held) is IInvocationOperation test && (
+                    (test.Instance is { } tested && Argument(test, 0) is { } stated && SameKey(stated) && Owned(tested)
                         && (Among(test.TargetMethod, contract.Tests)
-                            || (Same(test.TargetMethod, contract.Attempt) && read.Legacy is { } legacy && Argument(test, 2) is { } old && SameOrigins(flow.ReachingDefinitions(legacy), old))))
-|| (Among(test.TargetMethod, contains) && test.Arguments.Length is 2
-&& Receiver(test) is { } listed && Listed(listed) && Argument(test, 1) is { } element && SameKey(element)));
+                            || (Same(test.TargetMethod, contract.Attempt) && read.Legacy is { } legacy && Argument(test, 2) is { } old && flow.SameOrigin(legacy, old, static _ => true))))
+                    || (Among(test.TargetMethod, contains) && test.Arguments.Length == (test.Instance is null ? 2 : 1)
+                        && Argument(test, test.Arguments.Length - 1) is { } element && SameKey(element) && Receiver(test) is { } listed && Listed(listed)));
+            bool Removed(IOperation held)
+                => held is IInvocationOperation { Instance: { } edited } edit && Among(edit.TargetMethod, contract.Removals) && Owned(edited)
+                && (Argument(edit, 0), edit.TargetMethod.TypeArguments) switch {
+                        ( { } removed, _) => SameKey(removed),
+                        (_, [{ MetadataName: var inferred }]) => read.Inferred is { } name ? string.Equals(name, inferred, StringComparison.Ordinal) : Spelled(keys, inferred),
+                        _ => true,
+                    };
 
-            if (!Enumerated(found, read.Key, keys, projections, Listed) && !flow.Guarded(found, Tested))
+            if (!Enumerated(found, read.Key, keys, projections, Listed)
+                && (!flow.Guarded(found, (condition, outcome) => outcome && Tested(condition))
+                    || flow.Before(found, held => Tested(held) || Removed(held)).Nearest.Any(held => Removed(held) && flow.Reaches(held, found, Tested))))
                 analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.UncheckedKeyRead, found.Syntax.GetLocation(), found.Syntax, Label(contract.Attempt)));
         })];
     }

@@ -45,6 +45,8 @@ public sealed class SentinelTests : CodeFixVerifier<SentinelRule, CSharpCodeFix,
                 internal static NumericEntry InvalidInput() => new(double.NaN);
                 internal static NumericEntry Missing(double? value) => {|TRZ3103:new(value ?? double.NaN)|};
                 internal static ConvertedEntry Converted() => new(Guid.Empty);
+                internal static bool Known(Entry entry) => entry.Key != Guid.Empty;
+                internal static bool Measured(NumericEntry entry) => !double.IsNaN(entry.Number);
                 internal static Entry Reassigned() {
                     Guid held = Guid.Empty;
                     held = Guid.NewGuid();

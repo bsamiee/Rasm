@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
@@ -9,45 +10,51 @@ namespace Taraz.Rhino.RhinoCommon;
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ScriptedMemberRule() : CompilationStartAnalyzer(Descriptors.ScriptedMember) {
+    private const char Unknown = '\0';
+
     private static readonly char[] s_prefixes = ['_', '-', '\''];
+
+    private static readonly Regex s_token = new("(?:\"[^\"]*\"|[^\\s\"])+", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         RhinoCommonSymbols sdk = host.Table(static host => new RhinoCommonSymbols(host));
-        ImmutableDictionary<string, string> alternatives = sdk.ScriptedCommands
+        ImmutableDictionary<string, (string Target, bool Reads, bool Prompts)> commands = sdk.ScriptedCommands
             .Where(static row => !row.Value.IsEmpty)
-            .ToImmutableDictionary(static row => row.Key, static row
-                => string.Join("` or `", row.Value.Select(Label).Distinct(StringComparer.Ordinal)), sdk.ScriptedCommands.KeyComparer);
-        int length = alternatives.Keys.Select(static name => name.Count(char.IsWhiteSpace) + 1).DefaultIfEmpty().Max();
+            .ToImmutableDictionary(static row => row.Key, static row => (
+                string.Join("` or `", row.Value.Select(Label).Distinct(StringComparer.Ordinal)),
+                row.Value.Any(static member => member is IMethodSymbol { Parameters: [{ Type.SpecialType: SpecialType.System_String }, ..] }),
+                row.Value.All(static member => member is IMethodSymbol { Parameters.IsEmpty: false })), sdk.ScriptedCommands.KeyComparer);
+        int length = commands.Keys.Select(static name => name.Count(char.IsWhiteSpace) + 1).DefaultIfEmpty().Max();
 
-        return alternatives.IsEmpty ? [] : [
+        (string? Name, string? Target) Whole(ImmutableArray<string> tokens) => (
+            from count in Enumerable.Range(1, Math.Min(length, tokens.Length)).Reverse()
+            let name = string.Join(" ", tokens.Take(count).Select(static word => word.TrimStart(s_prefixes)))
+            where commands.ContainsKey(name)
+            let command = commands[name]
+            let rest = tokens.RemoveRange(0, count)
+            where (!command.Prompts || tokens[0].TrimStart('_', '\'') is ['-', ..])
+                && (!command.Reads || (rest is [var file, ..] && Names(file)))
+                && rest.Skip(command.Reads ? 1 : 0).All(static word => string.Equals(word.TrimStart(s_prefixes), "Enter", StringComparison.OrdinalIgnoreCase))
+            select (name, command.Target)).FirstOrDefault();
+
+        return commands.IsEmpty ? [] : [
             new AnalyzerAction.MemberReference(sdk.Scripts, (found, analysis) => {
-                if (found is not IInvocationOperation call
-                    || call.Arguments.FirstOrDefault(static argument => argument.Parameter?.Type.SpecialType is SpecialType.System_Boolean)
-                        is not { Value.ConstantValue: { HasValue: true, Value: false } }
-                    || call.Arguments.Where(static argument => argument.Parameter?.Type.SpecialType is SpecialType.System_String)
-                        .OrderBy(static argument => argument.Parameter?.Ordinal).ToImmutableArray() is not [var plan, .. var history]
-                    || history.Any(static argument => argument.Value.ConstantValue is not { HasValue: true, Value: "" })) return;
-
-                IOperation script = plan.Value;
-                ImmutableArray<string?> parts = [.. Pieces(script)];
-                int unknown = parts.IndexOf(null);
-                string known = string.Concat(unknown < 0 ? parts : parts[..unknown]);
-                ImmutableArray<string> tokens = [.. known.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)];
-                ImmutableArray<string> words = [
-                    .. (unknown < 0 || known.Length is 0 || char.IsWhiteSpace(known[^1]) ? tokens : tokens.RemoveAt(tokens.Length - 1))
-                        .Select(static word => word.TrimStart(s_prefixes)).Where(static word => word.Length > 0).Take(length),
-                ];
-                (string? Name, string? Target) match = Enumerable.Range(1, words.Length).Reverse()
-                    .Select(count => string.Join(" ", words.Take(count)))
-                    .Select(name => alternatives.TryGetValue(name, out string? target) ? (Name: name, Target: target) : default)
-                    .FirstOrDefault(static row => row.Target is not null);
-                if (match.Target is not null)
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.ScriptedMember, script.Syntax.GetLocation(), Label(call.TargetMethod), match.Name, match.Target));
+                if (found is IInvocationOperation call
+                    && call.Arguments.FirstOrDefault(static argument => argument.Parameter?.Type.SpecialType is SpecialType.System_Boolean)
+                        is { Value.ConstantValue: { HasValue: true, Value: false } }
+                    && call.Arguments.Where(static argument => argument.Parameter?.Type.SpecialType is SpecialType.System_String)
+                        .OrderBy(static argument => argument.Parameter?.Ordinal).ToImmutableArray() is [{ Value: var script }, .. var history]
+                    && history.All(static argument => argument.Value.ConstantValue is { HasValue: true, Value: "" })
+                    && Whole([.. s_token.Matches(string.Concat(Pieces(script))).Cast<Match>().Select(static match => match.Value)]) is ({ } name, { } target))
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.ScriptedMember, script.Syntax.GetLocation(), Label(call.TargetMethod), name, target));
             }),
         ];
     }
 
-    private static IEnumerable<string?> Pieces(IOperation script)
+    private static bool Names(string word)
+        => word is ['"', _, .., '"'] || (word.Contains('.') && !word.Contains(Unknown) && word[0] is not ('_' or '-'));
+
+    private static IEnumerable<string> Pieces(IOperation script)
         => Stripped(script) switch {
             { ConstantValue: { HasValue: true, Value: string text } } => [text],
             IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, OperatorMethod: null, Type.SpecialType: SpecialType.System_String } concat
@@ -55,8 +62,8 @@ public sealed class ScriptedMemberRule() : CompilationStartAnalyzer(Descriptors.
             IInterpolatedStringOperation interpolation => interpolation.Parts.Select(static part => part switch {
                 IInterpolatedStringTextOperation { Text.ConstantValue.Value: string text } => text,
                 IInterpolationOperation { Alignment: null, FormatString: null, Expression.ConstantValue: { HasValue: true, Value: string text } } => text,
-                _ => null,
+                _ => $"{Unknown}",
             }),
-            _ => [null],
+            _ => [$"{Unknown}"],
         };
 }

@@ -2,7 +2,7 @@
 
 `Iter` with an index over a foldable passes index 0 for every element, so iterate through `ToIterable()`, which counts them.
 
-`Foldable.iter`'s indexed overload delegates to the trait operation behind `Prelude.iter`. Iterating through `ToIterable` supplies the advancing index.
+`Foldable.iter`'s indexed overload delegates to the trait operation behind `Prelude.iter`, for a lambda or a callback passed by value. Iterating through `ToIterable` supplies the advancing index.
 
 ## [01]-[REPORTS]
 

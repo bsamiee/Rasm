@@ -32,14 +32,10 @@ public sealed class HeadlessEventRule() : CompilationStartAnalyzer(Descriptors.H
 
                 DataFlow flow = host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken);
                 ImmutableArray<IOperation> Sources(IOperation operand)
-                    => flow.ReachingDefinitions(operand, held => held switch {
-                        IPropertyReferenceOperation { Property: var property, Instance: var across } when Among(property, sdk.Serials) => across,
-                        IConditionalAccessInstanceOperation receiver
-                            => Ancestor<IConditionalAccessOperation>(receiver, access => access.Operation.Syntax == receiver.Syntax)?.Operation,
-                        _ => null,
-                    });
-                bool EventDocument(ImmutableArray<IOperation> sources, IMethodSymbol callback)
-                    => sources is [IPropertyReferenceOperation { Property: var member, Instance: { } receiver }]
+                    => flow.ReachingDefinitions(operand, held => held is IPropertyReferenceOperation { Property: var property, Instance: var across }
+                        && Among(property, sdk.Serials) ? across : null);
+                bool EventDocument(IOperation operand, IMethodSymbol callback)
+                    => Sources(operand) is [IPropertyReferenceOperation { Property: var member, Instance: { } receiver }]
                     && (Among(member, eventDocuments) ? receiver
                         : Same(member, documentOf)
                             && flow.ReachingDefinitions(receiver) is [IPropertyReferenceOperation { Property: var moved, Instance: { } argument }] && Among(moved, eventObjects)
@@ -55,28 +51,18 @@ public sealed class HeadlessEventRule() : CompilationStartAnalyzer(Descriptors.H
                     _ => [],
                 });
                 static bool Descend(IOperation operation) => operation is not (IAnonymousFunctionOperation or ILocalFunctionOperation);
-                static bool Work(IOperation? arm)
-                    => arm?.DescendantsAndSelf(Descend)
-                        .Any(static operation => operation is IInvocationOperation or IAssignmentOperation or IIncrementOrDecrementOperation) is true;
+                ImmutableArray<IOperation> makers = [
+                    .. Root(found).Descendants().Where(held => held is IInvocationOperation { TargetMethod: var maker } && Among(maker, sdk.Headless)),
+                ];
                 ISymbol? missed = (
                     from callback in callbacks
-                    from choice in callback.Body.Descendants(Descend).OfType<IConditionalOperation>()
-                    let check = Stripped(choice.Condition)
-                    let equality = check is not (IBinaryOperation { OperatorKind: BinaryOperatorKind.NotEquals } or IUnaryOperation { OperatorKind: UnaryOperatorKind.Not })
-                    where Work(equality ? choice.WhenTrue : choice.WhenFalse)
-                        || (!equality && choice.WhenFalse is null && choice.WhenTrue is IReturnOperation or IBlockOperation { Operations: [IReturnOperation] }
-                            && choice.Parent is IBlockOperation parent
-                            && parent.Operations.Skip(parent.Operations.IndexOf(choice) + 1).Any(Work))
-                        let operands = DataFlow.Compared(check is IUnaryOperation { OperatorKind: UnaryOperatorKind.Not, OperatorMethod: null } negated
-                            ? negated.Operand : check, sdk.ReferenceComparison)
-                    where operands is not null let pair = operands.GetValueOrDefault()
-                    let one = Sources(pair.Left)
-                    let other = Sources(pair.Right)
-                    let possible = EventDocument(one, callback.Callback) ? other : EventDocument(other, callback.Callback) ? one : []
-                    where possible is [IInvocationOperation]
-                    let maker = Target(possible[0])
-                    where Among(maker, sdk.Headless)
-                    select maker).FirstOrDefault();
+                    from work in callback.Body.Descendants(Descend)
+                    where work is IInvocationOperation or IAssignmentOperation or IIncrementOrDecrementOperation
+                    from made in makers
+                    where flow.Guarded(work, (condition, outcome) => DataFlow.Compared(condition, sdk.Equalities) is (var left, var right, var equal) && equal == outcome
+                        && ((EventDocument(left, callback.Callback) && Sources(right) is [var compared] && compared.Syntax == made.Syntax)
+                            || (EventDocument(right, callback.Callback) && Sources(left) is [var swapped] && swapped.Syntax == made.Syntax)))
+                    select Target(made)).FirstOrDefault();
                 if (missed is not null) analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.HeadlessEvent, found.Syntax.GetLocation(), Label(subscribed), Label(missed)));
             }),
         ];
@@ -88,37 +74,70 @@ public sealed class MacGuardRule() : CompilationStartAnalyzer(Descriptors.MacGua
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         RhinoCommonSymbols sdk = host.Table(static host => new RhinoCommonSymbols(host));
         const string Guard = "guard it with `!OperatingSystem.IsMacOS()`";
+        ImmutableArray<ISymbol> sizes = host.Members("P:Rhino.Display.RhinoView.Size");
+        ImmutableArray<ISymbol> plugIns = host.Members("T:Rhino.PlugIns.PlugIn", "T:Grasshopper2.Framework.Plugin");
+        ImmutableArray<ISymbol> headless = host.Members("P:Rhino.RhinoApp.IsRunningHeadless");
+        bool loaded = host.Compilation.Options.OutputKind is OutputKind.DynamicallyLinkedLibrary;
+        bool hosted = !plugIns.IsEmpty && CallGraph.Types(host.Compilation.Assembly.GlobalNamespace).Any(type => Bases(type).Any(held => Among(held, plugIns)));
         ImmutableDictionary<ISymbol, (string Fact, string Remedy)> broken = new[] {
             (Members: sdk.AspectRestores, Fact: "asserts and aborts Rhino when a docked target's aspect differs from its named view's", Remedy: Guard),
             (Members: sdk.FloatingViews, Fact: "destroys a floated view in place of docking it", Remedy: Guard),
-            (Members: host.Compilation.Options.OutputKind is OutputKind.DynamicallyLinkedLibrary ? sdk.CommandLines : [],
-                Fact: "returns only Rhino's .NET startup assembly", Remedy: "read `NSProcessInfo.ProcessInfo.Arguments`"),
+            (Members: sizes, Fact: "resizes nothing", Remedy: Guard),
+            (Members: loaded ? sdk.ActiveDocument : [], Fact: "sets a target only a headless Rhino reads",
+                Remedy: "pass the document itself or guard it with `RhinoApp.IsRunningHeadless`"),
+            (Members: hosted ? sdk.CommandLines : [], Fact: "returns only Rhino's .NET startup assembly",
+                Remedy: host.Type("T:Foundation.NSProcessInfo") is null ? "read an environment variable or a plug-in setting" : "read `NSProcessInfo.ProcessInfo.Arguments`"),
             (Members: sdk.DocumentOpens, Fact: "can return null before the document window opens", Remedy: "wait for document readiness before treating null as a failure"),
         }.SelectMany(static row => row.Members.Select(member => (Member: Declaration(member), row.Fact, row.Remedy)))
             .ToImmutableDictionary(static row => row.Member, static row => (row.Fact, row.Remedy), SymbolEqualityComparer.Default);
-
-        bool Excluding(ISymbol container)
-            => container.GetAttributes() is var marks
-            && (marks.Any(mark => Same(mark.AttributeClass, sdk.Unsupported) && mark.ConstructorArguments is [{ Value: string platform }]
-                    && (string.Equals(platform, "macos", StringComparison.OrdinalIgnoreCase) || string.Equals(platform, "osx", StringComparison.OrdinalIgnoreCase)))
-                || (marks.Where(mark => Same(mark.AttributeClass, sdk.Supported)).ToImmutableArray() is { IsEmpty: false } allowed
-                    && allowed.All(static mark => mark.ConstructorArguments is [{ Value: string platform }]
-                        && !platform.StartsWith("macos", StringComparison.OrdinalIgnoreCase) && !platform.StartsWith("osx", StringComparison.OrdinalIgnoreCase))));
 
         ImmutableArray<ISymbol> platforms = host.Members("M:System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform)");
         ImmutableArray<ISymbol> mac = host.Members("P:System.Runtime.InteropServices.OSPlatform.OSX");
         ImmutableArray<ISymbol> others = host.Members(
             "P:System.Runtime.InteropServices.OSPlatform.Windows", "P:System.Runtime.InteropServices.OSPlatform.Linux", "P:System.Runtime.InteropServices.OSPlatform.FreeBSD");
         ImmutableArray<ISymbol> named = host.Members("M:System.OperatingSystem.IsOSPlatform(System.String)");
+        ImmutableArray<ISymbol> versioned = host.Members("O:System.OperatingSystem.IsOSPlatformVersionAtLeast");
+        INamedTypeSymbol? supportedGuard = host.Type("T:System.Runtime.Versioning.SupportedOSPlatformGuardAttribute");
+        INamedTypeSymbol? unsupportedGuard = host.Type("T:System.Runtime.Versioning.UnsupportedOSPlatformGuardAttribute");
+
+        static (bool Mac, bool Every) Platform(string platform)
+            => platform.TrimEnd([.. "0123456789."]) switch {
+                var name when string.Equals(name, "macos", StringComparison.OrdinalIgnoreCase) || string.Equals(name, "osx", StringComparison.OrdinalIgnoreCase)
+                    => (true, name.Length == platform.Length),
+                _ => default,
+            };
+
+        static ImmutableArray<(bool Mac, bool Every)> Stated(ISymbol marked, INamedTypeSymbol? attribute)
+            => [
+                .. from mark in marked.GetAttributes()
+                   where Same(mark.AttributeClass, attribute)
+                   let platform = mark.ConstructorArguments is [{ Value: string stated }] ? stated : ""
+                   select Platform(platform),
+            ];
+
+        static bool Excluding(ISymbol marked, INamedTypeSymbol? supported, INamedTypeSymbol? unsupported)
+            => Stated(marked, unsupported).Any(static platform => platform.Every)
+            || (Stated(marked, supported) is { IsEmpty: false } allowed && allowed.All(static platform => !platform.Mac));
 
         bool ExcludesMac(IOperation condition, bool outcome)
             => Stripped(condition) switch {
                 IInvocationOperation { Arguments: [var argument] } call when Among(call.TargetMethod, platforms)
                     => Among(Target(Stripped(argument.Value)), outcome ? others : mac),
-                IInvocationOperation { Arguments: [{ Value.ConstantValue: { HasValue: true, Value: string name } }] } call when Among(call.TargetMethod, named)
-                    => outcome != (string.Equals(name, "macos", StringComparison.OrdinalIgnoreCase) || string.Equals(name, "osx", StringComparison.OrdinalIgnoreCase)),
-                var test => Among(Target(test), outcome ? sdk.OtherTests : sdk.MacTests),
+                IInvocationOperation call when (Among(call.TargetMethod, named) || Among(call.TargetMethod, versioned))
+                    && Argument(call, 0)?.ConstantValue is { HasValue: true, Value: string name }
+                    => outcome ? !Platform(name).Mac : Platform(name).Every && Among(call.TargetMethod, named),
+                var test when Target(test) is { } member => Among(member, outcome ? sdk.OtherTests : sdk.MacTests)
+                    || (outcome ? Excluding(member, supportedGuard, unsupportedGuard) : Stated(member, supportedGuard).Any(static platform => platform.Every)),
+                _ => false,
             };
+
+        bool Proves(ISymbol member, IOperation condition, bool outcome)
+            => ExcludesMac(condition, outcome) || (outcome && Among(member, sdk.ActiveDocument) && Among(Target(Stripped(condition)), headless));
+
+        bool Selected(ISymbol member, IOperation site)
+            => Chain(site.Parent, static held => held.Parent).OfType<IArgumentOperation>().Any(passed => passed.Parent is IInvocationOperation { Arguments: var arguments }
+                && arguments.Any(choice => choice != passed && Stripped(choice.Value) is { Type.SpecialType: SpecialType.System_Boolean } flag
+                    && flag.DescendantsAndSelf().Any(test => Proves(member, test, outcome: true) || Proves(member, test, outcome: false))));
 
         bool Failed(IOperation read) {
             static bool Throws(IOperation? arm) => arm is IBlockOperation { Operations: [var only] } ? Throws(only) : arm is not null && Stripped(arm) is IThrowOperation;
@@ -129,8 +148,8 @@ public sealed class MacGuardRule() : CompilationStartAnalyzer(Descriptors.MacGua
                     => (pattern is INegatedPatternOperation negated ? negated.Pattern : pattern) is IConstantPatternOperation { Value: var constant }
                         && Null(constant) && Throws(pattern is INegatedPatternOperation ? choice.WhenFalse : choice.WhenTrue),
                 { Parent: IConditionalOperation choice } when choice.Condition == test
-                    && DataFlow.Compared(test, sdk.ReferenceComparison) is (var left, var right) && (Null(left) || Null(right))
-                    => Throws(test is IBinaryOperation { OperatorKind: BinaryOperatorKind.NotEquals } ? choice.WhenFalse : choice.WhenTrue),
+                    && DataFlow.Compared(test, sdk.Equalities) is (var left, var right, var equal) && (Null(left) || Null(right))
+                    => Throws(equal ? choice.WhenTrue : choice.WhenFalse),
                 _ => false,
             };
         }
@@ -138,7 +157,7 @@ public sealed class MacGuardRule() : CompilationStartAnalyzer(Descriptors.MacGua
         return [
             new AnalyzerAction.MemberReference([.. broken.Keys], (found, analysis) => {
                 if (Target(found) is { } member && broken.TryGetValue(Declaration(member), out (string Fact, string Remedy) row)
-                    && !Containers(analysis.ContainingSymbol).Any(Excluding)
+                    && !Containers(analysis.ContainingSymbol).Any(container => Excluding(container, sdk.Supported, sdk.Unsupported))
                     && (found switch {
                         IPropertyReferenceOperation { Parent: ISimpleAssignmentOperation write } when write.Target == found => write,
                         IPropertyReferenceOperation => null,
@@ -147,9 +166,9 @@ public sealed class MacGuardRule() : CompilationStartAnalyzer(Descriptors.MacGua
                     && (!Among(member, sdk.DocumentOpens) || (site is IInvocationOperation && flow.Copies(site).Any(read =>
                         Extent(read) == Extent(site) && Failed(read) && flow.ReachingDefinitions(read) is [var opened] && opened.Syntax == site.Syntax
                             && !flow.Guarded(read, ExcludesMac))))
-                    && (site is not ISimpleAssignmentOperation assignment || (flow.ReachingDefinitions(assignment.Value) is { IsEmpty: false } values
+                    && (site is not ISimpleAssignmentOperation assignment || !Among(member, sdk.FloatingViews) || (flow.ReachingDefinitions(assignment.Value) is { IsEmpty: false } values
                         && values.All(static origin => origin.ConstantValue is { HasValue: true, Value: false })))
-                    && !flow.Guarded(site, ExcludesMac))
+                    && !Selected(member, site) && !flow.Guarded(site, (condition, outcome) => Proves(member, condition, outcome)))
                     analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.MacGuard, site.Syntax.GetLocation(), site.Syntax, row.Fact, row.Remedy));
             }),
         ];
@@ -161,7 +180,7 @@ public sealed class HostModeRule() : CompilationStartAnalyzer(Descriptors.MainTh
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         RhinoCommonSymbols sdk = host.Table(static host => new RhinoCommonSymbols(host));
 
-        bool Worker(DataFlow flow, IInvocationOperation call) {
+        bool Worker(DataFlow flow, IOperation call) {
             IOperation body = Extent(call);
             bool Probe(IOperation held) => Among(Target(held), sdk.InvokeRequired) || Among(Target(held), sdk.IsOnMainThread);
             return flow.Guarded(call, (condition, outcome) => body.Syntax.Span.Contains(condition.Syntax.Span)
@@ -202,8 +221,9 @@ public sealed class HostModeRule() : CompilationStartAnalyzer(Descriptors.MainTh
 
         return [
             new AnalyzerAction.MemberReference(sdk.ThreadBound, (found, analysis) => {
-                if (found is IInvocationOperation call && Worker(host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken), call))
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.MainThreadDispatch, call.Syntax.GetLocation(), Label(call.TargetMethod)));
+                if (found is not IMethodReferenceOperation && Target(found) is { } member
+                    && Worker(host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken), found))
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.MainThreadDispatch, found.Syntax.GetLocation(), Label(member)));
             }),
             new AnalyzerAction.MemberReference(sdk.Modals, (found, analysis) => {
                 if (found is IInvocationOperation { SemanticModel: { } model } call

@@ -7,18 +7,45 @@ namespace Taraz.Rhino.Grasshopper;
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class GrasshopperSymbols(CompilationStart host) {
-    private static readonly ImmutableArray<(string Access, string Read, ImmutableArray<string> Others)> s_accesses = [
-        ("F:Grasshopper2.Parameters.Access.Item", "M:Grasshopper2.Components.IDataAccess.GetItem``1(System.Int32,``0@)", [
-            "O:Grasshopper2.Components.IDataAccess.GetNull", "O:Grasshopper2.Components.IDataAccess.GetMeta",
-            "O:Grasshopper2.Components.IDataAccess.GetPear", "O:Grasshopper2.Components.IDataAccess.GetIPear",
-        ]),
-        ("F:Grasshopper2.Parameters.Access.Twig", "M:Grasshopper2.Components.IDataAccess.GetTwig``1(System.Int32,Grasshopper2.Data.Twig{``0}@)", [
-            "O:Grasshopper2.Components.IDataAccess.GetItemArray", "O:Grasshopper2.Components.IDataAccess.GetNullArray",
-            "O:Grasshopper2.Components.IDataAccess.GetMetaArray", "O:Grasshopper2.Components.IDataAccess.GetITwig",
-        ]),
-        ("F:Grasshopper2.Parameters.Access.Tree", "M:Grasshopper2.Components.IDataAccess.GetTree``1(System.Int32,Grasshopper2.Data.Tree{``0}@)", [
-            "O:Grasshopper2.Components.IDataAccess.GetITree",
-        ]),
+    private static readonly ImmutableArray<(string Access, string Read, ImmutableArray<string> Reads, string Write, ImmutableArray<string> Writes)> s_accesses = [
+        ("F:Grasshopper2.Parameters.Access.Item",
+            "M:Grasshopper2.Components.IDataAccess.GetItem``1(System.Int32,``0@)", [
+                "O:Grasshopper2.Components.IDataAccess.GetItemWithTypeAssistant", "O:Grasshopper2.Components.IDataAccess.GetItemWithCurveAssistant",
+                "O:Grasshopper2.Components.IDataAccess.GetItemWithSurfaceAssistant", "O:Grasshopper2.Components.IDataAccess.GetCurve",
+                "O:Grasshopper2.Components.IDataAccess.GetTransform", "O:Grasshopper2.Components.IDataAccess.GetQuaternion",
+                "O:Grasshopper2.Components.IDataAccess.GetNull", "O:Grasshopper2.Components.IDataAccess.GetMeta",
+                "O:Grasshopper2.Components.IDataAccess.GetPear", "O:Grasshopper2.Components.IDataAccess.GetIPear",
+                "O:Grasshopper2.Components.IDataAccess.GetIPearWithTypeAssistant", "O:Grasshopper2.Components.IDataAccess.GetIPearWithCurveAssistant",
+                "O:Grasshopper2.Components.IDataAccess.GetIPearWithSurfaceAssistant", "O:Grasshopper2.Components.IDataAccess.GetIndex",
+                "O:Grasshopper2.Components.IDataAccess.GetIPears", "O:Grasshopper2.Components.IDataAccess.GetPears",
+            ],
+            "M:Grasshopper2.Components.IDataAccess.SetItem(System.Int32,System.Object)", [
+                "M:Grasshopper2.Components.IDataAccess.SetItem(System.Int32,System.Object,Grasshopper2.Data.Meta.MetaData)",
+                "O:Grasshopper2.Components.IDataAccess.SetPear",
+            ]),
+        ("F:Grasshopper2.Parameters.Access.Twig",
+            "M:Grasshopper2.Components.IDataAccess.GetTwig``1(System.Int32,Grasshopper2.Data.Twig{``0}@)", [
+                "O:Grasshopper2.Components.IDataAccess.GetItemArray", "O:Grasshopper2.Components.IDataAccess.GetNullArray",
+                "O:Grasshopper2.Components.IDataAccess.GetMetaArray", "O:Grasshopper2.Components.IDataAccess.GetITwig",
+                "O:Grasshopper2.Components.IDataAccess.GetIndices", "O:Grasshopper2.Components.IDataAccess.GetIPears", "O:Grasshopper2.Components.IDataAccess.GetPears",
+            ],
+            "M:Grasshopper2.Components.IDataAccess.SetTwig(System.Int32,Grasshopper2.Data.ITwig)", [
+                "M:Grasshopper2.Components.IDataAccess.SetTwig``1(System.Int32,``0[],Grasshopper2.Data.Meta.MetaData[],System.Boolean[])",
+            ]),
+        ("F:Grasshopper2.Parameters.Access.Tree",
+            "M:Grasshopper2.Components.IDataAccess.GetTree``1(System.Int32,Grasshopper2.Data.Tree{``0}@)", [
+                "O:Grasshopper2.Components.IDataAccess.GetITree", "O:Grasshopper2.Components.IDataAccess.GetSingularTreeValue",
+            ],
+            "M:Grasshopper2.Components.IDataAccess.SetTree(System.Int32,Grasshopper2.Data.ITree)", []),
+    ];
+
+    private static readonly ImmutableArray<(string Variability, ImmutableArray<string> Accesses)> s_variabilities = [
+        ("F:Grasshopper2.Parameters.AccessVariability.None", []),
+        ("F:Grasshopper2.Parameters.AccessVariability.ItemsAndTwigs", ["F:Grasshopper2.Parameters.Access.Item", "F:Grasshopper2.Parameters.Access.Twig"]),
+        ("F:Grasshopper2.Parameters.AccessVariability.ItemsAndTrees", ["F:Grasshopper2.Parameters.Access.Item", "F:Grasshopper2.Parameters.Access.Tree"]),
+        ("F:Grasshopper2.Parameters.AccessVariability.TwigsAndTrees", ["F:Grasshopper2.Parameters.Access.Twig", "F:Grasshopper2.Parameters.Access.Tree"]),
+        ("F:Grasshopper2.Parameters.AccessVariability.ItemsAndTwigsAndTrees",
+            ["F:Grasshopper2.Parameters.Access.Item", "F:Grasshopper2.Parameters.Access.Twig", "F:Grasshopper2.Parameters.Access.Tree"]),
     ];
 
     internal INamedTypeSymbol? Component { get; } = host.Type("T:Grasshopper2.Components.Component");
@@ -101,25 +128,32 @@ internal sealed class GrasshopperSymbols(CompilationStart host) {
 
     internal ImmutableArray<ISymbol> InputDeclarations { get; } = host.Members("O:Grasshopper2.Components.Component.AddInputs");
 
-    internal INamedTypeSymbol? InputAdder { get; } = host.Type("T:Grasshopper2.Components.InputAdder");
+    internal ImmutableArray<ISymbol> OutputDeclarations { get; } = host.Members("O:Grasshopper2.Components.Component.AddOutputs");
 
     internal ImmutableArray<ISymbol> UnitScales { get; } = host.Members("O:Grasshopper2.Components.IDataAccess.GetUnitScaling");
 
-    private readonly ImmutableArray<(ISymbol Access, ISymbol Read, ImmutableArray<ISymbol> Others)> _access = [
+    internal ImmutableArray<(ISymbol Access, ISymbol Fitted, ImmutableArray<ISymbol> Members)> Reads { get; } = [
         .. from row in s_accesses
            from access in host.Members(row.Access)
            from read in host.Members(row.Read)
-           select (access, read, host.Members(row.Others)),
+           select (access, read, host.Members([row.Read, .. row.Reads])),
     ];
 
-    internal ImmutableDictionary<ISymbol, ISymbol> Reads
-        => field ??= (from row in _access
-                      from member in row.Others.Prepend(row.Read)
-                      select (Member: member, row.Access))
-            .ToImmutableDictionary(static row => row.Member, static row => row.Access, SymbolEqualityComparer.Default);
+    internal ImmutableArray<(ISymbol Access, ISymbol Fitted, ImmutableArray<ISymbol> Members)> Writes { get; } = [
+        .. from row in s_accesses
+           from access in host.Members(row.Access)
+           from write in host.Members(row.Write)
+           select (access, write, host.Members([row.Write, .. row.Writes])),
+    ];
 
-    internal ImmutableDictionary<ISymbol, ISymbol> Fits
-        => field ??= _access.ToImmutableDictionary(static row => row.Access, static row => row.Read, SymbolEqualityComparer.Default);
+    internal ImmutableArray<ISymbol> Variability { get; } = host.Members(
+        "P:Grasshopper2.Parameters.IParameter.AccessVariability", "P:Grasshopper2.Parameters.AbstractParameter.AccessVariability");
+
+    internal ImmutableArray<(object Value, ImmutableArray<ISymbol> Accesses)> Variabilities { get; } = [
+        .. from row in s_variabilities
+           from value in host.Members(row.Variability).OfType<IFieldSymbol>().Select(static mode => mode.ConstantValue).OfType<object>()
+           select (value, host.Members(row.Accesses)),
+    ];
 
     private readonly ImmutableArray<ISymbol> _trees = host.Members(
         "T:Grasshopper2.Data.Tree`1", "T:Grasshopper2.Data.ITree", "T:Grasshopper2.Data.Twig`1", "T:Grasshopper2.Data.ITwig",

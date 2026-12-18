@@ -4,6 +4,8 @@ Forwarding method, call the target directly.
 
 Every link follows the bound implementation. Recursion through another forwarding member prevents the recommendation.
 
+Internal members stay when their assembly grants internals to a friend, unless MSBuild property `TestAssemblyName` names that friend.
+
 ## [01]-[REPORTS]
 
 ```csharp

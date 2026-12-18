@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -59,11 +60,17 @@ public sealed class QueryBindRule() : CompilationStartAnalyzer(Descriptors.Query
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class QueryKeywordNameRule() : CompilationStartAnalyzer(Descriptors.QueryKeywordName) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
-        => [new AnalyzerAction.SyntaxNode([SyntaxKind.QueryExpression], static (node, analysis) => {
-            foreach (IdentifierNameSyntax name in node.DescendantNodes(child => child == node || child is not QueryExpressionSyntax).OfType<IdentifierNameSyntax>()
-                .Where(held => held.Parent is not NameColonSyntax && SyntaxFacts.IsQueryContextualKeyword(SyntaxFacts.GetContextualKeywordKind(held.Identifier.ValueText))
-                    && analysis.SemanticModel.GetSymbolInfo(held, analysis.CancellationToken).Symbol is ILocalSymbol or IParameterSymbol or IRangeVariableSymbol))
-                analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.QueryKeywordName, name.GetLocation(), name.Identifier.ValueText));
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
+        ConcurrentDictionary<ISymbol, bool> reported = new(SymbolEqualityComparer.Default);
+        return [new AnalyzerAction.SyntaxNode([SyntaxKind.QueryExpression], (node, analysis) => {
+            foreach (ISymbol named in node.DescendantNodes(child => child == node || child is not QueryExpressionSyntax).OfType<IdentifierNameSyntax>()
+                .Where(static name => name.Parent is not NameColonSyntax && SyntaxFacts.IsQueryContextualKeyword(SyntaxFacts.GetContextualKeywordKind(name.Identifier.ValueText)))
+                .Select(name => analysis.SemanticModel.GetSymbolInfo(name, analysis.CancellationToken).Symbol).OfType<ISymbol>()
+                .Where(symbol => symbol is ILocalSymbol or IRangeVariableSymbol or IParameterSymbol && !Fixed(symbol) && reported.TryAdd(symbol, value: true)))
+                analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.QueryKeywordName, named.Locations[0], named.Name));
         })];
+    }
+
+    private static bool Fixed(ISymbol symbol)
+        => symbol is IParameterSymbol { ContainingSymbol: var owner } && (Overridden(owner).Skip(1).Any() || Contracted(owner));
 }

@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Globalization;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
@@ -20,14 +21,20 @@ public sealed class NestingDepthRule() : CompilationStartAnalyzer(Descriptors.Ne
 
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
         => [
-            new AnalyzerAction.SyntaxNode(s_members, static (member, analysis) => {
+            new AnalyzerAction.SyntaxNode(s_members, (member, analysis) => {
+                int limit = Limit(host.Options.AnalyzerConfigOptionsProvider.GetOptions(member.SyntaxTree));
                 SourceText source = member.SyntaxTree.GetText(analysis.CancellationToken);
-                foreach (SyntaxNode scope in Depth.Past(member)) {
+                foreach (SyntaxNode scope in Depth.Past(member, limit)) {
                     int start = scope.SpanStart;
                     int end = Math.Min(scope.Span.End, source.Lines.GetLineFromPosition(start).End);
                     analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.NestingDepth, scope.GetFirstToken().GetLocation(),
-                        source.ToString(TextSpan.FromBounds(start, end)).TrimEnd(' ', '\t', '{')));
+                        source.ToString(TextSpan.FromBounds(start, end)).TrimEnd(' ', '\t', '{'), limit + 1));
                 }
             }),
         ];
+
+    private static int Limit(AnalyzerConfigOptions options)
+        => options.TryGetValue("taraz_nesting_depth", out string? value) && int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int stated) && stated > 0
+            ? stated
+            : Depth.Limit;
 }

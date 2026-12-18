@@ -12,10 +12,6 @@
         <CentralPackageTransitivePinningEnabled>false</CentralPackageTransitivePinningEnabled> <!-- Pinned transitive versions exceed the ones Roslyn hosts load -->
     </PropertyGroup>
 
-    <PropertyGroup Label="Diagnostics">
-        <NoWarn>$(NoWarn);RS2008</NoWarn> <!-- Release tracking lists rules a package publishes, and a generator packed inside another package keeps no AnalyzerReleases files -->
-    </PropertyGroup>
-
     <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
 
     <ItemDefinitionGroup Label="Roslyn Components">

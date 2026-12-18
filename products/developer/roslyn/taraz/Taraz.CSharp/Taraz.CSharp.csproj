@@ -3,8 +3,8 @@
 
     <PropertyGroup Label="Package Metadata">
         <Version>0.1.0</Version>
-        <Description>Roslyn analyzers, suppressors, and code fixes that keep C# functional over LanguageExt, Thinktecture, Mapperly, NodaTime, SuperLinq, MathNet.Numerics, UnitsNet, HyperJet, QuikGraph, Supercluster.KDTree, SkiaSharp, ImageSharp, Eto, CommunityToolkit.HighPerformance, RecyclableMemoryStream, System.Numerics.Tensors, and .NET spans, buffers, and AppKit</Description>
-        <PackageTags>roslyn;analyzers;suppressors;codefixes;functional;languageext;thinktecture;mapperly;nodatime;superlinq;mathnet;unitsnet;hyperjet;quikgraph;kdtree;skiasharp;imagesharp;eto;highperformance;recyclablememorystream;tensors;span;appkit</PackageTags>
+        <Description>Roslyn analyzers, suppressors, and code fixes for wrong results, lost failures, and leaks in C# over LanguageExt, Thinktecture, Mapperly, NodaTime, SuperLinq, MathNet.Numerics, UnitsNet, HyperJet, QuikGraph, Supercluster.KDTree, SkiaSharp, ImageSharp, Eto, CommunityToolkit.HighPerformance, RecyclableMemoryStream, System.Numerics.Tensors, and .NET spans, buffers, and AppKit</Description>
+        <PackageTags>roslyn;analyzers;suppressors;codefixes;bannedapi;codestyle;languageext;thinktecture;mapperly;nodatime;superlinq;mathnet;unitsnet;hyperjet;quikgraph;kdtree;skiasharp;imagesharp;eto;highperformance;recyclablememorystream;tensors;span;appkit</PackageTags>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

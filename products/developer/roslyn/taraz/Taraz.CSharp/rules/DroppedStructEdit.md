@@ -2,7 +2,7 @@
 
 Struct method writes a copy, hold the value in a local first.
 
-Calls on in parameters and readonly references can edit defensive copies. For a method with a source body, the analysis looks for a write through the receiver or a call that can mutate it.
+Calls on `in` parameters, readonly fields and readonly references edit defensive copies, and properties, method results and unboxing conversions give temporary ones. Methods with a source body report when they write the receiver or call a method that does. Referenced assemblies expose no body, so their methods report only from a fixed list of .NET, Eto and RhinoCommon struct edits. Structs holding a native pointer stay silent.
 
 ## [01]-[REPORTS]
 

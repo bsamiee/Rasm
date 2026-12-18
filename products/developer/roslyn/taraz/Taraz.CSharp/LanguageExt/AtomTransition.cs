@@ -9,51 +9,38 @@ namespace Taraz.CSharp.LanguageExt;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class AtomUnderLockRule() : CompilationStartAnalyzer(Descriptors.AtomUnderLock) {
+public sealed class UnsharedGateRule() : CompilationStartAnalyzer(Descriptors.UnsharedGate) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        Mutations mutations = host.Table(static held => new Mutations(held));
         INamedTypeSymbol? gate = host.Type("T:System.Threading.Lock");
         INamedTypeSymbol? monitor = host.Type(typeof(Monitor));
-        ImmutableArray<IMethodSymbol> scopes = Members(gate, "EnterScope");
-        ImmutableArray<IMethodSymbol> enters = Members(monitor, nameof(Monitor.Enter));
-        ImmutableArray<IMethodSymbol> exits = Members(monitor, nameof(Monitor.Exit));
+        ImmutableArray<IMethodSymbol> takes = [
+            .. Members(gate, "Enter", "TryEnter", "EnterScope"), .. Members(monitor, nameof(Monitor.Enter), nameof(Monitor.TryEnter)),
+        ];
+        ImmutableArray<IMethodSymbol> uses = [.. takes, .. Members(gate, "Exit"), .. Members(monitor, nameof(Monitor.Exit))];
         bool Fresh(IOperation value)
-            => Stripped(value) is IObjectCreationOperation { Arguments.IsEmpty: true, Initializer: null, Type: { } held }
-            && (held.SpecialType is SpecialType.System_Object || Same(held, gate));
-        bool Unshared(IOperation value, int sites, CancellationToken token)
-            => Fresh(value)
-            || (Stripped(value) is ILocalReferenceOperation { Local: { RefKind: RefKind.None, DeclaringSyntaxReferences: [var declared] } local, SemanticModel: { } model }
-                && model.GetOperation(declared.GetSyntax(token), token) is IVariableDeclaratorOperation { Initializer.Value: var initializer }
-                && Fresh(initializer) && Extent(value).Syntax == Extent(initializer).Syntax
-                && References(value, local).Take(sites + 1).Count() == sites);
-        IOperation? Scoped(IOperation resource)
-            => (resource is IVariableDeclarationGroupOperation { Declarations: [{ Declarators: [{ Initializer.Value: var initial }] }] } ? initial : resource)
-                is IInvocationOperation { Instance: { } receiver } call && Among(call.TargetMethod, scopes)
-                ? receiver
-                : null;
-        (IOperation Gate, int Sites, IEnumerable<IOperation> Body)? Protected(IOperation operation)
-            => operation switch {
-                ILockOperation locked => (locked.LockedValue, 1, [locked.Body]),
-                IUsingOperation used when Scoped(used.Resources) is { } held => (held, 1, [used.Body]),
-                IUsingDeclarationOperation { DeclarationGroup: var declaration, Parent: IBlockOperation block } used when Scoped(declaration) is { } held
-                    => (held, 1, block.Operations.SkipWhile(step => step != used).Skip(1)),
-                ITryOperation {
-                    Catches.IsEmpty: true, Finally.Operations: [IExpressionStatementOperation { Operation: IInvocationOperation { Arguments: [var released] } exit }],
-                    Parent: IBlockOperation block,
-                } guarded
-                    when Among(exit.TargetMethod, exits) && Stripped(released.Value) is ILocalReferenceOperation { Local: var held }
-                    && block.Operations.TakeWhile(step => step != guarded).LastOrDefault()
-                        is IExpressionStatementOperation { Operation: IInvocationOperation { Arguments: [var acquired] } enter }
-                    && Among(enter.TargetMethod, enters) && Same(Variable(Stripped(acquired.Value)), held) => (released.Value, 2, [guarded.Body]),
-                _ => null,
+            => Stripped(value) is IObjectCreationOperation { Arguments.IsEmpty: true, Initializer: null, Type: { } made }
+            && (made.SpecialType is SpecialType.System_Object || Same(made, gate));
+        bool Locks(IOperation read)
+            => (Consumer(read) is IArgumentOperation { Parent: { } call } ? call : Consumer(read)) switch {
+                ILockOperation => true,
+                IInvocationOperation { TargetMethod: var taken } => Among(taken, uses),
+                _ => false,
             };
-        return host.Table(static held => new LanguageExtSymbols(held)).Atoms.IsEmpty ? [] : [new AnalyzerAction.Operation(
-            [OperationKind.Lock, OperationKind.Using, OperationKind.UsingDeclaration, OperationKind.Try], (operation, analysis) => {
-                if (Protected(operation) is (var held, var sites, var body) && Unshared(held, sites, analysis.CancellationToken)
-                    && Reached(body, static step => step.ChildOperations.Where(static child => child is not (ILocalFunctionOperation or IAnonymousFunctionOperation)))
-                        .OfType<IInvocationOperation>().FirstOrDefault(step => mutations.Mutated(step) is not null) is { } call)
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.AtomUnderLock, call.Syntax.GetLocation(), [operation.Syntax.GetLocation()], call.Syntax));
-            })];
+        bool Unshared(IOperation value)
+            => Fresh(value)
+            || (Stripped(value) is ILocalReferenceOperation { Local: { RefKind: RefKind.None } local }
+                && Root(value).Descendants().OfType<IVariableDeclaratorOperation>().FirstOrDefault(row => Same(row.Symbol, local)) is { Initializer.Value: var initial } declared
+                && Fresh(initial) && References(value, local).All(read => Locks(read) && Extent(read) == Extent(declared)));
+        void Report(IOperation taken, OperationAnalysisContext analysis) {
+            if (Unshared(taken)) analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.UnsharedGate, taken.Syntax.GetLocation(), taken.Syntax));
+        }
+
+        return [
+            new AnalyzerAction.Operation([OperationKind.Lock], (found, analysis) => Report(((ILockOperation)found).LockedValue, analysis)),
+            new AnalyzerAction.MemberReference([.. takes], (found, analysis) => {
+                if (found is IInvocationOperation call && Receiver(call) is { } taken) Report(taken, analysis);
+            }),
+        ];
     }
 }
 
@@ -62,6 +49,7 @@ public sealed class ReadThenSwapRule() : CompilationStartAnalyzer(Descriptors.Re
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         LanguageExtSymbols package = host.Table(static held => new LanguageExtSymbols(held));
         Mutations mutations = host.Table(static held => new Mutations(held));
+        RuntimeSymbols runtime = host.Table(static held => new RuntimeSymbols(held));
         static bool Stable(ISymbol member)
             => member is IFieldSymbol { IsReadOnly: true }
             || (member is IPropertySymbol { IsReadOnly: true, GetMethod: { } getter } property && FixedDispatch(getter)
@@ -94,25 +82,43 @@ public sealed class ReadThenSwapRule() : CompilationStartAnalyzer(Descriptors.Re
                     },
                 _ => false,
             };
-        IEnumerable<(IOperation Value, bool Earlier)> Next((IOperation Value, bool Earlier) row, IInvocationOperation call, DataFlow flow)
+        static bool Replaces(IInvocationOperation call)
+            => call.Arguments.Select(static argument => Lambda(argument.Value)).OfType<IAnonymousFunctionOperation>().ToImmutableArray()
+                    is [{ Symbol.Parameters: [var current], Body: var next }]
+                && !next.Descendants().Any(held => Same(Variable(held), current));
+        IOperation? Yielded(IOperation read, CancellationToken token)
+            => package.Bound(read, token) is { } source && (mutations.Observed(source) is not null || !package.Effect(source.Type)) ? source : null;
+        IEnumerable<(IOperation Value, bool Earlier)> Next((IOperation Value, bool Earlier) row, IInvocationOperation call, bool replaces, DataFlow flow, CancellationToken token)
             => row.Value switch {
+                { } read when replaces && Yielded(read, token) is { } source => [(source, row.Earlier || !call.Syntax.Span.Contains(source.Syntax.Span))],
                 ILocalFunctionOperation or INameOfOperation => [],
                 IAnonymousFunctionOperation function => [(function.Body, false)],
                 ILocalReferenceOperation or IParameterReferenceOperation => flow.Definitions(row.Value)
                     .SelectMany(write => Assigning(write).Select(value => (value, row.Earlier || !call.Syntax.Span.Contains(write.Syntax.Span)))),
                 var held => held.ChildOperations.Select(child => (child, row.Earlier)),
             };
-        IOperation? Read(IInvocationOperation call, IOperation receiver, DataFlow flow)
+        IOperation? Released(IInvocationOperation call, IOperation receiver, DataFlow flow, CancellationToken token)
+            => Root(call).Descendants().OfType<IInvocationOperation>()
+                .Where(step => step.Syntax.SpanStart >= call.Syntax.Span.End && step.Instance is not null && runtime.Frees(step.TargetMethod))
+                .SelectMany(step => flow.ReachingDefinitions(step.Instance!, held => mutations.Observed(held) is not null ? null : package.Bound(held, token) ?? held switch {
+                    IInvocationOperation inner => Receiver(inner),
+                    IMemberReferenceOperation { Instance: var owner } => owner,
+                    IForEachLoopOperation { Collection: var items } => items,
+                    _ => null,
+                }))
+                .FirstOrDefault(origin => origin.Syntax.Span.End <= call.Syntax.SpanStart && mutations.Observed(origin) is { } cell && Shared(cell, receiver, flow));
+        IOperation? Read(IInvocationOperation call, IOperation receiver, bool replaces, DataFlow flow, CancellationToken token)
             => Reached(
                     call.Arguments.Where(argument => argument.Value != receiver)
                         .Select(static argument => (argument.Value, Earlier: true)),
-                    row => Next(row, call, flow))
+                    row => Next(row, call, replaces, flow, token))
                 .Where(static row => row.Earlier)
                 .Select(static row => row.Value)
-                .FirstOrDefault(value => mutations.Observed(value) is { } cell && Shared(cell, receiver, flow));
+                .FirstOrDefault(value => mutations.Observed(value) is { } cell && Shared(cell, receiver, flow))
+                ?? (replaces ? Released(call, receiver, flow, token) : null);
         return package.Atoms.IsEmpty ? [] : [new AnalyzerAction.MemberReference([.. mutations.Writes], (operation, analysis) => {
             if (operation is IInvocationOperation call && mutations.Mutated(call) is { } receiver && !Transacted(call, receiver)
-                && Read(call, receiver, host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken)) is { } read)
+                && Read(call, receiver, Replaces(call), host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken), analysis.CancellationToken) is { } read)
                 analysis.ReportDiagnostic(Diagnostic.Create(
                     Descriptors.ReadThenSwap, call.Syntax.GetLocation(), [read.Syntax.GetLocation()], receiver.Syntax, read.Syntax, call.TargetMethod.Name));
         })];

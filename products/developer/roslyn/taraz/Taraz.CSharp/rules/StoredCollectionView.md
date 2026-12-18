@@ -1,20 +1,39 @@
 # [TRZ3118]
 
-Copy or view of a held collection that drifts from it, so derive it from the collection at each use.
+Value derived from changing state stored, derive it at each use.
 
-Analysis finds retained reads in every part of a type, and follows a memory constructor's array argument by parameter position even when the call orders arguments by name.
+Copies, views, and values computed from a held collection report when another member changes that collection. Views over an array show element writes and report when the array is replaced. Immutable sources are left alone.
 
 ## [01]-[REPORTS]
 
 ```csharp
-private readonly List<Point3d> _points = [];
-private readonly Point3d[] _snapshot = _points.ToArray();
+internal sealed class Track {
+    private readonly List<double> _points;
+    private readonly double[] _snapshot;
+    private readonly int _count;
+
+    internal Track(List<double> points) {
+        _points = points;
+        _snapshot = _points.ToArray();
+        _count = _points.Count;
+    }
+
+    internal void Append(double point) => _points.Add(point);
+
+    internal double Last => _snapshot[_count - 1];
+}
 ```
 
 ## [02]-[KEEPS]
 
 ```csharp
-public sealed class Path(IEnumerable<Point3d> points) {
-    private readonly Point3d[] _points = points.ToArray();
+public sealed class Track(IEnumerable<double> points) {
+    private readonly double[] _points = points.ToArray();
+}
+
+public sealed class Lookup(ImmutableArray<string> names) {
+    private readonly FrozenSet<string> _known = names.ToFrozenSet();
+
+    public bool Holds(string name) => _known.Contains(name) && names.Length > 0;
 }
 ```

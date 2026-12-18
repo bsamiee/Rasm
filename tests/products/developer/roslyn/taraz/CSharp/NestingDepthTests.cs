@@ -45,7 +45,7 @@ public sealed class NestingDepthTests : CodeFixVerifier<NestingDepthRule, CSharp
             }
         }
         """.ReplaceLineEndings(lineEnding),
-        Diagnostic("TRZ3047").WithLocation(0).WithArguments("foreach (int other in row)"));
+        Diagnostic("TRZ3047").WithLocation(0).WithArguments("foreach (int other in row)", 4));
 
     [Fact]
     public Task KeepsElseIfChainsConditionalChainsAndLambdasOfOneExpressionAtTheThirdLevel() => VerifyAnalyzerAsync(

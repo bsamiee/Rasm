@@ -1,5 +1,7 @@
+using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Text;
 
 namespace Taraz;
 
@@ -10,31 +12,23 @@ internal static class Depth {
 
     internal static int Of(SyntaxNode member) => Levels(member).Select(static opened => opened.Level).DefaultIfEmpty().Max();
 
-    internal static IEnumerable<SyntaxNode> Past(SyntaxNode member)
-        => Levels(member).Where(static opened => opened.Level == Limit + 1).Select(static opened => opened.Scope);
+    internal static IEnumerable<SyntaxNode> Past(SyntaxNode member, int limit = Limit)
+        => Levels(member).Where(opened => opened.Level == limit + 1).Select(static opened => opened.Scope);
 
     private static IEnumerable<(SyntaxNode Scope, int Level)> Levels(SyntaxNode member) {
-        List<(SyntaxNode Scope, int Parent)> scopes = [];
-        HashSet<int> branching = [];
-        Stack<int> parents = new();
-        foreach (SyntaxNode node in member.DescendantNodesAndSelf(static node => !Guards(node.Parent, node))
-            .Where(static node => (Calls(node) || Opens(node)) && !Guards(node.Parent, node))) {
-            while (parents.Count > 0 && !scopes[parents.Peek()].Scope.Span.Contains(node.Span)) parents.Pop();
-            int parent = parents.Count is 0 ? -1 : parents.Peek();
-            if (parent >= 0 && Calls(scopes[parent].Scope) && !Calls(node)) branching.Add(parent);
-            parents.Push(scopes.Count);
-            scopes.Add((node, parent));
-        }
-
-        int[] levels = new int[scopes.Count];
-        for (int index = 0; index < scopes.Count; index++) {
-            (SyntaxNode scope, int parent) = scopes[index];
-            int level = parent < 0 ? 0 : levels[parent];
-            bool opens = !Calls(scope) || branching.Contains(index);
-            levels[index] = opens ? level + 1 : level;
-            if (opens) yield return (scope, levels[index]);
-        }
+        ImmutableArray<(SyntaxNode Scope, ImmutableArray<SyntaxNode> Holders)> scopes = [
+            .. member.DescendantNodesAndSelf().Where(static node => Calls(node) || Opens(node)).Select(static node => (node, Holders(node).ToImmutableArray())),
+        ];
+        ImmutableHashSet<SyntaxNode> branching = [
+            .. scopes.Where(static row => !Calls(row.Scope)).SelectMany(static row => row.Holders.Take(1)).Where(Calls),
+        ];
+        bool Counts(SyntaxNode scope) => !Calls(scope) || branching.Contains(scope);
+        return scopes.Where(row => Counts(row.Scope)).Select(row => (row.Scope, 1 + row.Holders.Count(Counts)));
     }
+
+    private static IEnumerable<SyntaxNode> Holders(SyntaxNode scope)
+        => Chain(scope, static held => held.Parent)
+            .Where(held => held.Parent is { } owner && (Calls(owner) || Opens(owner)) && !Guards(owner, held, scope.Span)).Select(static held => held.Parent!);
 
     private static bool Loops(SyntaxNode node) => node is ForStatementSyntax or CommonForEachStatementSyntax or WhileStatementSyntax or DoStatementSyntax;
 
@@ -50,16 +44,16 @@ internal static class Depth {
             _ => Loops(scope),
         };
 
-    private static bool Guards(SyntaxNode? scope, SyntaxNode part)
+    private static bool Guards(SyntaxNode scope, SyntaxNode part, TextSpan held)
         => scope switch {
             IfStatementSyntax choice => part == choice.Condition,
             ConditionalExpressionSyntax choice => part == choice.Condition,
-            SwitchStatementSyntax choice => choice.Sections.Count > 1 && part is not SwitchSectionSyntax,
-            SwitchExpressionSyntax choice => choice.Arms.Count > 1 && part is not SwitchExpressionArmSyntax,
+            SwitchStatementSyntax => part is not SwitchSectionSyntax section || section.Labels.Any(label => label.Span.Contains(held)),
+            SwitchExpressionSyntax => part is not SwitchExpressionArmSyntax arm || arm.WhenClause?.Span.Contains(held) is true,
             ForStatementSyntax loop => part == loop.Condition,
             CommonForEachStatementSyntax loop => part == loop.Expression,
             WhileStatementSyntax loop => part == loop.Condition,
             DoStatementSyntax loop => part == loop.Condition,
-            _ => scope is WhenClauseSyntax,
+            _ => false,
         };
 }

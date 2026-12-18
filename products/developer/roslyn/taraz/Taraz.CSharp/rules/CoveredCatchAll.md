@@ -2,7 +2,9 @@
 
 Catch-all arm over an enum whose members other arms all name, delete the arm.
 
-Arms stay intact when a caller captures the switch as source text.
+Values from a cast or a deserializer can hold an undeclared number, so their fallback stays. Arms captured as source text stay too.
+
+Turn off `CS8524` and `IDE0072` beside `TRZ3002`, as both ask for the arm it deletes.
 
 ## [01]-[REPORTS]
 

@@ -4,6 +4,8 @@ Mapping method returns a source member path, map the property.
 
 Every segment of the projected path must participate in mapping. An ignored intermediate member can require an explicit conversion.
 
+Applying the fix writes `[MapProperty(nameof(@Entry.Label.Value), nameof(Row.Text))]`, where `@` makes Mapperly read the full path. It also removes a private projection that nothing else names.
+
 ## [01]-[REPORTS]
 
 ```csharp

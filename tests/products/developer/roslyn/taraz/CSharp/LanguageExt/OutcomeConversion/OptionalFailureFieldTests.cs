@@ -19,7 +19,7 @@ public sealed class OptionalFailureFieldTests : CodeFixVerifier<OptionalFailureF
 
             internal Settlement(Fin<Unit> transfer, bool notify) {
                 Transfer = transfer;
-                {|#2:Paid = Transfer.IsSucc|};
+                {|#1:Paid = Transfer.IsSucc|};
                 Notify = notify;
             }
         }
@@ -60,7 +60,7 @@ public sealed class OptionalFailureFieldTests : CodeFixVerifier<OptionalFailureF
 
             internal Accepted(Option<Error> failure) {
                 Failure = failure;
-                {|#0:Completed = Failure.IsNone|};
+                Completed = Failure.IsNone;
             }
 
             internal Accepted(Accepted previous, Option<Error> failure) {
@@ -75,11 +75,10 @@ public sealed class OptionalFailureFieldTests : CodeFixVerifier<OptionalFailureF
 
             internal Rejected(bool completed) {
                 Completed = completed;
-                {|#1:Failure = Completed ? null : new InvalidOperationException()|};
+                {|#0:Failure = Completed ? null : new InvalidOperationException()|};
             }
         }
         """,
-        Diagnostic("TRZ1020").WithLocation(0).WithArguments("Failure", "Completed"),
-        Diagnostic("TRZ1020").WithLocation(1).WithArguments("Failure", "Completed"),
-        Diagnostic("TRZ1020").WithLocation(2).WithArguments("Transfer", "Paid"));
+        Diagnostic("TRZ1020").WithLocation(0).WithArguments("Failure", "Completed", "a `Fin<T>` or a union with one case per result state"),
+        Diagnostic("TRZ1020").WithLocation(1).WithArguments("Transfer", "Paid", "a `Fin<T>` or a union with one case per result state"));
 }

@@ -31,7 +31,7 @@ public sealed class UncommittedChangeTests : CodeFixVerifier<UncommittedChangeRu
             }
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("ObjectAttributes.Name", "found"));
+        Diagnostic().WithLocation(0).WithArguments("ObjectAttributes.Name", "found", "RhinoObject.CommitChanges"));
 
     [Fact]
     public Task CommittingAnotherObjectOrAnEarlierEditLeavesTheNewAttributesUncommitted()
@@ -64,7 +64,7 @@ public sealed class UncommittedChangeTests : CodeFixVerifier<UncommittedChangeRu
             }
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("ObjectAttributes.Name", "left"));
+        Diagnostic().WithLocation(0).WithArguments("ObjectAttributes.Name", "left", "RhinoObject.CommitChanges"));
 
     [Fact]
     public Task ACommitOnOnlyOneExitLosesTheGeometryOnTheOther()
@@ -88,7 +88,7 @@ public sealed class UncommittedChangeTests : CodeFixVerifier<UncommittedChangeRu
             }
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("Curve.Reverse", "found"));
+        Diagnostic().WithLocation(0).WithArguments("Curve.Reverse", "found", "RhinoObject.CommitChanges"));
 
     [Fact]
     public Task TheRightIdCannotCommitADifferentAttributeCopy()

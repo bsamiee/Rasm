@@ -2,8 +2,6 @@ using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 using Taraz.CSharp.LanguageExt;
@@ -20,20 +18,21 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
         return [
             new AnalyzerAction.Operation([OperationKind.Coalesce, OperationKind.Invocation], (found, analysis) => {
                 if (known.Fallback(found) is { } absent)
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.Sentinel, found.Syntax.GetLocation(), found.Syntax, absent.Syntax));
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.Sentinel, found.Syntax.GetLocation(), found.Syntax, absent.Syntax, known.Remedy));
             }),
             new AnalyzerAction.OperationBlock(block => {
                 foreach (IParameterInitializerOperation initializer in block.OperationBlocks.OfType<IParameterInitializerOperation>().Where(held
                     => known.Decoded(held, block.OperationBlocks)))
                     block.ReportDiagnostic(Diagnostic.Create(
-                        Descriptors.Sentinel, initializer.Parameter.Locations.FirstOrDefault(), initializer.Parameter.ContainingSymbol.Name, initializer.Value.Syntax));
+                        Descriptors.Sentinel, initializer.Parameter.Locations.FirstOrDefault(), initializer.Parameter.ContainingSymbol.Name, initializer.Value.Syntax,
+                        known.Remedy));
             }),
             new AnalyzerAction.CompilationEnd(() => new Records(known)),
         ];
     }
 
     private abstract record Reach {
-        internal sealed record Absent(SyntaxReference Value, bool Text) : Reach;
+        internal sealed record Absent(SyntaxReference Value) : Reach;
 
         internal sealed record Follow(ISymbol Member) : Reach;
     }
@@ -43,9 +42,12 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
 
         private readonly ThinktectureSymbols _generated = host.Table(static held => new ThinktectureSymbols(held));
 
-        private readonly INamedTypeSymbol _text = host.Compilation.GetSpecialType(SpecialType.System_String);
-
         private LanguageExtSymbols Package { get; } = host.Table(static held => new LanguageExtSymbols(held));
+
+        internal string Remedy
+            => Package.Option is null
+                ? "a nullable or a case holding only the facts its path supplies"
+                : "`Option`, a nullable, or a case holding only the facts its path supplies";
 
         private ImmutableArray<IParameterSymbol> Fallbacks { get; } = Fallen(host.Table(static held => new LanguageExtSymbols(held)).Option);
 
@@ -62,10 +64,15 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
 
         private ImmutableArray<ISymbol> Length { get; } = host.Members($"P:{typeof(string).FullName}.{nameof(string.Length)}");
 
-        private ImmutableArray<IMethodSymbol> Blanks { get; }
-            = Members(host.Compilation.GetSpecialType(SpecialType.System_String), nameof(string.IsNullOrEmpty), nameof(string.IsNullOrWhiteSpace));
+        private ImmutableArray<ISymbol> Blanks { get; } = host.Members(
+            $"O:{typeof(string).FullName}.{nameof(string.IsNullOrEmpty)}", $"O:{typeof(string).FullName}.{nameof(string.IsNullOrWhiteSpace)}");
 
-        private ImmutableArray<IMethodSymbol> Concats { get; } = Members(host.Compilation.GetSpecialType(SpecialType.System_String), nameof(string.Concat));
+        private ImmutableArray<ISymbol> Concats { get; } = host.Members($"O:{typeof(string).FullName}.{nameof(string.Concat)}");
+
+        private ImmutableArray<ISymbol> NaNTests { get; } = host.Members(
+            $"O:{typeof(double).FullName}.{nameof(double.IsNaN)}", $"O:{typeof(float).FullName}.{nameof(float.IsNaN)}");
+
+        private ImmutableArray<ISymbol> Defaulting { get; } = host.Members("M:System.Nullable`1.GetValueOrDefault");
 
         private ImmutableArray<INamedTypeSymbol> Callers { get; } = [
             .. new[] { host.Type(typeof(CallerArgumentExpressionAttribute)), host.Type(typeof(CallerMemberNameAttribute)), host.Type(typeof(CallerFilePathAttribute)) }
@@ -134,7 +141,7 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
             => Stripped(condition) switch {
                 IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals } test
                     when (test.OperatorMethod is null || Among(test.OperatorMethod.ContainingType, Moments))
-                    && fallback.ConstantValue is not { HasValue: true, Value: double.NaN or float.NaN }
+                    && !NaN(fallback)
                     && ((Reads(test.LeftOperand, parameter) && Defaulted(test.RightOperand, fallback))
                         || (Reads(test.RightOperand, parameter) && Defaulted(test.LeftOperand, fallback)))
                     => test.OperatorKind is BinaryOperatorKind.Equals,
@@ -178,9 +185,9 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
 
         internal ISymbol? Tested(IOperation found)
             => found switch {
-                IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals, LeftOperand: var left, RightOperand: var right } when Empty(right)
+                IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals, LeftOperand: var left, RightOperand: var right } when Vacant(right)
                     => Compared(left),
-                IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals, LeftOperand: var left, RightOperand: var right } when Empty(left)
+                IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals, LeftOperand: var left, RightOperand: var right } when Vacant(left)
                     => Compared(right),
                 IBinaryOperation {
                     OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals,
@@ -190,16 +197,18 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
                     OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals,
                     RightOperand: IPropertyReferenceOperation { Property: var measured, Instance: { } instance }, LeftOperand.ConstantValue: { HasValue: true, Value: 0 },
                 } when Among(measured, Length) => Compared(instance),
-                IInvocationOperation { Arguments: [{ Value: var tested }, ..] } call when Among(call.TargetMethod, Blanks) => Compared(tested),
+                IInvocationOperation { Arguments: [{ Value: var tested }, ..] } call when Among(call.TargetMethod, Blanks) || Among(call.TargetMethod, NaNTests) => Compared(tested),
+                IInvocationOperation { Instance: { } tested, Arguments: [{ Value: var other }, ..] } call when Among(call.TargetMethod.ContainingType, Moments) && Vacant(other)
+                    => Compared(tested),
                 IIsPatternOperation {
                     Value: IPropertyReferenceOperation { Property: var measured, Instance: { } instance },
                     Pattern: IConstantPatternOperation { Value.ConstantValue: { HasValue: true, Value: 0 } }
                         or INegatedPatternOperation { Pattern: IConstantPatternOperation { Value.ConstantValue: { HasValue: true, Value: 0 } } }
                         or IRelationalPatternOperation { Value.ConstantValue: { HasValue: true, Value: 0 } },
                 } when Among(measured, Length) => Compared(instance),
-                IIsPatternOperation { Pattern: IConstantPatternOperation { Value: var constant }, Value: var tested } when Empty(constant) => Compared(tested),
+                IIsPatternOperation { Pattern: IConstantPatternOperation { Value: var constant }, Value: var tested } when Empty(constant) || NaN(constant) => Compared(tested),
                 IPropertySubpatternOperation { Pattern: IConstantPatternOperation { Value: var constant }, Member: IMemberReferenceOperation { Member: var member } }
-                    when Empty(constant) => member,
+                    when Empty(constant) || NaN(constant) => member,
                 _ => null,
             };
 
@@ -208,7 +217,7 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
 
         private IEnumerable<IOperation> Earlier(IOperation held, OperationAnalysisContext analysis)
             => Stripped(held) switch {
-                var value when Absence(value) is not null => [],
+                var value when Absence(value) => [],
                 ILocalReferenceOperation read => host.Flow(read, analysis.GetControlFlowGraph(), analysis.CancellationToken).Definitions(read).Select(Given).OfType<IOperation>(),
                 ICoalesceOperation { WhenNull: var otherwise } => [otherwise],
                 IConditionalOperation { WhenTrue: var chosen, WhenFalse: { } otherwise } => [chosen, otherwise],
@@ -223,20 +232,37 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
 
         private IEnumerable<Reach> Ending(IOperation held)
             => Stripped(held) switch {
-                var value when Absence(value) is { } text => [new Reach.Absent(value.Syntax.GetReference(), text)],
+                var value when Absence(value) => [new Reach.Absent(value.Syntax.GetReference())],
                 IMemberReferenceOperation { Member: var member } => [new Reach.Follow(member.OriginalDefinition)],
                 _ => [],
             };
 
-        private bool? Absence(IOperation value)
-            => value switch {
-                _ when Empty(value) => true,
-                IMemberReferenceOperation { Member: var member }
-                    when Among(member, Earliest) || (Among(member, Undefined) && Consumer(value) is ICoalesceOperation { WhenNull: var otherwise } && Stripped(otherwise) == value)
-                    => false,
-                IDefaultValueOperation or IObjectCreationOperation { Arguments.IsEmpty: true, Initializer: null } when Among(value.Type, Moments) => false,
-                _ => null,
+        internal bool Collapsed(IOperation value)
+            => value.Type?.SpecialType is not SpecialType.System_String && Stripped(value) switch {
+                ICoalesceOperation => true,
+                IInvocationOperation call => Among(call.TargetMethod, Defaulting) || call.Arguments.Any(argument => Among(argument.Parameter, Fallbacks)),
+                _ => false,
             };
+
+        private bool Absence(IOperation value)
+            => Vacant(value) || value switch {
+                IMemberReferenceOperation { Member: var member } when Among(member, Undefined) => Consumer(value) switch {
+                    ICoalesceOperation { WhenNull: var otherwise } => Stripped(otherwise) == value,
+                    IArgumentOperation { Parameter: var parameter } => Among(parameter, Fallbacks),
+                    _ => false,
+                },
+                IInvocationOperation { TargetMethod: var method, Type: var type } => Among(method, Defaulting) && Among(type, Moments),
+                _ => false,
+            };
+
+        private bool Vacant(IOperation value)
+            => Empty(value) || Stripped(value) switch {
+                IMemberReferenceOperation { Member: var member } => Among(member, Earliest),
+                (IDefaultValueOperation or IObjectCreationOperation { Arguments.IsEmpty: true, Initializer: null }) and { Type: var type } => Among(type, Moments),
+                _ => false,
+            };
+
+        private static bool NaN(IOperation value) => value.ConstantValue is { HasValue: true, Value: double.NaN or float.NaN };
 
         private bool Empty(IOperation value)
             => Stripped(value) switch {
@@ -284,12 +310,13 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
             ILookup<ISymbol, Reach> bodies = _bodies.SelectMany(static row => row.Reaches.Select(reach => (row.Member, Reach: reach)))
                 .ToLookup(static row => row.Member, static row => row.Reach, SymbolEqualityComparer.Default);
             ILookup<ISymbol, ISymbol> holders = _holders.ToLookup(static row => row.Parameter, static row => row.Member, SymbolEqualityComparer.Default);
-            foreach ((SyntaxReference site, ISymbol made, Reach.Absent absent) in _values.GroupBy(static row => row.Site).SelectMany(rows => rows.OrderBy(static row => row.Order)
+            foreach ((SyntaxReference site, ISymbol made, Reach.Absent absent) in _values.Where(row => Tested(row.Member, holders)).GroupBy(static row => row.Site)
+                .SelectMany(rows => rows.OrderBy(static row => row.Order)
                 .SelectMany(row => Reached(row.Reaches, reach => reach is Reach.Follow { Member: var member } ? bodies[member] : [])
-                    .OfType<Reach.Absent>().Where(held => !held.Text || Tested(row.Member, holders)).Select(held => (row.Site, row.Made, held)))
+                    .OfType<Reach.Absent>().Select(held => (row.Site, row.Made, held)))
                 .Take(1)))
                 end.ReportDiagnostic(Diagnostic.Create(
-                    Descriptors.SentinelRecord, site.GetSyntax(end.CancellationToken).GetLocation(), made.Name, absent.Value.GetSyntax(end.CancellationToken)));
+                    Descriptors.SentinelRecord, site.GetSyntax(end.CancellationToken).GetLocation(), made.Name, absent.Value.GetSyntax(end.CancellationToken), known.Remedy));
         }
 
         private bool Tested(ISymbol? member, ILookup<ISymbol, ISymbol> holders)
@@ -329,8 +356,13 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
             };
 
         private IEnumerable<(SyntaxReference Site, ISymbol Made, int Order, ISymbol? Member, IOperation Value)> Sites(IOperation found)
-            => found is IObjectCreationOperation or IWithOperation && found.Type is INamedTypeSymbol made && known.Data(made)
-                && found.Syntax.GetReference() is var site ? Values(found).Select((value, order) => (site, (ISymbol)made, order, value.Member, value.Value)) : [];
+            => found switch {
+                ISimpleAssignmentOperation { Target: IMemberReferenceOperation { Member: var member }, Value: var value, Parent: not IObjectOrCollectionInitializerOperation }
+                    when IsInSource(member) && known.Collapsed(value) => [(found.Syntax.GetReference(), member, 0, member.OriginalDefinition, value)],
+                (IObjectCreationOperation or IWithOperation) and { Type: INamedTypeSymbol made } when known.Data(made) && found.Syntax.GetReference() is var site
+                    => Values(found).Select((value, order) => (site, (ISymbol)made, order, value.Member, value.Value)),
+                _ => [],
+            };
 
         private static IEnumerable<(ISymbol? Member, IOperation Value)> Values(IOperation site)
             => site.ChildOperations.OfType<IArgumentOperation>().Where(static argument => !argument.IsImplicit)
@@ -345,57 +377,21 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class NullForgivingRule() : CompilationStartAnalyzer(Descriptors.NullForgiving) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        string remedy = host.Table(static held => new LanguageExtSymbols(held)).Prelude is null
-            ? "test it for null where it is read"
-            : "lift it through `Optional` into `Option` or `Fin` with the failure it stands for";
-        return [new AnalyzerAction.SyntaxNode([SyntaxKind.SuppressNullableWarningExpression], (node, analysis) => {
-            if (node is PostfixUnaryExpressionSyntax { Operand: var operand } forgiven && Annotated(operand, analysis) && !Hosted(forgiven, analysis))
-                analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.NullForgiving, forgiven.GetLocation(), forgiven, remedy));
-        })];
-    }
-
-    private static bool Annotated(ExpressionSyntax operand, SyntaxNodeAnalysisContext analysis)
-        => analysis.SemanticModel.GetSymbolInfo(Chain(operand, static expression
-            => (expression as ParenthesizedExpressionSyntax)?.Expression).Last(), analysis.CancellationToken).Symbol
-            switch {
-                IMethodSymbol method => method.ReturnNullableAnnotation is NullableAnnotation.Annotated,
-                IPropertySymbol property => property.NullableAnnotation is NullableAnnotation.Annotated,
-                _ => false,
-            };
-
-    private static bool Hosted(PostfixUnaryExpressionSyntax forgiven, SyntaxNodeAnalysisContext analysis)
-        => Chain(forgiven.Parent, static parent => parent is ParenthesizedExpressionSyntax ? parent.Parent : null).LastOrDefault() switch {
-            AssignmentExpressionSyntax { Left: var left, Right: var right } when right.Span.Contains(forgiven.Span)
-                && analysis.SemanticModel.GetSymbolInfo(left, analysis.CancellationToken).Symbol
-                    is IParameterSymbol { RefKind: RefKind.Out, ContainingSymbol: var owner, Ordinal: var ordinal }
-                => Barred(owner, signature => signature.Parameters.ElementAtOrDefault(ordinal) is { NullableAnnotation: not NullableAnnotation.Annotated }),
-            ReturnStatementSyntax or ArrowExpressionClauseSyntax
-                => Barred(analysis.SemanticModel.GetEnclosingSymbol(forgiven.SpanStart, analysis.CancellationToken), static signature
-                    => signature.ReturnNullableAnnotation is not NullableAnnotation.Annotated),
-            _ => false,
-        };
-
-    private static bool Barred(ISymbol? member, Func<IMethodSymbol, bool> barsNull)
-        => member is IMethodSymbol method && Fulfills(method, contract => contract is IMethodSymbol signature
-            && (!Same(signature, method) || method.IsOverride || !method.ExplicitInterfaceImplementations.IsEmpty)
-            && barsNull(signature));
-}
-
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class DefaultComparisonRule() : CompilationStartAnalyzer(Descriptors.DefaultComparison) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         Comparisons compared = host.Table(static held => new Comparisons(held));
+        string remedy = host.Table(static held => new LanguageExtSymbols(held)).Option is null
+            ? "return a nullable value from its producer and match `null`"
+            : "return absence from its producer as `Option<A>` and match `None`";
         return [
             new AnalyzerAction.Operation([OperationKind.Binary], (found, analysis) => {
                 if (found is IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals, LeftOperand: var left, RightOperand: var right }
                     && ((compared.Generic(Stripped(left).Type) && compared.Absent(right, analysis)) || (compared.Generic(Stripped(right).Type) && compared.Absent(left, analysis))))
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.DefaultComparison, found.Syntax.GetLocation(), found.Syntax));
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.DefaultComparison, found.Syntax.GetLocation(), found.Syntax, remedy));
             }),
             new AnalyzerAction.MemberReference(compared.Members, (found, analysis) => {
                 if (found is IInvocationOperation call && compared.Generic(call) && call.Arguments.Any(argument => compared.Absent(argument.Value, analysis)))
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.DefaultComparison, call.Syntax.GetLocation(), call.Syntax));
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.DefaultComparison, call.Syntax.GetLocation(), call.Syntax, remedy));
             }),
         ];
     }
@@ -413,7 +409,7 @@ public sealed class DefaultComparisonRule() : CompilationStartAnalyzer(Descripto
         ];
 
         internal bool Generic(ITypeSymbol? type)
-            => type is ITypeParameterSymbol { HasReferenceTypeConstraint: false } parameter
+            => type is ITypeParameterSymbol { IsReferenceType: false } parameter
             && !parameter.ConstraintTypes.Any(constraint => Among(constraint, _numbers) || constraint.AllInterfaces.Any(contract => Among(contract, _numbers)));
 
         internal bool Generic(IInvocationOperation call)

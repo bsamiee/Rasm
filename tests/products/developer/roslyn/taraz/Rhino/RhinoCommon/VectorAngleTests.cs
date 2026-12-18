@@ -3,7 +3,7 @@ using Xunit;
 
 namespace Taraz.Tests.Rhino.RhinoCommon;
 
-public sealed class VectorAngleTests : CodeFixVerifier<VectorAngleRule, RhinoCodeFix, CSharpCodeFixTest<VectorAngleRule, RhinoCodeFix>, DefaultVerifier> {
+public sealed class VectorAngleTests : CodeFixVerifier<RhinoTemplateRule, RhinoCodeFix, CSharpCodeFixTest<RhinoTemplateRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task TheShortcutMustUnitizeCopiesInOrderAndKeepTheFailureSentinel()
         => VerifyCodeFixAsync("""
@@ -13,13 +13,13 @@ public sealed class VectorAngleTests : CodeFixVerifier<VectorAngleRule, RhinoCod
 
         internal static class Angles {
             internal static double Between(Func<Vector3d> next, Vector3d direction) {
-                Vector3d first = next();
+                {|TRZ2040:Vector3d first = next();
                 Vector3d second = direction;
                 double result;
-                result = {|TRZ2040:first.Unitize() && second.Unitize()
+                result = first.Unitize() && second.Unitize()
                     ? double.Acos(Math.Clamp(Vector3d.Multiply(first, second), -1d, 1d))
-                    : RhinoMath.UnsetValue|};
-                return result;
+                    : RhinoMath.UnsetValue;
+                return result;|}
             }
         }
         """,
@@ -47,11 +47,11 @@ public sealed class VectorAngleTests : CodeFixVerifier<VectorAngleRule, RhinoCod
             }
 
             internal static double Between(Rhino.Geometry.Vector3d a, Rhino.Geometry.Vector3d b) {
-                Rhino.Geometry.Vector3d first = a;
+                {|TRZ2040:Rhino.Geometry.Vector3d first = a;
                 Rhino.Geometry.Vector3d second = b;
-                return {|TRZ2040:first.Unitize() && second.Unitize()
+                return first.Unitize() && second.Unitize()
                     ? Math.Acos(Math.Clamp(first * second, -1d, 1d))
-                    : RhinoMath.UnsetValue|};
+                    : RhinoMath.UnsetValue;|}
             }
         }
         """,

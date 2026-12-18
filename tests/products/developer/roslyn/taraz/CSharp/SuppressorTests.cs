@@ -56,7 +56,7 @@ public sealed class SuppressorTests : CodeFixVerifier<NestedUnionCaseSuppressor,
 
     [Fact]
     public Task SuppressesTheStaticFactoryOfAValidationErrorAndKeepsAnotherStaticMember()
-        => new CSharpCodeFixTest<NestedUnionCaseSuppressor, CSharpCodeFix> {
+        => new CSharpCodeFixTest<GeneratedStaticSuppressor, CSharpCodeFix> {
             TestCode = """
             using Thinktecture;
 
@@ -75,7 +75,7 @@ public sealed class SuppressorTests : CodeFixVerifier<NestedUnionCaseSuppressor,
 
     [Fact]
     public Task OnlyAnExplicitStaticAbstractContractExcusesAHiddenImplementation()
-        => new CSharpCodeFixTest<NestedUnionCaseSuppressor, CSharpCodeFix> {
+        => new CSharpCodeFixTest<StaticContractSuppressor, CSharpCodeFix> {
             TestCode = """
             public interface ICounter {
                 static abstract int Initial();

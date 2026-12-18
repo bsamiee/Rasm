@@ -87,6 +87,9 @@ public sealed class MacGuardTests : CodeFixVerifier<MacGuardRule, RhinoCodeFix, 
         """
         using System;
         using System.Runtime.Versioning;
+        using Rhino.PlugIns;
+
+        internal sealed class Extension : PlugIn;
 
         internal static class Arguments {
             [UnsupportedOSPlatform("macos99.0")]
@@ -116,8 +119,11 @@ public sealed class MacGuardTests : CodeFixVerifier<MacGuardRule, RhinoCodeFix, 
         """
         using System;
         using System.Runtime.Versioning;
+        using Rhino.PlugIns;
 
         [assembly: UnsupportedOSPlatform("macos")]
+
+        internal sealed class Extension : PlugIn;
 
         internal static class Host {
             internal static class Startup {

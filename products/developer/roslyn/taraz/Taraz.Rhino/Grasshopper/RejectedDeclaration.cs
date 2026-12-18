@@ -11,23 +11,17 @@ namespace Taraz.Rhino.Grasshopper;
 public sealed class RejectedDeclarationRule() : CompilationStartAnalyzer(Descriptors.RejectedDeclaration) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         GrasshopperSymbols sdk = host.Table(static held => new GrasshopperSymbols(held));
-        INamedTypeSymbol? repository = host.Type("T:Grasshopper2.Types.Conversion.ConversionRepository");
-        Harvest conversions = new(OperationKind.MethodReference);
+        Harvest findings = new(OperationKind.MethodReference);
         ImmutableArray<ISymbol> integerPresets = host.Members(
             "O:Grasshopper2.Components.InputAdder.AddEnum", "O:Grasshopper2.Components.ModularInputAdder.AddEnum",
             "O:Grasshopper2.Components.ModularInputAdder.AddHiddenEnum", "O:Grasshopper2.Parameters.Standard.IntegerParameter.SetEnum");
         ISymbol? noBake = host.Members("F:Grasshopper2.Bake.BakeDataState.None").SingleOrDefault();
+        ImmutableArray<ISymbol> listed = host.Members("P:Grasshopper2.Settings.Setting.Nomen");
         return [
-            new AnalyzerAction.CompilationEnd(() => conversions),
-            new AnalyzerAction.Symbol([SymbolKind.Method], (symbol, analysis) => {
-                if (symbol is not IMethodSymbol method || Marked(method, sdk.Merit) is not { } mark) return;
-                if (Converted(method, mark, sdk) is { } what)
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.RejectedDeclaration, method.Locations[0], method.Name, what, "never adds it as a conversion"));
-                else if (method.ContainingType is { IsGenericType: true, IsAbstract: false } owner && repository is not null && Derives(owner, repository))
-                    conversions.Export(method, Diagnostic.Create(Descriptors.RejectedDeclaration, method.Locations[0], method.Name,
-                        "belongs to an open conversion repository", "cannot discover it without a closed delegate"));
-            }),
-            Registration(host, sdk, conversions.Register),
+            new AnalyzerAction.CompilationEnd(() => findings),
+            Conversions(host, sdk, findings),
+            Types(host, sdk, findings),
+            Registration(host, sdk, findings),
             .. new (ImmutableArray<ISymbol> Members, Func<IOperation, (IOperation Site, string What, string Consequence)?> Refuses)[] {
                 (integerPresets, static found => found is IInvocationOperation {
                     TargetMethod.TypeArguments: [INamedTypeSymbol { EnumUnderlyingType.SpecialType: not SpecialType.System_Int32 } enumeration],
@@ -51,33 +45,116 @@ public sealed class RejectedDeclarationRule() : CompilationStartAnalyzer(Descrip
                             && !sdk.Settled.Any(settled => Same(settled, held))
                             && !Same(held, sdk.Storable) && !held.AllInterfaces.Any(face => Same(face, sdk.Storable))
                         => (found, $"holds `{held.Name}`, which `Setting<T>` cannot read", "throws `NotSupportedException` during construction"),
+                    IObjectCreationOperation { Initializer.Initializers: var members }
+                        when members.OfType<ISimpleAssignmentOperation>().Any(member => Among(Target(member.Target), listed) && !Null(Stripped(member.Value)))
+                            && Consumer(found) switch {
+                                IFieldInitializerOperation { InitializedFields: [var field, ..] } => field,
+                                IPropertyInitializerOperation { InitializedProperties: [var property, ..] } => property,
+                                ISimpleAssignmentOperation { Target: IFieldReferenceOperation { Field: var field } } => field,
+                                _ => (ISymbol?)null,
+                            } is { } owner && (!owner.IsStatic || owner.ContainingType.IsGenericType)
+                        => (found, $"is held by `{Label(owner)}`, where the static fields of non-generic types alone are read", "never lists it in Preferences"),
                     _ => null,
                 }),
                 (sdk.SandBox, found => found is IFieldReferenceOperation field && Overwritten(field)
                     ? (field, "is assigned in place of `+=` or `-=`", "drops every other handler") : null),
-                (sdk.Adders, found => found is IInvocationOperation call
-                    && call.Arguments.FirstOrDefault(argument => Same(argument.Parameter?.Type, sdk.Parameter))?.Value is { } given
-                    ? Null(Stripped(given)) ? (given, "receives a null parameter", "cannot add it")
-                    : Stripped(given) is { } value && Holder(value) is ILocalSymbol or IParameterSymbol or IFieldSymbol { IsStatic: true, IsReadOnly: true }
-                        && call.Parent is IExpressionStatementOperation { Parent: IBlockOperation { Operations: var statements } } step
-                        && statements.IndexOf(step) is > 0 and var index
-                        && statements[index - 1] is IExpressionStatementOperation { Operation: IInvocationOperation previous } && Among(previous.TargetMethod, sdk.Adders)
-                        && previous.Arguments.FirstOrDefault(argument => Same(argument.Parameter?.Type, sdk.Parameter))?.Value is { } prior
-                        && Same(Holder(value), Holder(prior))
-                        ? (given, "receives the same parameter already added by the preceding call", "throws `ArgumentException`")
-                        : null
-                    : null),
-            }.Select(row => new AnalyzerAction.MemberReference(row.Members, (found, analysis) => {
+            }.Select(row => new AnalyzerAction.MemberReference(row.Members, (found, _) => {
                 if (row.Refuses(found) is { } refusal)
-                    Report(analysis, found, refusal.Site, refusal.What, refusal.Consequence);
+                    Report(findings, found, refusal.Site, refusal.What, refusal.Consequence);
             })),
-            Validation(host),
-            Metadata(host),
-            Loading(host),
+            Addition(host, sdk, findings),
+            Naming(host, findings),
+            Validation(host, findings),
+            Metadata(host, findings),
+            Loading(host, findings),
         ];
     }
 
-    private static AnalyzerAction.MemberReference Registration(CompilationStart host, GrasshopperSymbols sdk, Action<IEnumerable<IOperation>> register) {
+    // --- [TYPES]
+
+    private static AnalyzerAction.Symbol Conversions(CompilationStart host, GrasshopperSymbols sdk, Harvest findings) {
+        INamedTypeSymbol? repository = host.Type("T:Grasshopper2.Types.Conversion.ConversionRepository");
+        Lazy<ILookup<ISymbol, ITypeSymbol>> standard = new(() => (
+            from owner in host.Type("T:Grasshopper2.Types.ConversionMethods.StringConversions")?.ContainingNamespace.GetTypeMembers() ?? []
+            where repository is not null && Derives(owner, repository)
+            from method in owner.GetMembers().OfType<IMethodSymbol>()
+            where method.DeclaredAccessibility is Accessibility.Public && Marked(method, sdk.Merit) is { } mark && Converted(method, mark, sdk) is null
+            select method.Parameters).ToLookup(static ISymbol (pair) => pair[0].Type, static pair => pair[1].Type, SymbolEqualityComparer.Default));
+
+        return new AnalyzerAction.Symbol([SymbolKind.Method], (symbol, _) => {
+            if (symbol is not IMethodSymbol { ContainingType: { } owner } method || Marked(method, sdk.Merit) is not { } mark) return;
+            Diagnostic Refused(string what, string consequence) => Diagnostic.Create(Descriptors.RejectedDeclaration, method.Locations[0], method.Name, what, consequence);
+
+            if (Converted(method, mark, sdk) is { } refusal) {
+                findings.Report(Refused(refusal, "never adds it as a conversion"));
+            } else if (repository is not null && Derives(owner, repository) && !owner.IsAbstract) {
+                if (owner.IsGenericType)
+                    findings.Export(method, Refused("belongs to an open conversion repository", "cannot discover it without a closed delegate"));
+                else if (Discovered(owner) && method is { DeclaredAccessibility: Accessibility.Public, Parameters: [{ Type: var input }, { Type: var output }] }) {
+                    if (standard.Value[input].Contains(output, SymbolEqualityComparer.Default))
+                        findings.Report(Refused("converts a pair Grasshopper already converts", "keeps its own conversion"));
+                    else
+                        findings.Pair(input, output, Refused("converts a pair another method converts", "keeps whichever it discovers first"));
+                }
+            }
+        });
+    }
+
+    private static AnalyzerAction.Symbol Types(CompilationStart host, GrasshopperSymbols sdk, Harvest findings) {
+        INamedTypeSymbol? plugin = host.Type("T:Grasshopper2.Framework.Plugin");
+        INamedTypeSymbol? contract = host.Type("T:Grasshopper2.Types.Assistant.ITypeAssistant");
+        INamedTypeSymbol? assistant = host.Type("T:Grasshopper2.Types.Assistant.TypeAssistant`1");
+        INamedTypeSymbol? identity = host.Type(typeof(System.Runtime.InteropServices.GuidAttribute));
+        bool identified = host.Compilation.Assembly.GetAttributes().Any(mark => Same(mark.AttributeClass, identity)
+            && mark.ConstructorArguments is [{ Value: string text }] && Guid.TryParse(text, out Guid id) && id != Guid.Empty);
+        ImmutableArray<(ISymbol First, ISymbol Second, ISymbol Support, bool Stored, string Consequence)> pairs = [
+            .. from row in new[] {
+                   (First: "Format", Second: "Parse", Support: "ZupportsRoundTripping", Stored: false, Consequence: "treats the type as having no text form"),
+                   (First: "Write", Second: "Read", Support: "ZupportsReadWrite", Stored: true, Consequence: "treats the type as unable to be stored"),
+               }
+               from first in host.Members($"O:Grasshopper2.Types.Assistant.TypeAssistant`1.{row.First}").Take(1)
+               from second in host.Members($"O:Grasshopper2.Types.Assistant.TypeAssistant`1.{row.Second}").Take(1)
+               from support in host.Members($"P:Grasshopper2.Types.Assistant.ITypeAssistant.{row.Support}")
+               select (first, second, support, row.Stored, row.Consequence),
+        ];
+
+        static bool Overrides(INamedTypeSymbol type, ISymbol member)
+            => Bases(type).SelectMany(held => held.GetMembers(member.Name)).Any(held => !Same(held, member) && Overridden(held).Any(root => Same(root, member)));
+
+        ImmutableArray<(string What, string Consequence)> Refusals(INamedTypeSymbol type)
+            => type switch {
+                _ when plugin is not null && !identified && Derives(type, plugin) && Discovered(type)
+                    => [("is declared in an assembly without a `Guid` attribute", "refuses to load the plug-in")],
+                _ when !type.AllInterfaces.Any(face => Same(face, contract)) => [],
+                _ when Bases(type).OfType<INamedTypeSymbol>().FirstOrDefault(held => Same(held, assistant)) is { TypeArguments: [var assisted] } => [
+                    .. from pair in pairs
+                       where !(pair.Stored && (Same(assisted, sdk.Storable) || assisted.AllInterfaces.Any(face => Same(face, sdk.Storable))))
+                           && Same(type.FindImplementationForInterfaceMember(pair.Support)?.ContainingType, assistant)
+                       let leads = Overrides(type, pair.First)
+                       where leads != Overrides(type, pair.Second)
+                       let present = leads ? pair.First : pair.Second
+                       let missing = leads ? pair.Second : pair.First
+                       select ($"overrides `{present.Name}` without `{missing.Name}`", pair.Consequence),
+                ],
+                _ when assistant is not null && Discovered(type)
+                    => [("implements `ITypeAssistant` without deriving `TypeAssistant<T>`", "cannot return it from `TypeAssistantServer.FindConstructor<T>`")],
+                _ => [],
+            };
+
+        return new AnalyzerAction.Symbol([SymbolKind.NamedType], (symbol, _) => {
+            if (symbol is not INamedTypeSymbol { TypeKind: TypeKind.Class, IsAbstract: false } type) return;
+            foreach ((string what, string consequence) in Refusals(type))
+                findings.Report(Diagnostic.Create(Descriptors.RejectedDeclaration, type.Locations[0], type.Name, what, consequence));
+        });
+    }
+
+    private static bool Discovered(INamedTypeSymbol type)
+        => type is { IsAbstract: false, IsGenericType: false } && Harvest.Exported(type)
+        && type.InstanceConstructors.Any(static held => held is { Parameters.IsEmpty: true, DeclaredAccessibility: Accessibility.Public });
+
+    // --- [MEMBERS]
+
+    private static AnalyzerAction.MemberReference Registration(CompilationStart host, GrasshopperSymbols sdk, Harvest findings) {
         INamedTypeSymbol? reflection = host.Type(typeof(System.Reflection.MethodInfo));
         ImmutableArray<ISymbol> lookups = host.Members($"O:{typeof(Type).FullName}.{nameof(Type.GetMethod)}");
         ImmutableArray<ISymbol> methods = host.Members($"P:{typeof(Delegate).FullName}.{nameof(Delegate.Method)}");
@@ -90,13 +167,19 @@ public sealed class RejectedDeclarationRule() : CompilationStartAnalyzer(Descrip
                     => Converted(method, mark, sdk),
                 _ => null,
             };
+        ImmutableArray<ISymbol> Found(IOperation origin, DataFlow flow)
+            => origin is IInvocationOperation { Instance: { } owner } lookup && Among(lookup.TargetMethod, lookups)
+                && Argument(lookup, 0) is { ConstantValue: { HasValue: true, Value: string name } }
+                ? [.. flow.ReachingDefinitions(owner).Select(static held => (held as ITypeOfOperation)?.TypeOperand)
+                    .OfType<INamedTypeSymbol>().Where(static held => !held.IsUnboundGenericType).SelectMany(held => held.GetMembers(name))]
+                : [];
 
         return new AnalyzerAction.MemberReference(sdk.Registrations, (found, analysis) => {
             if (found is not IInvocationOperation call) return;
             if (call.Arguments is [{ Value: var value, Parameter: { } parameter }]) {
                 bool conversion = Same(parameter.Type, reflection);
                 if (Null(Stripped(value))) {
-                    Report(analysis, call, value, "receives null", conversion ? "throws `ArgumentNullException`" : "refuses to register it");
+                    Report(findings, call, value, "receives null", conversion ? "throws `ArgumentNullException`" : "refuses to register it");
                     return;
                 }
 
@@ -104,60 +187,116 @@ public sealed class RejectedDeclarationRule() : CompilationStartAnalyzer(Descrip
                     DataFlow flow = host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken);
                     ImmutableArray<IOperation> origins = flow.ReachingDefinitions(value,
                         held => held is IPropertyReferenceOperation read && Among(read.Property, methods) ? read.Instance : null);
-                    register(origins);
+                    foreach (ISymbol member in origins.SelectMany(origin => Found(origin, flow))) findings.Register(member);
+                    findings.Register(origins.Where(origin => Found(origin, flow).IsEmpty));
                     if (origins.Select(origin => Refusal(origin, flow)).OfType<string>().FirstOrDefault() is { } why)
-                        Report(analysis, call, value, why, "never adds it as a conversion");
+                        Report(findings, call, value, why, "never adds it as a conversion");
                 }
             }
 
-            if (Discarded(call)) Report(analysis, call, call, "discards the registration result", "can reject registration without the caller seeing the failure");
+            if (Discarded(call)) Report(findings, call, call, "discards the registration result", "can reject registration without the caller seeing the failure");
         });
     }
 
-    private static AnalyzerAction.MemberReference Validation(CompilationStart host) {
+    private static AnalyzerAction.MemberReference Addition(CompilationStart host, GrasshopperSymbols sdk, Harvest findings) {
+        ImmutableArray<ISymbol> removals = host.Members(
+            "O:Grasshopper2.Components.ComponentParameters.RemoveInput", "O:Grasshopper2.Components.ComponentParameters.RemoveOutput");
+        IOperation? Given(IOperation held)
+            => held is IInvocationOperation call && Among(call.TargetMethod, sdk.Adders)
+                ? call.Arguments.FirstOrDefault(argument => Same(argument.Parameter?.Type, sdk.Parameter))?.Value : null;
+
+        return new AnalyzerAction.MemberReference(sdk.Adders, (found, analysis) => {
+            if (Given(found) is not { } given) return;
+            if (Null(Stripped(given))) {
+                Report(findings, found, given, "receives a null parameter", "cannot add it");
+                return;
+            }
+
+            DataFlow flow = host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken);
+            if (flow.ReachingDefinitions(given) is [not (IPropertyReferenceOperation or IInvocationOperation)]
+                && flow.Before(found, held => held.Syntax != found.Syntax
+                    && (Among(Target(held), removals) || (Given(held) is { } prior && flow.SameOrigin(given, prior, static _ => false)))) is ( { IsEmpty: false } nearest, false)
+                && nearest.All(held => Given(held) is not null))
+                Report(findings, found, given, "receives a parameter an earlier call already added", "throws `ArgumentException`");
+        });
+    }
+
+    private static AnalyzerAction.MemberReference Naming(CompilationStart host, Harvest findings) {
+        ImmutableArray<ISymbol> names = host.Members("P:Grasshopper2.Doc.IDocumentObject.UserName", "P:Grasshopper2.Doc.DocumentObject.UserName");
+        ImmutableArray<ISymbol> maintenance = host.Members("O:Grasshopper2.Components.Component.VariableParameterMaintenance");
+        ImmutableArray<ISymbol> slots = host.Members(
+            "O:Grasshopper2.Components.ComponentParameters.Input", "O:Grasshopper2.Components.ComponentParameters.Output",
+            "P:Grasshopper2.Components.ComponentParameters.Inputs", "P:Grasshopper2.Components.ComponentParameters.Outputs");
+
+        static bool Generated(IOperation value)
+            => value.ConstantValue is { HasValue: true, Value: var text } ? text is string { Length: > 0 }
+                : Stripped(value) is IInterpolatedStringOperation shown
+                    && shown.Descendants().All(static held => held.Type?.SpecialType is not SpecialType.System_String || held.ConstantValue.HasValue);
+
+        return new AnalyzerAction.MemberReference(names, (found, analysis) => {
+            if (found is IPropertyReferenceOperation { Instance: { } owner, Parent: ISimpleAssignmentOperation { Target: var target, Value: var value } } && target == found
+                && Generated(value) && Overridden(analysis.ContainingSymbol).Any(held => Among(held, maintenance))
+                && host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                && flow.ReachingDefinitions(owner, static held
+                    => held is IVariableDeclaratorOperation { Parent: IForEachLoopOperation { Collection: var all } } ? all : null) is { IsEmpty: false } origins
+                && origins.All(origin => Among(Target(origin), slots))
+                && !flow.Guarded(found, (condition, _) => condition.DescendantsAndSelf().Any(held => Among(Target(held), names))))
+                Report(findings, found, found, "is assigned a generated name", "replaces the name the user typed on every load, assign `FallbackName`");
+        });
+    }
+
+    private static AnalyzerAction.MemberReference Validation(CompilationStart host, Harvest findings) {
         INamedTypeSymbol? mode = host.Type("T:Grasshopper2.Doc.SolutionMode");
-        ImmutableArray<ISymbol> starts = host.Members("O:Grasshopper2.Doc.SolutionServer.StartWait");
+        ImmutableArray<ISymbol> starts = host.Members("O:Grasshopper2.Doc.SolutionServer.StartWait", "O:Grasshopper2.Doc.SolutionServer.Start");
+        ImmutableArray<ISymbol> awaited = host.Members("P:System.Threading.Tasks.Task`1.Result", "O:System.Threading.Tasks.Task`1.ConfigureAwait");
         ImmutableArray<ISymbol> unvalidated = host.Members("F:Grasshopper2.Doc.SolutionMode.Regular", "F:Grasshopper2.Doc.SolutionMode.Headless");
         ImmutableArray<ISymbol> reads = host.Members("M:Grasshopper2.Doc.Solution.IsParameterHashValid(Grasshopper2.Parameters.IParameter)",
             "P:Grasshopper2.Doc.Solution.InvalidParameters");
         ImmutableHashSet<object> modes = [.. unvalidated.OfType<IFieldSymbol>().Select(static field => field.ConstantValue).OfType<object>()];
-        return new AnalyzerAction.MemberReference(reads, (found, analysis) => {
-            IOperation? instance = found switch {
+
+        static IOperation? Owner(IOperation held)
+            => held switch {
                 IInvocationOperation read => read.Instance,
                 IPropertyReferenceOperation read => read.Instance,
                 _ => null,
             };
-            if (instance is not null && host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(instance) is { IsEmpty: false } origins
+        bool Unvalidated(ImmutableArray<IArgumentOperation> arguments)
+            => arguments.Any(argument => Same(argument.Parameter?.Type, mode)
+                && argument.Value.ConstantValue is { HasValue: true, Value: { } value } && modes.Contains(value));
+
+        return new AnalyzerAction.MemberReference(reads, (found, analysis) => {
+            if (Owner(found) is { } solution
+                && host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(solution, held
+                    => held is IAwaitOperation { Operation: var pending } ? pending : Among(Target(held), awaited) ? Owner(held) : null) is { IsEmpty: false } origins
                 && origins.All(origin => origin switch {
                     IInvocationOperation call when Among(call.TargetMethod, starts) => call.TargetMethod.Parameters.IsEmpty || Unvalidated(call.Arguments),
                     IObjectCreationOperation { Arguments: var arguments } => Unvalidated(arguments),
                     _ => false,
                 }))
-                Report(analysis, found, found, "reads a solution started without validation", "has no validation results to return");
+                Report(findings, found, found, "reads a solution started without validation", "has no validation results to return");
         });
-
-        bool Unvalidated(ImmutableArray<IArgumentOperation> arguments)
-            => arguments.Any(argument => Same(argument.Parameter?.Type, mode)
-                && argument.Value.ConstantValue is { HasValue: true, Value: { } value } && modes.Contains(value));
     }
 
-    private static AnalyzerAction.MemberReference Metadata(CompilationStart host) {
+    private static AnalyzerAction.MemberReference Metadata(CompilationStart host, Harvest findings) {
         INamedTypeSymbol? name = host.Type("T:Grasshopper2.Data.Meta.MetaName");
         INamedTypeSymbol? large = host.Type(typeof(System.Numerics.BigInteger));
         ImmutableArray<ISymbol> writes = host.Members("M:Grasshopper2.Data.Meta.MetaData.Add(Grasshopper2.Data.Meta.MetaName,System.Int32)");
-        ImmutableArray<ISymbol> reads = host.Members("M:Grasshopper2.Data.Meta.MetaData.Get``1(Grasshopper2.Data.Meta.MetaName,``0@)",
-            "M:Grasshopper2.Data.Meta.MetaDataExtensions.TryGet``1(Grasshopper2.Data.Meta.MetaData,Grasshopper2.Data.Meta.MetaName,``0@)");
+        ImmutableArray<ISymbol> reads = host.Members(
+            "M:Grasshopper2.Data.Meta.MetaData.Get``1(Grasshopper2.Data.Meta.MetaName,``0@)",
+            "M:Grasshopper2.Data.Meta.MetaData.Get``1(Grasshopper2.Data.Meta.MetaName,Grasshopper2.Data.Meta.MetaName,``0@)",
+            "M:Grasshopper2.Data.Meta.MetaDataExtensions.TryGet``1(Grasshopper2.Data.Meta.MetaData,Grasshopper2.Data.Meta.MetaName,``0@)",
+            "M:Grasshopper2.Data.Meta.MetaDataExtensions.TryGet``1(Grasshopper2.Data.Meta.MetaData,Grasshopper2.Data.Meta.MetaName,Grasshopper2.Data.Meta.MetaName,``0@)");
         return new AnalyzerAction.MemberReference(reads, (found, analysis) => {
             if (found is IInvocationOperation { TargetMethod.TypeArguments: [var type] } call && Same(type, large) && Receiver(call) is { } metadata
-                && call.Arguments.FirstOrDefault(argument => Same(argument.Parameter?.Type, name)) is { Value: var key }
+                && call.Arguments.Where(argument => Same(argument.Parameter?.Type, name)).OrderBy(static argument => argument.Parameter?.Ordinal).FirstOrDefault() is { Value: var key }
                 && host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
                 && flow.ReachingDefinitions(metadata) is [IInvocationOperation added] && Among(added.TargetMethod, writes)
-                && Argument(added, 0) is { } original && DataFlow.SameIdentity(flow.Identity(original), flow.Identity(key)))
-                Report(analysis, found, found, "requests `BigInteger` from an `int` entry", "throws while unboxing instead of widening the integer");
+                && Argument(added, 0) is { } original && flow.SameOrigin(original, key, static _ => true))
+                Report(findings, found, found, "requests `BigInteger` from an `int` entry", "throws while unboxing instead of widening the integer");
         });
     }
 
-    private static AnalyzerAction.MemberReference Loading(CompilationStart host) {
+    private static AnalyzerAction.MemberReference Loading(CompilationStart host, Harvest findings) {
         ImmutableArray<ISymbol> loads = host.Members(
             "M:Grasshopper2.Doc.DocumentIO.Open(System.String,System.Collections.Generic.IEnumerable{Grasshopper2.Doc.Document},System.Action{Grasshopper2.Doc.Document})");
         ImmutableArray<ISymbol> unattended = host.Members("P:Rhino.RhinoApp.IsRunningHeadless", "P:Rhino.RhinoApp.IsRunningUnattended");
@@ -169,12 +308,12 @@ public sealed class RejectedDeclarationRule() : CompilationStartAnalyzer(Descrip
                 && flow.ReachingDefinitions(source) is [IObjectCreationOperation { Arguments: var arguments }]
                 && arguments.Any(argument => Same(argument.Parameter, resolves) && argument.Value.ConstantValue is { HasValue: true, Value: true })
                 && flow.Guarded(found, (condition, outcome) => outcome && Among(Target(Stripped(condition)), unattended)))
-                Report(analysis, found, found, "opens a file with plug-in resolution enabled on a headless path", "can open a missing plug-in dialog");
+                Report(findings, found, found, "opens a file with plug-in resolution enabled on a headless path", "can open a missing plug-in dialog");
         });
     }
 
-    private static void Report(OperationAnalysisContext analysis, IOperation found, IOperation site, string what, string consequence)
-        => analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.RejectedDeclaration, site.Syntax.GetLocation(),
+    private static void Report(Harvest findings, IOperation found, IOperation site, string what, string consequence)
+        => findings.Report(Diagnostic.Create(Descriptors.RejectedDeclaration, site.Syntax.GetLocation(),
             Target(found) is { } member ? Label(member) : found.Syntax.ToString(), what, consequence));
 
     private static string? Converted(IMethodSymbol method, AttributeData mark, GrasshopperSymbols sdk)

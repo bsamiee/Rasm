@@ -1,5 +1,7 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
@@ -11,9 +13,6 @@ namespace Taraz.Rhino.RhinoCommon;
 public sealed class IgnoredArgumentRule() : CompilationStartAnalyzer(Descriptors.IgnoredArgument) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         RhinoCommonSymbols sdk = host.Table(static held => new RhinoCommonSymbols(held));
-        ImmutableArray<ISymbol> inline = host.Members(
-            "M:Rhino.Geometry.Mesh.Reduce(System.Int32,System.Boolean,System.Int32,System.Boolean," +
-            "System.Threading.CancellationToken,System.IProgress{System.Double},System.String@,System.Boolean)");
         ImmutableArray<ISymbol> reduction = host.Members("M:Rhino.Geometry.Mesh.Reduce(Rhino.Geometry.ReduceMeshParameters,System.Boolean)");
         ImmutableArray<ISymbol> none = host.Members($"P:{typeof(CancellationToken).FullName}.{nameof(CancellationToken.None)}");
         ImmutableArray<ISymbol> overlapOnly = host.Members(
@@ -74,6 +73,103 @@ public sealed class IgnoredArgumentRule() : CompilationStartAnalyzer(Descriptors
                 && flow.Before(site, held => held.Syntax == storage.Syntax || Writes(held) || Joined(held)).Nearest.Any(Writes);
         }
 
+        INamedTypeSymbol? definition = host.Type("T:Rhino.DocObjects.InstanceDefinition");
+        ImmutableArray<ISymbol> position = host.Members("P:Rhino.DocObjects.InstanceDefinition.Index");
+        ImmutableArray<ISymbol> removals = host.Members(
+            "O:Rhino.DocObjects.Tables.InstanceDefinitionTable.Delete", "M:Rhino.DocObjects.Tables.InstanceDefinitionTable.Purge(System.Int32)");
+        ImmutableArray<ISymbol> placed = host.Members("M:Rhino.DocObjects.InstanceDefinition.InUse(System.Int32)");
+        ImmutableArray<ISymbol> containment = host.Members(
+            "O:Rhino.DocObjects.InstanceDefinition.GetReferences", "O:Rhino.DocObjects.InstanceDefinition.GetContainers",
+            "O:Rhino.DocObjects.InstanceDefinition.UsesDefinition", "O:Rhino.DocObjects.InstanceDefinition.UseCount");
+        ImmutableArray<ISymbol> filters = host.Members($"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.Where)}");
+        ImmutableArray<ISymbol> passing = [
+            .. filters, .. host.Members($"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.ToArray)}", $"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.ToList)}"),
+        ];
+
+        bool Nests(IOperation held)
+            => held switch {
+                IInvocationOperation test when Among(test.TargetMethod, placed) => Argument(test, 0)?.ConstantValue is not { HasValue: true, Value: 0 },
+                IInvocationOperation read => Among(read.TargetMethod, containment),
+                IArgumentOperation { Parent: (IPropertyReferenceOperation or IInvocationOperation { Type.SpecialType: SpecialType.System_Boolean }) and var use, Value: var given }
+                    => given.Type?.SpecialType is not SpecialType.System_String && !Among(Target(use), removals)
+                        && given.DescendantsAndSelf().Any(part => Same(part.Type, definition)),
+                _ => false,
+            };
+
+        static bool Rejects(IOperation condition, IOperation test)
+            => Stripped(condition) switch {
+                IUnaryOperation { OperatorKind: UnaryOperatorKind.Not, OperatorMethod: null, Operand: var operand } => Stripped(operand) == test,
+                IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalAnd, LeftOperand: var left, RightOperand: var right } => Rejects(left, test) || Rejects(right, test),
+                _ => false,
+            };
+
+        bool Filtered(DataFlow flow, IOperation block, IInvocationOperation test)
+            => flow.ReachingDefinitions(block) is [IVariableDeclaratorOperation { Parent: IForEachLoopOperation { Collection: var rows } }]
+            && Reached(flow.ReachingDefinitions(rows), held => held is IInvocationOperation step && Among(step.TargetMethod, passing) && Receiver(step) is { } source
+                    ? flow.ReachingDefinitions(source) : [])
+                .OfType<IInvocationOperation>().Any(step => Among(step.TargetMethod, filters) && Argument(step, 1) is { } predicate && Lambda(predicate) is { } keep
+                    && test.Instance is { } tested && Same(Variable(Stripped(tested)), keep.Symbol.Parameters[0]) && Sole(keep.Body) is { } kept && Rejects(kept, test));
+
+        ImmutableDictionary<ISymbol, ISymbol> prerequisites = (
+            from row in new[] {
+                (Check: "M:Rhino.Geometry.Brep.IsValidGeometry(System.String@)", Needs: "M:Rhino.Geometry.Brep.IsValidTopology(System.String@)"),
+                (Check: "M:Rhino.Geometry.Brep.IsValidTolerancesAndFlags(System.String@)", Needs: "M:Rhino.Geometry.Brep.IsValidGeometry(System.String@)"),
+            }
+            from check in host.Members(row.Check)
+            from needed in host.Members(row.Needs)
+            select (Check: check, Needed: needed)).ToImmutableDictionary(static row => row.Check, static row => row.Needed, SymbolEqualityComparer.Default);
+        ImmutableArray<ISymbol> valid = host.Members("P:Rhino.Runtime.CommonObject.IsValid", "O:Rhino.Runtime.CommonObject.IsValidWithLog");
+        INamedTypeSymbol? constraint = host.Type("T:Rhino.Geometry.Brep.CurveConstraint");
+        ImmutableArray<ISymbol> directed = host.Members(
+            "F:Rhino.Geometry.Continuity.C1_continuous", "F:Rhino.Geometry.Continuity.C2_continuous", "F:Rhino.Geometry.Continuity.G1_continuous",
+            "F:Rhino.Geometry.Continuity.G2_continuous", "F:Rhino.Geometry.Continuity.C1_locus_continuous", "F:Rhino.Geometry.Continuity.C2_locus_continuous",
+            "F:Rhino.Geometry.Continuity.G1_locus_continuous", "F:Rhino.Geometry.Continuity.G2_locus_continuous");
+        ImmutableArray<ISymbol> setters = host.Members("O:Rhino.Render.RenderContent.SetChildSlotParameter");
+
+        ISymbol? lowest = host.Members("P:Rhino.Geometry.BoundingBox.Min").SingleOrDefault();
+        ISymbol? highest = host.Members("P:Rhino.Geometry.BoundingBox.Max").SingleOrDefault();
+        ImmutableArray<ISymbol> moved = host.Members("M:Rhino.Geometry.Transform.op_Multiply(Rhino.Geometry.Transform,Rhino.Geometry.Point3d)");
+        ImmutableArray<ISymbol> turning = host.Members(
+            "O:Rhino.Geometry.Transform.Rotation", "O:Rhino.Geometry.Transform.RotationZYX", "O:Rhino.Geometry.Transform.RotationZYZ",
+            "O:Rhino.Geometry.Transform.PlaneToPlane", "O:Rhino.Geometry.Transform.ChangeBasis", "O:Rhino.Display.RhinoViewport.GetTransform");
+        INamedTypeSymbol? frameType = host.Type("T:Rhino.Geometry.Plane");
+        ImmutableArray<ISymbol> reframing = host.Members("M:Rhino.Geometry.Plane.Transform(Rhino.Geometry.Transform)");
+        ImmutableArray<ISymbol> mirrors = host.Members("O:Rhino.Geometry.Transform.Mirror");
+        ImmutableArray<ISymbol> distance = host.Members("M:Rhino.Geometry.Point3d.DistanceTo(Rhino.Geometry.Point3d)");
+        ImmutableArray<ISymbol> placing = host.Members("M:Rhino.Geometry.Point3d.Transform(Rhino.Geometry.Transform)");
+        ImmutableArray<INamedTypeSymbol> rigid = [
+            .. host.Members("T:Rhino.Geometry.Curve", "T:Rhino.Geometry.ArcCurve", "T:Rhino.Geometry.PolyCurve", "T:Rhino.Geometry.Surface", "T:Rhino.Geometry.RevSurface")
+                .OfType<INamedTypeSymbol>(),
+        ];
+        ImmutableArray<ISymbol> flattening = host.Members(
+            "O:Rhino.Geometry.Transform.Shear", "O:Rhino.Geometry.Transform.PlanarProjection", "O:Rhino.Geometry.Transform.ProjectAlong");
+        ImmutableArray<ISymbol> scaling = host.Members("M:Rhino.Geometry.Transform.Scale(Rhino.Geometry.Plane,System.Double,System.Double,System.Double)");
+        ImmutableArray<ISymbol> deformable = host.Members("M:Rhino.Geometry.GeometryBase.MakeDeformable", "P:Rhino.Geometry.GeometryBase.IsDeformable");
+        ImmutableArray<ISymbol> grouped = host.Members("M:Rhino.DocObjects.Tables.ViewUserInterfaceTable.RemoveByGroupId(System.Guid)");
+        ImmutableArray<ISymbol> unique = host.Members($"M:{typeof(Guid).FullName}.{nameof(Guid.NewGuid)}");
+        IFieldSymbol? missing = host.Members("F:Grasshopper2.Parameters.Requirement.MayBeMissing").OfType<IFieldSymbol>().SingleOrDefault();
+        ImmutableArray<ISymbol> indexed = host.Members("P:Grasshopper2.Components.InputAdder.Item(System.Int32)");
+        ImmutableArray<ISymbol> hidden = [
+            .. host.Type("T:Grasshopper2.Components.ModularInputAdder")?.GetMembers().Where(static member
+                => member is IMethodSymbol && member.Name.StartsWith("AddHidden", StringComparison.Ordinal)) ?? [],
+        ];
+
+        static ImmutableArray<IArgumentOperation> Given(IOperation found)
+            => found switch {
+                IInvocationOperation call => call.Arguments,
+                IObjectCreationOperation creation => creation.Arguments,
+                _ => [],
+            };
+
+        (IOperation Xform, IOperation Box)? Corner(DataFlow flow, IOperation value, ISymbol? corner)
+            => flow.ReachingDefinitions(value) is [IBinaryOperation { OperatorMethod: { } product, LeftOperand: var xform, RightOperand: var point }] && Among(product, moved)
+                && flow.ReachingDefinitions(point) is [IPropertyReferenceOperation { Property: var read, Instance: { } box }] && Same(read, corner) ? (xform, box) : null;
+
+        bool Uneven(IOperation origin)
+            => Among(Target(origin), flattening)
+                || (origin is IInvocationOperation scale && Among(scale.TargetMethod, scaling)
+                    && Enumerable.Range(1, 3).Select(axis => Argument(scale, axis)?.ConstantValue).ToImmutableHashSet().Count > 1);
+
         INamedTypeSymbol? cancellation = host.Type(typeof(CancellationToken));
         bool Observed(IOperation value)
             => value switch {
@@ -120,8 +216,15 @@ public sealed class IgnoredArgumentRule() : CompilationStartAnalyzer(Descriptors
             }),
             new AnalyzerAction.MemberReference(orientation, (found, analysis) => {
                 if (found is IInvocationOperation { Instance: { } receiver } call
-                    && Stripped(receiver) is IInvocationOperation projection && Same(projection.TargetMethod, project)
-                    && Argument(projection, 1) is { } plane && Among(Target(Stripped(plane)), perpendicular))
+                    && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                    && flow.ReachingDefinitions(receiver) is { IsEmpty: false } projections
+                    && projections.All(origin => origin is IInvocationOperation projection && Same(projection.TargetMethod, project) && Argument(projection, 1) is { } plane
+                        && flow.ReachingDefinitions(plane) is { IsEmpty: false } planes && planes.All(held => Among(Target(held), perpendicular))
+                        && (Variable(Stripped(plane)) is not { } stored
+                            || References(plane, stored).All(static read => read.Parent is not (IInvocationOperation or IMemberReferenceOperation))))
+                    && flow.Before(call, held => held is IInvocationOperation { Instance: { } edited } edit
+                        && Overridden(edit.TargetMethod).Any(member => Among(member, sdk.GeometryEdits))
+                        && flow.ReachingDefinitions(edited).Any(origin => projections.Contains(origin))).Nearest.IsEmpty)
                     analysis.ReportDiagnostic(Diagnostic.Create(
                         Descriptors.IgnoredArgument, call.Syntax.GetLocation(), Label(call.TargetMethod), receiver.Syntax, "the projection plane is supplied"));
             }),
@@ -139,14 +242,6 @@ public sealed class IgnoredArgumentRule() : CompilationStartAnalyzer(Descriptors
                         select Diagnostic.Create(Descriptors.IgnoredArgument, shared.Key.Syntax.GetLocation(), Label(shared.Key.TargetMethod),
                             shared.First().Value.Syntax, "each concurrent operation has its own report storage"))
                         analysis.ReportDiagnostic(finding);
-            }),
-            new AnalyzerAction.MemberReference(inline, static (found, analysis) => {
-                if (found is IInvocationOperation call && Argument(call, call.TargetMethod.Parameters.Length - 1) is {
-                    ConstantValue: not { HasValue: true, Value: false },
-                } threaded)
-                    analysis.ReportDiagnostic(Diagnostic.Create(
-                        Descriptors.IgnoredArgument, threaded.Syntax.GetLocation(),
-                            Label(call.TargetMethod), threaded.Syntax, "the overload without inline observers is called"));
             }),
             new AnalyzerAction.MemberReference(reduction, (found, analysis) => {
                 if (found is IInvocationOperation call
@@ -190,6 +285,139 @@ public sealed class IgnoredArgumentRule() : CompilationStartAnalyzer(Descriptors
                     analysis.ReportDiagnostic(Diagnostic.Create(
                         Descriptors.IgnoredArgument, read.Syntax.GetLocation(), made.Syntax, read.Syntax,
                         operations.IsEmpty ? "the options are passed to a mesh operation with the report enabled" : $"{request.Name} = true"));
+            }),
+            new AnalyzerAction.MemberReference(removals, (found, analysis) => {
+                if (found is IInvocationOperation call && Argument(call, 0) is { } given && Root(call).Descendants().ToImmutableArray() is var body && !body.Any(Nests)
+                    && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                    && (Same(Stripped(given).Type, definition) ? given
+                        : flow.ReachingDefinitions(given) is [IPropertyReferenceOperation { Instance: { } owner } read] && Among(read.Property, position) ? owner
+                        : null) is { } block
+                    && body.OfType<IInvocationOperation>().FirstOrDefault(test => Among(test.TargetMethod, placed) && (Filtered(flow, block, test)
+                        || (flow.SameOrigin(test.Instance, block, static _ => false)
+                            && flow.Guarded(call, (condition, outcome) => !outcome && Stripped(condition).Syntax == test.Syntax)))) is { } placement)
+                    analysis.ReportDiagnostic(Diagnostic.Create(
+                        Descriptors.IgnoredArgument, call.Syntax.GetLocation(), Label(call.TargetMethod), placement.Syntax, "`InUse(2)` is also false"));
+            }),
+            new AnalyzerAction.MemberReference([.. prerequisites.Keys], (found, analysis) => {
+                if (found is IInvocationOperation { Instance: { } brep } call && prerequisites.TryGetValue(Declaration(call.TargetMethod), out ISymbol? needed)
+                    && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                    && Root(call).Descendants().OfType<IInvocationOperation>()
+                        .Where(test => Same(test.TargetMethod, needed) && flow.SameOrigin(test.Instance, brep, static _ => false)).ToImmutableArray() is var tests
+                    && !tests.Any(static test => Consumer(test) is IArgumentOperation)
+                    && (!tests.IsEmpty || (flow.ReachingDefinitions(brep) is { IsEmpty: false } origins
+                        && origins.All(origin => origin is IInvocationOperation or IObjectCreationOperation
+                            && Same(Target(origin)?.ContainingAssembly, call.TargetMethod.ContainingAssembly))))
+                    && !flow.Guarded(call, (condition, outcome) => outcome && Stripped(condition) is var test && (Same(Target(test), needed) || Among(Target(test), valid))
+                        && flow.SameOrigin(test switch {
+                            IInvocationOperation check => check.Instance,
+                            IMemberReferenceOperation read => read.Instance,
+                            _ => null,
+                        }, brep, static _ => false)))
+                    analysis.ReportDiagnostic(Diagnostic.Create(
+                        Descriptors.IgnoredArgument, call.Syntax.GetLocation(), Label(call.TargetMethod), brep.Syntax, $"`{needed.Name}` returned true"));
+            }),
+            new AnalyzerAction.MemberReference(host.Members("O:Rhino.Geometry.Brep.CreateVariationalPatch"), (found, analysis) => {
+                if (found is IInvocationOperation call && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow)
+                    foreach (IOperation continuity in
+                        from inner in call.Arguments
+                            .Where(argument => argument.Parameter?.Type is INamedTypeSymbol { TypeArguments: [var item] } && Same(item, constraint))
+                            .OrderBy(static argument => argument.Parameter?.Ordinal).Skip(1)
+                        from source in flow.ReachingDefinitions(inner.Value)
+                        from element in source switch {
+                            ICollectionExpressionOperation list => list.Elements,
+                            IArrayCreationOperation { Initializer.ElementValues: var values } => values,
+                            _ => [],
+                        }
+                        from argument in (Stripped(element) as IObjectCreationOperation)?.Arguments ?? []
+                        where Among(Target(Stripped(argument.Value)), directed)
+                        select argument.Value)
+                        analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.IgnoredArgument, continuity.Syntax.GetLocation(), Label(call.TargetMethod),
+                            continuity.Syntax, "the curve is an edge constraint. Internal curves constrain position"));
+            }),
+            new AnalyzerAction.MemberReference([.. setters, .. host.Members("O:Rhino.Render.RenderContent.SetExtraRequirementParameter")], (found, analysis) => {
+                if (found is IInvocationOperation { Instance: { } content } call
+                    && !Bases(content.Type).SelectMany(static type => type.GetMembers()).Any(member => member.IsOverride && Overridden(member).Any(held => Among(held, setters)))
+                    && call.Arguments.FirstOrDefault(static argument => argument.Parameter?.Type.SpecialType is SpecialType.System_Object)?.Value is { } value
+                    && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(value) is { IsEmpty: false } origins
+                    && origins.All(static origin => origin.Type is { IsValueType: true } or { SpecialType: SpecialType.System_String }))
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.IgnoredArgument, call.Syntax.GetLocation(), Label(call.TargetMethod), value.Syntax,
+                        "a render parameter reader returned the value, as the base member ignores every other type"));
+            }),
+            new AnalyzerAction.MemberReference(host.Members("M:Rhino.Geometry.BoundingBox.#ctor(Rhino.Geometry.Point3d,Rhino.Geometry.Point3d)"), (found, analysis) => {
+                if (found is IObjectCreationOperation { Arguments: [{ Value: var low }, { Value: var high }] } made
+                    && host.Flow(made, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                    && Corner(flow, low, lowest) is { } least && Corner(flow, high, highest) is { } greatest
+                    && flow.SameOrigin(least.Xform, greatest.Xform, static _ => false) && flow.SameOrigin(least.Box, greatest.Box, static _ => false)
+                    && flow.ReachingDefinitions(least.Xform).Any(origin => origin is IParameterReferenceOperation || Among(Target(origin), turning)))
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.IgnoredArgument, made.Syntax.GetLocation(), Label(made.Constructor!),
+                        low.Syntax, "the transform keeps the axes. `BoundingBox.Transform` bounds all eight corners"));
+            }),
+            new AnalyzerAction.MemberReference(
+                host.Members("O:Rhino.DocObjects.Tables.ObjectTable.AddClippingPlane", "O:Rhino.FileIO.File3dmObjectTable.AddClippingPlane",
+                    "O:Rhino.Geometry.HiddenLineDrawingParameters.AddClippingPlane", "M:Rhino.Geometry.ClippingPlaneSurface.#ctor(Rhino.Geometry.Plane)"), (found, analysis) => {
+                if (Given(found).FirstOrDefault(argument => Same(argument.Parameter?.Type, frameType))?.Value is { } clip && Variable(Stripped(clip)) is { } frame
+                    && host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                    && flow.Before(found, held => Assigned(held).Contains(frame, SymbolEqualityComparer.Default) || held switch {
+                        IInvocationOperation { Instance: { } edited } => Same(Variable(Stripped(edited)), frame),
+                        ISimpleAssignmentOperation { Target: IMemberReferenceOperation { Instance: { } edited } } => Same(Variable(Stripped(edited)), frame),
+                        _ => false,
+                    }).Nearest is { IsEmpty: false } edits
+                    && edits.All(edit => edit is IInvocationOperation move && Among(move.TargetMethod, reframing) && Argument(move, 0) is { } xform
+                        && flow.ReachingDefinitions(xform) is { IsEmpty: false } origins && origins.All(origin => Among(Target(origin), mirrors))))
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.IgnoredArgument, clip.Syntax.GetLocation(), Label(Target(found)!), clip.Syntax,
+                        "the mirrored plane is flipped, as `Plane.Transform` rebuilds its normal from the mirrored axes"));
+            }),
+            new AnalyzerAction.MemberReference(host.Members("M:Rhino.UI.RotationGripUserInterfaceObject.#ctor(Rhino.Geometry.Plane,System.Double)"), (found, analysis) => {
+                if (Given(found).FirstOrDefault(static argument => argument.Parameter?.Ordinal is 1)?.Value is { } radius
+                    && host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                    && flow.ReachingDefinitions(radius).OfType<IInvocationOperation>().Any(origin => Among(origin.TargetMethod, distance)
+                        && new[] { origin.Instance, Argument(origin, 0) }.OfType<IOperation>().All(end => flow.ReachingDefinitions(end).All(static point => point is not IBinaryOperation)
+                            && flow.Before(origin, held => held is IInvocationOperation { Instance: { } placed } step && Among(step.TargetMethod, placing)
+                                && Same(Variable(Stripped(placed)), Variable(Stripped(end)))).Nearest.IsEmpty)))
+                    analysis.ReportDiagnostic(Diagnostic.Create(
+                        Descriptors.IgnoredArgument, radius.Syntax.GetLocation(), Label(Target(found)!), radius.Syntax, "the distance is in pixels"));
+            }),
+            new AnalyzerAction.MemberReference(host.Members("M:Rhino.Geometry.GeometryBase.Transform(Rhino.Geometry.Transform)"), (found, analysis) => {
+                if (found is IInvocationOperation { Instance: { } shape } call && Among(Stripped(shape).Type, rigid) && Argument(call, 0) is { } xform
+                    && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                    && flow.ReachingDefinitions(xform) is { IsEmpty: false } origins && origins.All(Uneven)
+                    && flow.ReachingDefinitions(shape).All(origin => Among(origin.Type, rigid))
+                    && flow.Before(call, held => Among(Target(held), deformable) && flow.SameOrigin(held switch {
+                        IInvocationOperation convert => convert.Instance,
+                        IMemberReferenceOperation read => read.Instance,
+                        _ => null,
+                    }, shape, static _ => false)).Nearest.IsEmpty)
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.IgnoredArgument, call.Syntax.GetLocation(), Label(call.TargetMethod), xform.Syntax,
+                        "the geometry is deformable. An arc or a revolution needs its NURBS form"));
+            }),
+            new AnalyzerAction.MemberReference(hidden, (found, analysis) => {
+                if (missing is not null && found is IInvocationOperation call && Discarded(call)
+                    && call.Arguments.FirstOrDefault(argument => Same(argument.Parameter?.Type, missing.ContainingType)) is { Value.ConstantValue: { HasValue: true, Value: var stated } }
+                    && !Equals(stated, missing.ConstantValue) && !Root(call).Descendants().Any(held => Among(Target(held), indexed)))
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.IgnoredArgument, call.Syntax.GetLocation(), Label(call.TargetMethod),
+                        (Argument(call, 0) ?? call).Syntax, "the returned parameter is given a value, as an empty required input stops the component from running"));
+            }),
+            new AnalyzerAction.SymbolStart(scope => {
+                if (grouped.IsEmpty || scope.Symbol is not INamedTypeSymbol owner) return;
+
+                ConcurrentBag<IFieldReferenceOperation> reads = [];
+                scope.RegisterOperationAction(analysis => {
+                    if (analysis.Operation is IFieldReferenceOperation { Field: { DeclaredAccessibility: Accessibility.Private, Type: var type } field } read
+                        && Same(field.ContainingType, owner) && Same(type, unique.FirstOrDefault()?.ContainingType))
+                        reads.Add(read);
+                }, OperationKind.FieldReference);
+                scope.RegisterSymbolEndAction(end => {
+                    foreach (Diagnostic finding in
+                        from row in reads.ToLookup(static ISymbol (read) => Declaration(read.Field), SymbolEqualityComparer.Default)
+                        where row.All(read => read.Parent is IArgumentOperation { Parent: IInvocationOperation removal } && Among(removal.TargetMethod, grouped))
+                            && row.Key.DeclaringSyntaxReferences is [var declared]
+                            && declared.GetSyntax(end.CancellationToken) is VariableDeclaratorSyntax { Initializer.Value: var initial }
+                            && host.Operation(initial, end.CancellationToken) is IInvocationOperation made && Among(made.TargetMethod, unique)
+                        from read in row
+                        select Diagnostic.Create(Descriptors.IgnoredArgument, read.Syntax.GetLocation(), Label(grouped[0]), read.Syntax,
+                            "an item was added with that group, as `Add` without one stores an empty identifier"))
+                        end.ReportDiagnostic(finding);
+                });
             }),
         ];
     }

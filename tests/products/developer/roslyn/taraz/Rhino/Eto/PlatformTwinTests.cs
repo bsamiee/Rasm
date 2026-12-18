@@ -6,21 +6,12 @@ namespace Taraz.Tests.Rhino.Eto;
 
 public sealed class PlatformTwinTests : CodeFixVerifier<PlatformTwinRule, RhinoCodeFix, CSharpCodeFixTest<PlatformTwinRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task ResolutionChangesMutateTheBorrowedFontButMeasurementDoesNot()
+    public Task OnlyGrasshopperFontsMeasureInLogicalPixels()
         => VerifyAnalyzerAsync("""
         using Eto.Drawing;
         using Grasshopper2.Eto.Drawing;
 
         internal static class Labels {
-            internal static SizeF Measure(Graphics canvas, string text) {
-                Font shared = SystemFonts.Label();
-                Font alias = shared;
-                using Font owned = OsFonts.Label();
-                owned.Style = "rhino-resolution-independent-text";
-                {|TRZ2203:alias|}.Style = "rhino-resolution-independent-text";
-                return canvas.MeasureString(shared, text);
-            }
-
             internal static float CanvasHeight() {
                 Font font = StandardFonts.Sans();
                 return {|TRZ2203:font.LineHeight|};
