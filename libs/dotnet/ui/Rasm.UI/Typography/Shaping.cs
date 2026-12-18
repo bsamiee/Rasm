@@ -71,7 +71,7 @@ public sealed class Shaping : IDisposable {
 
     // --- [TYPEFACES]
 
-    internal Option<SKTypeface> Matching(string family, SKFontStyleWeight weight, SKFontStyleWidth width, SKFontStyleSlant slant) {
+    internal Option<SKTypeface> Matching(string family, SKFontStyleWeight weight, SKFontStyleWidth width, SKFontStyleSlant slant, bool fallback = false) {
         return Optional(_embedded
                 .Filter(face => string.Equals(face.FamilyName, family, StringComparison.OrdinalIgnoreCase))
                 .MinBy(face => (face.IsItalic != (slant is not SKFontStyleSlant.Upright), Math.Abs(face.FontWeight - (int)weight), Math.Abs(face.FontWidth - (int)width))))
@@ -79,7 +79,8 @@ public sealed class Shaping : IDisposable {
 
         Option<SKTypeface> Matched() {
             using SKFontStyle style = new(weight, width, slant);
-            return Optional(SKFontManager.Default.MatchFamily(family, style));
+            return Optional(SKFontManager.Default.MatchFamily(family, style))
+                || (fallback ? Optional(SKFontManager.Default.MatchFamily(null, style)) : None);
         }
     }
 
@@ -128,7 +129,7 @@ public sealed class Shaping : IDisposable {
             TextStyle stated = (TextStyle)style;
             return stated.Fallback.IfNone(() => _mapped.GetOrAdd((stated.FontFamily, stated.FontWeight, stated.FontWidth, stated.FontItalic),
                 static (key, owner) => new Lazy<SKTypeface>(() =>
-                    owner.Matching(key.Family, (SKFontStyleWeight)key.Weight, key.Width, Slant(key.Italic)).IfNone(() => SKTypeface.Default)),
+                    owner.Matching(key.Family, (SKFontStyleWeight)key.Weight, key.Width, Slant(key.Italic), fallback: true).IfNone(() => SKTypeface.Default)),
                 shaping).Value);
         }
     }
