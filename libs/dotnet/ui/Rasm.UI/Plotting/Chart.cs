@@ -137,7 +137,7 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
     public Stacking Stacking { get; init; } = Stacking.Overlap;
     public Option<ColorAxis> Color { get; init; }
     public bool ShowLegend { get; init; } = true;
-    public UnitPoint LegendAlign { get; init; } = new(Fraction.MaxValue, Fraction.MinValue);
+    public UnitPoint LegendAlign { get; init; } = UnitPoint.TopTrailing;
     public Option<Brush> Brush { get; init; }
     public Option<Part> Interaction { get; init; }
     public Option<Bound<PlotPlane>> Navigation { get; init; }
@@ -171,7 +171,10 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
 
     internal static View Refused(Error error) => new Text(error.Message) { Role = TypeRole.Note, Style = Look.None with { States = [StyleState.Refused] } };
 
-    private View Charted(PlotPlane plane, Seq<Series> arranged, Legend.Swatches swatches, Context context) {
+    private View Charted(PlotPlane fitted, Seq<Series> arranged, Legend.Swatches swatches, Context context) {
+        Option<Part.Navigate> navigation = Interaction.Bind(static part => part is Part.Navigate navigable ? Some(navigable) : None)
+            || Navigation.Map(static bound => new Part.Navigate(bound));
+        PlotPlane plane = navigation.Bind(static navigable => navigable.Plane.Value).IfNone(fitted);
         Selection visible = swatches.Visible;
         string title = context.Format.Culture.TextInfo.Listed(Series.Map(static held => held.Label));
         Seq<Key> keys = arranged.Map(static held => held.Key);
@@ -186,7 +189,11 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
             .IfNone(interior)) {
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             Style = new(StyleRole.Well) { Rules = ColorAxis.Sheet(Color) },
-            Behavior = Behavior.None with { Part = drag.IsSome ? None : Interaction || Navigation.Map(static bound => (Part)new Part.Navigate(bound)) },
+            Behavior = Behavior.None with {
+                Part = drag.IsSome ? None : Interaction.Filter(static part => part is not Part.Navigate) || navigation.Map<Part>(navigable => navigable with {
+                    Plane = navigable.Plane with { Value = Some(plane), Default = navigable.Plane.Default || Some(fitted) },
+                }),
+            },
             Spoken = Accessible.Derived with { Role = AccessRole.Image, Label = title, Chart = Described(plane, arranged, title) },
             Guides = Guides.IfNone(() => plane.Dimensions.Map(static held => new Guide(held.Along))),
             Hovered = Hovered,

@@ -40,7 +40,8 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
     // --- [PLOTS]
 
     private sealed record Marked(Guide Guide, float Spacing, Seq<(float Value, LayoutNode Layout)> Labels, Option<LayoutNode> Title) {
-        internal Seq<(LayoutNode Layout, SKRect Frame, SKRect Reach)> Placements(PlotFrame frame, SKRect data, float gap) {
+        internal Seq<(LayoutNode Layout, SKRect Frame, SKRect Reach)> Placements(PlotFrame frame, float gap) {
+            SKRect data = frame.Box;
             PhysicalAxis cross = Guide.Along.Cross;
             float outward = frame.Sign(cross) * MathF.CopySign(1f, (float)Guide.Edge - (float)Fraction.Half);
             float edge = outward switch { < 0f => cross.Of(data.Location), _ => cross.End(data) };
@@ -75,19 +76,19 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
                         SKRect box = pass.Reached.Inside(held.Content);
                         PlotFrame boxed = held.Plot.Plane.In(box);
                         Seq<Marked> marked = Marks(held.Room, held.Plot.Guides, boxed, tick, overlap, pass.Earlier);
-                        Seq<(LayoutNode Layout, SKRect Frame, SKRect Reach)> placements = marked.Bind(mark => mark.Placements(boxed, box, gap)).Strict();
+                        Seq<(LayoutNode Layout, SKRect Frame, SKRect Reach)> placements = marked.Bind(mark => mark.Placements(boxed, gap)).Strict();
                         return (pass.Reached.Max(Outside(box, placements.Fold(box, static (reach, placed) => SKRect.Union(reach, placed.Reach)))),
                             marked, pass.Earlier + Pathed(placements.Map(static placed => placed.Layout)));
                     });
                 SKRect data = reached.Inside(held.Content);
                 PlotFrame frame = held.Plot.Plane.In(data);
-                Seq<View.Mark> grids = from mark in marks
+                Seq<View.Mark> grids = from rule in marks.Map(static mark => (mark.Guide.Along, mark.Spacing)).Distinct()
                                        from role in Seq(StyleRole.Grid, StyleRole.GridFine)
-                                       select new View.Mark(new Figure.Grid(mark.Guide.Along) { Major = role == StyleRole.Grid, Spacing = mark.Spacing }) { Style = new(role) };
+                                       select new View.Mark(new Figure.Grid(rule.Along) { Major = role == StyleRole.Grid, Spacing = rule.Spacing }) { Style = new(role) };
                 Seq<LayoutNode> members = Contained(held.Room, Key.Slot.Grid,
                     grids.Map((grid, index) => (Layout: Built(held.Room, Key.Slot.Grid, (uint)index, grid, earlier), Frame: data)))
                     + Layouts.Pins(held.Room, data, held.Callers.Zip(held.Plot.Views), frame.Point)
-                    + Contained(held.Room, Key.Slot.Guides, marks.Bind(mark => mark.Placements(frame, data, gap)).Map(static placed => (placed.Layout, placed.Frame)));
+                    + Contained(held.Room, Key.Slot.Guides, marks.Bind(mark => mark.Placements(frame, gap)).Map(static placed => (placed.Layout, placed.Frame)));
                 return held.Room.Layout with { Data = data, Members = members, Children = members };
             });
     }

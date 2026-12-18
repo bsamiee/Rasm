@@ -306,17 +306,22 @@ public sealed class PlottingTests(RasterFixture ui) {
 
     [Fact]
     public void DraggingAChartHandleCommitsTheEditWithoutPanningTheChart() {
-        PlotPlane plane = PlotPlane.Cartesian.Unit;
+        PlotPlane.Cartesian plane = PlotPlane.Cartesian.Unit;
+        PlotPlane.Cartesian fitted = plane with { X = new Axis.Linear(AxisRange.Validated(-1f, 1f).ThrowIfFail()) };
         Atom<Seq<Edit<UnitPoint>>> positions = Atom(Seq<Edit<UnitPoint>>());
         Atom<Seq<Edit<PlotPlane>>> navigation = Atom(Seq<Edit<PlotPlane>>());
         Chart chart = new(new Series("Reading", new Figure.Path([Vector2.Zero, Vector2.One]))) {
-            Plane = plane,
+            Plane = fitted,
             Guides = Some(Seq<Guide>()),
-            Navigation = new Bound<PlotPlane>(new Key.Ordinal(1), "Viewport", Some(plane), RasterFixture.Observe(navigation)) { Settable = true },
+            Navigation = new Bound<PlotPlane>(new Key.Ordinal(1), "Viewport", Some<PlotPlane>(plane), RasterFixture.Observe(navigation)) { Settable = true },
             Interaction = new Part.Drag<UnitPoint>(
                 new Bound<UnitPoint>(new Key.Ordinal(2), "Point", Some(UnitPoint.Center), RasterFixture.Observe(positions)) { Settable = true },
                 Grips.Point),
         };
+
+        Assert.Equal(fitted, chart.Fitted.ThrowIfFail());
+        Assert.Equal(plane, Assert.IsType<View.Plotted>(chart.Drawn(ui.Context)).Plane);
+
         Mount mounted = ui.Open(chart.Grown(), new SKSize(400f, 280f));
         SKRect handle = Assert.Single(mounted.Spoken[RasterFixture.Pane].Flattened, static node => node.Role == AccessRole.Handle).Frame;
         SKPoint from = new(handle.MidX, handle.MidY);

@@ -95,15 +95,17 @@ public sealed record Series(Key Key, string Label, Figure Figure) {
 public sealed partial class Stacking {
     public static readonly Stacking Overlap = new(static (series, _) => series);
     public static readonly Stacking Stacked = new(static (series, _) => Summed(series, static (_, _) => None));
-    public static readonly Stacking Grouped = new(static (series, plane) =>
-        series.Map(static (held, index) => (Series: held, Index: index)).Traverse(held => held.Series.Figure switch {
+    public static readonly Stacking Grouped = new(static (series, plane) => {
+        float widest = series.Choose(static held => held.Figure is Figure.Bars bars ? Some((float)bars.Width) : None).Max(0f);
+        return series.Map(static (held, index) => (Series: held, Index: index)).Traverse(held => held.Series.Figure switch {
             Figure.Bars bars => from width in Fraction.Validated((float)bars.Width / series.Count)
-                                let offset = ((held.Index + 0.5f) / series.Count - 0.5f) * (float)bars.Width * plane.Bandwidth * (float)bars.Values.Slot(bars.Domain)
+                                let offset = ((held.Index + 0.5f) / series.Count - 0.5f) * widest * plane.Bandwidth * (float)bars.Values.Slot(bars.Domain)
                                 from domain in AxisRange.Validated(bars.Domain.From + offset, bars.Domain.To + offset)
                                 select held.Series with { Figure = bars with { Domain = domain, Width = width } },
             Figure.Path or Figure.Region or Figure.Curve or Figure.Graph or Figure.Grid or Figure.Points
                 or Figure.Box or Figure.Field or Figure.Label => Fault.Of(UIReason.Range, held.Series.Key, held.Index),
-        }).As());
+        }).As();
+    });
     public static readonly Stacking Normalized = new(static (series, _) => Summed(series, static (above, below) =>
         Some<float[]>([.. above.Zip(below, static (one, two) => (one - two) switch { 0f => 1f, var total => total })])));
 
