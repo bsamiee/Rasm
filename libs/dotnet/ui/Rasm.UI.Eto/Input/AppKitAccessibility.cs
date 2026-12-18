@@ -94,7 +94,7 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
 
     private static Unit Announced(AccessibilityNotice.Announced announced, NSView pane) {
         using NSString text = new(announced.Text);
-        using NSNumber priority = NSNumber.FromInt64((long)(announced.Live.Interrupts ? NSAccessibilityPriorityLevel.High : NSAccessibilityPriorityLevel.Medium));
+        NSNumber priority = NSNumber.FromInt64((long)(announced.Live.Interrupts ? NSAccessibilityPriorityLevel.High : NSAccessibilityPriorityLevel.Medium));
         using NSDictionary details = NSDictionary.FromObjectsAndKeys([text, priority],
             [NSAccessibilityNotificationUserInfoKeys.AnnouncementKey, NSAccessibilityNotificationUserInfoKeys.PriorityKey]);
         NSAccessibility.PostNotification(Optional<NSObject>(pane.Window).IfNone(pane), NSView.AnnouncementRequestedNotification, details);

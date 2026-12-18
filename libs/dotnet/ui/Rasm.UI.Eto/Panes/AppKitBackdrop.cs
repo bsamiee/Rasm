@@ -73,7 +73,7 @@ internal sealed class AppKitBackdrop : IDisposable {
     private static Option<NSObject> Filtered(NSObject filters, string type, string input, double amount) {
         using NSString kind = new(type);
         using NSString key = new(input);
-        using NSNumber value = NSNumber.FromDouble(amount);
+        NSNumber value = NSNumber.FromDouble(amount);
         return Optional(filters.PerformSelector(s_filter, kind)).Map(filter => {
             filter.SetValueForKey(value, key);
             return filter;
