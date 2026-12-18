@@ -68,7 +68,8 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
             Arrangement.List list => Listed(Rows(), context, list),
             Arrangement.Form or Arrangement.Outline => Listed(Rows(), context, new Arrangement.List { Height = Sizing.Fill, ScrollChosenIntoView = true }),
             Arrangement.Frames frames => Frames(Rows(), context, frames),
-            Arrangement.Sheets sheets => Sheets(Rows(), context, sheets),
+            Arrangement.Sheets sheets => ProjectedCard.Fit(sheets.Aspect, sheets.Tilt, new SKSize(context.Theme.Points(sheets.Width), float.PositiveInfinity))
+                .Map(projected => Sheets(Rows(), context.Theme, sheets, projected)).IfNone(static () => new Layers()),
             Arrangement.Gallery gallery => Gallery(Rows(), context, gallery),
             Arrangement.Icons => Segmented(Rows(), static (row, _) => row.Item.Face.Icon.Map(static icon => (View)new Glyph(icon)).IfNone(() => new Text(row.Item.Face.Name))),
             Arrangement.Line or Arrangement.Sentence => Segmented(Rows(), (row, held) => Faced(context, row.Key, row.Item.Face, held, None).Stretched(PhysicalAxis.Horizontal)),
@@ -392,12 +393,8 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
         }
     }
 
-    private View Sheets(Seq<OutlineRow<(T Item, Item<T> Face)>> rows, Context context, Arrangement.Sheets sheets) {
-        SolvedTheme theme = context.Theme;
-        float width = theme.Points(sheets.Width);
-        float height = width / (float)sheets.Aspect;
-        SKRect projected = sheets.Tilt.MapRect(SKRect.Create(-width / 2f, -height / 2f, width, height));
-        float footprint = projected.Height;
+    private View Sheets(Seq<OutlineRow<(T Item, Item<T> Face)>> rows, SolvedTheme theme, Arrangement.Sheets sheets, ProjectedCard projected) {
+        float footprint = projected.Size.Height;
         float pitch = sheets.Pitch.Clamped(footprint, theme);
         float rise = sheets.Rise.Map(theme.Points).IfNone(0f);
         float beat = theme.Points(Gap.Row);
@@ -426,27 +423,21 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
             Item<T> face = row.Item.Face;
             Snapshot<T> held = Held([row.Item.Item]);
             bool open = Chosen.Bind(static chosen => chosen.Value).Map(current => current.Holds(row.Key)).IfNone(() => Opened(row.Key));
-            BoxSizing size = new(new Sizing.Fixed(sheets.Width), new Sizing.Fixed(new Metric.Points(height)));
-            float offset = Hover == Some(row.Key) ? rise : 0f;
-            Look look = new(StyleRole.Card) {
-                Transform = sheets.Tilt.PostConcat(SKMatrix.CreateTranslation(-projected.MidX, offset - projected.MidY)),
-                States = open ? [StyleState.Chosen] : [],
-            };
-            View tile = Carded(row, index, size, look);
-            View projectedTile = new Layers(tile) {
-                Align = UnitPoint.Center,
-                BoxSizing = new BoxSizing(new Sizing.Fixed(new Metric.Points(projected.Width)), new Sizing.Fixed(new Metric.Points(footprint))),
-            };
+            View tile = Carded(row, index, BoxSizing.Content, new Look(StyleRole.Card) { States = open ? [StyleState.Chosen] : [] });
+            View projectedTile = projected.Drawn(tile, lift: Hover == Some(row.Key) ? rise : 0f);
             View header = sheets.Callouts
                 ? new Flex(PhysicalAxis.Horizontal, projectedTile, rail, new Layers {
                     Style = new(face.Omitted ? StyleRole.Ring : StyleRole.Handle),
                     BoxSizing = new BoxSizing(new Sizing.Fixed(dot), new Sizing.Fixed(dot)),
                 },
                     new Flex(PhysicalAxis.Vertical, Seq(Captioned(held, face, new Text(face.Name) { Role = TypeRole.Label }))
-                        + face.Note.Map(static note => (View)new Text(note) { Role = TypeRole.Note }).ToSeq())) { Align = UnitPoint.Center }
+                        + face.Note.Map(static note => (View)new Text(note) { Role = TypeRole.Note }).ToSeq())) {
+                    Align = UnitPoint.Center,
+                    BoxSizing = projectedTile.BoxSizing with { Width = Sizing.Fill },
+                }
                 : projectedTile;
             float extent = open || index == count - 1 ? float.Max(footprint, pitch) : pitch;
-            View shown = new Layers(header) {
+            View shown = new Layers(new Layers(), header) {
                 BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new Metric.Points(extent))),
                 Align = UnitPoint.Start,
             };

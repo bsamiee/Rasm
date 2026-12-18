@@ -419,8 +419,10 @@ internal static class EffectRows {
                 RenderPicture.Frame(PictureCache.Of(room.Document), room, EffectChain.Empty, None, size))) {
                 Spoken = Accessible.Derived with { Role = AccessRole.Image, Label = render },
             };
-            return new EffectPlate(caption, picture, Enabled: true, Open: false, Near: false);
+            return new EffectPlate(caption, picture, FrameAspect(frame.Extent), Enabled: true, Open: false, Near: false);
         }).IfNone(static () => new View.Layers());
+
+    private static Factor FrameAspect(PixelExtent extent) => Factor.Clamped((float)extent.Width / extent.Height);
 
     private static Seq<Row<DarkroomState>> Rendered(DarkroomState room, CultureInfo culture)
         => [
@@ -572,10 +574,10 @@ internal static class EffectRows {
                                     }).ToSeq(),
                             ]) { Gap = Gap.Inner }.Stretched(PhysicalAxis.Horizontal),
                         ]) { Gap = Gap.Row, Align = UnitPoint.Leading }.Stretched(PhysicalAxis.Horizontal);
-                        View face = room.Picture.Frame.Map<View>(_ => new EffectPlate(caption, new Film(room, effect, near) {
+                        View face = room.Picture.Frame.Map<View>(frame => new EffectPlate(caption, new Film(room, effect, near) {
                             Key = film,
                             Spoken = Accessible.Derived with { Label = effect.Kind.Name, Role = AccessRole.Image },
-                        }, effect.On, open, near)).IfNone(caption);
+                        }, FrameAspect(frame.Extent), effect.On, open, near)).IfNone(caption);
                         return detail.Filter(_ => open).Map<View>(draw => new View.Flex(PhysicalAxis.Vertical, face, draw(effect).Stretched(PhysicalAxis.Horizontal)) {
                             Gap = Gap.Inner,
                             Style = s_openStyle,
@@ -630,6 +632,7 @@ internal static class EffectRows {
             new Key.Named(nameof(Exploded)), name, static room => Some(Visible(room.EffectiveStack).Map(static effect => Some(effect)).Add(None)))) {
                 Arrangement = Some<Arrangement>(sheets with {
                     Width = new Metric.Points(float.Min(theme.Points(sheets.Width), viewport.Width / 2f)),
+                    Aspect = snapshot.Targets.Head.Bind(static room => room.Picture.Frame).Map(static frame => FrameAspect(frame.Extent)).IfNone(sheets.Aspect),
                     Pitch = sheets.Pitch with { Max = new Metric.Points(float.Max(0f, float.Min(maximum, sheets.Pitch.Max.Map(theme.Points).IfNone(maximum)))) },
                 }),
                 Ordered = false,

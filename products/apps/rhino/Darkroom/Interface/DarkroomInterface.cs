@@ -39,9 +39,9 @@ internal static class DarkroomInterface {
     internal static Fin<Guid> IdOf(Key key) => key is Key.Named { Name: var name } && Guid.TryParseExact(name, "D", out Guid id) ? id : Fault.Of(DarkroomReason.Missing, key);
 
     internal static Arrangement.Sheets Sheets { get; } = new(
-        new SKMatrix(0.86f, -0.60f, 0f, 0.19f, 0.36f, 0f, 0f, 0f, 1f),
+        new SKMatrix(0.86f, -0.60f, 0f, 0.19f, 0.36f, 0f, 0.02f, -0.06f, 1f),
         new Metric.Points(470f),
-        Factor.Validated(470f / 320f).ThrowIfFail(),
+        Factor.Unit,
         new Limits(Some<Metric>(new Metric.Points(36f)), Some<Metric>(new Metric.Points(94f)))) {
         Callouts = true,
     };
