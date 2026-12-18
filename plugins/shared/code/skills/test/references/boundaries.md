@@ -30,6 +30,7 @@ Queries, transactions, serialization, timeouts, and error mapping against a data
 |  [07]   | Recorded traffic scrubbed of dates, request ids, and credentials       | Replay that stops matching                               |
 |  [08]   | Recorded traffic has an owner and an account per backend               | Skip flag in a harness, case committed commented out     |
 |  [09]   | Artifact that is the product (query text, bytes sent) pinned and run   | Golden text as sole assertion                            |
+|  [10]   | Start awaits the engine's own health check or reported address         | Sleep or log pattern before its first call               |
 
 ## [02]-[DOUBLES]
 

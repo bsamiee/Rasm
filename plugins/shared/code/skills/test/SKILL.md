@@ -1,6 +1,6 @@
 ---
 name: test
-description: "Use when writing, fixing, pruning, or reviewing tests in any language or choosing what to test next, covering oracles, cases, doubles, suites, and fault injection"
+description: "Use when writing, fixing, reviewing, or rebuilding tests and their infrastructure or choosing what to test next, covering oracles, cases, doubles, fixtures, suite layout, and fault injection"
 ---
 
 # [CODE_TEST]
@@ -11,10 +11,11 @@ Tests are detectors: each answers whether one behavior is correct, turns red whe
 - Use `code:benchmark` for cost claims
 
 [REFERENCES]:
-- [01]-[GENERATED](references/generated.md): Tests with generated inputs (properties, models, fuzz targets)
-- [02]-[BOUNDARIES](references/boundaries.md): Tests of code that calls a database, service, or third-party package, and every test double
-- [03]-[OUTPUTS](references/outputs.md): Snapshots, characterization of code with no specification, and end-to-end journeys
-- [04]-[EVALS](references/evals.md): Evals of components with a model inside
+- [01]-[EVALUATION](references/evaluation.md): Judging existing tests, support code, infrastructure, and test tree layout
+- [02]-[REBUILDING](references/rebuilding.md): Acting on verdicts, and refactoring tests or code they cover
+- [03]-[GENERATED](references/generated.md): Tests with generated inputs (properties, models, fuzz targets)
+- [04]-[BOUNDARIES](references/boundaries.md): Tests of code that calls a database, service, or third-party package, and every test double
+- [05]-[OUTPUTS](references/outputs.md): Snapshots, characterization, end-to-end journeys, and evals of components with a model inside
 
 ## [01]-[DETECTOR]
 
@@ -27,49 +28,19 @@ Passing tests prove only that they ran. Lines count as checked when some asserti
 |  [03]   | Signal      | Same code, same verdict, failure names its input | Verdict varies between runs, or failure hides which input broke     |
 |  [04]   | Cost        | Test runs inside edit loop                       | Suite is skipped while editing, unrelated changes force a test edit |
 
-Most junk passes on every run, so it is found by its sign:
-
-| [INDEX] | [KIND]          | [SIGN]                                                                                                      | [ACTION] |
-| :-----: | :-------------- | :---------------------------------------------------------------------------------------------------------- | :------- |
-|  [01]   | Tautological    | Expected value from code's own formula, helper, or sibling member, a result's own fields, or a run          | Replace  |
-|  [02]   | Unlabelled pin  | Value or limit recorded from a run and presented as specification                                           | Replace  |
-|  [03]   | Vacuous         | No assertion runs: empty loop, uncalled callback, unawaited promise, branch, swallowed error, shadowed name | Replace  |
-|  [04]   | Weak            | Non-null, truthy, type, length, substring, no error, or a wide range, which many wrong outputs satisfy      | Rebuild  |
-|  [05]   | Blind negative  | Any rejection passes, or predicate is false whether or not code is correct                                  | Rebuild  |
-|  [06]   | Abstaining      | Answer of unknown, unsupported, or not comparable counts as a match                                         | Rebuild  |
-|  [07]   | Unreached       | Setup never routes into the case a test's name claims                                                       | Rebuild  |
-|  [08]   | Tour            | One body calls member after member under a title joined by "and", first red hiding the rest                 | Rebuild  |
-|  [09]   | Echo            | Asserted value is one a stub was told to return, with no work by code under test in between                 | Delete   |
-|  [10]   | Change detector | Red only when a decision changes on purpose: constant, version pin, configuration text, exact wording       | Delete   |
-|  [11]   | Dependency      | Fact of a package, or presence of a local patch to it, with no decision of own code on top                  | Delete   |
-|  [12]   | Type-proven     | Fact a compiler proves: a type, an error class, an export's existence, a removed symbol's absence           | Delete   |
-|  [13]   | Ignored         | Skipped or excluded test no run executes                                                                    | Rebuild  |
-|  [14]   | Duplicate       | Red for the same breaks as another test                                                                     | Merge    |
-|  [15]   | Coupled         | Red after a correct rewrite, with return values, reachable state, outside effects, and errors unchanged     | Rebuild  |
-|  [16]   | Costly          | Real wait, wide scope, or repeated rounds where a smaller form shows the same behavior                      | Rebuild  |
-|  [17]   | Flaky           | Verdict changes between runs of unchanged code, which teaches readers to disregard red                      | Rebuild  |
-
-- Replace -> test deleted, its partition tested anew from its source, as an edited test keeps its author's case list and values
-- Rebuild -> behavior and expected value kept where their source holds them, the faulty part written again
-- Merge -> case joins the test with the stronger oracle at the lower scope
-- Delete -> test goes with no successor, a behavior own code builds on that fact being tested through own interface
-
 ## [02]-[SEQUENCE]
 
 Task decides where work enters:
 
-| [INDEX] | [TASK]                      | [ENTRY]                                                             |
-| :-----: | :-------------------------- | :------------------------------------------------------------------ |
-|  [01]   | New behavior                | Steps in order, each test before its implementation                 |
-|  [02]   | Bug fix                     | Test red on bug before any fix, kept afterward as guard             |
-|  [03]   | Existing code, source known | Steps in order, red at step 8 from a break in production            |
-|  [04]   | Existing code, no source    | Characterization before any change                                  |
-|  [05]   | Red test                    | Cause explained from source before any edit                         |
-|  [06]   | Flaky test                  | Uncontrolled input found and fixed where it enters                  |
-|  [07]   | Next test not chosen        | Worth, then steps in order for the behavior it ranks first          |
-|  [08]   | Existing suite              | Suites, every verdict applied                                       |
-|  [09]   | Review or grade             | Suites through its verdicts, each returned unapplied with its break |
-|  [10]   | Production refactor         | Refactoring                                                         |
+| [INDEX] | [TASK]                      | [ENTRY]                                                    |
+| :-----: | :-------------------------- | :--------------------------------------------------------- |
+|  [01]   | New behavior                | Steps in order, each test before its implementation        |
+|  [02]   | Bug fix                     | Test red on bug before any fix, kept afterward as guard    |
+|  [03]   | Existing code, source known | Steps in order, red at step 8 from a break in production   |
+|  [04]   | Existing code, no source    | Characterization before any change                         |
+|  [05]   | Red test                    | Cause explained from source before any edit                |
+|  [06]   | Flaky test                  | Uncontrolled input found and fixed where it enters         |
+|  [07]   | Next test not chosen        | Worth, then steps in order for the behavior it ranks first |
 
 1. Source: read specification, issue, documentation, worked example, or user's statement of behavior before reading or writing implementation
 2. Contract: state each behavior as precondition, action, and postcondition at an interface callers use, and ask the user about undecided cases
@@ -172,6 +143,8 @@ Happy path is one partition. Faults sit at limits, empty inputs, and error paths
 |  [05]   | Negative case names its rejection: error kind, message key, or branch | Deleting its guard leaves test green                   |
 |  [06]   | New code path adds rows to its behavior's table                       | Optimization merged with no row routed through it      |
 |  [07]   | Setup asserts it reached its partition                                | Empty result equals empty expectation                  |
+|  [08]   | Silence has a control: one changed input, and the event is seen       | Nothing happened, and nothing could have               |
+|  [09]   | Failure injected at each step in turn until a run completes untouched | One failure point picked by hand                       |
 
 Assert message text only when code under test owns it and users read it.
 
@@ -198,34 +171,14 @@ Assert on internals only for a property no interface exposes, in a separate file
 
 ## [07]-[STRUCTURE]
 
-Remove repetition by raising the form of a test, in table order. State mechanics once and keep every case written out with its data visible. A helper extracted to shorten a test leaves its repetition in place and moves input or expected value out of sight:
-
-| [INDEX] | [REPETITION]                   | [FORM]                                     | [CONDITION]                         |
-| :-----: | :----------------------------- | :----------------------------------------- | :---------------------------------- |
-|  [01]   | Tests alike except for data    | Table or parameterized test                | Rows share action and assertion     |
-|  [02]   | Rows following a rule          | Property                                   | One sentence states its rule        |
-|  [03]   | Construction of valid objects  | Builder with defaults                      | No default decides an outcome       |
-|  [04]   | Environment setup              | Runner's fixture, lifecycle, or fake clock | Fixture returns a value             |
-|  [05]   | Assertion lines on one concept | Domain assertion or matcher                | Message names concept or law broken |
-
+State mechanics once and keep every case written out with its data visible:
 - Split cases that differ in kind into separate tables or tests, a mode column turns into branches inside the loop
 - Read the installed runner's docs and use its parametrization, subtests, fixtures, diff matchers, and traces before writing assertions
 - Start builder defaults empty and let each test opt in to what decides its result
 
 Files follow the code they test:
 - One suite covers one module, at that module's path in the test tree and under its name
-- Suites bundling modules under a joined name split by module, which shows each module's missing cases
-- Suites outgrowing one read split by concepts their module exposes, independent subjects (rules, commands) taking a case file each
 - Shared support modules hold construction and harness alone, with expected values staying in their tests
-
-Keep a domain assertion that performs action and assertion together when every condition holds:
-- Distinguishing input and expected value are literal arguments at each call site
-- One domain assertion serves one kind of expected outcome, with no boolean or mode parameter
-- Failures are attributed to its calling test's line
-- Failure output beats a generic assertion's: a diff, a named law, or its input
-- Arguments that pass trivially are refused (one object given as each side of an equality check)
-
-Remove a domain assertion that takes a flag, reads fixture fields in place of parameters, returns a boolean, or must be opened to learn which input ran.
 
 ## [08]-[BREAKS]
 
@@ -291,50 +244,3 @@ Then: behaviors in behavior_source with no test, unspecified cases, disagreement
 - `{{TEST_COMMAND}}`: their run command, or `sender` when the sending session runs suites and applies returned breaks
 - Absent source: code with no source to copy has no independent author, and takes characterization
 - Disagreement: a returned test red against implementation is settled from its source, an edit that turns it green discards its independence
-
-## [10]-[SUITES]
-
-Existing suites are judged against their code's source, as a suite read first sets its own case list as the standard:
-1. Run: whole suite, then again in shuffled order, each red or varying test settled before any verdict rests on it
-2. Order: modules by worth, so verdicts and new tests reach costly behavior first
-3. Cases: list one module's behaviors and partitions from its source and interface before opening its tests
-4. Place: read each test to its assertion and set it beside the behavior, partition, and source of its expected value, or beside none
-5. Break: apply one break per listed partition and record which tests turn red
-6. Verdict: give each test one verdict from the table, first matching row deciding
-7. Apply: write replacements and merged rows, see each red on its break, then delete the old test
-8. Remove: delete what a deleted test alone read (fixtures, snapshots, doubles, helpers, runner settings, packages)
-9. Fill: write tests for partitions left with none, by worth
-
-| [INDEX] | [FINDING]                                                              | [VERDICT] |
-| :-----: | :--------------------------------------------------------------------- | :-------- |
-|  [01]   | No decision behind it: echo, change detector, dependency, type         | Delete    |
-|  [02]   | Expected value comes from code or a run, and its behavior has a source | Replace   |
-|  [03]   | Expected value comes from a run, and its behavior has no source        | Label     |
-|  [04]   | No break at the partition it claims turns it red                       | Replace   |
-|  [05]   | Another test holds its partition and turns red on the same breaks      | Merge     |
-|  [06]   | Independent value, with a faulty assertion, setup, scope, or input     | Rebuild   |
-|  [07]   | Partition from its source, independent value, red on its break         | Keep      |
-
-- Labelled tests carry characterization in their name until the user decides their behavior
-- Kept tests stay as written, as restyling a sound test risks its detection for no gain
-- Merges keep every partition the merged tests held, and the surviving test is the one with the stronger oracle
-- Tests of one behavior at different scopes stay when each catches a break the other misses (a rule in a unit, its connection in a journey)
-- Deletion follows evidence on that test, as age, length, or an ugly form says nothing of what it detects
-- Suites end catching every earlier break that stood for a decision, at the same or lower run time
-- Parser-based lint finds assertion-free bodies, conditional assertions, self-comparisons, focused or skipped tests, and fixed waits before any read
-
-## [11]-[REFACTORING]
-
-Each step changes either production code or tests, and the side left alone checks the side that changed:
-
-| [INDEX] | [CHANGED]       | [FIXED]         | [PROOF]                                   |
-| :-----: | :-------------- | :-------------- | :---------------------------------------- |
-|  [01]   | Production code | Tests           | Covering tests green per step             |
-|  [02]   | Tests           | Production code | Every break caught before is caught after |
-
-- Before a first production edit, apply breaks to code about to change and add a test for each break nothing catches
-- Tests red under a behavior-preserving change show changed behavior or coupling, rewrite a coupled test at an interface in its own step
-- When an interface changes on purpose, rewrite its tests for the new shape in a separate step
-- Tests rewritten under fixed code keep every partition and independent expected value they held
-- Comparison proves only the breaks that were tried, choose breaks at each limit and branch a test names
-- Use `code:rebuild` for production rebuilds
