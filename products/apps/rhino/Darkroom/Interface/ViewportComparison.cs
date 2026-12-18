@@ -106,16 +106,12 @@ internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, 
     internal IO<Unit> Apply(DarkroomState room, ViewportStyleChoice choice) {
         RhinoDoc doc = room.Document;
         Option<ViewportComparison> expected = Session.IsSome ? Some(this) : room.View.ViewportComparison;
-        IO<Unit> ready = from view in DarkroomState.ViewOf(doc).Read
-                         from current in IO.lift(() => guard<Error>(view.Head.Exists(held => held.ViewportComparison == expected)
-                             && doc.Views.ActiveView?.ActiveViewportID == ViewportId, () => Errors.Cancelled).ToFin())
-                         select unit;
-        return (from before in ready
+        return (from before in Ready(exact: true)
                 from restored in when(Session.IsNone, DarkroomState.Write(doc, view => view.ViewportComparison == expected
                     ? view with { Tool = None, Preview = None } : view)).As()
                 from mode in choice.Registered(Owner)
                 from selected in Viewports.Edit(doc, new ViewportSet.One(Target), viewport =>
-                    from stillReady in ready
+                    from stillReady in Ready(exact: false)
                     from current in use(Calls.Of(() => viewport.DisplayMode)).Map(static display => display.Id).Bracket()
                     from known in IO.lift(guard<Error>(Session.IsNone || current == Current.Id, () => Errors.Cancelled).ToFin())
                     from displayed in DisplayModes.Select(viewport, mode)
@@ -124,5 +120,13 @@ internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, 
                     ? view with { ViewportComparison = None, ShowViewport = true } : view)
                 from page in ViewRows.Page(room, DarkroomInterface.Views)
                 select unit).OnMainThread | @catch(static error => error.Is(Errors.Cancelled), static _ => unitIO);
+
+        IO<Unit> Ready(bool exact)
+            => from view in DarkroomState.ViewOf(doc).Read
+               let current = view.Head.Bind(static held => held.ViewportComparison)
+               let same = exact || Session.IsNone ? current == expected : current.Exists(held => held.Session == Session
+                   && held.Page == Page && held.Current.Id == Current.Id && held.Choices.Exists(candidate => candidate.Id == choice.Id))
+               from active in IO.lift(() => guard<Error>(same && doc.Views.ActiveView?.ActiveViewportID == ViewportId, () => Errors.Cancelled).ToFin())
+               select unit;
     }
 }
