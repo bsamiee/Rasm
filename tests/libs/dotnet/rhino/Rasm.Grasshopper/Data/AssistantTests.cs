@@ -10,7 +10,7 @@ using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Data;
 
-internal sealed record Elbow(Line Lower, Line Upper) : IDefined<TypeDefinition>, IDisposable {
+internal sealed record Elbow(LineCurve First, LineCurve Second) : IDefined<TypeDefinition>, IDisposable {
     public static TypeDefinition Definition { get; } = new TypeDefinition<Elbow>(
         new(0xaa91705b, 0x52a7, 0x4990, 0xb4, 0x54, 0xc6, 0xc2, 0x21, 0x80, 0x30, 0xab)) {
         Geometry = new GeometryRole<Elbow>(
@@ -21,11 +21,11 @@ internal sealed record Elbow(Line Lower, Line Upper) : IDefined<TypeDefinition>,
         },
     };
 
-    public LineCurve First { get; } = new(Lower);
-
-    public LineCurve Second { get; } = new(Upper);
-
-    private Elbow Mapped(Func<Point3d, Point3d> map) => new(new Line(map(First.PointAtStart), map(First.PointAtEnd)), new Line(map(Second.PointAtStart), map(Second.PointAtEnd)));
+    private Elbow Mapped(Func<Point3d, Point3d> map)
+        => this with {
+            First = new LineCurve(map(First.PointAtStart), map(First.PointAtEnd)),
+            Second = new LineCurve(map(Second.PointAtStart), map(Second.PointAtEnd)),
+        };
 
     public void Dispose() {
         First.Dispose();
@@ -39,7 +39,7 @@ public sealed class AssistantTests {
     public Task MovingBothCurvesOfACopyLeavesEachOriginalEndpointInPlace()
         => RhinoHost.RunAsync(IO.lift(static () => {
             ITypeAssistant<Elbow> assistant = Assert.IsType<ITypeAssistant<Elbow>>(TypeAssistantServer.Find<Elbow>(), exactMatch: false);
-            using Elbow original = new(new Line(Point3d.Origin, new Point3d(3, 0, 0)), new Line(new Point3d(3, 0, 0), new Point3d(3, 4, 0)));
+            using Elbow original = new(new LineCurve(Point3d.Origin, new Point3d(3, 0, 0)), new LineCurve(new Point3d(3, 0, 0), new Point3d(3, 4, 0)));
             using Elbow copy = assistant.Copy(original);
             Assert.True(copy.First.Translate(0, 2, 0));
             Assert.True(copy.Second.Translate(0, 0, 5));
@@ -56,7 +56,7 @@ public sealed class AssistantTests {
             Transform turn = Transform.Rotation(Math.PI / 4, Vector3d.ZAxis, Point3d.Origin);
             ModelGrid.Size.Select(ModelGrid.Size).Sample((width, height) => {
                 Point3d bend = new(width, 0, 0);
-                using Elbow elbow = new(new Line(Point3d.Origin, bend), new Line(bend, new Point3d(width, height, 0)));
+                using Elbow elbow = new(new LineCurve(Point3d.Origin, bend), new LineCurve(bend, new Point3d(width, height, 0)));
                 using Elbow rotated = Assert.IsType<Elbow>(assistant.Transform(elbow, turn));
                 BoundingBox box = assistant.TransformBox(elbow, turn);
                 Point3d min = new(Math.Min(0, width - height) / Math.Sqrt(2), 0, 0);
@@ -76,7 +76,7 @@ public sealed class AssistantTests {
         => RhinoHost.RunAsync((
             from file in use(static () => new File3dm())
             let bend = new Point3d(3, 0, 0)
-            from elbow in use(() => new Elbow(new Line(Point3d.Origin, bend), new Line(bend, new Point3d(3, 4, 0))))
+            from elbow in use(() => new Elbow(new LineCurve(Point3d.Origin, bend), new LineCurve(bend, new Point3d(3, 4, 0))))
             from ids in new Bake("rail", Guid.NewGuid(), Garden.TreeFromList([elbow])).Into(file)
             from read in use(() => Assert.IsType<File3dm>(File3dm.FromByteArray(file.ToByteArray())))
             from observed in IO.lift(() => {

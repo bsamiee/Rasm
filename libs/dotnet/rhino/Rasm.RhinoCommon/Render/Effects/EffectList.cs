@@ -109,13 +109,26 @@ public static class EffectList {
                 Data(effects, id).Bind(data => IO.lift(() => ignore((data.On, data.Shown) = (on, shown))))),
             ListEdit.Selected { ToneMapper: var id } => Step.Write<PostEffectCollection>(effects =>
                 Data(effects, id).Bind(_ => IO.lift(() => effects.SetSelectedPostEffect(ToneMappingStage, id)))),
-            ListEdit.Ordered { Effects: var ids } => Step.Write<PostEffectCollection>(effects => IO.lift(() =>
-                Calls.Each(ids, (id, index) => Fault.Unless(effects.MovePostEffectBefore(id, Guid.Empty), RhinoReason.Declined, id, index)).Map(static _ => unit))),
+            ListEdit.Ordered { Effects: var ids } => Step.Write<PostEffectCollection>(effects => Ordered(effects, ids)),
             ListEdit.Parameter { Effect: var id, Name: var name, Value: var value } => Step.Write<PostEffectCollection>(effects =>
                 Data(effects, id).Bind(data => new ParameterOwner.Effect(data).Write(name, value))),
             ListEdit.CopiedFrom { Settings: var other } => Step.Write<PostEffectCollection>(effects =>
-                use(Calls.Of(() => other.PostEffects)).Bind(copied => IO.lift(() => effects.CopyFrom(copied))).Bracket()),
+                Collected(other, copied => IO.lift(() => effects.CopyFrom(copied)) >> OrderedLike(effects, copied))),
         };
+
+    internal static IO<Unit> OrderedLike(RenderSettings target, RenderSettings source) => Collected(source, prior => Collected(target, effects => OrderedLike(effects, prior)));
+
+    private static IO<Unit> OrderedLike(PostEffectCollection target, PostEffectCollection source)
+        => from expected in Order(source)
+           from actual in Order(target)
+           from applied in expected == actual ? IO.pure(unit) : Ordered(target, expected)
+           select unit;
+
+    private static IO<Seq<Guid>> Order(PostEffectCollection effects)
+        => Scopes.Acquired(Calls.Many(() => effects, minimum: 0)).Map(static rows => rows.Map(static row => row.Id).Strict()).Bracket();
+
+    private static IO<Unit> Ordered(PostEffectCollection effects, Seq<Guid> ids)
+        => IO.lift(() => Calls.Each(ids, (id, index) => Fault.Unless(effects.MovePostEffectBefore(id, Guid.Empty), RhinoReason.Declined, id, index)).Map(static _ => unit));
 
     private static IO<Unit> Written(EffectListSource source, EtoPostEffectCollapsibleSection host, ListEdit edit)
         => edit switch {
