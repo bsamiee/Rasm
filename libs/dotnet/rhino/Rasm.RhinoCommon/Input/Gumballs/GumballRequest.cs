@@ -226,7 +226,7 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
         };
         return objects.IsEmpty
             ? request.Ask(doc, asked, _ => answered(Move(conduit)))
-            : request.Asked(doc, asked, () => new TransformGetter(doc, (_, _) => conduit.TotalTransform),
+            : request.Asked(doc, asked, () => new TransformGetter(doc, (_, _) => ObjectTransform(conduit)),
                 (getter, release) => IO.lift(() => {
                     getter.ObjectList.DisplayFeedbackEnabled = true;
                     objects.Iter(getter.ObjectList.Add);
@@ -235,5 +235,7 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
                 (_, _) => new Route<T>(GetResult.Point, IO.lift(() => Move(conduit)).Bind(answered)));
     }
 
-    private static GumballMove Move(GumballDisplayConduit conduit) => new(conduit.TotalTransform, conduit.Gumball.Frame, Left<GumballMode, Vector3d>(conduit.PickResult.Mode));
+    private static Transform ObjectTransform(GumballDisplayConduit conduit) => conduit.InRelocate ? conduit.PreTransform : conduit.TotalTransform;
+
+    private static GumballMove Move(GumballDisplayConduit conduit) => new(ObjectTransform(conduit), conduit.Gumball.Frame, Left<GumballMode, Vector3d>(conduit.PickResult.Mode));
 }

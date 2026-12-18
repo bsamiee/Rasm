@@ -627,9 +627,10 @@ auto drag_gumball(CRhinoDoc& document, Drag_options options, CRhinoGumballFrame 
                             getter.SetDocument(document.RuntimeSerialNumber());
                             const CRhinoGet::result answer = getter.DragGumball();
                             return values::require(answer == CRhinoGet::point, gestures::refusal_of(getter.CommandResult())).transform([&conduit] {
+                                const ON_Xform& xform = conduit.m_drag_settings.m_bRelocateGumball ? conduit.PreTransform() : conduit.TotalTransform();
                                 return rhino_gumball_drag{
                                     .frame = encode(conduit.Gumball().m_frame),
-                                    .xform = std::bit_cast<rhino_xform>(conduit.GumballTransform()),
+                                    .xform = std::bit_cast<rhino_xform>(xform),
                                     .mode = conduit.m_pick_result.m_gumball_mode,
                                     .direction = -1
                                 };
