@@ -252,26 +252,29 @@ auto hover_step(const Resting& resting, const CRhinoGumballPickResult& picked, i
 
 // --- [ACTIONS]
 
+auto uvn_direction(const CRhinoGumballFrame& frame, GUMBALL_MODE mode, int extraordinary) -> std::optional<ON_3dVector> {
+    const auto spoke = [&]() -> std::optional<ON_3dVector> {
+        ON_3dVector direction;
+        return frame.TryGetUvnExtraordinaryDirection(extraordinary, direction) ? std::optional{direction} : std::nullopt;
+    };
+    const auto arrow = [&]() -> std::optional<ON_3dVector> {
+        ON_Line line;
+        return frame.TryGetUvnLine(mode, line) ? std::optional{line.Direction()} : std::nullopt;
+    };
+    return mode == gb_mode_uvn_extraordinary ? spoke() : arrow();
+}
+
 auto action_of(const CRhinoGumballFrame& frame, const CRhinoGumballPickResult& picked) -> std::optional<Action> {
     const GUMBALL_MODE mode = picked.m_gumball_mode;
     const int axis = axis_of(mode);
     const auto along = [&frame](std::same_as<int> auto... held) { return std::optional<Action>{Slide{{ON_3dVector{frame.Axis(held)}...}}}; };
-    const auto arrow = [&] {
-        ON_Line line;
-        return std::optional<Action>{Slide{{frame.TryGetUvnLine(mode, line) ? line.Direction() : ON_3dVector::ZeroVector}}};
-    };
-    const auto spoke = [&] {
-        ON_3dVector direction = ON_3dVector::ZeroVector;
-        return std::optional<Action>{Slide{{frame.TryGetUvnExtraordinaryDirection(picked.m_uvn_extraordinary_index, direction) ? direction : ON_3dVector::ZeroVector}}};
-    };
     return within(mode, gb_mode_rotatex, gb_mode_rotatez)                                                         ? std::optional<Action>{Turn{axis}}
            : within(mode, gb_mode_scalex, gb_mode_scalezx)                                                        ? std::optional<Action>{Scale{.axis = axis, .planar = mode >= gb_mode_scalexy}}
            : within(mode, gb_mode_translatex, gb_mode_translatez) || within(mode, gb_mode_extrudex, gb_mode_cutz) ? along(axis)
            : within(mode, gb_mode_translatexy, gb_mode_translatezx)                                               ? along(axis, (axis + 1) % axes)
            : mode == gb_mode_translatefree                                                                        ? along(0, 1, 2)
-           : within(mode, gb_mode_uvn_east, gb_mode_uvn_normal)                                                   ? arrow()
-           : mode == gb_mode_uvn_extraordinary                                                                    ? spoke()
-                                                                                                                  : std::nullopt;
+           : picked.IsUvnPick() ? uvn_direction(frame, mode, picked.m_uvn_extraordinary_index).transform([](const ON_3dVector& direction) static { return Action{Slide{{direction}}}; })
+                                : std::nullopt;
 }
 
 constexpr auto step_for(const Action& action, Steps steps) -> double {
@@ -837,15 +840,19 @@ namespace rhino::interactive::gestures {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto Pane::from_gumball(const CRhinoGumballFrame& base, const CRhinoGumballFrame& frame, int scale_mode, GUMBALL_MODE mode) -> std::optional<Pane> {
-    constexpr std::array frame_axes{&ON_Plane::xaxis, &ON_Plane::yaxis, &ON_Plane::zaxis};
     const bool turned = gumball::within(mode, gb_mode_rotatex, gb_mode_rotatez);
     const bool scaled = gumball::within(mode, gb_mode_scalex, gb_mode_scalezx);
     const auto stretch = [&] {
-        const ON_3dVector& axis = base.m_plane.*frame_axes[static_cast<std::size_t>(gumball::axis_of(mode))];
+        const ON_3dVector& axis = base.Axis(gumball::axis_of(mode));
         ON_Xform xform;
         return CRhinoGumballFrame::GetXform(base, frame, scale_mode, xform) ? (xform * axis) * axis : ON_UNSET_VALUE;
     };
-    const double value = mode > gb_mode_extrudez ? base.Center().DistanceTo(frame.Center()) : scaled ? stretch() : CRhinoGumballFrame::StatusValue(base, frame, scale_mode, mode);
+    const auto distance = [&] {
+        const auto direction =
+            gumball::within(mode, gb_mode_cutx, gb_mode_cutz) ? std::optional{base.Axis(gumball::axis_of(mode))} : gumball::uvn_direction(base, mode, frame.ActiveUvnExtraordinaryDirection());
+        return direction.and_then([&](ON_3dVector axis) { return axis.Unitize() ? std::optional{(frame.Center() - base.Center()) * axis} : std::nullopt; }).value_or(ON_UNSET_VALUE);
+    };
+    const double value = scaled ? stretch() : mode > gb_mode_extrudez ? distance() : CRhinoGumballFrame::StatusValue(base, frame, scale_mode, mode);
     return ON_IsValid(value) ? std::optional{Pane{.value = turned ? ON_DegreesFromRadians(value) : value, .distance = !turned && !scaled, .drawn = false}} : std::nullopt;
 }
 

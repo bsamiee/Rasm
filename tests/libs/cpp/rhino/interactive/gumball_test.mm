@@ -111,16 +111,18 @@ TEST_CASE("Gumball scale reports a unitless ratio even when the distance moved i
     CHECK_THAT(pane->value, Catch::Matchers::WithinAbs(2.0, ON_ZERO_TOLERANCE));
 }
 
-TEST_CASE("A gumball pane reads turns in degrees, moves and cuts in distance, and nothing in an idle mode", "[rhino][gumball]") {
+TEST_CASE("A gumball pane reads turns in degrees, axis drags in signed distance, and nothing in an idle mode", "[rhino][gumball]") {
     ON::Begin();
     const auto row = GENERATE(Catch::Generators::values<Moved_frame>(
         {{.value = 7.0, .motion = ON_Xform::TranslationTransformation(ON_3dVector{7.0, 0.0, 0.0}), .mode = gb_mode_translatex, .distance = true},
             {.value = 90.0, .motion = ON_Xform::RotationTransformationFromAngleRadians(std::numbers::pi / 2.0, ON_3dVector::ZAxis, ON_3dPoint::Origin), .mode = gb_mode_rotatez},
-            {.value = 5.0, .motion = ON_Xform::TranslationTransformation(ON_3dVector{3.0, 4.0, 0.0}), .mode = gb_mode_cutx, .distance = true},
+            {.value = -3.0, .motion = ON_Xform::TranslationTransformation(ON_3dVector{-3.0, 0.0, 0.0}), .mode = gb_mode_cutx, .distance = true},
+            {.value = -4.0, .motion = ON_Xform::TranslationTransformation(ON_3dVector{4.0, 0.0, 0.0}), .mode = gb_mode_uvn_west, .distance = true},
             {.value = std::nullopt, .motion = ON_Xform::TranslationTransformation(ON_3dVector{7.0, 0.0, 0.0}), .mode = gb_mode_nothing}}));
     CAPTURE(static_cast<int>(row.mode));
     CRhinoGumballFrame base;
     REQUIRE(base.SetFromPlane(ON_Plane::World_xy));
+    REQUIRE(base.SetUvnDirections(ON_3dVector::XAxis, -ON_3dVector::XAxis, ON_3dVector::YAxis, -ON_3dVector::YAxis, ON_3dVector::ZAxis));
     auto moved = base;
     REQUIRE(moved.Transform(row.motion));
     const auto pane = Pane::from_gumball(base, moved, 0, row.mode);
