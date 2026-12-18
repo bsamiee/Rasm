@@ -43,7 +43,7 @@ const inferring = (app: Plugin['ProjectDefinition'], spec: { readonly versionAct
 
 const executing = (executor: string) => inferring({ targets: { 'check--runner': { executor, inputs: ['default'] }, 'check--shell': { executor: 'nx:run-commands', options: { command: 'true' }, inputs: ['default'] }, 'nx-release-publish': { executor, inputs: ['default'] } } });
 
-const reading = (sources: readonly string[], module = import.meta.url, environment: readonly string[] = []) =>
+const reading = (sources: readonly string[], module = import.meta.url, environment: Plugin['NodeResult']['environment'] = []) =>
     Plugin({
         name: 'reading',
         module,
@@ -204,11 +204,12 @@ describe('cached entries', () => {
     it.for([
         { case: 'a named variable changes', set: { PLUGIN_MODE: 'release' }, description: 'second' },
         { case: 'a variable of a named prefix appears', set: { PLUGIN_EXTRA_B: '2' }, description: 'second' },
+        { case: 'a case-insensitive variable appears with a different spelling', set: { Plugin_External: '1' }, description: 'second' },
         { case: 'an unnamed variable appears', set: { PLUGIN_OTHER: '1' }, description: 'first' },
     ])('answer $description after $case', async ({ set, description }, { workspace }) => {
         vi.stubEnv('PLUGIN_MODE', 'dev');
         vi.stubEnv('PLUGIN_EXTRA_A', '1');
-        const plugin = reading(['tool.lock'], import.meta.url, ['PLUGIN_MODE', 'PLUGIN_EXTRA_*']);
+        const plugin = reading(['tool.lock'], import.meta.url, ['PLUGIN_MODE', 'PLUGIN_EXTRA_*', { ignoreCase: 'PLUGIN_EXTERNAL' }]);
         await inferred(plugin, workspace.write({ 'nx.json': '{}', 'tool.lock': '1', 'read.txt': 'first' }).root, 'tool.lock');
 
         workspace.write({ 'read.txt': 'second' });

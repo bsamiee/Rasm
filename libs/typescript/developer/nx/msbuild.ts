@@ -139,7 +139,7 @@ const makeStamp =
             ]),
             installed: Array.dedupe([...identity.installed, ...installed]),
             executables: ['dotnet'],
-            environment: Array.dedupe(['DOTNET_ROOT', ...variables, ...environment]),
+            environment: [...Array.dedupe(['DOTNET_ROOT', ...environment]), ...Array.dedupe(variables.map(String.toUpperCase)).map((ignoreCase) => ({ ignoreCase }))],
         };
     };
 
