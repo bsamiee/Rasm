@@ -6,7 +6,7 @@ import { chromeExtension } from '@rasm/web-extension/vite.node';
 import { Array, Effect, Exit, FileSystem, Scope } from 'effect';
 import { build, mergeConfig } from 'vite';
 import { test } from 'vitest';
-import manifest from './drawing-tools/manifest.json' with { type: 'json' };
+import manifest from '#/drawing-tools/manifest.json' with { type: 'json' };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -25,7 +25,7 @@ const buildExtension = Effect.gen(function* () {
 });
 const launchChrome = Effect.gen(function* () {
     const path = yield* buildExtension;
-    const origin = new URL(yield* Effect.fromOption(Array.head(manifest.host_permissions))).origin;
+    const { origin } = new URL(yield* Effect.fromOption(Array.head(manifest.host_permissions)));
     const context = yield* Effect.acquireDisposable(Effect.promise(() => chromium.launchPersistentContext('', { channel: 'chromium', headless: true, locale: 'en-US', baseURL: origin, args: ['--enable-unsafe-extension-debugging'], ignoreDefaultArgs: ['--disable-extensions'] })));
     yield* Effect.promise(() => context.route(`${origin}/**`, (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Drawings</title>' })));
     yield* Effect.promise(() => context.route('**/*.svg', (route) => route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg"/>' })));

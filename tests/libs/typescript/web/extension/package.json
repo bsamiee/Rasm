@@ -4,6 +4,7 @@
     "description": "Suites of @rasm/web-extension, run in Chrome against an extension it builds",
     "type": "module",
     "imports": {
+        "#/*.json": "./*.json",
         "#/*": "./*.ts"
     },
     "devDependencies": {

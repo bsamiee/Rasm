@@ -47,7 +47,7 @@ import {
     quoteShellArg,
 } from '@nx/devkit/internal';
 import type { RawTsconfigJsonCache, walkTsconfigExtendsChain } from '@nx/js/internal';
-import { Array, Cause, Effect, Filter, Formatter, Function, Option, Order, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Effect, Filter, Formatter, Function, Match, Option, Order, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 import { isOnDaemon } from 'nx/src/daemon/is-on-daemon';
 import { findImports } from 'nx/src/native';
 import { evaluate } from '#/evaluate';
@@ -288,16 +288,15 @@ const computeStamps = Effect.fnUntraced(function* (workspaceRoot: string, entrie
     const sources = Effect.forEach(entries, ({ sources: s }) => Effect.promise(() => mem.sources.getOrInsertComputed(hashArray([...s]), () => hashWithWorkspaceContext(workspaceRoot, [...s]))), { concurrency: 'unbounded' });
     const listings = Effect.forEach(entries, ({ listings: l }) => Effect.forEach(l, (p) => Effect.promise(() => mem.listings.getOrInsertComputed(p, () => globWithWorkspaceContext(workspaceRoot, [p]))), { concurrency: 'unbounded' }), { concurrency: 'unbounded' });
     const [sourceHashes, listed, whichMod] = yield* Effect.all([sources, listings, entries.some((e) => (e.executables?.length ?? 0) > 0) ? Effect.promise(() => import('which')) : Effect.undefined], { concurrency: 'unbounded' });
-    const env = Record.toEntries(Record.filter(process.env, Predicate.isString));
+    const env = Array.sortWith(Record.toEntries(Record.filter(process.env, Predicate.isString)), ([name]) => name, Order.String);
     const names = Map.groupBy(env, ([name]) => name.toUpperCase());
     return entries.map(({ installed, environment, executables = [] }, i) => {
         const installedHash = mem.installed.getOrInsertComputed(hashArray([...installed]), () => hashObject(installed.map((at) => [at, hashFileMemo(at)])));
         const envPairs = environment.flatMap((entry): readonly (readonly [string, string | null])[] =>
-            typeof entry === 'string'
-                ? entry.endsWith('*')
-                    ? Array.sortWith(env.filter(([name]) => name.startsWith(entry.slice(0, -1))), ([name]) => name, Order.String)
-                    : [[entry, process.env[entry] ?? null]]
-                : Array.sortWith(names.get(entry.ignoreCase.toUpperCase()) ?? [], ([name]) => name, Order.String),
+            Match.value(entry).pipe(
+                Match.when(Predicate.isString, (name) => (name.endsWith('*') ? env.filter(([key]) => key.startsWith(name.slice(0, -1))) : [[name, process.env[name] ?? null] as const])),
+                Match.orElse(({ ignoreCase }) => names.get(ignoreCase.toUpperCase()) ?? []),
+            ),
         );
         const bins =
             executables.length > 0 && whichMod !== undefined ? [hashObject(executables.map((c) => [c, Option.match(Option.fromNullishOr(mem.bins.getOrInsertComputed(c, () => whichMod.default.sync(c, { nothrow: true }))), { onNone: Function.constNull, onSome: (f) => [f, hashFileMemo(f)] as const })] as const))] : [];

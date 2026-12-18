@@ -1,11 +1,17 @@
 import { createConformanceRule } from '@nx/conformance';
 import { getOutputsForTargetAndConfiguration, joinPathFragments, parseJson } from '@nx/devkit';
-import { Array, Option, Predicate, Record, Result } from 'effect';
+import { Array, Match, Option, Predicate, Record, Result } from 'effect';
 import { matchOutputPaths } from 'nx/src/native';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const exportTargets = (value: unknown): readonly string[] => (Array.isArray(value) ? value.flatMap(exportTargets) : Predicate.isReadonlyObject(value) ? Object.values(value).flatMap(exportTargets) : Predicate.isString(value) && value.startsWith('./') && !value.includes('*') ? [value] : []);
+const exportTargets = (value: unknown): readonly string[] =>
+    Match.value(value).pipe(
+        Match.when(Array.isArray, (entries) => entries.flatMap(exportTargets)),
+        Match.when(Predicate.isReadonlyObject, (entries) => Object.values(entries).flatMap(exportTargets)),
+        Match.when(Predicate.isString, (target) => (target.startsWith('./') && !target.includes('*') ? [target] : [])),
+        Match.orElse(Array.empty<string>),
+    );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
