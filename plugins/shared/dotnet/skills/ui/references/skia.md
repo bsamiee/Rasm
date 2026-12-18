@@ -247,6 +247,7 @@ Skia rasterizes glyphs and draws blobs, and a shaping engine supplies glyph ids 
 - `GetGlyphWidths` and `GetGlyphPositions` measure without shaping
 - `GetGlyphPath(glyph)` and `GetTextPath(text, positions)` return outlines for clipping, hit testing, and effects
 - `SKTextBlob.GetIntercepts(upper, lower, paint)` gives the x ranges an underline skips
+- Use `SKFontManager.MatchFamily(null, style)` when a named family is unavailable. The closest default-family match retains the style request
 - `SKFontManager.MatchCharacter(familyName, style, bcp47, character)` finds a fallback face holding one code point in one language
 - `SKTypeface.OpenStream(out ttcIndex)` hands font bytes to a shaper
 - `SKTypeface.Clone(arguments)` can return its input wrapper, which stays borrowed

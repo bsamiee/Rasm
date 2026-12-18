@@ -4,11 +4,11 @@ Covers the choice between a native and a managed route to a Rhino capability.
 
 ## [01]-[SOURCES]
 
-Facts hold for C++ SDK `9.4.26348.18001` and RhinoCommon `9.4.26348.18002`, which are one nightly, and cells read as follows:
+Read the C++ headers and RhinoCommon XML for the target build. Mac and Windows installers from one nightly can differ in the fourth version field.
 - SDK paths below use `inc/` and `openNURBS/` for headers and `lib/` for macOS link stubs
 - Header cell `GetPoint` names `rhinoSdkGetPoint.h`, spelled `RhinoSdk` in some files, and lowercase `subd` names `opennurbs_subd.h`
 - Header cells starting `RhRdk` or `IRhRdk` hold a whole file name without `.h`
-- RhinoCommon cells hold `Absent`, or the member covering part of a capability with its limit after a comma
+- RhinoCommon cells show the managed route through Rhino 9.4. `Absent` means a native route is required
 
 Rows decide a route:
 - Managed member covers the operation -> RhinoCommon
@@ -39,7 +39,7 @@ Rows decide a route:
 
 ## [03]-[GUMBALL]
 
-`rhinoSdkGumball.h` declares the native gumball, and `GumballObject` and `GumballDisplayConduit` cover part of it:
+`GumballObject` and `GumballDisplayConduit` expose managed gumball state. Native operations come from `rhinoSdkGumball.h`.
 
 | [INDEX] | [CAPABILITY]                     | [SYMBOL]                                      | [RHINOCOMMON]                  |
 | :-----: | :------------------------------- | :-------------------------------------------- | :----------------------------- |
@@ -54,6 +54,9 @@ Rows decide a route:
 |  [09]   | Base relocation                  | `RelocateBaseGumball`                         | `InRelocate`, state alone      |
 |  [10]   | Draw without a conduit           | `DrawStaticGumball`, `DrawDynamicGumball`     | Absent                         |
 |  [11]   | Whole drag in one call           | `DragGumball`                                 | Absent                         |
+
+- `RhinoObject.TryGetGumballFrameForCurrentAlignment` reads a whole-object frame. World and CPlane alignment return a frame after user relocation
+- Multi-object frames, subobject picks, and explicit alignment use native selection and viewport context
 
 ## [04]-[GRIPS_AND_CAGES]
 
@@ -207,6 +210,7 @@ Grips edit an object through its control points, and cages deform objects a cont
 |  [13]   | Combined overlays    | `CombineOverlays`          | `RenderOverlays`           | Absent                |
 |  [14]   | Session by id        | `RhRdkFindRenderSession`   | `RhRdkPlugIn`              | `FromSessionId`       |
 
+- Calculate estimates and previews from a disposable `RenderSettings.Duplicate()`. Assigning document render settings raises change events
 - `RenderWindow.Channel.GetValues` reads a rectangle into `ref float[]`. `SetValues` takes `Color4f[]` or a `PixelBuffer`
 - `RenderWindow.SaveRenderImageAs` returns a `bool`, and `RenderWindow.FromSessionId` returns a window with no session status
 - `PostEffectPipeline` exists inside a running effect alone
@@ -217,29 +221,31 @@ Grips edit an object through its control points, and cages deform objects a cont
 
 `CRhinoDoc` and its `CRhinoDocProperties` hold document state:
 
-| [INDEX] | [CAPABILITY]              | [SYMBOL]                           | [HEADER]        | [RHINOCOMMON]             |
-| :-----: | :------------------------ | :--------------------------------- | :-------------- | :------------------------ |
-|  [01]   | Snapshot saved or deleted | `SaveSnapshot`, `DeleteSnapshot`   | `DocProperties` | `SnapshotTable.Names`     |
-|  [02]   | Snapshot restored         | `RestoreSnapshot`                  | `DocProperties` | Absent                    |
-|  [03]   | Clients of a snapshot     | `SnapshotsClients`                 | `DocProperties` | Absent                    |
-|  [04]   | Camera of a snapshot      | `SnapshotsGetView`                 | `DocProperties` | Absent                    |
-|  [05]   | Snapshot thumbnail        | `SnapshotGetThumbnail`             | `DocProperties` | Absent                    |
-|  [06]   | User text of a snapshot   | `SnapshotsGetUserStrings`          | `DocProperties` | Absent                    |
-|  [07]   | State held, then restored | `SnapshotsTemporarySave`           | `DocProperties` | Absent                    |
-|  [08]   | Client data of a snapshot | `SnapshotsClientData`              | `DocProperties` | Absent                    |
-|  [09]   | Write in progress         | `WriteFileInProgress`              | `Doc`           | Absent                    |
-|  [10]   | Reason a write failed     | `WriteFailedReason`                | `FileOptions`   | Absent                    |
-|  [11]   | Path a write used         | `WriteFile`                        | `Doc`           | `WriteFile`, result alone |
-|  [12]   | Write without textures    | `SetIncludeTextures`               | `FileOptions`   | Absent                    |
-|  [13]   | Write through a temp file | `SetUseTemporaryFileAndRename`     | `FileOptions`   | Absent                    |
-|  [14]   | Write marked as autosave  | `SetIsAutosave`                    | `FileOptions`   | Absent                    |
-|  [15]   | Undo memory culled        | `CullUndoRecords`                  | `Doc`           | `ClearUndoRecords`, all   |
-|  [16]   | Layer new dimensions take | `SetUseDimensionLayer`             | `DocProperties` | Absent                    |
-|  [17]   | Missing fonts             | `DocumentMissingFontTest`          | `Doc`           | Absent                    |
-|  [18]   | Tenuous block kept        | `PromoteTenuousInstanceDefinition` | `Instance`      | `IsTenuous`, state alone  |
-|  [19]   | Look of a linked layer    | `FindReferenceFileLayer`           | `instance`      | Absent                    |
+| [INDEX] | [CAPABILITY]              | [SYMBOL]                           | [HEADER]        | [RHINOCOMMON]                                     |
+| :-----: | :------------------------ | :--------------------------------- | :-------------- | :------------------------------------------------ |
+|  [01]   | Snapshot saved or deleted | `SaveSnapshot`, `DeleteSnapshot`   | `DocProperties` | `SnapshotTable.Save`, `Delete`                    |
+|  [02]   | Snapshot restored         | `RestoreSnapshot`                  | `DocProperties` | `SnapshotTable.Restore`                           |
+|  [03]   | Clients of a snapshot     | `SnapshotsClients`                 | `DocProperties` | `SnapshotTable.RegisteredClients`, `GetClientIds` |
+|  [04]   | Camera of a snapshot      | `SnapshotsGetView`                 | `DocProperties` | Absent                                            |
+|  [05]   | Snapshot thumbnail        | `SnapshotGetThumbnail`             | `DocProperties` | `SnapshotTable.GetThumbnail`                      |
+|  [06]   | User text of a snapshot   | `SnapshotsGetUserStrings`          | `DocProperties` | `SnapshotTable.GetUserStrings`, `SetUserString`   |
+|  [07]   | State held, then restored | `SnapshotsTemporarySave`           | `DocProperties` | Absent                                            |
+|  [08]   | Client data of a snapshot | `SnapshotsClientData`              | `DocProperties` | Absent                                            |
+|  [09]   | Write in progress         | `WriteFileInProgress`              | `Doc`           | Absent                                            |
+|  [10]   | Reason a write failed     | `WriteFailedReason`                | `FileOptions`   | Absent                                            |
+|  [11]   | Path a write used         | `WriteFile`                        | `Doc`           | `WriteFile`, result alone                         |
+|  [12]   | Write without textures    | `SetIncludeTextures`               | `FileOptions`   | Absent                                            |
+|  [13]   | Write through a temp file | `SetUseTemporaryFileAndRename`     | `FileOptions`   | Absent                                            |
+|  [14]   | Write marked as autosave  | `SetIsAutosave`                    | `FileOptions`   | Absent                                            |
+|  [15]   | Undo memory culled        | `CullUndoRecords`                  | `Doc`           | `ClearUndoRecords`, all                           |
+|  [16]   | Layer new dimensions take | `SetUseDimensionLayer`             | `DocProperties` | Absent                                            |
+|  [17]   | Missing fonts             | `DocumentMissingFontTest`          | `Doc`           | Absent                                            |
+|  [18]   | Tenuous block kept        | `PromoteTenuousInstanceDefinition` | `Instance`      | `IsTenuous`, state alone                          |
+|  [19]   | Look of a linked layer    | `FindReferenceFileLayer`           | `instance`      | Absent                                            |
 
-- `File3dm.AllNamedSnapshots` edits snapshots of a file on disk, and document snapshots stay native
+- `SnapshotTable.Save` replaces a same-name snapshot and clears its user strings. Read and restore metadata when updating a snapshot in place
+- `SnapshotTable.Restore` accepts a client subset and independent switches for animation and unsaved state warnings
+- `File3dm.AllNamedSnapshots` reads and edits snapshots in a model archive
 
 ## [10]-[HISTORY]
 

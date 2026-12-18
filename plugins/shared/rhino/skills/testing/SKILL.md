@@ -179,8 +179,8 @@ Headless Rhino for Mac behaves in ways tests meet:
 
 Rhino writes settings, logs, templates, and plug-in registration under its profile, so macOS runs use a scratch home:
 - Scratch homes hold `RegInfo.json`, `License Manager`, and `keypairs` of the licensed profile, with `Library/Application Support` created first
-- `setenv` and `Environment.SetEnvironmentVariable` both set `HOME` and `CFFIXED_USER_HOME` before the resolver runs, as .NET caches its environment
-- Dump child processes inherit their parent's scratch home, and the parent deletes it
+- Set `HOME` and `CFFIXED_USER_HOME` for both managed and native code before creating `RhinoCore`
+- Keep a scratch profile and file lease through the runner's completion, then dispose both before terminating the host process
 - `cfprefsd` reads the account's real home, so `background.m` redirects Rhino's preference domains to the scratch profile
 - `background.m` prohibits activation and keeps document windows transparent and behind every window, with their display pipelines running
 - Modal prompts are refused and fail the test they appear in, while a license refresh runs its progress session with no window

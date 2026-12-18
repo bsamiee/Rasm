@@ -166,6 +166,8 @@ Input arrives as logical points, flags, and characters, with `Handled` stopping 
 - `Application.Instance.CommonModifier` is `Keys.Application` (the command key) on macOS and `Control` elsewhere, and `AlternateModifier` the other
 - `TextInput` holds composed text after keyboard layout and IME, and an editor reads `TextInput` and reserves `KeyDown` for navigation
 - `Drawable` receives keys and text only under `CanFocus = true`, which a click then focuses
+- On AppKit, convert a point to a child view's superview before calling `HitTest`. Wrapper views change that coordinate space
+- Use the pointer hit region for `AcceptsFirstMouse` when an AppKit surface accepts clicks in an inactive window
 - `Handled = true` on `KeyDown` stops the menu shortcut lookup, and a drawn view marks only keys it consumed
 - `CaptureMouse()` and `ReleaseMouseCapture()` bracket a drag, and a drag without capture loses moves outside the view
 - `Gestures` holds `MagnificationGesture`, `RotationGesture`, and `PanGesture` recognizers
