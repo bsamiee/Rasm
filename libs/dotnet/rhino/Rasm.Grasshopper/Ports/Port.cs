@@ -132,11 +132,15 @@ public sealed record Port<T> : Port where T : notnull {
         return Optional(editor).Filter(static assistant => assistant.ZupportsRoundTripping).Map(assistant => {
             TextField field = new(icon: null, Nomen, assistant.Format(current));
             Pear<T> prior = Garden.Pear(current);
-            Func<string, Result<T>> parse = memo<string, Result<T>>(text => assistant.Parse(constructor: null, text, prior));
-            field.Validator = text => parse(text).Success;
             field.TextChanged += (_, text) => {
-                Result<T> parsed = parse(text);
-                _ = Conversions.Present(parsed.Success, parsed.Value).Iter(write);
+                Result<T> parsed = assistant.Parse(constructor: null, text, prior);
+                _ = parsed switch {
+                    { Success: true, Value: var value } => fun(() => {
+                        field.ClearSquiggle();
+                        write(value);
+                    })(),
+                    _ => fun(() => field.SetSquiggle(MessageLevel.Warning, Nomen.Name, parsed.Error))(),
+                };
             };
             return (BarItem)field;
         });

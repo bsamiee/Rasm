@@ -26,7 +26,7 @@ namespace Rasm.Grasshopper.Widgets;
 internal readonly record struct WidgetAddress(int Twig, int Item);
 
 internal sealed record Instance<TState>(WidgetInstances<TState> Source, WidgetAddress At, TState State, Option<MetaData> Meta) where TState : notnull {
-    public Option<Color> Tint { get; init; }
+    public Option<DisplayRules> Rules { get; init; }
     public WidgetPresence Presence { get; init; } = WidgetPresence.Shown;
 }
 
@@ -108,8 +108,8 @@ internal sealed class WidgetInstances<TState>(
         => from open in IO.lift(() => _scope.Value.Filter(_ => owner.State.CurrentId == result.Id))
            from placed in open.Traverse(entered => Presented
                .Map(present => toSeq(result.CustomData.BagContents.OfType<Instance<TState>>())
-                   .Filter(row => ReferenceEquals(row.Source, this) && !rules.Exists(set => row.Meta.Exists(set.DoesHide)))
-                   .Map(row => present(row with { Tint = rules.Bind(set => row.Meta.Bind(meta => Conversions.Present(set.DoesTint(meta, out Color tint), tint))) }))
+                   .Filter(row => ReferenceEquals(row.Source, this))
+                   .Map(row => present(row with { Rules = rules }))
                    .Strict())
                .Bind(Placed)
                .Bind(_ => IO.lift(() => {
@@ -155,10 +155,18 @@ internal sealed class WidgetInstances<TState>(
                 && (shown.OnlySelected ? owner.Selected : owner.Display is ObjectDisplay.Visible);
             return fun((Instance<TState> row) => {
                 WidgetPresence stated = widget.Presence(row.State);
+                Option<(DisplayRules Rules, MetaData Meta)> declared =
+                    from rules in row.Rules
+                    from meta in row.Meta
+                    select (rules, meta);
+                bool hidden = declared.Exists(rule => rule.Rules.DoesHide(rule.Meta));
+                WidgetStyleSheet ink = declared.Bind(rule => Conversions.Present(rule.Rules.DoesTint(rule.Meta, out Color tint), tint))
+                    .Map(Tinted).IfNone(normal);
                 return row with {
                     Presence = stated with {
-                        Visible = stated.Visible && visible,
-                        StyleSheet = row.Tint.Map(Tinted).IfNone(normal).Combine(stated.StyleSheet).Combine(selected),
+                        Visible = stated.Visible && visible && !hidden,
+                        Enabled = stated.Enabled && !hidden,
+                        StyleSheet = ink.Combine(stated.StyleSheet).Combine(selected),
                     },
                 };
             });

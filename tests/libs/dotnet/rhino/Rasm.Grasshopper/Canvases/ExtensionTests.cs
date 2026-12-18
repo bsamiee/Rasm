@@ -1,6 +1,7 @@
 using Eto.Drawing;
 using Grasshopper2.Parameters.Special;
 using Grasshopper2.UI.Canvas;
+using Grasshopper2.UI.Flex;
 using Grasshopper2.UI.Skinning;
 using Rasm.Grasshopper.Canvases;
 using Rasm.Grasshopper.Documents;
@@ -32,18 +33,20 @@ public sealed class ExtensionTests {
             select unit).Bracket().OnMainThread);
 
     [Fact]
-    public Task AColourCycleRollsBackEarlierRestrictionsAndLeavesBothCanvasSkinsIntact()
+    public Task AColourCycleRollsBackEarlierRestrictionsAndFloatingButtonsAndLeavesBothCanvasSkinsIntact()
         => RhinoHost.RunAsync((
             from canvas in use(static () => new Canvas { WindowSelectObjects = true, WindowSelectGroups = false, WindowSelectWires = true })
             let lit = canvas.SkinLit
             let dim = canvas.SkinDim
             let focus = canvas.FocusObject
+            let floating = new CanvasExtension.Floating(nameof(CanvasExtension.Floating), new CanvasCommand(new("Inspect", "Inspect the model"), new CanvasAction.Run(static _ => unitIO)),
+                new FloatingPlacement.Corner(FloatingPosition.TopRight))
             let face = PropertyId.Lit | PropertyId.Shade | PropertyId.Apex
             let side = PropertyId.Lit | PropertyId.Shade | PropertyId.Slab
             let theme = new GrasshopperTheme("Cycle") {
                 Skin = (id, _) => id == face ? Some(Binding.Inherit(side)) : id == side ? Some(Binding.Inherit(face)) : None,
             }
-            from refused in CanvasExtension.Attach(canvas, new CanvasExtension.Denied(CanvasAllowance.SelectObject), new CanvasExtension.Styled(theme))
+            from refused in CanvasExtension.Attach(canvas, new CanvasExtension.Denied(CanvasAllowance.SelectObject), floating, new CanvasExtension.Styled(theme))
                 .Bracket().Try().Run().As()
             from observed in IO.lift(() => {
                 Assert.Equal("Lit.Shade.Slab.Normal", Expect.FailedReason(refused, RhinoReason.Invalid).Subject);
@@ -52,6 +55,7 @@ public sealed class ExtensionTests {
                 Assert.Same(focus, canvas.FocusObject);
                 Assert.True(canvas.AllowedActions.AllowObjectSelect);
                 Assert.Equal((true, false, true), (canvas.WindowSelectObjects, canvas.WindowSelectGroups, canvas.WindowSelectWires));
+                Assert.False(canvas.FloatingButtons.IsDefined(floating.Id));
             })
             select unit).Bracket().OnMainThread);
 

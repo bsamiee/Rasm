@@ -6,6 +6,7 @@ using Grasshopper2.Parameters;
 using Grasshopper2.UI;
 using Grasshopper2.UI.Canvas;
 using Grasshopper2.UI.Flex;
+using Grasshopper2.UI.Icon;
 using Grasshopper2.UI.Skinning;
 using Rasm.Grasshopper.Styling;
 using Rasm.RhinoCommon.Documents;
@@ -34,11 +35,14 @@ public sealed partial class CanvasPass {
     [UseDelegateFromConstructor]
     private partial HostEvent<CanvasPaintEventArgs> Of(Canvas canvas);
 
-    internal IO<Unit> Within(Canvas canvas, Action<CanvasPaintEventArgs, Document> paint)
-        => Of(canvas).Within(args => IO.lift(() => Optional(args.Canvas.Document).Iter(document => {
+    internal IO<Unit> Within(Canvas canvas, Action<CanvasPaintEventArgs> paint)
+        => Of(canvas).Within(args => IO.lift(() => {
             using IDisposable projection = args.Graphics.ProjectionState();
-            paint(args, document);
-        })));
+            paint(args);
+        }));
+
+    internal IO<Unit> Within(Canvas canvas, Action<CanvasPaintEventArgs, Document> paint)
+        => Within(canvas, args => Optional(args.Canvas.Document).Iter(document => paint(args, document)));
 }
 
 [SmartEnum]
@@ -64,15 +68,29 @@ public sealed partial class CanvasAllowance {
     internal partial Unit Set(CanvasActions actions, bool allowed);
 }
 
+public closed record FloatingPlacement {
+    public sealed record Corner(FloatingPosition Position) : FloatingPlacement;
+
+    public sealed record Anchor(PointF ContentPoint) : FloatingPlacement;
+}
+
 public closed record CanvasExtension {
 
     // --- [CASES]
 
     public sealed record Layer(CanvasPass Pass, Action<Canvas, Context, Skin> Paint) : CanvasExtension {
         public bool Replaces { get; init; }
+        public bool ControlSpace { get; init; }
     }
 
     public sealed record Marks(Func<IDocumentObject, Option<Action<Context, Skin>>> Mark) : CanvasExtension;
+
+    public sealed record Floating(string Id, CanvasCommand Command, FloatingPlacement Placement) : CanvasExtension {
+        public Option<Color> Colour { get; init; }
+        public Option<Color> CheckedColour { get; init; }
+        public FloatingButtonHandler? MouseDown { get; init; }
+        public FloatingButtonHandler? MouseUp { get; init; }
+    }
 
     public sealed record Highlight(Func<Seq<WireEnds>> Wires, float Glow = 4f) : CanvasExtension {
         internal IO<Unit> Paint(Canvas canvas)
@@ -116,15 +134,16 @@ public closed record CanvasExtension {
     public static IO<Unit> Attach(Canvas canvas, params Seq<CanvasExtension> extensions)
         => extensions.MapM(extension => extension switch {
             Layer layer => IO.lift(Fault.Unless(!layer.Replaces || layer.Pass.Replaceable, RhinoReason.Unsupported, layer.Pass))
-                >> layer.Pass.Within(canvas, (args, _) => {
+                >> layer.Pass.Within(canvas, args => {
                     Optional(args as CanvasBackgroundPaintEventArgs).Filter(_ => layer.Replaces).Iter(static background => background.OverrideDefaultPainting());
-                    layer.Paint(canvas, args.Graphics.ContentContext, args.Skin);
+                    layer.Paint(canvas, layer.ControlSpace ? args.Graphics.ControlContext : args.Graphics.ContentContext, args.Skin);
                 }),
             Marks marks => CanvasPass.AfterObjects.Within(canvas, (args, document) => {
                 RectangleF visible = canvas.VisibleFrame;
                 Context context = args.Graphics.ContentContext;
                 toSeq(document.Objects.Forwards).Filter(item => item.Attributes.Intersects(visible)).Choose(marks.Mark).Iter(draw => draw(context, args.Skin));
             }),
+            Floating floating => Floated(canvas, floating),
             Highlight highlight => highlight.Paint(canvas),
             Denied denied => denied.Allowances.IsEmpty ? unitIO : Restricted(canvas, toHashSet(denied.Allowances)),
             Wiring wiring =>
@@ -142,7 +161,50 @@ public closed record CanvasExtension {
             Interaction interaction => IO.lift(() => interaction.Responder(canvas)).Bind(responsive => Scopes.Acquired(
                 IO.lift(() => canvas.RegisterIResponsive(responsive)),
                 _ => IO.lift(() => canvas.UnregisterIResponsive(responsive)))),
-        }).Map(unit);
+        }).Map(unit).OnMainThread;
+
+    private static IO<Unit> Floated(Canvas canvas, Floating item)
+        => from buttons in IO.lift(() => canvas.FloatingButtons)
+           from valid in IO.lift(Fault.Unless(!string.IsNullOrWhiteSpace(item.Id)
+               && item.Command.Action is (CanvasAction.Run or CanvasAction.Edit or CanvasAction.Toggle)
+               && (item.Placement is not FloatingPlacement.Corner corner || Enum.IsDefined(corner.Position) && corner.Position is not FloatingPosition.Anchored),
+               RhinoReason.Invalid, item.Id))
+           from button in Scopes.Acquired(IO.lift(() =>
+               from unused in Fault.Unless(!buttons.IsDefined(item.Id), RhinoReason.Taken, item.Id)
+               select Added(canvas, item, buttons)),
+               held => IO.lift(() => Optional(buttons.FindByName(item.Id)).Filter(current => ReferenceEquals(current, held)).Iter(current => {
+                   current.Enabled = false;
+                   buttons.Close(item.Id);
+               })).OnMainThread)
+           from refreshed in CanvasPass.BeforeBackground.Within(canvas, _ => button.Enabled = item.Command.Available(canvas, None))
+           let normal = button.Colour
+           from checkedState in item.Command.Action is CanvasAction.Toggle toggle
+               ? toggle.State.Read.Bind(value => Painted(canvas, item, button, normal, value)
+                   >> toggle.State.Changed(active => Painted(canvas, item, button, normal, active))
+                   >> CanvasAppearance.Changed.Within(_ => toggle.State.Read.Bind(active => Painted(canvas, item, button, normal, active))))
+               : unitIO
+           select unit;
+
+    private static FloatingButton Added(Canvas canvas, Floating item, FloatingButtonCollection buttons) {
+        Response Click(FloatingButton button, MouseEventArgs _)
+            => button.Enabled && item.Command.Available(canvas, None)
+                ? item.Command.Execute(canvas, None).Return(Response.Handled)
+                : Response.Ignored;
+        string info = item.Command.Nomen.Info;
+        IIcon? icon = item.Command.Icon.ValueUnsafe();
+        Color? colour = item.Colour.ToNullable();
+        bool enabled = item.Command.Available(canvas, None);
+        _ = item.Placement switch {
+            FloatingPlacement.Corner corner => fun(() => buttons.Add(corner.Position, item.Id, info, colour, icon, Click, item.MouseDown, item.MouseUp))(),
+            FloatingPlacement.Anchor anchor => fun(() => buttons.AddAnchored(anchor.ContentPoint, item.Id, info, colour, icon, Click, item.MouseDown, item.MouseUp))(),
+        };
+        FloatingButton opened = buttons[item.Id];
+        opened.Enabled = enabled;
+        return opened;
+    }
+
+    private static IO<Unit> Painted(Canvas canvas, Floating item, FloatingButton button, Color normal, bool active)
+        => IO.lift(() => button.ModifyColour(active ? item.CheckedColour.IfNone(() => canvas.Skin.Shades[ShadeKind.NormalSelected].Apex) : normal)).OnMainThread;
 
     // --- [PERMISSIONS]
 

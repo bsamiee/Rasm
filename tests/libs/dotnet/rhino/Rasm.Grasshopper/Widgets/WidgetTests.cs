@@ -38,7 +38,7 @@ internal sealed class WidgetProbe : IDefined<ObjectDefinition> {
 public sealed class WidgetTests(Fixtures fixtures) {
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-    public async Task ADisplayRuleHidesTheWidgetByItsOwnMetadataWhenAnotherInputComesFirst() {
+    public async Task DisplayRulesHideAndRestoreAWidgetByItsOwnMetadataWhenAnotherInputComesFirst() {
         _ = await fixtures.TakeAsync(RhinoHost.Document);
         await RhinoHost.RunAsync(RhinoHost.Native(
             from graph in Definition.With<WidgetProbe>(Garden.TreeFromList([3]), Garden.TreeFromList<WidgetState>([new(7)], [new(("Hidden", true))]))
@@ -52,7 +52,12 @@ public sealed class WidgetTests(Fixtures fixtures) {
                 component.UpdateDisplay(component.State.Data, DisplayRules.Parse("hide Hidden"), environment.Token);
                 return unit;
             }))
-            from observed in IO.lift(() => Assert.False(animation.CanAnimate))
+            from restored in RhinoHost.Observed(layout, IO.lift(environment => {
+                Assert.False(animation.CanAnimate);
+                component.UpdateDisplay(component.State.Data, DisplayRules.Empty, environment.Token);
+                return unit;
+            }))
+            from observed in IO.lift(() => Assert.True(animation.CanAnimate))
             select unit));
     }
 
