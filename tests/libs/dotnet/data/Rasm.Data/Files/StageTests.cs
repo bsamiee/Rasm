@@ -211,6 +211,7 @@ public sealed class FolderStageTests(Fixtures fixtures) : StageTests {
             Assert.Empty(await recovery.Run(StagedSet.Recover("jobs", NodaTime.Duration.Zero)).RunAsync(token));
         }
 
+        Assert.False(File.Exists(Path.ChangeExtension(staged, ".lock")));
         Directory.SetLastWriteTimeUtc(staged, (cutoff + NodaTime.Duration.FromSeconds(1)).ToDateTimeUtc());
         Assert.Empty(await recovery.Run(StagedSet.Recover("jobs", age)).RunAsync(token));
         Directory.SetLastWriteTimeUtc(staged, cutoff.ToDateTimeUtc());

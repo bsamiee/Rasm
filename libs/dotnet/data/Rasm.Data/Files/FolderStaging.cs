@@ -7,9 +7,18 @@ namespace Rasm.Data.Files;
 
 internal sealed partial class FolderInterpreter {
     private sealed record StageFiles(string Key, FolderPath Folder, FilePath Manifest, FilePath Lock) {
-        internal IO<FileStream> Acquire => IO.lift(() => new FileStream(Lock, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None));
+        private static readonly FileStreamOptions s_lease = new() {
+            Mode = FileMode.OpenOrCreate,
+            Access = FileAccess.ReadWrite,
+            Share = FileShare.None,
+            Options = FileOptions.DeleteOnClose,
+        };
 
-        internal bool Exists => Directory.Exists(Folder) || File.Exists(Manifest) || File.Exists(Lock);
+        internal IO<FileStream> Acquire => IO.lift(() => new FileStream(Lock, s_lease));
+
+        internal bool HasContent => Directory.Exists(Folder) || File.Exists(Manifest);
+
+        internal bool Exists => HasContent || File.Exists(Lock);
 
         internal Instant Modified
             => Directory.Exists(Folder)
@@ -31,9 +40,13 @@ internal sealed partial class FolderInterpreter {
     private IO<Unit> Unlocked(StageFiles stage)
         => IO.lift(() => _stages.Find(stage.Lock).Iter(static gate => gate.Dispose()))
             .Bind(_ => IO.lift(() => _stages.Remove(stage.Lock)))
-            .Bind(_ => IO.lift(() => File.Delete(stage.Lock)) | @catch(FilePublication.Missing, static _ => IO.pure(unit)));
+            .Map(static _ => unit);
 
     private sealed class FolderStaging(FolderInterpreter owner) : StageBackend {
+        private const int WindowsSharingViolation = unchecked((int)0x80070020);
+        private const int DarwinWouldBlock = 35;
+        private const int LinuxWouldBlock = 11;
+
         protected override StringComparer EntryComparer => StringComparer.OrdinalIgnoreCase;
 
         protected override Fin<Seq<StageEntry>> Validate(Guid stageId, string prefix, Seq<(string RelativeName, string DestinationKey)> entries)
@@ -169,21 +182,30 @@ internal sealed partial class FolderInterpreter {
                        .Distinct()
                        .Strict())
                    | @catch(FilePublication.Missing, static _ => IO.pure(Seq<Guid>())))
-               from stale in candidates.MapM(id => Stale(prefix, id, cutoff))
-               select stale.Somes();
+               select candidates;
 
-        private IO<Option<Guid>> Stale(string prefix, Guid id, Option<Instant> cutoff)
-            => from stage in IO.lift(owner.Stage(id, prefix))
-               from ready in IO.lift(() => !owner._stages.ContainsKey(stage.Lock) && stage.Exists && cutoff.ForAll(limit => stage.Modified <= limit))
-               from available in ready ? Available(stage) : IO.pure(value: false)
-               select available ? Some(id) : Option<Guid>.None;
+        protected override IO<Option<StageManifest>> Recovering(Guid stageId, string prefix, Option<Instant> cutoff, IO<Option<StageManifest>> body)
+            => from stage in IO.lift(owner.Stage(stageId, prefix))
+               from confined in IO.lift(() => Confined(stage))
+               from recovered in FilePublication.Answered(stage.Folder, Serialized(stage.Lock.To(),
+                   from ready in IO.lift(() => !owner._stages.ContainsKey(stage.Lock) && stage.Exists && Stale(stage, cutoff))
+                   from result in ready ? Recover(stage, cutoff, body) : IO.pure(Option<StageManifest>.None)
+                   select result))
+               select recovered;
 
-        private static IO<bool> Available(StageFiles stage)
-            => IO.lift(() => File.Exists(stage.Lock)).Bind(exists => exists
-                ? use(() => new FileStream(stage.Lock, FileMode.Open, FileAccess.ReadWrite, FileShare.None)).Map(static _ => true).Bracket()
-                    | @catch(FilePublication.Missing, static _ => IO.pure(value: true))
-                    | @catch(static error => error.HasException<IOException>(), static _ => IO.pure(value: false))
-                : IO.pure(value: true));
+        private static IO<Option<StageManifest>> Recover(StageFiles stage, Option<Instant> cutoff, IO<Option<StageManifest>> body)
+            => (from lease in use(stage.Acquire).Map(Some)
+                    | @catch(static error => FilePublication.Missing(error) || Contended(error), static _ => IO.pure(Option<FileStream>.None))
+                from ready in IO.lift(() => lease.IsSome && (!stage.HasContent || Stale(stage, cutoff)))
+                from recovered in ready ? body : IO.pure(Option<StageManifest>.None)
+                select recovered).Bracket();
+
+        private static bool Stale(StageFiles stage, Option<Instant> cutoff) => cutoff.ForAll(limit => stage.Modified <= limit);
+
+        private static bool Contended(Error error)
+            => error.Exception.Exists(static thrown => thrown is IOException failure && failure.HResult == (OperatingSystem.IsWindows()
+                ? WindowsSharingViolation
+                : OperatingSystem.IsMacOS() ? DarwinWouldBlock : LinuxWouldBlock));
     }
 
     private IO<SidecarEntry> Publish(StageFiles stage, StageEntry entry, FileReceipt receipt, Option<Precondition> when)
