@@ -217,10 +217,8 @@ Remaining file kinds hold one checker each:
 ## [05]-[RUNNERS]
 
 `hk` checks the files Git reports changed, and Nx runs project targets over declared inputs and the project graph:
-- Run `hk check` or `hk fix` on changed files and `hk check --all` for a full file pass
 - Checkers reading a type program, a built dependency, a package archive, or the project graph are Nx `check` targets inside projects
 - Standalone scripts use their own language tools. Build a C# file-based app with `dotnet build <file.cs>`
-- Run `nx affected -t check` for project diagnostics or `nx check <project>` for one project
 - `hk fix` applies oxlint and Stylelint fixes to changed files before `oxfmt` and `dprint` format them
 - CI runs no check, as both runners give the same result locally
 

@@ -151,14 +151,6 @@ Nx plugins infer every target from project manifests, projects hold no `project.
 - `upgrade` moves dependency pins and lockfiles forward
 - `clean` removes declared outputs, root `rasm` clears `ARTIFACTS_DIR`, and its `cache` configuration clears `CACHE_DIR` and resets Nx
 
-For C#, `hk check` checks formatting and file rules. Run `nx check <project>` for compiler, style, and Taraz diagnostics, including unused imports and implicit locals. It shares the compilation with `nx build`. See [the .NET commands](docs/DotNet.md#05-targets) for editor-only suggestions.
-
-For C++ and Objective-C, `hk check` checks file rules and formatting, validates the clang-tidy configuration, and runs clang-tidy on standalone debugger fixtures and macOS test templates. Run `nx run rasm:configure` before selecting CMake projects on a fresh checkout. `nx check <project>` runs clang-tidy with the project's compiler flags. Metal edits and header changes reach the shader analyzer through Nx `check--metal`, which `hk check` runs over affected projects.
-
-For Rust, `hk check` runs rustfmt on selected files. `nx check <crate>` runs Clippy, Taraz through Dylint on macOS and Linux, and rustdoc for libraries and binaries. `nx run rasm:check--rust` runs Cargo Shear across the workspace. Run `nx test <suite>` for nextest and `nx test taraz_tests` for lint fixtures that deliberately trigger diagnostics.
-
-For Swift, `hk check` runs SwiftLint and swift-format on selected files. `nx run-many -p Rasm-Package -t check test` compiles the package and its suites, analyzes Metal, and runs the test plan. Use `nx affected -t build check test` to include affected apps and standalone packages.
-
 Root workspace commands:
 - `nx sync` -> updates executor schemas, plugin marketplaces, Xcode package schemes, and tsconfig `references` (never `--skip-sync`)
 - `nx conformance:check` -> checks graph and workspace rules in `tools/conformance/`
