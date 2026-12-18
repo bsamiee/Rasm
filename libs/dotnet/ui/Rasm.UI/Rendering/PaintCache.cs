@@ -1,5 +1,4 @@
 using System.Runtime.CompilerServices;
-using Rasm.UI.Editing;
 using Rasm.UI.Layout;
 using Rasm.UI.Media;
 using Rasm.UI.Plotting;
@@ -137,7 +136,7 @@ internal sealed class PaintCache : IDisposable {
     private Slot<(Stroke Stroke, SKColorF Color, float Width, uint Ordinal, float Clock, Option<SKBlender> Blend), SKPaint> Strokes { get; } = new(Release);
     private Slot<(SKPoint From, SKPoint To, float Start, float End), SKPaint> Fades { get; } = new(Release);
     private Slot<(float Alpha, Option<SKImageFilter> Filter), SKPaint> Opacities { get; } = new(Release);
-    private Slot<(Option<SKPicture> Still, SKColorF Tint), SKPaint> Tints { get; } = new(Release);
+    private Slot<SKColorF, SKPaint> Tints { get; } = new(Release);
     private Slot<(SKColorF Color, Option<SKBlender> Blend), SKPaint> Solids { get; } = new(Release);
 
     private static void Release(IDisposable held) => held.Dispose();
@@ -188,14 +187,9 @@ internal sealed class PaintCache : IDisposable {
         => Fades.GetOrAdd(fade, () => SKShader.CreateLinearGradient(fade.From, fade.To, [SKColors.Transparent, SKColors.Black, SKColors.Black, SKColors.Transparent],
             [0f, fade.Start, 1f - fade.End, 1f], SKShaderTileMode.Clamp).Using(static shader => new SKPaint { Shader = shader, BlendMode = SKBlendMode.DstIn }));
 
-    internal Option<SKPaint> Tint(LoadedMedia art, Icon.Art source, Func<Option<SKColorF>> color)
+    internal Option<SKPaint> Tint(Icon.Art source, Func<Option<SKColorF>> color)
         => source.Tinted
-            ? color().Map(tint => Tints.GetOrAdd((art.Still, tint), () => {
-                using SKColorFilter washed = tint.Tinting();
-                using SKShader? shader = art.Still.Map(static picture => picture.ToShader(SKShaderTileMode.Clamp,
-                    SKShaderTileMode.Clamp, SKFilterMode.Linear, SKMatrix.Identity, picture.CullRect)).ValueUnsafe();
-                return new SKPaint { IsAntialias = true, ColorFilter = washed, Shader = shader };
-            }))
+            ? color().Map(tint => Tints.GetOrAdd(tint, () => tint.Tinting().Using(static filter => new SKPaint { ColorFilter = filter })))
             : None;
 
     internal SKPaint Solid(SKColorF color, Option<SKBlender> blend) => Solids.GetOrAdd((color, blend), () => new SKPaint { IsAntialias = true, ColorF = color, Blender = blend.ValueUnsafe() });

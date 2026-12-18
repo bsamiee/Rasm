@@ -137,7 +137,7 @@ internal static class Marks {
     private static Unit Stamp(SKCanvas canvas, PaintPass pass, LayoutNode layout, Icon icon, SKRect box)
         => icon switch {
             Icon.Art art => pass.Cache.Art(layout, art)
-                .Iter(media => media.Draw(canvas, media.Fitted(box), pass.Cache.Tint(media, art, static () => Some((SKColorF)SKColors.White)))),
+                .Iter(media => media.Draw(canvas, media.Fitted(box), pass.Cache.Tint(art, static () => Some((SKColorF)SKColors.White)))),
             Icon.Outlined { Shape: var shape } => Outline.Keyed(pass.Cache.Outlines, OutlineKey.Glyph(shape, layout, box))
                 .Iter(outline => outline.Draw(canvas, pass.Cache.Solid(SKColors.White, None))),
         };

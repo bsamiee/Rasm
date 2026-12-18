@@ -366,7 +366,7 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
     private static Unit Glyphed(SKCanvas canvas, PaintPass pass, LayoutNode layout, PaintContext context, Icon icon)
         => icon switch {
             Icon.Art art => pass.Cache.Art(layout, art).Map(media => (Media: media, Fitted: media.Fitted(layout.ContentBox))).Iter(held => held.Media.Draw(canvas,
-                SKRect.Create(context.Pen(layout.Style).Snapped(held.Fitted.Location), held.Fitted.Size), pass.Cache.Tint(held.Media, art,
+                SKRect.Create(context.Pen(layout.Style).Snapped(held.Fitted.Location), held.Fitted.Size), pass.Cache.Tint(art,
                     () => context.Color(layout.Style.Text, layout)))),
             Icon.Outlined { Shape: var shape } => Outline.Keyed(pass.Cache.Outlines, OutlineKey.Of(shape, layout, SKRect.Create(layout.Frame.Size), 0f)).ToOption()
                 .Iter(outline => context.Color(layout.Style.Text, layout).Iter(color => outline.Draw(canvas, pass.Cache.Solid(color, layout.Style.Cascaded.Blend)))),

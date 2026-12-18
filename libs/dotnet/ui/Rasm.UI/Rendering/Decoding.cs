@@ -67,7 +67,7 @@ internal closed record LoadedMedia : IDisposable {
         SKRect bounds = Bounds;
         canvas.Concat(ImageFit.Mapping(bounds, into));
         return this switch {
-            Picture or Smil => Still.Iter(art => tint.Match(Some: washed => canvas.DrawRect(art.CullRect, washed), None: () => canvas.DrawPicture(art))),
+            Picture or Smil => Still.Iter(art => canvas.DrawPicture(art, tint.ValueUnsafe())),
             Lottie { Motion: var motion } => Played(canvas, tint, motion, bounds),
         };
     }
