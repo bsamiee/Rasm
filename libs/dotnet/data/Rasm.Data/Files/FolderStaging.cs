@@ -188,17 +188,16 @@ internal sealed partial class FolderInterpreter {
             => from stage in IO.lift(owner.Stage(stageId, prefix))
                from confined in IO.lift(() => Confined(stage))
                from recovered in FilePublication.Answered(stage.Folder, Serialized(stage.Lock.To(),
-                   from ready in IO.lift(() => !owner._stages.ContainsKey(stage.Lock) && stage.Exists && Stale(stage, cutoff))
-                   from result in ready ? Recover(stage, cutoff, body) : IO.pure(Option<StageManifest>.None)
-                   select result))
+                   IO.lift(() => !owner._stages.ContainsKey(stage.Lock) && stage.Exists && Stale(stage, cutoff))
+                       .Bind(ready => ready ? Recover(stage, cutoff, body) : IO.pure(Option<StageManifest>.None))))
                select recovered;
 
         private static IO<Option<StageManifest>> Recover(StageFiles stage, Option<Instant> cutoff, IO<Option<StageManifest>> body)
-            => (from lease in use(stage.Acquire).Map(Some)
-                    | @catch(static error => FilePublication.Missing(error) || Contended(error), static _ => IO.pure(Option<FileStream>.None))
-                from ready in IO.lift(() => lease.IsSome && (!stage.HasContent || Stale(stage, cutoff)))
-                from recovered in ready ? body : IO.pure(Option<StageManifest>.None)
-                select recovered).Bracket();
+            => (use(stage.Acquire).Map(Some)
+                | @catch(static error => FilePublication.Missing(error) || Contended(error), static _ => IO.pure(Option<FileStream>.None)))
+                .Bind(lease => IO.lift(() => lease.IsSome && (!stage.HasContent || Stale(stage, cutoff)))
+                    .Bind(ready => ready ? body : IO.pure(Option<StageManifest>.None)))
+                .Bracket();
 
         private static bool Stale(StageFiles stage, Option<Instant> cutoff) => cutoff.ForAll(limit => stage.Modified <= limit);
 

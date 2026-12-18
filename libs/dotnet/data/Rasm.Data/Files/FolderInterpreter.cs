@@ -24,17 +24,15 @@ internal sealed record Sidecar(SidecarEntry Current, Option<SidecarEntry> Prior)
         Seq<SidecarEntry> matches = Current.Cons(Prior.ToSeq()).Filter(entry => entry.ByteCount == bytes && entry.Written == written);
         return matches.IsEmpty
             ? IO.pure(Option<SidecarEntry>.None)
-            : from actual in FilePublication.Identity(path, follow: true)
-              from held in matches.Find(entry => actual.IsSome && entry.FileId == actual)
-                  .Map(IO.pure)
-                  .IfNone(() => matches.Map(static entry => entry.Digest.Kind).Distinct().FoldM(
-                      Option<SidecarEntry>.None,
-                      (found, kind) => found.IsSome
-                          ? IO.pure(found)
-                          : FolderInterpreter.Hashed(path, kind)
-                              .Map(hash => matches.Find(entry => entry.ByteCount == hash.ByteCount && entry.Digest == hash.Digest)))
-                  .As())
-              select held;
+            : FilePublication.Identity(path, follow: true).Bind(actual => matches.Find(entry => actual.IsSome && entry.FileId == actual)
+                .Match(
+                    Some: static entry => IO.pure(Some(entry)),
+                    None: () => matches.Map(static entry => entry.Digest.Kind).Distinct().FoldM(
+                        Option<SidecarEntry>.None,
+                        (found, kind) => found.IsSome
+                            ? IO.pure(found)
+                            : FolderInterpreter.Hashed(path, kind)
+                                .Map(hash => matches.Find(entry => entry.ByteCount == hash.ByteCount && entry.Digest == hash.Digest)))));
     }
 }
 
