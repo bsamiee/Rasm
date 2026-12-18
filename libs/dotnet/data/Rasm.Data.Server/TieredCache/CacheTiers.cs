@@ -22,7 +22,7 @@ namespace Rasm.Data.Server.TieredCache;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class CacheTiers : IAsyncDisposable {
+internal sealed class CacheTiers : System.IAsyncDisposable {
 
     // --- [LIFECYCLE]
 
@@ -68,11 +68,11 @@ internal sealed class CacheTiers : IAsyncDisposable {
                     TypeInfoResolverChain = { new DefaultJsonTypeInfoResolver() },
                 });
             _ = Cache
-                .SetupDistributedCache(new RedisCache(new RedisCacheOptions { ConnectionMultiplexerFactory = () => Connected(connection) }), serializer)
+                .SetupDistributedCache(new RedisCache(new RedisCacheOptions { ConnectionMultiplexerFactory = () => ConnectedAsync(connection) }), serializer)
                 .SetupDistributedLocker(new CacheLocker(connection));
         });
         _ = address.Backplane.Iter(configuration => Cache.SetupBackplane(new RedisBackplane(
-            new RedisBackplaneOptions { ConnectionMultiplexerFactory = () => Connected(Connection(configuration)) },
+            new RedisBackplaneOptions { ConnectionMultiplexerFactory = () => ConnectedAsync(Connection(configuration)) },
             loggers.CreateLogger<RedisBackplane>())));
     }
 
@@ -96,8 +96,8 @@ internal sealed class CacheTiers : IAsyncDisposable {
             Some: static held => new AsyncLazy<ValkeyConnection>(() => Task.FromResult(held), joinableTaskFactory: null),
             None: () => _connections[configuration]);
 
-    private static async Task<IConnectionMultiplexer> Connected(AsyncLazy<ValkeyConnection> connection)
-        => (await connection.GetValueAsync().ConfigureAwait(false)).Multiplexer;
+    private static async Task<IConnectionMultiplexer> ConnectedAsync(AsyncLazy<ValkeyConnection> connection)
+        => (await connection.GetValueAsync(CancellationToken.None).ConfigureAwait(false)).Multiplexer;
 
     // --- [ENTRIES]
 
