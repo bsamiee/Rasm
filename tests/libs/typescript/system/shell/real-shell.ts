@@ -1,5 +1,5 @@
 import { Invocation } from '@rasm/shell/analysis/invocation';
-import { Array, Cause, Config, Context, Effect, FileSystem, Option, Path, Redacted, Schema, String, Struct } from 'effect';
+import { Array, Cause, Config, Context, Effect, FileSystem, Function, Option, Path, Redacted, Schema, String, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner, type CommandLine } from 'effect/process';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -25,17 +25,13 @@ class RealShell extends Context.Service<RealShell>()('@rasm/test-shell/real-shel
             ([name, body]) => Effect.andThen(fs.writeFileString(path.join(bin, name), body), fs.chmod(path.join(bin, name), 0o755)),
             { concurrency: 'unbounded' },
         );
-        const writeZshenv = Effect.fnUntraced(function* (lines: string) {
-            const home = yield* fs.makeTempDirectoryScoped();
-            yield* fs.writeFileString(path.join(home, '.zshenv'), `${lines}\nPATH=${bin}\n`);
-            return home;
-        });
-        const writeStartup = Effect.fnUntraced(function* (lines: string) {
-            const file = path.join(yield* fs.makeTempDirectoryScoped(), 'startup');
-            yield* fs.writeFileString(file, lines);
+        const write = Effect.fnUntraced(function* (name: string, body: string) {
+            const file = path.join(yield* fs.makeTempDirectoryScoped(), name);
+            yield* fs.writeFileString(file, body);
             return file;
         });
-        const environment = { PATH: bin, ZDOTDIR: yield* writeZshenv(''), BASH_ENV: yield* writeStartup('') };
+        const startup = (program: string, lines: string) => (program.endsWith('zsh') ? Effect.map(write('.zshenv', `${lines}\nPATH=${bin}\n`), (file) => ({ ZDOTDIR: path.dirname(file) })) : Effect.map(write('startup', lines), (file) => ({ BASH_ENV: file })));
+        const environment = { PATH: bin, ...(yield* startup('zsh', '')), ...(yield* startup('bash', '')) };
         const locate = (program: string) =>
             Effect.findFirst(path.isAbsolute(program) ? [program] : searched.split(':').map((directory) => path.join(directory, program)), (candidate) => fs.exists(candidate)).pipe(
                 Effect.flatMap(Effect.fromOption),
@@ -65,8 +61,9 @@ class RealShell extends Context.Service<RealShell>()('@rasm/test-shell/real-shel
             locate,
             run,
             runShell: (program: string, source: string, given?: Readonly<Record<string, string>>) => Effect.flatMap(locate(program), (binary) => run([binary, '-c', source], given)),
-            writeStartup,
-            writeZshenv,
+            startup,
+            write,
+            fits,
             findUnmatched: (recorded: Effect.Success<ReturnType<typeof run>>['records'], analyzed: { readonly candidates: readonly Invocation[]; readonly leaves: readonly Invocation[]; readonly files: ReadonlyMap<string, string> }) =>
                 recorded
                     .values()
@@ -77,7 +74,8 @@ class RealShell extends Context.Service<RealShell>()('@rasm/test-shell/real-shel
                                     invocation.program._tag === 'External' &&
                                     invocation.program.name === record.program &&
                                     Invocation.Place.$match(invocation.place, { Remote: () => true, Local: ({ cwd }) => Option.isSome(cwd.text) && (covers(cwd, record.cwd) || covers(cwd, record.cwd.replace(/^\/private(?=\/(?:tmp|var)\b)/v, ''))) }) &&
-                                    argumentsMatch(invocation.words.slice(1), record.args) &&
+                                    invocation.words.every(({ node, text }) => !Option.exists(node, ({ parts: [part, ...others] }) => part?.type === 'Lit' && others.length === 0 && /^[\w\-.\/]+$/v.test(part.value) && !Option.contains(text, part.value))) &&
+                                    fits(invocation.words.slice(1), record.args) &&
                                     !Option.exists(
                                         Invocation.Stdin.$match(invocation.stdin, {
                                             Inherited: () => Option.some(''),
@@ -104,17 +102,17 @@ class RealShell extends Context.Service<RealShell>()('@rasm/test-shell/real-shel
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const covers = (field: Invocation['words'][number]['field'], value: string) => Option.getOrElse(field.matches(value), () => value.startsWith(field.prefix) && value.endsWith(field.suffix) && value.length >= field.prefix.length + field.suffix.length);
-
-const argumentsMatch = (words: Invocation['words'], args: readonly string[]): boolean =>
-    Array.match(words, {
-        onEmpty: () => args.length === 0,
-        onNonEmpty: ([word, ...rest]) =>
-            !word.node.pipe(
-                Option.flatMap(({ parts }) => Array.match(parts, { onEmpty: Option.none, onNonEmpty: ([first, ...tail]) => Option.liftPredicate(first.type === 'Lit' ? first.value : '', (text) => tail.length === 0 && /^[\w\-.\/]+$/v.test(text)) })),
-                Option.exists((text) => !Option.contains(word.text, text)),
-            ) && (word.exact ? Option.exists(Array.head(args), (arg) => covers(word.field, arg) && argumentsMatch(rest, args.slice(1))) : Array.range(0, args.length).some((count) => args.slice(0, count).every((arg) => covers(word.field, arg)) && argumentsMatch(rest, args.slice(count)))),
+const covers = (field: Invocation['words'][number]['field'], value: string) =>
+    Option.match(field.text, {
+        onSome: (text) => text === value,
+        onNone: () =>
+            value.startsWith(field.prefix) &&
+            value.endsWith(field.suffix) &&
+            value.length >= field.prefix.length + field.suffix.length &&
+            (Option.getOrElse(field.matches(value), Function.constTrue) || (Option.exists(field.matching, (matching) => matching._tag === 'Paths' && matching.unmatched === 'Kept') && field.pieces.map((piece) => (piece._tag === 'Text' || piece._tag === 'Wild' ? piece.text : '')).join('') === value)),
     });
+const fits = (words: readonly Pick<Invocation['words'][number], 'field' | 'exact'>[], args: readonly string[]): boolean =>
+    Array.match(words, { onEmpty: () => args.length === 0, onNonEmpty: ([{ field, exact }, ...rest]) => (exact ? [1] : Array.range(0, args.length)).some((count) => count <= args.length && args.slice(0, count).every((arg) => covers(field, arg)) && fits(rest, args.slice(count))) });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

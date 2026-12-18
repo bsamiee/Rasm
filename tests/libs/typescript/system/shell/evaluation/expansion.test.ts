@@ -1,34 +1,16 @@
+import { posix } from 'node:path';
 import { assert, layer } from '@effect/vitest';
 import { Shell } from '@rasm/shell/shell';
 import type { Script } from '@rasm/shell/syntax/script';
-import { Arbitrary, Array, Effect, FileSystem, Formatter, Layer, Match, Option, Path, type PlatformError, Record, Redacted, Schema, type Scope, Struct, UndefinedOr } from 'effect';
+import { Arbitrary, Array, Effect, FileSystem, Formatter, Layer, Option, Path, Record, Redacted, Schema, Struct } from 'effect';
 import { InstalledDialects } from '#/installed-dialects';
 import { RealShell } from '#/real-shell';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Expansion = ReturnType<Script['expand']>['expansion'];
-type Field = Extract<Expansion, { readonly _tag: 'Expanded' }>['fields'][number];
-type FieldShape = 'known' | 'strings' | { readonly paths: Extract<Option.Option.Value<Field['matching']>, { readonly _tag: 'Paths' }>['unmatched'] } | { readonly prefix: string; readonly suffix: string };
-type ExpansionShape = { readonly refused: Extract<Expansion, { readonly _tag: 'Refused' }>['origin']['_tag'] } | readonly FieldShape[];
-type Recorded = Effect.Success<ReturnType<RealShell['Service']['run']>>['records'][number];
-type ShellBinary = 'bash' | 'zsh' | '/bin/bash' | '/bin/sh' | 'dash';
-interface ExpansionRow {
-    readonly shell: ShellBinary;
-    readonly word: string;
-    readonly environment?: Readonly<Record<string, string>>;
-    readonly operands?: readonly string[];
-    readonly startup?: string;
-    readonly shape: ExpansionShape;
-    readonly lacking?: { readonly feature: Parameters<Script['dialect']['supports']>[0]; readonly shape: ExpansionShape; readonly exact?: boolean };
-    readonly exact: boolean;
-}
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const known: FieldShape = 'known';
-const strings: FieldShape = 'strings';
-const anyUnknown: FieldShape = { prefix: '', suffix: '' };
+const known = 'known';
+const strings = 'strings';
+const anyUnknown = { prefix: '', suffix: '' };
 const values = Arbitrary.map(Arbitrary.array(Arbitrary.schema(Schema.Literals(['a', 'b c', ' ', '*', ':', '/', '.txt', '', '\n', '-'])), { maxLength: 3 }), (parts) => parts.join(''));
 const words = Arbitrary.map(
     Arbitrary.all([
@@ -85,77 +67,63 @@ const words = Arbitrary.map(
     ]),
     ([head, rest]) => `${head}${rest.join('')}`,
 );
-const roles = {
-    Assignment: { at: () => ['x=', '; rec "$x"'] as const, shown: (field: Field) => Option.getOrThrow(field.text), real: (records: readonly Recorded[]) => records.map(({ args }) => args[0] ?? '') },
-    Heredoc: { at: () => ['rec <<EOF\n', '\nEOF\n'] as const, shown: (field: Field) => Option.getOrThrow(field.text), real: (records: readonly Recorded[]) => records.map(({ input }) => input) },
-    VerbatimHeredoc: { at: () => ["rec <<'EOF'\n", '\nEOF\n'] as const, shown: (field: Field) => Option.getOrThrow(field.text), real: (records: readonly Recorded[]) => records.map(({ input }) => input) },
-    Operand: { at: () => ['rec <<< ', ''] as const, shown: (field: Field) => Option.getOrThrow(field.text), real: (records: readonly Recorded[]) => records.map(({ input }) => input.slice(0, -1)) },
-    Pattern: { at: (subject: string) => [`case '${subject}' in `, ') rec y;; *) rec n;; esac'] as const, shown: (field: Field, subject: string) => (Option.getOrThrow(field.matches(subject)) ? 'y' : 'n'), real: (records: readonly Recorded[]) => records.map(({ args }) => args[0] ?? '') },
-    Redirect: { at: () => ['rec >', '; rec *'] as const, shown: (field: Field) => Option.getOrThrow(field.text), real: (records: readonly Recorded[]) => (records.length === 2 ? (records[1]?.args ?? []).filter((name) => name !== 'record') : []) },
-} as const;
-const startupEnvironment = {
-    bash: (realShell, lines) => Effect.map(realShell.writeStartup(lines), (BASH_ENV) => ({ BASH_ENV })),
-    '/bin/bash': (realShell, lines) => Effect.map(realShell.writeStartup(lines), (BASH_ENV) => ({ BASH_ENV })),
-    zsh: (realShell, lines) => Effect.map(realShell.writeZshenv(lines), (ZDOTDIR) => ({ ZDOTDIR })),
-    '/bin/sh': () => Effect.die('startup unsupported for /bin/sh'),
-    dash: () => Effect.die('startup unsupported for dash'),
-} as const satisfies Record<ShellBinary, (realShell: RealShell['Service'], lines: string) => Effect.Effect<Readonly<Record<string, string>>, PlatformError.PlatformError, Scope.Scope>>;
+const segment = Arbitrary.schema(Schema.Literals(['a', 'b', 'dir', '.', '..', 'a[1]', 'space name']));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const shapeOf = (expansion: Expansion): ExpansionShape =>
-    Match.valueTags(expansion, {
-        Refused: ({ origin }) => ({ refused: origin._tag }),
-        Expanded: ({ fields }) =>
-            fields.map((field): FieldShape =>
-                Option.match(field.text, {
-                    onSome: () => known,
-                    onNone: () => Option.match(field.matching, { onSome: Match.typeTags<Option.Option.Value<Field['matching']>>()({ Paths: ({ unmatched }) => ({ paths: unmatched }), Strings: () => strings }), onNone: () => ({ prefix: field.prefix, suffix: field.suffix }) }),
-                }),
-            ),
-    });
-
-const covers = (field: Field, real: string) => real.startsWith(field.prefix) && real.endsWith(field.suffix) && (Option.getOrElse(field.matches(real), () => true) || field.pieces.map((piece) => (piece._tag === 'Text' || piece._tag === 'Wild' ? piece.text : '')).join('') === real);
-
-const aligned = (fields: readonly Field[], reals: readonly string[]): boolean =>
-    Option.match(Array.head(fields), {
-        onNone: () => reals.length === 0,
-        onSome: (field) => (Option.isSome(field.text) ? reals[0] !== undefined && covers(field, reals[0]) && aligned(fields.slice(1), reals.slice(1)) : Array.range(0, reals.length).some((taken) => reals.slice(0, taken).every((real) => covers(field, real)) && aligned(fields.slice(1), reals.slice(taken)))),
-    });
-
-const fitsReal = (expansion: Expansion, records: readonly Recorded[]) =>
+const shapeOf = (expansion: ReturnType<Script['expand']>['expansion']) =>
     expansion._tag === 'Refused'
-        ? records.length === 0
-        : Option.match(Array.head(records), { onNone: () => expansion.refusals.length > 0, onSome: ({ args }) => (expansion.exact ? expansion.fields.length === args.length && Array.zip(expansion.fields, args).every(([field, real]) => covers(field, real)) : aligned(expansion.fields, args)) });
+        ? { refused: expansion.origin._tag }
+        : expansion.fields.map(({ text, matching, prefix, suffix }) => Option.match(text, { onSome: () => known, onNone: () => Option.match(matching, { onNone: () => ({ prefix, suffix }), onSome: (held) => (held._tag === 'Paths' ? { paths: held.unmatched } : strings) }) }));
 
-const evaluateWithShell = Effect.fnUntraced(function* (kind: ShellBinary, source: string, at: { readonly environment?: Readonly<Record<string, string>>; readonly operands?: readonly string[]; readonly startup?: string; readonly cwd?: string }) {
-    const [shell, realShell, { named, probe }] = yield* Effect.all([Shell, RealShell, InstalledDialects]);
-    const started = yield* UndefinedOr.match(at.startup, { onUndefined: () => Effect.succeed({}), onDefined: (lines) => startupEnvironment[kind](realShell, lines) });
-    const environment = { ...started, ...at.environment };
-    const dialect = at.startup === undefined && at.environment === undefined && kind !== '/bin/bash' ? named[kind] : yield* probe(kind, environment);
-    const script = yield* shell.read(source, { dialect, operands: at.operands ?? [], ...(at.cwd !== undefined && { cwd: at.cwd }) });
-    const { records } = yield* realShell.run(script.argv(...(at.operands ?? [])), environment, at.cwd);
-    return { script, records };
-}, Effect.scoped);
+const expandAt = (script: Script, start: number) => script.expand(Option.getOrThrow(Array.findLast(script.tree.nodes('Word'), (word) => word.start === start))).expansion;
 
-const wordExpansionAt = (script: Script, start: number) => script.expand(Option.getOrThrow(Array.findLast(script.tree.nodes('Word'), (node) => node.start === start))).expansion;
+const expandBesideRun = Effect.fnUntraced(function* (
+    program: string,
+    [before, word, after]: readonly [string, string, string],
+    { startup, environment, operands = [], cwd }: { readonly startup?: string | undefined; readonly environment?: Readonly<Record<string, string>> | undefined; readonly operands?: readonly string[] | undefined; readonly cwd?: string },
+) {
+    const [shell, realShell, { start }] = yield* Effect.all([Shell, RealShell, InstalledDialects]);
+    const started = yield* start(program, { startup, environment });
+    const script = yield* shell.read(`${before}${word}${after}`, { dialect: started.dialect, operands, ...(cwd !== undefined && { cwd }) });
+    const { records } = yield* realShell.run(script.argv(...operands), started.environment, cwd);
+    const expansion = expandAt(script, before.length);
+    return {
+        dialect: started.dialect,
+        records,
+        expansion,
+        fits:
+            expansion._tag === 'Refused'
+                ? Array.isReadonlyArrayEmpty(records)
+                : Option.match(Array.head(records), {
+                      onNone: () => Array.isReadonlyArrayNonEmpty(expansion.refusals),
+                      onSome: ({ args }) =>
+                          realShell.fits(
+                              expansion.fields.map((field) => ({ field, exact: expansion.exact || Option.isSome(field.text) })),
+                              args,
+                          ),
+                  }),
+    };
+});
 
-const expandArgument = Effect.fnUntraced(function* ({ shell, word, ...at }: Omit<ExpansionRow, 'shape' | 'lacking' | 'exact'>) {
-    const { script, records } = yield* evaluateWithShell(shell, `rec ${word}`, { ...at, cwd: (yield* RealShell).workspace });
-    return { expansion: wordExpansionAt(script, 4), dialect: script.dialect, records };
+const fieldOf = Effect.fnUntraced(function* (word: string, startup?: string) {
+    const [shell, { start }] = yield* Effect.all([Shell, InstalledDialects]);
+    const { dialect } = yield* start('bash', { startup });
+    const expansion = expandAt(yield* shell.read(`rec ${word}`, { dialect }), 4);
+    return Option.getOrThrow(expansion._tag === 'Expanded' ? Array.head(expansion.fields) : Option.none());
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 layer(Layer.effectContext(InstalledDialects.open), { excludeTestServices: true })('expansion', (it) => {
-    it.effect.each<ExpansionRow>([
+    it.effect.each<{ readonly shell: string; readonly word: string; readonly shape: unknown; readonly exact: boolean; readonly lacking?: { readonly feature: Parameters<Script['dialect']['supports']>[0]; readonly shape: unknown; readonly exact?: boolean } } & Parameters<typeof expandBesideRun>[2]>([
         { shell: 'bash', word: String.raw`a"b c"'d'\ e`, shape: [known], exact: true },
         { shell: 'bash', word: String.raw`"a\$b\\c\d\"e"`, shape: [known], exact: true },
         { shell: 'bash', word: String.raw`$'\u00410'`, shape: [known], exact: true },
         { shell: '/bin/bash', word: String.raw`$'\u00410'`, shape: [known], exact: true },
-        ...Record.values(RealShell.charsets).flatMap((environment): readonly ExpansionRow[] => [
+        ...Record.values(RealShell.charsets).flatMap((environment) => [
             { shell: 'bash', word: String.raw`$'\x4g\101\cA\e\q\U0001F600'`, environment, shape: [known], exact: true },
-            { shell: 'zsh', word: String.raw`$'\x4g\101\C-a\e\q\U0001F600'`, environment, shape: [known], lacking: { feature: 'wide', shape: { refused: 'Bytes' } }, exact: true },
+            { shell: 'zsh', word: String.raw`$'\x4g\101\C-a\e\q\U0001F600'`, environment, shape: [known], lacking: { feature: 'wide' as const, shape: { refused: 'Bytes' } }, exact: true },
         ]),
         { shell: 'bash', word: String.raw`$'a\0b'c`, shape: [known], exact: true },
         { shell: 'bash', word: String.raw`$'\xff'`, shape: [anyUnknown], exact: true },
@@ -263,6 +231,9 @@ layer(Layer.effectContext(InstalledDialects.open), { excludeTestServices: true }
         { shell: 'zsh', word: '$@=rec', operands: ['a', ''], shape: [known, anyUnknown], exact: true },
         { shell: 'zsh', word: '""=rec', shape: [anyUnknown], exact: true },
         { shell: 'zsh', word: '$x"="rec', environment: { x: '' }, shape: [known], exact: true },
+        { shell: 'zsh', word: `\${x/a/b}=rec`, environment: { x: '' }, shape: [anyUnknown], exact: true },
+        { shell: 'zsh', word: '$y=rec', environment: { y: 'a ' }, startup: 'setopt shwordsplit', shape: [known, anyUnknown], exact: true },
+        { shell: 'zsh', word: '$x', environment: { x: 'a' }, startup: 'setopt ksharrays', shape: [known], exact: true },
         { shell: 'bash', word: '*.txt', shape: [{ paths: 'Kept' }], exact: false },
         { shell: 'bash', word: '*.zz', startup: 'shopt -s nullglob', shape: [{ paths: 'Dropped' }], exact: false },
         { shell: 'bash', word: '*.zz', startup: 'shopt -s nullglob failglob', shape: [{ paths: 'Refused' }], exact: false },
@@ -279,16 +250,18 @@ layer(Layer.effectContext(InstalledDialects.open), { excludeTestServices: true }
         { shell: '/bin/bash', word: '.*', shape: [{ paths: 'Kept' }], exact: false },
         { shell: 'bash', word: '*.txt', startup: 'set -f', shape: [known], exact: true },
         { shell: 'zsh', word: '*(.)', shape: [{ paths: 'Refused' }], exact: false },
+        { shell: 'bash', word: '@(a|b).txt', startup: 'shopt -s extglob', shape: [anyUnknown, { prefix: '', suffix: '.txt' }], exact: false },
     ])(
         '$shell expands $word matching the real shell with exact=$exact',
-        Effect.fnUntraced(function* ({ shape, lacking, exact, ...row }) {
-            const { expansion, dialect, records } = yield* expandArgument(row);
-            const [expected, exactly] = UndefinedOr.match(lacking, { onUndefined: () => [shape, exact] as const, onDefined: ({ feature, shape: otherwise, exact: inexact = exact }) => (dialect.supports(feature) ? ([shape, exact] as const) : ([otherwise, inexact] as const)) });
-            assert.deepStrictEqual([shapeOf(expansion), expansion._tag === 'Refused' || expansion.exact, fitsReal(expansion, records)], [expected, exactly, true], Formatter.format({ expansion, features: dialect.features, records: records.map(({ args }) => args) }));
+        Effect.fnUntraced(function* ({ shell, word, shape, exact, lacking, ...given }) {
+            const { workspace } = yield* RealShell;
+            const { expansion, dialect, records, fits } = yield* expandBesideRun(shell, ['rec ', word, ''], { ...given, cwd: workspace });
+            const expected = lacking === undefined || dialect.supports(lacking.feature) ? { shape, exact } : { exact, ...lacking };
+            assert.deepStrictEqual([shapeOf(expansion), expansion._tag === 'Refused' || expansion.exact, fits], [expected.shape, expected.exact, true], Formatter.format({ expansion, features: dialect.features, records }));
         }),
     );
 
-    it.effect.each<{ readonly shell: ShellBinary; readonly role: keyof typeof roles; readonly word: string; readonly environment?: Readonly<Record<string, string>>; readonly operands?: readonly string[]; readonly subject?: string; readonly shape: ExpansionShape }>([
+    it.effect.each<{ readonly shell: string; readonly role: 'Assignment' | 'Heredoc' | 'VerbatimHeredoc' | 'Operand' | 'Pattern' | 'Redirect'; readonly word: string; readonly shape: unknown } & Parameters<typeof expandBesideRun>[2]>([
         { shell: 'bash', role: 'Assignment', word: '$y', environment: { y: 'a  b *' }, shape: [known] },
         { shell: 'bash', role: 'Assignment', word: '{a,b}', shape: [known] },
         { shell: 'bash', role: 'Assignment', word: '~/a:~/b', environment: { HOME: '/h' }, shape: [known] },
@@ -297,10 +270,10 @@ layer(Layer.effectContext(InstalledDialects.open), { excludeTestServices: true }
         { shell: 'bash', role: 'Heredoc', word: String.raw`"a" \"$y\" \$y ~/z * \q $@`, environment: { y: 'v w' }, operands: ['p', 'q'], shape: [known] },
         { shell: 'bash', role: 'VerbatimHeredoc', word: '$y', environment: { y: 'ink' }, shape: [known] },
         { shell: 'bash', role: 'Operand', word: '$y', environment: { y: 'a  b *' }, shape: [known] },
-        { shell: 'bash', role: 'Pattern', word: '"a*"*', subject: 'a*b', shape: [strings] },
-        { shell: 'bash', role: 'Pattern', word: '"a*"*', subject: 'axb', shape: [strings] },
-        { shell: 'bash', role: 'Pattern', word: '$z', environment: { z: 'a*' }, subject: 'axb', shape: [strings] },
-        { shell: 'zsh', role: 'Pattern', word: '$z', environment: { z: 'a*' }, subject: 'axb', shape: [known] },
+        { shell: 'bash', role: 'Pattern', word: '"a*"*', environment: { subject: 'a*b' }, shape: [strings] },
+        { shell: 'bash', role: 'Pattern', word: '"a*"*', environment: { subject: 'axb' }, shape: [strings] },
+        { shell: 'bash', role: 'Pattern', word: '$z', environment: { z: 'a*', subject: 'axb' }, shape: [strings] },
+        { shell: 'zsh', role: 'Pattern', word: '$z', environment: { z: 'a*', subject: 'axb' }, shape: [known] },
         { shell: 'bash', role: 'Redirect', word: '$y', environment: { y: 'a b' }, shape: { refused: 'Ambiguous' } },
         { shell: 'bash', role: 'Redirect', word: '{m,n}', shape: { refused: 'Ambiguous' } },
         { shell: 'zsh', role: 'Redirect', word: '{m,n}', shape: [known, known] },
@@ -308,73 +281,146 @@ layer(Layer.effectContext(InstalledDialects.open), { excludeTestServices: true }
         { shell: '/bin/sh', role: 'Redirect', word: '$y', environment: { y: 'a b' }, shape: [known] },
     ])(
         '$shell expands $word in $role position matching the real shell',
-        Effect.fnUntraced(function* ({ shell, role, word, subject = '', shape, ...at }) {
-            const [before, after] = roles[role].at(subject);
-            const { script, records } = yield* evaluateWithShell(shell, `${before}${word}${after}`, at);
-            const expansion = wordExpansionAt(script, before.length);
-            assert.deepStrictEqual([shapeOf(expansion), expansion._tag === 'Refused' ? [] : expansion.fields.map((field) => roles[role].shown(field, subject))], [shape, roles[role].real(records)]);
+        Effect.fnUntraced(function* ({ shell, role, word, shape, ...given }) {
+            const { before, after, ending } = {
+                Assignment: { before: 'x=', after: '; rec "$x"', ending: '' },
+                Heredoc: { before: 'rec <<EOF\n', after: '\nEOF\n', ending: '' },
+                VerbatimHeredoc: { before: "rec <<'EOF'\n", after: '\nEOF\n', ending: '' },
+                Operand: { before: 'rec <<< ', after: '', ending: '\n' },
+                Pattern: { before: 'case "$subject" in ', after: ') rec true;; *) rec false;; esac', ending: '' },
+                Redirect: { before: 'rec >', after: ' && rec [!r]*', ending: '' },
+            }[role];
+            const { expansion, records } = yield* expandBesideRun(shell, [before, word, after], given);
+            const fields = expansion._tag === 'Expanded' ? expansion.fields : [];
+            assert.deepStrictEqual(
+                [shapeOf(expansion), fields.map((field) => (role === 'Pattern' ? `${Option.getOrThrow(field.matches(given.environment?.['subject'] ?? ''))}` : `${Option.getOrThrow(field.text)}${ending}`))],
+                [shape, Option.match(Array.last(records), { onNone: () => [], onSome: ({ args, input }) => (Array.isReadonlyArrayEmpty(args) ? [input] : args) })],
+            );
         }),
     );
 
     it.effect(
-        'preserves trailing suffix after an extended-glob group whose alternatives the real shell resolves',
-        Effect.fnUntraced(function* () {
-            const { expansion, records } = yield* expandArgument({ shell: 'bash', word: '@(a|b).txt', startup: 'shopt -s extglob' });
-            assert.deepStrictEqual(shapeOf(expansion), [anyUnknown, { prefix: '', suffix: '.txt' }]);
-            assert.strictEqual(expansion._tag === 'Expanded' && expansion.exact, false);
-            assert.deepStrictEqual(records.map(Struct.get('args')), [['a.txt', 'b.txt']]);
-            assert.isTrue(fitsReal(expansion, records));
-        }),
-    );
-
-    it.effect(
-        'expands redacted holes to secret pieces hidden from field text and formatting while passing values to the real shell',
+        'hides redacted holes from field text and formatting while the real shell receives them',
         Effect.fnUntraced(function* () {
             const [shell, realShell, { named }] = yield* Effect.all([Shell, RealShell, InstalledDialects]);
             const script = yield* shell.script(named.bash)`rec ${Redacted.make('hunter2')} "a${Redacted.make('b c')}"`;
-            const operands = script.tree.syntax.stmts[0]?.cmd?.type === 'CallExpr' ? script.tree.syntax.stmts[0].cmd.args.slice(1) : [];
-            const fields = operands.flatMap((word) => Match.valueTags(script.expand(word).expansion, { Expanded: (expansion) => expansion.fields, Refused: () => [] }));
+            const expansions = script.tree
+                .nodes('Word')
+                .slice(1)
+                .map((word) => script.expand(word).expansion);
             const { records } = yield* realShell.run(script.argv());
+            assert.deepStrictEqual(expansions.map(shapeOf), [[anyUnknown], [anyUnknown]]);
+            assert.notMatch(Formatter.format(expansions), /b c|hunter2/v);
+            assert.deepStrictEqual(records.map(Struct.get('args')), [['hunter2', 'ab c']]);
+        }),
+    );
+
+    it.effect.each([
+        { shell: 'bash', logical: true },
+        { shell: 'zsh', logical: false },
+    ])(
+        '$shell expands ~+ to the PWD it inherits when logical=$logical, else to the physical directory',
+        Effect.fnUntraced(function* ({ shell, logical }) {
+            const [realShell, fs, path] = yield* Effect.all([RealShell, FileSystem.FileSystem, Path.Path]);
+            const linked = path.join(yield* fs.makeTempDirectoryScoped(), 'linked');
+            yield* fs.symlink(realShell.workspace, linked);
+            const directory = logical ? linked : yield* fs.realPath(linked);
+            const { expansion, records } = yield* expandBesideRun(shell, ['rec ', '~+', ''], { environment: { PWD: logical ? linked : '/' }, cwd: linked });
+            assert.deepStrictEqual([expansion._tag === 'Expanded' ? expansion.fields.map(Struct.get('text')) : [], records.map(Struct.get('args'))], [[Option.some(directory)], [[directory]]]);
+        }),
+    );
+
+    it.effect.prop(
+        'expands any composite word as the real shell does',
+        { shell: Schema.Literals(['bash', 'zsh', '/bin/bash']), word: words, x: values, y: values, operands: Arbitrary.array(values, { maxLength: 3 }) },
+        Effect.fnUntraced(function* ({ shell, word, x, y, operands }) {
+            const { workspace } = yield* RealShell;
+            const { expansion, records, fits } = yield* expandBesideRun(shell, ['rec ', word, ''], { environment: { x, y, HOME: '/home/u' }, operands, cwd: workspace });
+            assert.isTrue(fits, Formatter.format({ shell, word, x, y, operands, expansion, records }));
+        }, Effect.scoped),
+        { arbitrary: { runs: 60, seed: 2026 } },
+    );
+
+    it.effect.prop(
+        'resolves any path, and the directories before any glob, as POSIX resolves them',
+        { directory: Arbitrary.array(segment, { maxLength: 4 }), leading: Schema.Literals(['', '/', '//']), target: Arbitrary.array(segment, { minLength: 1, maxLength: 5 }), trailing: Schema.Literals(['', '/']) },
+        Effect.fnUntraced(function* ({ directory, leading, target, trailing }) {
+            const base = `/${directory.join('/')}`;
+            const path = `${leading}${target.join('/')}${trailing}`;
+            const written = path.replaceAll(/[ \[\]]/gv, String.raw`\$&`);
+            const [cwd, plain, glob] = yield* Effect.all([fieldOf(`'${base}'`), fieldOf(written), fieldOf(`${written}/*.png`)]);
+            const resolved = posix.resolve(base, path);
+            const pages = glob.resolve(cwd);
+            assert.deepStrictEqual([plain.resolve(cwd).text, pages.prefix, pages.matches(posix.join(resolved, 'x.png')), pages.matches(posix.join(resolved, 'deeper', 'x.png'))], [Option.some(resolved), posix.join(resolved, '/'), Option.some(true), Option.some(false)]);
+        }),
+        { arbitrary: { runs: 100, seed: 2026 } },
+    );
+
+    it.effect.each([
+        { word: "''", prefix: '', suffix: '', text: Option.some('') },
+        { word: '"../ink/$$.png"', prefix: '/work/ink/', suffix: '.png', text: Option.none() },
+        { word: '"..$$.png"', prefix: '/work/art/..', suffix: '.png', text: Option.none() },
+        { word: '"$$.png"', prefix: '', suffix: '.png', text: Option.none() },
+        { word: '*/../x', prefix: '/work/art/', suffix: '/../x', text: Option.none() },
+    ])(
+        'resolves $word against /work/art only as far as its known directories reach',
+        Effect.fnUntraced(function* ({ word, prefix, suffix, text }) {
+            const [cwd, field] = yield* Effect.all([fieldOf('/work/art'), fieldOf(word)]);
+            const resolved = field.resolve(cwd);
+            assert.deepStrictEqual([resolved.prefix, resolved.suffix, resolved.text], [prefix, suffix, text]);
             assert.deepStrictEqual(
-                [fields.map((field) => [Option.isNone(field.text), field.pieces.map(Struct.get('_tag'))]), fields.some((field) => /b c|hunter2/v.test(Formatter.format(field))), records.map(({ args }) => args)],
-                [
-                    [
-                        [true, ['Secret']],
-                        [true, ['Secret']],
-                    ],
-                    false,
-                    [['hunter2', 'ab c']],
-                ],
+                resolved.pieces.filter(({ _tag }) => _tag === 'Unknown'),
+                field.pieces.filter(({ _tag }) => _tag === 'Unknown'),
             );
         }),
     );
 
     it.effect.each([
-        { dialect: 'bash', logical: true },
-        { dialect: 'zsh', logical: false },
-    ] as const)(
-        '$dialect expands ~+ to logical PWD when logical=$logical and physical path otherwise',
-        Effect.fnUntraced(function* ({ dialect, logical }) {
-            const [shell, realShell, fs, path, { probe }] = yield* Effect.all([Shell, RealShell, FileSystem.FileSystem, Path.Path, InstalledDialects]);
-            const linked = path.join(yield* fs.makeTempDirectoryScoped(), 'linked');
-            yield* fs.symlink(realShell.workspace, linked);
-            const physical = yield* fs.realPath(linked);
-            const environment = { PWD: logical ? linked : '/' };
-            const script = yield* shell.read('rec ~+', { dialect: yield* probe(dialect, environment), cwd: linked });
-            const { records } = yield* realShell.run(script.argv(), environment, linked);
-            const expansion = wordExpansionAt(script, 4);
-            const expected = logical ? linked : physical;
-            assert.deepStrictEqual([linked === physical, expansion._tag === 'Expanded' ? expansion.fields.map((field) => field.text) : [], records.map(({ args }) => args)], [false, [Option.some(expected)], [[expected]]]);
-        }, Effect.scoped),
+        { word: 'ink', count: 1, prefix: 'nk', suffix: 'nk', text: Option.some('nk') },
+        { word: 'ink', count: 5, prefix: '', suffix: '', text: Option.some('') },
+        { word: `'--'output="pre$$.png"`, count: 9, prefix: 'pre', suffix: '.png', text: Option.none() },
+        { word: '"-o$$.png"', count: 5, prefix: '', suffix: '.png', text: Option.none() },
+    ])(
+        'drops $count characters of $word, never past unknown text',
+        Effect.fnUntraced(function* ({ word, count, prefix, suffix, text }) {
+            const dropped = (yield* fieldOf(word)).drop(count);
+            assert.deepStrictEqual([dropped.prefix, dropped.suffix, dropped.text], [prefix, suffix, text]);
+        }),
     );
 
-    it.effect.prop(
-        'expands any composite word of quotes, parameters, refusals, braces, globs, arithmetic, equals, and tildes consistently with the real shell',
-        { shell: Schema.Literals(['bash', 'zsh', '/bin/bash']), word: words, x: values, y: values, operands: Arbitrary.array(values, { maxLength: 3 }) },
-        Effect.fnUntraced(function* ({ shell, word, x, y, operands }) {
-            const { expansion, records } = yield* expandArgument({ shell, word, environment: { x, y, HOME: '/home/u' }, operands });
-            assert.isTrue(fitsReal(expansion, records), Formatter.format({ shell, word, x, y, operands, expansion, records: records.map(({ args }) => args) }));
+    it.effect.each([
+        { word: '/', root: '/', included: ['/etc/passwd', '/.hidden'], excluded: ['relative/file'] },
+        { word: "'a[1]'", root: '/work/art/a[1]', included: ['/work/art/a[1]/file'], excluded: ['/work/art/a1/file'] },
+        { word: '/work/ink/', root: '/work/ink', included: ['/work/ink/red/page.png'], excluded: ['/work/inkwell/page.png'] },
+        { word: '..', root: '/work', included: ['/work/page.png'], excluded: ['/workshop/page.png'] },
+    ])(
+        'spans every descendant of $root, resolving $word against /work/art before or after',
+        Effect.fnUntraced(function* ({ word, root, included, excluded }) {
+            const [cwd, path] = yield* Effect.all([fieldOf('/work/art'), fieldOf(word)]);
+            const trees = [path.resolve(cwd).subtree, Option.map(path.subtree, (tree) => tree.resolve(cwd))].map(
+                Option.map((tree) => ({ root: tree.treeRoot, included: included.filter((candidate) => Option.contains(tree.matches(candidate), true)), excluded: excluded.filter((candidate) => Option.contains(tree.matches(candidate), false)) })),
+            );
+            assert.deepStrictEqual(trees, Array.replicate(Option.some({ root: Option.some(root), included, excluded }), 2));
         }),
-        { arbitrary: { runs: 60, seed: 2026 } },
+    );
+
+    it.effect.each([
+        { word: 'a/**', startup: 'shopt -s globstar dotglob', root: Option.some('/work/art/a') },
+        { word: 'a/**', startup: 'shopt -s globstar', root: Option.none() },
+        { word: 'a/**', startup: 'shopt -s dotglob', root: Option.none() },
+        { word: "'a/**'", startup: 'shopt -s globstar dotglob', root: Option.none() },
+    ])(
+        'reads $word under $startup as a tree only where it reaches every descendant',
+        Effect.fnUntraced(function* ({ word, startup, root }) {
+            const [cwd, field] = yield* Effect.all([fieldOf('/work/art'), fieldOf(word, startup)]);
+            assert.deepStrictEqual(field.resolve(cwd).treeRoot, root);
+        }),
+    );
+
+    it.effect(
+        'spans no tree under an empty path',
+        Effect.fnUntraced(function* () {
+            assert.deepStrictEqual((yield* fieldOf("''")).subtree, Option.none());
+        }),
     );
 });

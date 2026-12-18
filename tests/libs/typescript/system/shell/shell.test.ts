@@ -7,10 +7,6 @@ import shSyntax from 'sh-syntax/package.json' with { type: 'json' };
 import { InstalledDialects } from '#/installed-dialects';
 import { RealShell } from '#/real-shell';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Template = ReturnType<Shell['Service']['script']>;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 const BrowserLoad = Schema.fromJsonString(Schema.Struct({ reached: Schema.Array(Schema.String), left: Schema.Array(Schema.String), syntax: Schema.Unknown }));
@@ -23,12 +19,13 @@ const unit = Arbitrary.schema(
 const value = Arbitrary.map(Arbitrary.array(unit, { maxLength: 12 }), (units) => units.join(''));
 const heredocBody = Arbitrary.filter(value, (text) => !`<${text}>`.split('\n').some((line) => line === 'EOF' || line.startsWith('\t')));
 const bareBraceValue = Arbitrary.map(Arbitrary.array(Arbitrary.schema(Schema.Literals([',', '..', '.', 'a', '1', '-', '+', '/', '@', ':', '_'])), { maxLength: 6 }), (units) => units.join(''));
+const template = (...call: Parameters<ReturnType<Shell['Service']['script']>>) => call;
 const heredocs = [
-    { opening: "<<'EOF'", closing: 'EOF', prefix: '', build: (script: Template, held: string) => script`rec <<'EOF'\n<${held}>\nEOF\n` },
-    { opening: '<<EOF', closing: 'EOF', prefix: '', build: (script: Template, held: string) => script`rec <<EOF\n<${held}>\nEOF\n` },
-    { opening: "<<-'EOF'", closing: '\tEOF', prefix: '\t', build: (script: Template, held: string) => script`rec <<-'EOF'\n\t<${held}>\n\tEOF\n` },
-    { opening: '<<-EOF', closing: '\tEOF', prefix: '\t', build: (script: Template, held: string) => script`rec <<-EOF\n\t<${held}>\n\tEOF\n` },
-    { opening: "<<$'EOF'", closing: 'EOF', prefix: '', build: (script: Template, held: string) => script`rec <<$'EOF'\n<${held}>\nEOF\n` },
+    { opening: "<<'EOF'", closing: 'EOF', prefix: '', source: (held: string) => template`rec <<'EOF'\n<${held}>\nEOF\n` },
+    { opening: '<<EOF', closing: 'EOF', prefix: '', source: (held: string) => template`rec <<EOF\n<${held}>\nEOF\n` },
+    { opening: "<<-'EOF'", closing: '\tEOF', prefix: '\t', source: (held: string) => template`rec <<-'EOF'\n\t<${held}>\n\tEOF\n` },
+    { opening: '<<-EOF', closing: '\tEOF', prefix: '\t', source: (held: string) => template`rec <<-EOF\n\t<${held}>\n\tEOF\n` },
+    { opening: "<<$'EOF'", closing: 'EOF', prefix: '', source: (held: string) => template`rec <<$'EOF'\n<${held}>\nEOF\n` },
 ] as const;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -48,23 +45,23 @@ layer(Layer.effectContext(InstalledDialects.open), { excludeTestServices: true }
             operands: Arbitrary.array(value, { maxLength: 3 }),
         },
         Effect.fnUntraced(function* ({ charset, shell, held, other, same, list, form, body, operands }) {
-            const [{ script }, realShell, { localized }] = yield* Effect.all([Shell, RealShell, InstalledDialects]);
-            const dialect = localized[charset][shell];
+            const [{ script }, realShell, installed] = yield* Effect.all([Shell, RealShell, InstalledDialects]);
+            const dialect = installed[charset][shell];
             const right = same ? held : other;
             const [attempt, heredoc, binary] = yield* Effect.all([
                 Effect.result(script(dialect)`case ${held} in ${right}) v=same;; *) v=apart;; esac; rec "$v" ${held} "<${held}>" '<${held}>' "$(printf %s ${held})" "$(printf %s "<${held}>")" "$(printf %s '<${held}>')" first ${list} last "$0" "$@"`),
-                heredocs[form].build(script(dialect), body),
+                script(dialect)(...heredocs[form].source(body)),
                 realShell.locate(shell),
             ]);
-            const written = realShell.run(heredoc.argv(), RealShell.charsets[charset]);
-            const executions = Result.match(attempt, { onFailure: () => [written], onSuccess: (built) => [realShell.run(built.argv(...operands, Redacted.make('kept')), RealShell.charsets[charset]), written] });
-            const ran = yield* Effect.all(executions, { concurrency: 'unbounded' });
+            const built = attempt.pipe(Result.getSuccess, Option.toArray);
+            const ran = yield* Effect.forEach([...built.map((each) => each.argv(...operands, Redacted.make('kept'))), heredoc.argv()], (argv) => realShell.run(argv, RealShell.charsets[charset]), { concurrency: 'unbounded' });
+            assert.deepStrictEqual(ran.flatMap(Struct.get('records')).map(Struct.pick(['args', 'input'])), [
+                ...built.map(() => ({ args: [held === right ? 'same' : 'apart', held, `<${held}>`, `<${held}>`, held.replace(/(?<!\n)\n+$/v, ''), `<${held}>`, `<${held}>`, 'first', ...list, 'last', binary, ...operands, 'kept'], input: '' })),
+                { args: [], input: `<${body}>\n` },
+            ]);
             assert.deepStrictEqual(
-                [Result.match(attempt, { onFailure: ({ reason }) => [reason, dialect.supports('commandQuotes'), held.includes('{') && held.includes('}')], onSuccess: () => [] }), ran.flatMap(Struct.get('records')).map(Struct.pick(['args', 'input']))],
-                [
-                    Result.isFailure(attempt) ? [{ _tag: 'Construction', hole: 6, kind: 'Braces' }, false, true] : [],
-                    [...(Result.isSuccess(attempt) ? [{ args: [held === right ? 'same' : 'apart', held, `<${held}>`, `<${held}>`, held.replace(/(?<!\n)\n+$/v, ''), `<${held}>`, `<${held}>`, 'first', ...list, 'last', binary, ...operands, 'kept'], input: '' }] : []), { args: [], input: `<${body}>\n` }],
-                ],
+                Result.mapError(attempt, ({ reason }) => [reason, dialect.supports('commandQuotes'), held.includes('{') && held.includes('}')]),
+                Result.mapError(attempt, () => [{ _tag: 'Construction', hole: 6, kind: 'Braces' } as const, false, true]),
             );
         }),
         { arbitrary: { runs: 80, seed: 2026 } },
@@ -74,10 +71,10 @@ layer(Layer.effectContext(InstalledDialects.open), { excludeTestServices: true }
         'carries any value through bash and zsh brace alternatives, here-strings, [[ ]] operands, and ANSI-C heredocs as its exact text',
         { charset: Schema.Literals(Struct.keys(RealShell.charsets)), shell: Schema.Literals(['bash', 'zsh']), held: value, other: value, same: Schema.Boolean, bare: bareBraceValue, body: heredocBody },
         Effect.fnUntraced(function* ({ charset, shell, held, other, same, bare, body }) {
-            const [{ script }, realShell, { localized }] = yield* Effect.all([Shell, RealShell, InstalledDialects]);
-            const dialect = localized[charset][shell];
+            const [{ script }, realShell, installed] = yield* Effect.all([Shell, RealShell, InstalledDialects]);
+            const dialect = installed[charset][shell];
             const right = same ? held : other;
-            const [built, heredoc] = yield* Effect.all([script(dialect)`[[ ${held} == ${right} ]] && v=same || v=apart; rec "$v" {x,${held}} {x,${bare}} <<< ${held}`, heredocs[4].build(script(dialect), body)]);
+            const [built, heredoc] = yield* Effect.all([script(dialect)`[[ ${held} == ${right} ]] && v=same || v=apart; rec "$v" {x,${held}} {x,${bare}} <<< ${held}`, script(dialect)(...heredocs[4].source(body))]);
             const ran = yield* Effect.all([realShell.run(built.argv(), RealShell.charsets[charset]), realShell.run(heredoc.argv(), RealShell.charsets[charset])], { concurrency: 'unbounded' });
             assert.deepStrictEqual(ran.flatMap(Struct.get('records')).map(Struct.pick(['args', 'input'])), [
                 { args: [held === right ? 'same' : 'apart', 'x', held, 'x', bare], input: `${held}\n` },
@@ -94,9 +91,9 @@ layer(Layer.effectContext(InstalledDialects.open), { excludeTestServices: true }
         { dialect: 'bash', body: 'alpha\n\tbeta', corrupted: '<alpha\nbeta>\n', closingComment: '', ...heredocs[3] },
     ] as const)(
         '$dialect $opening refuses a heredoc value that the real shell truncates or strips',
-        Effect.fnUntraced(function* ({ dialect, opening, closing, prefix, body, corrupted, closingComment, build }) {
+        Effect.fnUntraced(function* ({ dialect, opening, closing, prefix, body, corrupted, closingComment, source }) {
             const [shell, realShell, { named }] = yield* Effect.all([Shell, RealShell, InstalledDialects]);
-            const [error, reference] = yield* Effect.all([Effect.flip(build(shell.script(named[dialect]), body)), realShell.runShell(dialect, `rec ${opening}\n${prefix}<${body}>\n${closingComment}${closing}\n`)]);
+            const [error, reference] = yield* Effect.all([Effect.flip(shell.script(named[dialect])(...source(body))), realShell.runShell(dialect, `rec ${opening}\n${prefix}<${body}>\n${closingComment}${closing}\n`)]);
             assert.deepStrictEqual(error.reason, { _tag: 'Construction', hole: 0, kind: 'Delimiter' });
             assert.strictEqual(reference.exit, 0);
             assert.deepStrictEqual(reference.records.map(Struct.get('input')), [corrupted]);
@@ -104,37 +101,39 @@ layer(Layer.effectContext(InstalledDialects.open), { excludeTestServices: true }
     );
 
     it.effect.each([
-        { name: 'program word', build: (script: Template) => script`${'rec'} a`, args: () => [['a']] },
-        { name: 'program after command wrapper', build: (script: Template) => script`command ${'rec'} b`, args: () => [['b']] },
-        { name: 'program list after assignment', build: (script: Template) => script`X=1 ${['rec', 'c']}`, args: () => [['c']] },
-        { name: 'numeric and boolean values', build: (script: Template) => script`rec ${-1.5} ${true} ${[0, false]}`, args: () => [['-1.5', 'true', '0', 'false']] },
-        { name: 'whole brace words', build: (script: Template) => script`rec {${'1..3'}} {${'a,b'}}`, args: () => [['{1..3}', '{a,b}']] },
-        { name: 'literal regex metacharacter', build: (script: Template) => script`[[ xb.y =~ ${'b.'} ]] && rec has; [[ abc =~ ${'b.'} ]] || rec lacks`, args: () => [['has'], ['lacks']] },
-        { name: 'argument after words naming a shell', build: (script: Template) => script`rec sh "$0" ${'plain text'}`, args: (binary: string) => [['sh', binary, 'plain text']] },
-        { name: 'literal placeholder text beside a hole', build: (script: Template) => script`rec +hole0_ ${'value'}`, args: () => [['+hole0_', 'value']] },
-        { name: 'even trailing backslashes before a hole', build: (script: Template) => script`rec "\\\\${'v'}"`, args: () => [[String.raw`\v`]] },
+        { name: 'program word', source: template`${'rec'} a`, args: [['a']] },
+        { name: 'program after command wrapper', source: template`command ${'rec'} b`, args: [['b']] },
+        { name: 'program list after assignment', source: template`X=1 ${['rec', 'c']}`, args: [['c']] },
+        { name: 'numeric and boolean values', source: template`rec ${-1.5} ${true} ${[0, false]}`, args: [['-1.5', 'true', '0', 'false']] },
+        { name: 'whole brace words', source: template`rec {${'1..3'}} {${'a,b'}}`, args: [['{1..3}', '{a,b}']] },
+        { name: 'literal regex metacharacter', source: template`[[ xb.y =~ ${'b.'} ]] && rec has; [[ abc =~ ${'b.'} ]] || rec lacks`, args: [['has'], ['lacks']] },
+        { name: 'argument after words naming a shell', source: template`rec sh "$0" ${'plain text'}`, args: [['sh', '$0', 'plain text']] },
+        { name: 'literal placeholder text beside a hole', source: template`rec +hole0_ ${'value'}`, args: [['+hole0_', 'value']] },
+        { name: 'even trailing backslashes before a hole', source: template`rec "\\\\${'v'}"`, args: [[String.raw`\v`]] },
     ])(
         'preserves $name in bash',
-        Effect.fnUntraced(function* ({ build, args }) {
+        Effect.fnUntraced(function* ({ source, args }) {
             const [shell, realShell, { named }] = yield* Effect.all([Shell, RealShell, InstalledDialects]);
-            const built = yield* build(shell.script(named.bash));
+            const built = yield* shell.script(named.bash)(...source);
             const ran = yield* realShell.run(built.argv());
             assert.strictEqual(ran.exit, 0);
-            assert.deepStrictEqual(ran.records.map(Struct.get('args')), args(named.bash.binary));
+            assert.deepStrictEqual(
+                ran.records.map((record) => record.args.map((arg) => (arg === named.bash.binary ? '$0' : arg))),
+                args,
+            );
         }),
     );
 
     it.effect.each([
-        { name: 'global alias', startup: 'alias -g G=mid', build: (script: Template) => script`rec ${'G'} ${['G']}`, raw: 'rec G G', actual: ['G', 'G'], unquoted: ['mid', 'mid'] },
-        { name: 'command-position alias', startup: `alias rec='rec expanded'`, build: (script: Template) => script`${'rec'} a`, raw: 'rec a', actual: ['a'], unquoted: ['expanded', 'a'] },
-        { name: 'ignored braces', startup: 'setopt ignorebraces', build: (script: Template) => script`rec {${'1..3'}}`, raw: 'rec {1..3}', actual: ['{1..3}'], unquoted: ['{1..3}'] },
+        { name: 'global alias', startup: 'alias -g G=mid', source: template`rec ${'G'} ${['G']}`, raw: 'rec G G', actual: ['G', 'G'], unquoted: ['mid', 'mid'] },
+        { name: 'command-position alias', startup: `alias rec='rec expanded'`, source: template`${'rec'} a`, raw: 'rec a', actual: ['a'], unquoted: ['expanded', 'a'] },
+        { name: 'ignored braces', startup: 'setopt ignorebraces', source: template`rec {${'1..3'}}`, raw: 'rec {1..3}', actual: ['{1..3}'], unquoted: ['{1..3}'] },
     ])(
         'preserves $name under zsh startup options',
-        Effect.fnUntraced(function* ({ startup, build, raw, actual, unquoted }) {
-            const [shell, realShell, { probe }] = yield* Effect.all([Shell, RealShell, InstalledDialects]);
-            const environment = { ZDOTDIR: yield* realShell.writeZshenv(startup) };
-            const dialect = yield* probe('zsh', environment);
-            const built = yield* build(shell.script(dialect));
+        Effect.fnUntraced(function* ({ startup, source, raw, actual, unquoted }) {
+            const [shell, realShell, { start }] = yield* Effect.all([Shell, RealShell, InstalledDialects]);
+            const { dialect, environment } = yield* start('zsh', { startup });
+            const built = yield* shell.script(dialect)(...source);
             const [carried, direct] = yield* Effect.all([realShell.run(built.argv(), environment), realShell.runShell('zsh', raw, environment)]);
             assert.strictEqual(carried.exit, 0);
             assert.strictEqual(direct.exit, 0);
@@ -159,104 +158,90 @@ layer(Layer.effectContext(InstalledDialects.open), { excludeTestServices: true }
     );
 
     it.effect.each([
-        { name: 'binary arithmetic test', dialect: 'bash', build: (script: Template) => script`[[ ${'3'} -eq 1 ]]`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
-        { name: 'unary variable test', dialect: 'bash', build: (script: Template) => script`[[ -v ${'name'} ]]`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
-        { name: 'test variable flag', dialect: 'bash', build: (script: Template) => script`test -v ${'name'}`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
-        { name: 'attached printf variable flag', dialect: 'bash', build: (script: Template) => script`printf -v${'name'} x`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
-        { name: 'read variable operand', dialect: 'bash', build: (script: Template) => script`read ${'name'} <<< x`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
-        { name: 'array declaration', dialect: 'bash', build: (script: Template) => script`declare -a x=${'(1 2)'}`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
-        { name: 'eval operand', dialect: 'bash', build: (script: Template) => script`eval ${':'}`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
-        { name: 'command-qualified eval', dialect: 'bash', build: (script: Template) => script`command eval ${':'}`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
-        { name: 'eval inside substitution', dialect: 'bash', build: (script: Template) => script`eval "$(printf %s ${':'})"`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
-        { name: 'shell -c source operand', dialect: 'bash', build: (script: Template) => script`/bin/sh -c ${':'}`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
-        { name: 'coprocess name', dialect: 'bash', build: (script: Template) => script`coproc ${'a b'} { :; }; wait`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
-        { name: 'delimiter in nested substitution', dialect: 'bash', build: (script: Template) => script`rec <<EOF\n$(printf %s ${'a\nEOF\nb'})\nEOF\n`, reason: { _tag: 'Construction', hole: 0, kind: 'Delimiter' } },
-        { name: 'leading tab in nested substitution', dialect: 'bash', build: (script: Template) => script`rec <<-EOF\n\t$(printf %s ${'a\n\tb'})\n\tEOF\n`, reason: { _tag: 'Construction', hole: 0, kind: 'Delimiter' } },
-        { name: 'repeat count', dialect: 'zsh', build: (script: Template) => script`repeat ${'3'} do :; done`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
-        { name: 'brace range in zsh', dialect: 'zsh', build: (script: Template) => script`rec {${'1..3'}}`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
-        { name: 'regex operand in zsh', dialect: 'zsh', build: (script: Template) => script`[[ abc =~ ${'a.c'} ]]`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
-        { name: 'arithmetic expansion', dialect: 'bash', build: (script: Template) => script`rec $(( ${'v'} + 1 ))`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
-        { name: 'comment', dialect: 'bash', build: (script: Template) => script`rec x # ${'v'}`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
-        { name: 'parameter expansion', dialect: 'bash', build: (script: Template) => script`rec \${x:-${'v'}}`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
-        { name: 'backquotes', dialect: 'bash', build: (script: Template) => script`rec \`rec ${'v'}\``, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
-        { name: 'after dollar sign', dialect: 'bash', build: (script: Template) => script`rec $${'v'}`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
-        { name: 'after odd trailing backslash', dialect: 'bash', build: (script: Template) => script`rec "\\${'v'}"`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
-        { name: 'heredoc delimiter', dialect: 'bash', build: (script: Template) => script`rec <<${'v'}\nbody\nEOF\n`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
-        { name: 'ANSI-C string', dialect: 'bash', build: (script: Template) => script`rec $'${'v'}'`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
-        { name: 'array inside double quotes', dialect: 'bash', build: (script: Template) => script`rec "x${['a', 'b']}"`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
-        { name: 'array beside quoted text', dialect: 'bash', build: (script: Template) => script`rec "x"${['a', 'b']}`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
-        { name: 'array as assignment value', dialect: 'bash', build: (script: Template) => script`X=${['a', 'b']} rec`, reason: { _tag: 'Construction', hole: 0, kind: 'Position' } },
-        { name: 'NUL byte value', dialect: 'bash', build: (script: Template) => script`rec ${'a\0b'}`, reason: { _tag: 'Construction', hole: 0, kind: 'Value' } },
-        { name: 'invalid escape before hole', dialect: 'bash', build: (script: Template) => script`rec \u00ZZ ${'v'}`, reason: { _tag: 'Construction', hole: 0, kind: 'Escape' } },
-        { name: 'invalid escape after hole', dialect: 'zsh', build: (script: Template) => script`rec ${'v'} \u`, reason: { _tag: 'Construction', hole: 1, kind: 'Escape' } },
-        { name: 'bash syntax under dash', dialect: 'dash', build: (script: Template) => script`[[ -n ${'v'} ]]`, reason: { _tag: 'Dialect' } },
-        { name: 'syntax error offset after stripped placeholder', dialect: 'bash', build: (script: Template) => script`rec ${'value'} "open`, reason: { _tag: 'Syntax', offset: Option.some(5), incomplete: true } },
+        { name: 'binary arithmetic test', dialect: 'bash', source: template`[[ ${'3'} -eq 1 ]]` },
+        { name: 'unary variable test', dialect: 'bash', source: template`[[ -v ${'name'} ]]` },
+        { name: 'test variable flag', dialect: 'bash', source: template`test -v ${'name'}` },
+        { name: 'attached printf variable flag', dialect: 'bash', source: template`printf -v${'name'} x` },
+        { name: 'read variable operand', dialect: 'bash', source: template`read ${'name'} <<< x` },
+        { name: 'array declaration', dialect: 'bash', source: template`declare -a x=${'(1 2)'}` },
+        { name: 'eval operand', dialect: 'bash', source: template`eval ${':'}` },
+        { name: 'command-qualified eval', dialect: 'bash', source: template`command eval ${':'}` },
+        { name: 'eval inside substitution', dialect: 'bash', source: template`eval "$(printf %s ${':'})"` },
+        { name: 'shell -c source operand', dialect: 'bash', source: template`/bin/sh -c ${':'}` },
+        { name: 'coprocess name', dialect: 'bash', source: template`coproc ${'a b'} { :; }; wait` },
+        { name: 'repeat count', dialect: 'zsh', source: template`repeat ${'3'} do :; done` },
+        { name: 'brace range in zsh', dialect: 'zsh', source: template`rec {${'1..3'}}` },
+        { name: 'regex operand in zsh', dialect: 'zsh', source: template`[[ abc =~ ${'a.c'} ]]` },
+        { name: 'arithmetic expansion', dialect: 'bash', source: template`rec $(( ${'v'} + 1 ))` },
+        { name: 'comment', dialect: 'bash', source: template`rec x # ${'v'}` },
+        { name: 'parameter expansion', dialect: 'bash', source: template`rec \${x:-${'v'}}` },
+        { name: 'backquotes', dialect: 'bash', source: template`rec \`rec ${'v'}\`` },
+        { name: 'after dollar sign', dialect: 'bash', source: template`rec $${'v'}` },
+        { name: 'after odd trailing backslash', dialect: 'bash', source: template`rec "\\${'v'}"` },
+        { name: 'heredoc delimiter', dialect: 'bash', source: template`rec <<${'v'}\nbody\nEOF\n` },
+        { name: 'ANSI-C string', dialect: 'bash', source: template`rec $'${'v'}'` },
+        { name: 'array inside double quotes', dialect: 'bash', source: template`rec "x${['a', 'b']}"` },
+        { name: 'array beside quoted text', dialect: 'bash', source: template`rec "x"${['a', 'b']}` },
+        { name: 'array as assignment value', dialect: 'bash', source: template`X=${['a', 'b']} rec` },
+        { name: 'nameref declaration', dialect: 'bash', source: template`declare -n r=${'name'}` },
+        { name: 'remote command operand', dialect: 'bash', source: template`ssh host ${':'}` },
+        { name: 'print variable flag', dialect: 'zsh', source: template`print -v ${'name'} x` },
+        { name: 'integer typeset', dialect: 'zsh', source: template`typeset -i n=${'3'}` },
+        { name: 'integer declaration', dialect: 'zsh', source: template`integer n=${'3'}` },
     ] as const)(
-        '$dialect refuses interpolation at $name as $reason._tag',
-        Effect.fnUntraced(function* ({ dialect, build, reason }) {
+        '$dialect refuses a hole at $name, which the shell reads as more than text',
+        Effect.fnUntraced(function* ({ dialect, source }) {
             const [shell, { named }] = yield* Effect.all([Shell, InstalledDialects]);
-            const error = yield* Effect.flip(build(shell.script(named[dialect])));
+            const { reason } = yield* Effect.flip(shell.script(named[dialect])(...source));
+            assert.deepStrictEqual(reason, { _tag: 'Construction', hole: 0, kind: 'Position' });
+        }),
+    );
+
+    it.effect.each([
+        { name: 'delimiter in nested substitution', dialect: 'bash', source: template`rec <<EOF\n$(printf %s ${'a\nEOF\nb'})\nEOF\n`, reason: { _tag: 'Construction', hole: 0, kind: 'Delimiter' } },
+        { name: 'leading tab in nested substitution', dialect: 'bash', source: template`rec <<-EOF\n\t$(printf %s ${'a\n\tb'})\n\tEOF\n`, reason: { _tag: 'Construction', hole: 0, kind: 'Delimiter' } },
+        { name: 'NUL byte value', dialect: 'bash', source: template`rec ${'a\0b'}`, reason: { _tag: 'Construction', hole: 0, kind: 'Value' } },
+        { name: 'invalid escape before hole', dialect: 'bash', source: template`rec \u00ZZ ${'v'}`, reason: { _tag: 'Construction', hole: 0, kind: 'Escape' } },
+        { name: 'invalid escape after hole', dialect: 'zsh', source: template`rec ${'v'} \u`, reason: { _tag: 'Construction', hole: 1, kind: 'Escape' } },
+        { name: 'bash syntax under dash', dialect: 'dash', source: template`[[ -n ${'v'} ]]`, reason: { _tag: 'Dialect' } },
+        { name: 'syntax error offset after stripped placeholder', dialect: 'bash', source: template`rec ${'value'} "open`, reason: { _tag: 'Syntax', offset: Option.some(5), incomplete: true } },
+    ] as const)(
+        '$dialect refuses $name as $reason._tag',
+        Effect.fnUntraced(function* ({ dialect, source, reason }) {
+            const [shell, { named }] = yield* Effect.all([Shell, InstalledDialects]);
+            const error = yield* Effect.flip(shell.script(named[dialect])(...source));
             assert.deepStrictEqual(error.reason, reason);
         }),
     );
 
-    it.effect.each([
-        {
-            name: 'argument Word preserving quoting and expansion',
-            origin: (shell: Shell['Service'], dialect: InstalledDialects['Service']['named']['bash']) => shell.read('rec "$X"', { dialect }),
-            pick: (tree: Effect.Success<ReturnType<Shell['Service']['read']>>['tree']) => Option.getOrThrow(Array.last(tree.nodes('Word'))),
-            splice: (script: Template, node: Parameters<Template>[1]) => script`rec before ${node} after`,
-            environment: { X: 'two words' },
-            args: [['before', 'two words', 'after']],
-            shown: 'rec before "$X" after',
-        },
-        {
-            name: 'parameter WordPart',
-            origin: (shell: Shell['Service'], dialect: InstalledDialects['Service']['named']['bash']) => shell.read('rec prefix$X', { dialect }),
-            pick: (tree: Effect.Success<ReturnType<Shell['Service']['read']>>['tree']) => Option.getOrThrow(Array.head(tree.nodes('ParamExp'))),
-            splice: (script: Template, node: Parameters<Template>[1]) => script`rec ${node}`,
-            environment: { X: 'pear' },
-            args: [['pear']],
-            shown: 'rec $X',
-        },
-        {
-            name: 'redacted Word preserving its label',
-            origin: (shell: Shell['Service'], dialect: InstalledDialects['Service']['named']['bash']) => shell.script(dialect)`rec ${Redacted.make('two words', { label: 'example' })}`,
-            pick: (tree: Effect.Success<ReturnType<Shell['Service']['read']>>['tree']) => Option.getOrThrow(Array.last(tree.nodes('Word'))),
-            splice: (script: Template, node: Parameters<Template>[1]) => script`rec ${node} visible`,
-            environment: {},
-            args: [['two words', 'visible']],
-            shown: 'rec <redacted:example> visible',
-        },
+    it.effect.each<{ readonly name: string; readonly source: Parameters<typeof template>; readonly type: 'Word' | 'ParamExp'; readonly splice: (node: Parameters<typeof template>[1]) => Parameters<typeof template>; readonly args: readonly string[]; readonly shown: string }>([
+        { name: 'an argument with its quoting and expansion', source: template`rec "$X"`, type: 'Word', splice: (node) => template`rec before ${node} after`, args: ['before', 'two words', 'after'], shown: 'rec before "$X" after' },
+        { name: 'a parameter beside text', source: template`rec prefix$X`, type: 'ParamExp', splice: (node) => template`rec "${'a'}" ${node}`, args: ['a', 'two', 'words'], shown: 'rec "a" $X' },
+        { name: 'a redacted argument with its label', source: template`rec ${Redacted.make('two words', { label: 'example' })}`, type: 'Word', splice: (node) => template`rec ${node} visible`, args: ['two words', 'visible'], shown: 'rec <redacted:example> visible' },
     ])(
-        'splices $name from its originating Script',
-        Effect.fnUntraced(function* ({ origin, pick, splice, environment, args, shown }) {
+        'splices $name from its own script',
+        Effect.fnUntraced(function* ({ source, type, splice, args, shown }) {
             const [shell, realShell, { named }] = yield* Effect.all([Shell, RealShell, InstalledDialects]);
-            const source = yield* origin(shell, named.bash);
-            const built = yield* splice(shell.script(source), pick(source.tree));
-            const ran = yield* realShell.run(built.argv(), environment);
-            assert.strictEqual(ran.exit, 0);
-            assert.deepStrictEqual(ran.records.map(Struct.get('args')), args);
-            assert.strictEqual(built.toString(), shown);
+            const origin = yield* shell.script(named.bash)(...source);
+            const built = yield* shell.script(origin)(...splice(Option.getOrThrow(Array.last(origin.tree.nodes(type)))));
+            const ran = yield* realShell.run(built.argv(), { X: 'two words' });
+            assert.deepStrictEqual([ran.exit, ran.records.map(Struct.get('args')), built.toString()], [0, [args], shown]);
         }),
     );
 
-    it.effect.each([
-        { name: 'AST word without originating Script', run: (shell: Shell['Service'], dialect: InstalledDialects['Service']['named']['bash']) => Effect.flatMap(shell.read('rec old', { dialect }), (origin) => shell.script(dialect)`rec ${Option.getOrThrow(Array.last(origin.tree.nodes('Word')))}`), kind: 'Value' },
-        {
-            name: 'AST word from a different Script',
-            run: (shell: Shell['Service'], dialect: InstalledDialects['Service']['named']['bash']) => Effect.flatMap(Effect.all([shell.read('rec one', { dialect }), shell.read('rec two', { dialect })]), ([first, second]) => shell.script(first)`rec ${Option.getOrThrow(Array.last(second.tree.nodes('Word')))}`),
-            kind: 'Value',
-        },
-        { name: 'non-argument redirect word', run: (shell: Shell['Service'], dialect: InstalledDialects['Service']['named']['bash']) => Effect.flatMap(shell.read('rec > out', { dialect }), (origin) => shell.script(origin)`rec ${Option.getOrThrow(Array.last(origin.tree.nodes('Word')))}`), kind: 'Value' },
-        { name: 'AST word in command position', run: (shell: Shell['Service'], dialect: InstalledDialects['Service']['named']['bash']) => Effect.flatMap(shell.read('rec old', { dialect }), (origin) => shell.script(origin)`${Option.getOrThrow(Array.last(origin.tree.nodes('Word')))} a`), kind: 'Position' },
-        { name: 'AST word inside double quotes', run: (shell: Shell['Service'], dialect: InstalledDialects['Service']['named']['bash']) => Effect.flatMap(shell.read('rec old', { dialect }), (origin) => shell.script(origin)`rec "${Option.getOrThrow(Array.last(origin.tree.nodes('Word')))}"`), kind: 'Position' },
-    ] as const)(
-        'refuses splicing $name as $kind',
-        Effect.fnUntraced(function* ({ run, kind }) {
+    it.effect.each<{ readonly name: string; readonly source: string; readonly into: 'origin' | 'other' | 'dialect'; readonly splice: (node: Parameters<typeof template>[1]) => Parameters<typeof template>; readonly kind: 'Value' | 'Position' }>([
+        { name: 'a word into a dialect alone', source: 'rec old', into: 'dialect', splice: (node) => template`rec ${node}`, kind: 'Value' },
+        { name: 'a word into another script', source: 'rec old', into: 'other', splice: (node) => template`rec ${node}`, kind: 'Value' },
+        { name: 'a redirect target', source: 'rec > out', into: 'origin', splice: (node) => template`rec ${node}`, kind: 'Value' },
+        { name: 'a word as the command', source: 'rec old', into: 'origin', splice: (node) => template`${node} a`, kind: 'Position' },
+        { name: 'a word inside double quotes', source: 'rec old', into: 'origin', splice: (node) => template`rec "${node}"`, kind: 'Position' },
+    ])(
+        'refuses to splice $name as $kind',
+        Effect.fnUntraced(function* ({ source, into, splice, kind }) {
             const [shell, { named }] = yield* Effect.all([Shell, InstalledDialects]);
-            const error = yield* Effect.flip(run(shell, named.bash));
-            assert.deepStrictEqual(error.reason, { _tag: 'Construction', hole: 0, kind });
+            const [origin, other] = yield* Effect.all([shell.read(source, { dialect: named.bash }), shell.read('rec two', { dialect: named.bash })]);
+            const { reason } = yield* Effect.flip(shell.script({ origin, other, dialect: named.bash }[into])(...splice(Option.getOrThrow(Array.last(origin.tree.nodes('Word'))))));
+            assert.deepStrictEqual(reason, { _tag: 'Construction', hole: 0, kind });
         }),
     );
 

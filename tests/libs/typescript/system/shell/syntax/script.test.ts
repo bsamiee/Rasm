@@ -1,8 +1,8 @@
 import { inspect } from 'node:util';
 import { assert, layer } from '@effect/vitest';
-import { assertFalse, assertNone, assertSome, assertTrue } from '@effect/vitest/utils';
+import { assertFalse, assertTrue } from '@effect/vitest/utils';
 import { Shell } from '@rasm/shell/shell';
-import { Array, Effect, Formatter, Layer, Option, Redactable, Redacted, Schema, Struct } from 'effect';
+import { Effect, Formatter, Layer, Option, Redactable, Redacted, Schema, Struct } from 'effect';
 import { InstalledDialects } from '#/installed-dialects';
 import { RealShell } from '#/real-shell';
 
@@ -47,11 +47,10 @@ layer(Layer.effectContext(InstalledDialects.open), { excludeTestServices: true }
         Effect.fnUntraced(function* () {
             const [shell, { named }] = yield* Effect.all([Shell, InstalledDialects]);
             const script = yield* shell.script(named.bash)`rec plain ${Redacted.make('secret')} *.txt "$$"`;
-            const words = script.tree.nodes('Word').slice(1);
-            assertSome(script.text(Option.getOrThrow(Array.get(words, 0))), 'plain');
-            assertNone(script.text(Option.getOrThrow(Array.get(words, 1))));
-            assertNone(script.text(Option.getOrThrow(Array.get(words, 2))));
-            assertNone(script.text(Option.getOrThrow(Array.get(words, 3))));
+            assert.deepStrictEqual(
+                script.tree.nodes('Word').map((word) => script.text(word)),
+                [Option.some('rec'), Option.some('plain'), Option.none(), Option.none(), Option.none()],
+            );
         }),
     );
 });

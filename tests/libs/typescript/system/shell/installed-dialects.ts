@@ -1,18 +1,16 @@
 import { layer } from '@effect/platform-node/NodeServices';
 import { Shell } from '@rasm/shell/shell';
 import { Dialect } from '@rasm/shell/syntax/dialect';
-import { Context, Effect, Layer, Option, Record, Struct } from 'effect';
+import { Array, Context, Effect, Layer, Option, Record, Struct } from 'effect';
 import { processor } from 'sh-syntax/sync';
 import { inject } from 'vitest';
 import { RealShell } from '#/real-shell';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type DialectPayload = Omit<ConstructorParameters<typeof Dialect>[0], 'variables'> & { readonly variables: ReadonlyMap<string, string | undefined> };
-
 declare module 'vitest' {
     interface ProvidedContext {
-        readonly dialects: { readonly named: Record<(typeof PROGRAMS)[number], DialectPayload>; readonly localized: Record<keyof typeof RealShell.charsets, Record<(typeof PROGRAMS)[number], DialectPayload>> };
+        readonly dialects: Record<'named' | keyof typeof RealShell.charsets, Record<(typeof PROGRAMS)[number], ReturnType<typeof dehydrate>>>;
     }
 }
 
@@ -22,11 +20,9 @@ const PROGRAMS = ['sh', '/bin/sh', 'bash', 'zsh', 'dash'] as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const dehydrate = (dialect: Dialect): DialectPayload => ({ ...Struct.pick(dialect, ['binary', 'variant', 'environment', 'features', 'options', 'builtins', 'aliases', 'suffixes', 'parameters']), variables: new Map(dialect.variables.entries().map(([key, value]) => [key, Option.getOrUndefined(value)])) });
+const dehydrate = (dialect: Dialect) => ({ ...Struct.pick(dialect, ['binary', 'variant', 'environment', 'features', 'options', 'builtins', 'aliases', 'suffixes', 'parameters']), variables: new Map(dialect.variables.entries().map(([key, value]) => [key, Option.getOrUndefined(value)])) });
 
-const rehydrate = (payload: DialectPayload): Dialect => new Dialect({ ...payload, variables: new Map(payload.variables.entries().map(([key, value]) => [key, Option.fromUndefinedOr(value)])) });
-
-const probeDialect =
+const probe =
     (shell: Shell['Service'], realShell: RealShell['Service']) =>
     (program: string, given: Readonly<Record<string, string>> = {}, source?: string) =>
         realShell.locate(program).pipe(Effect.flatMap((binary) => shell.dialect({ shell: binary, environment: { ...realShell.environment, ...given }, timeout: '2 minutes', ...(source !== undefined && { source }) })));
@@ -38,22 +34,31 @@ const shellLayers = Layer.mergeAll(Layer.effect(Shell, Shell.make({ processor })
 class InstalledDialects extends Context.Service<InstalledDialects>()('@rasm/test-shell/installed-dialects/InstalledDialects', {
     make: Effect.gen(function* () {
         const [shell, realShell] = yield* Effect.all([Shell, RealShell]);
-        const provided = inject('dialects');
-        return { probe: probeDialect(shell, realShell), named: Record.map(provided.named, rehydrate), localized: Record.map(provided.localized, (group) => Record.map(group, rehydrate)) };
+        const installed = Record.map(inject('dialects'), (group) => Record.map(group, (payload) => new Dialect({ ...payload, variables: new Map(payload.variables.entries().map(([key, value]) => [key, Option.fromUndefinedOr(value)])) })));
+        return {
+            ...installed,
+            start: Effect.fnUntraced(function* (program: string, { startup, environment, source }: { readonly startup?: string | undefined; readonly environment?: Readonly<Record<string, string>> | undefined; readonly source?: string }) {
+                const given = { ...(startup !== undefined && (yield* realShell.startup(program, startup))), ...environment };
+                const ready = Array.findFirst(PROGRAMS, (name) => name === program && source === undefined && Record.isEmptyRecord(given));
+                return { environment: given, dialect: yield* Option.match(ready, { onNone: () => probe(shell, realShell)(program, given, source), onSome: (name) => Effect.succeed(installed.named[name]) }) };
+            }),
+        };
     }),
 }) {
     static readonly open = InstalledDialects.make.pipe(Layer.effect(InstalledDialects), Layer.provideMerge(shellLayers), Layer.build);
 
     static readonly probeAll = Effect.gen(function* () {
         const [shell, realShell] = yield* Effect.all([Shell, RealShell]);
-        const probe = probeDialect(shell, realShell);
-        const named = (given: Readonly<Record<string, string>>) =>
-            Effect.all(
-                Record.map(Struct.Record(PROGRAMS, given), (environment, program) => probe(program, environment)),
-                { concurrency: 'unbounded' },
-            );
-        const [inherited, localized] = yield* Effect.all([named({}), Effect.all(Record.map(RealShell.charsets, named), { concurrency: 'unbounded' })], { concurrency: 'unbounded' });
-        return { named: Record.map(inherited, dehydrate), localized: Record.map(localized, (group) => Record.map(group, dehydrate)) };
+        const environments = { named: {}, ...RealShell.charsets };
+        return yield* Effect.all(
+            Record.map(environments, (environment) =>
+                Effect.all(
+                    Record.map(Struct.Record(PROGRAMS, environment), (given, program) => Effect.map(probe(shell, realShell)(program, given), dehydrate)),
+                    { concurrency: 'unbounded' },
+                ),
+            ),
+            { concurrency: 'unbounded' },
+        );
     }).pipe(Effect.provide(shellLayers));
 }
 

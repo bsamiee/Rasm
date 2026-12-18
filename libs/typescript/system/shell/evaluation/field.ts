@@ -1,15 +1,17 @@
-import { Array, Chunk, Data, Equal, flow, Glob, HashSet, Match, Option, Predicate, pipe, Redacted, String, Struct } from 'effect';
+import { Array, Chunk, Data, flow, Glob, HashSet, Match, Option, Predicate, pipe, Redacted, String, Struct } from 'effect';
 import { Origin } from '#/evaluation/origin';
 import type { Dialect } from '#/syntax/dialect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type SegmentInput = Data.TaggedEnum<{ Unknown: { origin: Origin }; Text: { text: string; glob: boolean; secret: boolean } }>;
+type Written = Extract<Piece, { readonly _tag: 'Text' | 'Wild' }>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const separator = '';
-const magic = /[#\(\)*<>?\[\]^\|~]/v;
+const magic = /[#\(\)*<>?\[\\\]^\|~]/v;
+const trailing = /(?<!\/)\/+$/v;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -52,10 +54,11 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
 
     get treeRoot(): Option.Option<string> {
         return pipe(
-            this.pieces,
-            Array.last,
-            Option.filter(Equal.equals(Piece.Wild({ text: '/**' }))),
-            Option.map(() => this.prefix.replace(/(?<!\/)\/+$/v, '') || '/'),
+            this.matching,
+            Option.filter(Matching.$is('Paths')),
+            Option.flatMap(Struct.get('glob')),
+            Option.filter(({ pattern, dot }) => dot && this.prefix.endsWith('/') && pattern === `${Glob.escape(this.prefix)}**`),
+            Option.map(() => this.prefix.replace(trailing, '') || '/'),
         );
     }
 
@@ -63,15 +66,31 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
         return this.text.pipe(
             Option.filter(String.isNonEmpty),
             Option.map((text) => {
-                const base = text.replace(/(?<!\/)\/+$/v, '');
-                return new Field({ pieces: base === '' ? [Piece.Wild({ text: '/**' })] : [Piece.Text({ text: base }), Piece.Wild({ text: '/**' })], matching: Option.some(Matching.Paths({ glob: Option.some(Glob.make(`${Glob.escape(base)}/**`, { dot: true })), unmatched: 'Kept' })) });
+                const root = `${text.replace(trailing, '')}/`;
+                return new Field({ pieces: [Piece.Text({ text: root }), Piece.Wild({ text: '**' })], matching: Option.some(Matching.Paths({ glob: Option.some(Glob.make(`${Glob.escape(root)}**`, { dot: true })), unmatched: 'Kept' })) });
             }),
         );
     }
 
     static #edge(pieces: readonly Piece[], cut: (parts: Array.NonEmptyReadonlyArray<string>) => string): readonly string[] {
-        const [inert, rest] = Array.span(pieces, (piece) => piece._tag === 'Text' || (piece._tag === 'Wild' && !magic.test(piece.text)));
+        const [inert, rest] = Array.span(pieces, isInert);
         return [...inert, ...Array.take(rest, 1)].flatMap(Piece.$match({ Text: ({ text }) => [text], Wild: ({ text }) => [cut(String.split(text, magic))], Secret: () => [], Unknown: () => [] }));
+    }
+
+    static #lead(pieces: readonly Piece[]): readonly [readonly Written[], readonly Piece[]] {
+        const [inert, rest] = Array.span(pieces, isInert);
+        return pipe(
+            Array.head(rest),
+            Option.filter(Piece.$is('Wild')),
+            Option.map(({ text }) => [text, Array.headNonEmpty(String.split(text, magic)).lastIndexOf('/') + 1] as const),
+            Option.match({
+                onNone: () => [inert, rest],
+                onSome: ([text, cut]) => [
+                    [...inert, Piece.Wild({ text: text.slice(0, cut) })],
+                    [Piece.Wild({ text: text.slice(cut) }), ...rest.slice(1)],
+                ],
+            }),
+        );
     }
 
     // --- [MATCHING]
@@ -94,9 +113,9 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
     }
 
     resolve(directory: Field): Field {
-        const [own, tail] = Array.span(this.pieces, Piece.$is('Text'));
+        const own = Field.#lead(this.pieces);
         const rooted = this.prefix.startsWith('/');
-        const [texts, rest] = rooted ? [own, tail] : Array.span([...directory.pieces, Piece.Text({ text: '/' }), ...this.pieces], Piece.$is('Text'));
+        const [texts, rest] = rooted ? own : Field.#lead([...directory.pieces, Piece.Text({ text: '/' }), ...this.pieces]);
         const joined = texts.map(Struct.get('text')).join('');
         const cut = Array.isReadonlyArrayEmpty(rest) ? joined.length : joined.lastIndexOf('/') + 1;
         const segments = Array.reduce(
@@ -110,7 +129,7 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
         );
         const closing = (cut < joined.length || Array.isReadonlyArrayNonEmpty(rest)) && Chunk.isNonEmpty(segments) ? '/' : '';
         const text = `${joined.startsWith('/') ? `/${Chunk.join(segments, '/')}${closing}` : joined.slice(0, cut)}${joined.slice(cut)}`;
-        const head = Glob.escape(own.map(Struct.get('text')).join('')).length;
+        const head = own[0].map(pattern).join('').length;
         const whole = rooted || directory.pieces.every(Piece.$is('Text'));
         const matching = Option.map(this.matching, Matching.$match({ Paths: ({ glob, unmatched }) => Matching.Paths({ glob: whole ? Option.map(glob, (held) => Glob.make(`${Glob.escape(text)}${held.pattern.slice(head)}`, { dot: held.dot })) : Option.none(), unmatched }), Strings: (strings) => strings }));
         const pieces = text === '' ? rest : [Piece.Text({ text }), ...rest];
@@ -149,13 +168,13 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
             ),
         );
         const unsupported = !globbed || options.nocaseglob || (zsh && (options.extendedglob ? /[#\(\)^\|~]|\*{3}/v : /[\(\)\|]|\*{3}/v).test(active)) || (paths && !options.globskipdots && /(?:^|\/)\./v.test(active));
-        const pattern = unsupported
+        const compiled = unsupported
             ? Option.none()
             : pipe(
-                  pieces.map(Piece.$match({ Text: ({ text }) => Option.some(Glob.escape(text)), Wild: ({ text }) => Option.some(text.replaceAll(/[\{\}]/gv, globalThis.String.raw`\$&`)), Secret: () => Option.none(), Unknown: () => Option.none() })),
-                  Option.all,
-                  Option.map((parts) => {
-                      const text = parts.join('');
+                  pieces,
+                  Option.liftPredicate(Array.every(isWritten)),
+                  Option.map((written) => {
+                      const text = written.map(pattern).join('');
                       const normalized = paths && (zsh || !options.globstar) ? text.replaceAll(/(?<escaped>\\.)|\*{2,}(?<slash>\/)?/gsv, (_found, escaped: string | undefined, slash: string | undefined) => escaped ?? `${zsh && slash !== undefined ? '**' : '*'}${slash ?? ''}`) : text;
                       return Glob.make(paths ? normalized : normalized.replaceAll('/', separator), { dot: !paths || options.dotglob });
                   }),
@@ -165,10 +184,16 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
             Array.findFirst(zsh ? policies.toReversed() : policies, ([set]) => set),
             { onNone: () => 'Kept' as const, onSome: ([, policy]) => policy },
         );
-        const matching = globbed ? Option.some(paths ? Matching.Paths({ glob: pattern, unmatched }) : Matching.Strings({ glob: pattern })) : Option.none();
+        const matching = globbed ? Option.some(paths ? Matching.Paths({ glob: compiled, unmatched }) : Matching.Strings({ glob: compiled })) : Option.none();
         return new Field({ pieces, matching });
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isWritten = Predicate.or(Piece.$is('Text'), Piece.$is('Wild'));
+const isInert = (piece: Piece): piece is Written => isWritten(piece) && (piece._tag === 'Text' || !magic.test(piece.text));
+const pattern = ({ _tag, text }: Written) => (_tag === 'Text' ? Glob.escape(text) : text.replaceAll(/[\{\}]/gv, globalThis.String.raw`\$&`));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
