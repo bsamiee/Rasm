@@ -56,6 +56,7 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
     public Option<Bound> Step { get; init; }
     public Option<Bound> Scroll { get; init; }
     public Option<Readout> Readout { get; init; }
+    public WidgetStyle ReadoutStyle { get; init; } = WidgetStyle.Empty;
     public Option<string> Tooltip { get; init; }
     public Option<Scalar> Shown { get; init; }
     public Option<WidgetPart> Group { get; init; }

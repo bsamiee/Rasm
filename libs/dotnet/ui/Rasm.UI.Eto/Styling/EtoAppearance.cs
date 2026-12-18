@@ -34,7 +34,7 @@ public static class EtoAppearance {
                 new QuantityFormat(CultureInfo.CurrentUICulture),
                 shaping) {
                 CodeFace = new TextFace { Family = FontFamilies.MonospaceFamilyName },
-                Choices = Wpf(control) ? Chosen() : [],
+                Choices = Wpf(control) ? Chosen() : OperatingSystem.IsMacOS() ? AppKitAppearance.Choices : [],
             };
         });
 
@@ -65,7 +65,8 @@ public static class EtoAppearance {
                 control.ThemeChanged += themed;
                 return themed;
             },
-            held => control.ThemeChanged -= held).Bind(_ => Wpf(control) ? Preferred(control, changed) : IO.pure(unit)));
+            held => control.ThemeChanged -= held).Bind(_ => Wpf(control) ? Preferred(control, changed)
+            : OperatingSystem.IsMacOS() ? use(AppKitAppearance.Watch(changed)).Map(unit) : unitIO));
 
     internal static IO<IDisposable> Observed<T>(IO<T> observers)
         => IO.lift(env => {

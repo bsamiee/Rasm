@@ -34,6 +34,18 @@ internal static class AppKitAppearance {
 
     internal static NodaTime.Duration Repeat => NodaTime.Duration.FromSeconds(NSEvent.KeyRepeatInterval);
 
+    internal static HashSet<DisplayChoice> Choices {
+        get {
+            NSWorkspace workspace = NSWorkspace.SharedWorkspace;
+            return toHashSet(Seq(
+                (Holds: workspace.AccessibilityDisplayShouldIncreaseContrast, Choice: DisplayChoice.MoreContrast),
+                (Holds: workspace.AccessibilityDisplayShouldReduceTransparency, Choice: DisplayChoice.LessTransparency),
+                (Holds: workspace.AccessibilityDisplayShouldReduceMotion, Choice: DisplayChoice.LessMotion),
+                (Holds: workspace.AccessibilityDisplayShouldDifferentiateWithoutColor, Choice: DisplayChoice.WithoutColor))
+                .Filter(static row => row.Holds).Map(static row => row.Choice));
+        }
+    }
+
     internal static IO<HostAppearance> Read(NSView view, Shaping shaping)
         => IO.lift(() => {
             StrongBox<Option<Palette>> palette = new();
@@ -42,7 +54,6 @@ internal static class AppKitAppearance {
                 .Apply(static (ground, ink, accent) => new Palette(ground, ink, accent)).As());
             using NSTextField probe = new();
             NFloat size = NSFont.SystemFontSize;
-            NSWorkspace workspace = NSWorkspace.SharedWorkspace;
             return palette.Value.ToFin(Fault.Of(UIReason.Refused, appearance.Name)).Map(colors => new HostAppearance(
                 colors,
                 new TextFace { Family = Optional(NSFont.SystemFontOfSize(size)).Bind(static font => Optional(font.FamilyName)) },
@@ -55,12 +66,7 @@ internal static class AppKitAppearance {
                 CodeFace = new TextFace { Family = Optional(NSFont.MonospacedSystemFont(size, NSFontWeight.Regular)).Bind(static font => Optional(font.FamilyName)) },
                 Headroom = Optional(view.Window).Bind(static window => Optional(window.Screen))
                     .Map(static screen => (float)screen.MaximumExtendedDynamicRangeColorComponentValue).IfNone(1f),
-                Choices = toHashSet(Seq(
-                    (Holds: workspace.AccessibilityDisplayShouldIncreaseContrast, Choice: DisplayChoice.MoreContrast),
-                    (Holds: workspace.AccessibilityDisplayShouldReduceTransparency, Choice: DisplayChoice.LessTransparency),
-                    (Holds: workspace.AccessibilityDisplayShouldReduceMotion, Choice: DisplayChoice.LessMotion),
-                    (Holds: workspace.AccessibilityDisplayShouldDifferentiateWithoutColor, Choice: DisplayChoice.WithoutColor))
-                    .Filter(static row => row.Holds).Map(static row => row.Choice)),
+                Choices = Choices,
             });
         });
 

@@ -51,7 +51,7 @@ internal static class Construction {
         Seq<WidgetPart> sides = Seq(1d, -1d).Map(sign => new WidgetPart { Frame = new PartFrame.Facing(ScalarPoint.On(beside, sign * (edge + 71d * unit), 0d)) }).Strict();
         Scalar side = new Scalar.Taken(sides[0], sides[1]).Choose(-1d, 1d);
         Readout follows = held.Reach.IsSome
-            ? new Readout(new ReadoutRun.Text($"{held.Type.Title}  ·  "), new ReadoutRun.Value(value / span, Scale.Percent.Notation), new ReadoutRun.Text(" of span"))
+            ? Readout.Of($"{held.Type.Title}  ·  {Readout.Of(value / span, Scale.Percent.Notation)} of span")
             : Readout.Of($"{held.Type.Title}  ·  Span {Readout.Length(span)}");
         Handle placed = crown with {
             Baseline = Some<Func<Scalar, ScalarPoint>>(at => ScalarPoint.On(beside, side * (edge + 29d * unit), at * factor)),
@@ -163,6 +163,7 @@ internal static class Construction {
             Frame = new PartFrame.Model(arch.Facing with { Origin = left }),
             Input = new PartInput.Choose(rise, signed), Rank = 5, Role = WidgetRole.Measure,
             Readout = Some(Readout.Length(mark.At).Sized(17.5d).Weighted(Font.FontWeight.Semibold) + "  Rise\n" + difference),
+            ReadoutStyle = new WidgetStyle { Ink = Some<WidgetPaint>(Ink) },
             Style = style with { Width = Some<Scalar>(0d), Stroke = WidgetStyleSheet.Tint(Ink, 0d) },
         };
         Scalar hot = named ? target.In(WidgetStyleState.Hover) : 0d;

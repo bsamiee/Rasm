@@ -19,6 +19,7 @@ using Rhino.DocObjects;
 using Rhino.Input;
 using Rhino.Input.Custom;
 using Rhino.Runtime;
+using Rhino.UI;
 
 namespace Rasm.RhinoCommon.Widgets;
 
@@ -165,7 +166,8 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
            from history in IO.lift(static () => new WidgetHistory())
            from shaping in Scopes.Acquired(IO.lift(static () => new Shaping()))
            from hosting in atomIO(Option<SolvedTheme>.None)
-           from themed in RhinoAppearance.Applied(None, from theme in RhinoAppearance.Solved(document, shaping)
+           from window in IO.lift(() => Optional<Eto.Forms.Control>(RhinoEtoApp.MainWindowForDocument(document))).OnMainThread
+           from themed in RhinoAppearance.Applied(window, from theme in RhinoAppearance.Solved(document, shaping)
                                                         from held in hosting.SwapIO(_ => theme)
                                                         select unit)
            from tracked in history.Watch(document)

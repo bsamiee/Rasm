@@ -231,7 +231,7 @@ internal static class GuideDrawing {
         Seq<JointThrust> joints = standing.Line.Joints;
         Point3d springing = arch.Stood[^1].At(joints[^1].At);
         ScalarPoint tip = new(double.Clamp(68d * standing.Push, 12d, 67d), -34d, 0d);
-        Readout thrust = new(new ReadoutRun.Text("Push  "), new ReadoutRun.Value(standing.Push, Scale.Percent.Notation), new ReadoutRun.Text(" of weight"));
+        Readout thrust = Readout.Of($"Push  {Readout.Of(standing.Push, Scale.Percent.Notation)} of weight");
         Widget push = new WidgetPart(new Primitive.Path(ScalarPoint.Origin, tip) { End = DimensionStyle.ArrowType.SolidTriangle },
             new Primitive.Label(thrust, tip) { Places = LabelPlace.Beside, Priority = 4, Most = 80d }) {
             Frame = new PartFrame.Facing(springing), Role = WidgetRole.Line,
@@ -277,8 +277,8 @@ internal static class GuideDrawing {
             };
         }));
         Readout caption = ((Readout)"Half-ring forces").Shown(nearest >= 42d) + joints.Map((joint, index) =>
-            new Readout(new ReadoutRun.Text("Offset   "), new ReadoutRun.Value(double.Abs(joint.Eccentricity) / 2d, Scale.Percent.Notation),
-                new ReadoutRun.Text(" of bed")).Shown(hits[index])).Fold(new Readout(), static (held, offset) => held + offset);
+            Readout.Of($"Offset   {Readout.Of(double.Abs(joint.Eccentricity) / 2d, Scale.Percent.Notation)} of bed").Shown(hits[index]))
+            .Fold(new Readout(), static (held, offset) => held + offset);
         return foot + new Widget(anchors + markers) + rays
             + new WidgetPart(new Primitive.Path(Edge(0d, 0d), Edge(0d, height)),
                 new Primitive.Label(caption, new ScalarPoint(0d, -height / 2d - 16d, 0d)) { Priority = 45, Most = 12d }) {

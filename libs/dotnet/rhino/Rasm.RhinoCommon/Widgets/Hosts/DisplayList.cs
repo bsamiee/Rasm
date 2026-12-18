@@ -299,7 +299,8 @@ internal sealed unsafe class DisplayList {
             _laid.Add((
                 part,
                 style,
-                part.Readout.IsSome ? Requested(sheet, WidgetRole.Readout, part.Series, part.Input is PartInput.Hold ? Handles.Engaged : WidgetStyle.Empty) : style,
+                part.Readout.IsSome
+                    ? Requested(sheet, WidgetRole.Readout, part.Series, (part.Input is PartInput.Hold ? Handles.Engaged : WidgetStyle.Empty).Combine(part.ReadoutStyle)) : style,
                 part.Primitives.Exists(static primitive => primitive is Primitive.Ruler) ? Requested(sheet, WidgetRole.TickLabel, part.Series, WidgetStyle.Empty) : style,
                 part.Input is PartInput.Carry ? Requested(sheet, WidgetRole.Candidate, part.Series, WidgetStyle.Empty) : style));
         });

@@ -33,11 +33,13 @@ public sealed record Readout(params Seq<ReadoutRun> Runs) {
 
     public static Readout Of(ReadoutText text) => new(text.Runs);
 
+    public static Readout Of(Scalar value, ReadoutFormat format) => new(new ReadoutRun.Value(value, format));
+
     public static Readout Length(Scalar value, Option<int> places = default)
-        => new(new ReadoutRun.Value(value, places.Map<ReadoutFormat>(static digits => new ReadoutFormat.Measured(new Notation.Spatial { Places = digits })).IfNone(s_length)));
+        => Of(value, places.Map<ReadoutFormat>(static digits => new ReadoutFormat.Measured(new Notation.Spatial { Places = digits })).IfNone(s_length));
 
     public static Readout Angle(Scalar value, Option<int> places = default)
-        => new(new ReadoutRun.Value(value, places.Map<ReadoutFormat>(static digits => new ReadoutFormat.Measured(new Notation.Angle { Places = digits })).IfNone(s_angle)));
+        => Of(value, places.Map<ReadoutFormat>(static digits => new ReadoutFormat.Measured(new Notation.Angle { Places = digits })).IfNone(s_angle));
 
     public static implicit operator Readout(string text) => new(new ReadoutRun.Text(text));
 
@@ -50,6 +52,8 @@ public sealed record Readout(params Seq<ReadoutRun> Runs) {
     public Readout Sized(Scalar points) => new(Runs.Map(run => run with { Size = points }).Strict());
 
     public Readout Weighted(Font.FontWeight weight) => new(Runs.Map(run => run with { Weight = weight }).Strict());
+
+    public Readout Accented(Scalar accent) => new(Runs.Map(run => run with { Accent = accent }).Strict());
 
     public string Written(QuantityFormat format, ScalarScope scope)
         => string.Concat(Runs.Filter(run => run.When.Value(scope) > 0d).Choose(run => run switch {
