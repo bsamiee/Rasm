@@ -33,8 +33,6 @@ internal sealed partial class ViewportArea : IDisposable {
     private sealed record Held {
         internal HashMap<Key, (RhinoView View, Option<nint> Content)> Views { get; init; }
         internal HashMap<Key, (float Darkest, float Lightest)> Beneath { get; init; }
-        internal HashMap<Key, StageRegion> Regions { get; init; }
-        internal HashMap<Key, (Point3d World, SKPoint Screen)> Targets { get; init; }
         internal bool Moving { get; init; }
     }
 
@@ -51,6 +49,8 @@ internal sealed partial class ViewportArea : IDisposable {
     private readonly EnvIO _watched = EnvIO.New(token: CancellationToken.None);
     private readonly Ref<Option<Owned<Unit>>> _windows = Ref(Option<Owned<Unit>>.None);
     private readonly Atom<Held> _held = Atom(new Held());
+    private readonly Atom<(HashMap<Key, StageRegion> Regions, HashMap<Key, (Point3d World, SKPoint Screen)> Targets)> _layout =
+        Atom((HashMap<Key, StageRegion>.Empty, HashMap<Key, (Point3d World, SKPoint Screen)>.Empty));
 
     private ViewportArea(RhinoDoc doc, PaneHost host, Func<RhinoView, bool> viewports, IO<HashMap<Key, Point3d>> targets,
         Atom<HashMap<uint, CameraSample>> pictures, Func<HostSignal, IO<bool>> sent) {
@@ -75,30 +75,20 @@ internal sealed partial class ViewportArea : IDisposable {
     // --- [STAGE]
 
     internal IO<Stage> Staged(Stage measured)
-        => from active in IO.lift(() => Optional(_doc.Views.ActiveView).Bind(Of))
+        => from held in _held.ValueIO
+           from active in IO.lift(() => Optional(_doc.Views.ActiveView).Bind(Of))
            from targets in _targets
            from pictures in _pictures.ValueIO
            let axes = AxesSide
-           let ordered = toSeq(measured.Regions.OrderByDescending(region => active == Some(region.Key))).Strict()
-           from held in _held.SwapIO(prior => Placed(prior, ordered, active, targets, pictures, axes))
-           select measured with {
-               Regions = ordered.Choose(region => held.Regions.Find(region.Key)).Strict(),
-               Moving = held.Moving,
-               Targets = held.Targets.Map(static target => target.Screen),
-           };
-
-    private static Held Placed(Held prior, Seq<StageRegion> ordered, Option<Key> active, HashMap<Key, Point3d> targets,
-        HashMap<uint, CameraSample> pictures, Option<float> axes) {
-        HashMap<Key, StageRegion> indexed = toHashMap(ordered.Map(region => (region.Key, region with {
-            Occupied = region.Occupied + Occupied(prior, region, axes),
-            Beneath = Some(Beneath(prior, pictures, region)),
-        })));
-        return prior with {
-            Regions = indexed,
-            Targets = active.Bind(key => prior.Views.Find(key).Bind(seat => indexed.Find(key)
-                .Map(region => targets.Map(target => (World: target, Screen: At(seat.View, region, seat.View.ActiveViewport.WorldToClient(target))))))).IfNone([]),
-        };
-    }
+           let regions = toSeq(measured.Regions.OrderByDescending(region => active == Some(region.Key))).Map(region => region with {
+               Occupied = region.Occupied + Occupied(held, region, axes),
+               Beneath = Some(Beneath(held, pictures, region)),
+           }).Strict()
+           let indexed = toHashMap(regions.Map(static region => (region.Key, region)))
+           let projected = active.Bind(key => held.Views.Find(key).Bind(seat => indexed.Find(key)
+               .Map(region => targets.Map(target => (World: target, Screen: At(seat.View, region, seat.View.ActiveViewport.WorldToClient(target))))))).IfNone([])
+           from kept in _layout.SwapIO(_ => (indexed, projected))
+           select measured with { Regions = regions, Moving = held.Moving, Targets = projected.Map(static target => target.Screen) };
 
     private static ToneField Beneath(Held held, HashMap<uint, CameraSample> pictures, StageRegion region) {
         (float Darkest, float Lightest) shades = held.Beneath.Find(region.Key).IfNone((0f, 1f));
@@ -120,11 +110,11 @@ internal sealed partial class ViewportArea : IDisposable {
            from image in MetalImages.Backdrop(surface.Texture, surface.ColorSpace, device)
            select (image, frame);
 
-    internal Option<StageRegion> Region(Key key) => _held.Value.Regions.Find(key);
+    internal Option<StageRegion> Region(Key key) => _layout.Value.Regions.Find(key);
 
     internal Option<StageRegion> Region(RhinoView view) => Region(new Key.Ordinal(view.RuntimeSerialNumber));
 
-    internal Option<(Point3d World, SKPoint Screen)> Target(Key key) => _held.Value.Targets.Find(key);
+    internal Option<(Point3d World, SKPoint Screen)> Target(Key key) => _layout.Value.Targets.Find(key);
 
     private Option<Key> Of(RhinoView view) => Some<Key>(new Key.Ordinal(view.RuntimeSerialNumber)).Filter(_held.Value.Views.ContainsKey);
 
