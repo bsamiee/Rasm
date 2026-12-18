@@ -99,7 +99,7 @@ private func blurScale(_ blur: BlurEffect) -> String {
 
 private func glassWork(_ glass: GlassEffect) -> [String: String] {
     switch glass {
-    case .clearGlass(_, _, _, _, _, _, _, _, _, let frost, _, _, _, _, _, _): ["frost": "\(Int(frost))"]
+    case .clearGlass(_, _, _, _, _, _, _, _, _, let frost, _, _, _, _, _, _, _): ["frost": "\(Int(frost))"]
     case .liquidLens, .enclosureBevel, .reliefSurface: [:]
     }
 }

@@ -5,11 +5,11 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto glass_edged(const Site at, const float4 through, const float edge, const float recessed = 0.0F, const float absorption = 0.0F) -> float4 {
-    const float3 dense = through.rgb * metal::mix(float3(1.0F), float3(0.86F, 0.90F, 0.95F), metal::saturate(absorption));
+static inline auto glass_edged(const Site at, const float4 through, const float4 transmission, const float3 edge) -> float4 {
+    const float3 dense = through.rgb * metal::mix(float3(1.0F), transmission.rgb, metal::saturate(edge.z));
     const float4 body = blend_normal_premul(float4(dense, through.a), at.linear(at.colors[0]));
-    const float4 shadowed = blend_normal_premul(body, float4(0.0F, 0.0F, 0.0F, metal::saturate(recessed)));
-    return blend_normal_premul(shadowed, at.linear(at.colors[1]) * edge);
+    const float4 shadowed = blend_normal_premul(body, at.linear(at.colors[3]) * (transmission.w * metal::saturate(edge.y)));
+    return blend_normal_premul(shadowed, at.linear(at.colors[1]) * edge.x);
 }
 
 static inline auto glass_frost(const Site at, const float2 texel, const float radius) -> float4 {
@@ -67,7 +67,7 @@ struct Clear_glass {
             const float highlight_edge = stroke * (0.45F + 0.55F * metal::saturate(rim_align));
             const float shadow_edge = stroke * (0.14F + 0.28F * metal::saturate(-rim_align));
             const float thickness = 0.12F + 0.52F * rim * rim + (record.frost > 0.0F ? 0.16F : 0.0F);
-            const float4 edged = glass_edged(site, diffuse, highlight_edge, shadow_edge, thickness);
+            const float4 edged = glass_edged(site, diffuse, record.transmission, float3(highlight_edge, shadow_edge, thickness));
             const float fresnel = dielectric_fresnel(normal.z, index) * record.specular;
             return site.shown(metal::mix(site.linear(base), glass_reflected(edged, normal, record.reflection, site.linear(site.colors[2]).rgb, fresnel), coverage));
         };
@@ -99,7 +99,8 @@ struct Liquid_lens {
             const float align = metal::dot(contour.slope, safe_normalize(record.reflection.xy));
             const float grazing = metal::saturate(1.0F - surface.normal.z);
             const float4 edged = glass_edged(
-                site, refracted, metal::saturate(edge * (0.4F + 0.6F * fresnel + 0.35F * metal::saturate(align))), edge * (0.16F + 0.34F * metal::saturate(-align)), 0.18F + 0.65F * grazing);
+                site, refracted, record.transmission,
+                float3(metal::saturate(edge * (0.4F + 0.6F * fresnel + 0.35F * metal::saturate(align))), edge * (0.16F + 0.34F * metal::saturate(-align)), 0.18F + 0.65F * grazing));
             const float4 band = blend_normal_premul(edged, site.linear(site.colors[1]) * metal::saturate(glow * fresnel));
             const float4 lit = glass_reflected(band, surface.normal, record.reflection, site.linear(site.colors[2]).rgb, fresnel);
             return site.shown(metal::mix(original, lit, coverage));
@@ -118,12 +119,14 @@ struct Glass_bevel {
         const half4 base = at.center();
         const auto beveled = [&] {
             const float2 dots = float2(metal::dot(contour.slope, record.direction.xy), metal::dot(contour.slope, record.direction.zw));
-            const float lit_bevel = metal::dot(metal::saturate(dots), record.strength);
+            const float2 lit_bevel = metal::saturate(dots) * record.strength * stroke;
             const float dark_bevel = metal::dot(metal::saturate(-dots), record.strength);
             const float inner = sdf_aa_stroke(contour.distance + record.width, at.site.pixel, at.site.pixel);
             const float4 glass = blend_normal_premul(at.site.linear(base), at.site.linear(at.site.colors[0]) * fill);
-            const float4 shaded = blend_normal_premul(glass, float4(0.0F, 0.0F, 0.0F, metal::saturate(stroke * dark_bevel * 0.42F + inner * 0.12F)));
-            return at.site.shown(blend_normal_premul(shaded, at.site.linear(at.site.colors[1]) * metal::saturate(stroke * lit_bevel)));
+            const float4 shaded = blend_normal_premul(glass, at.site.linear(at.site.colors[2]) * metal::saturate(stroke * dark_bevel * 0.42F + inner * 0.12F));
+            const float4 reflected = lit_bevel.x * at.site.linear(at.site.colors[3]) + lit_bevel.y * at.site.linear(at.site.colors[4]);
+            const float4 highlight = at.site.linear(at.site.colors[1]) * reflected / metal::max(1.0F, lit_bevel.x + lit_bevel.y);
+            return at.site.shown(blend_normal_premul(shaded, highlight));
         };
         return fill > 0.0F ? beveled() : base;
     }

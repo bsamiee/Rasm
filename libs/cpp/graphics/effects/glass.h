@@ -21,6 +21,7 @@ typedef enum shader_rib_profile : uint32_t { shader_rib_profile_round = 0U, shad
 typedef struct shader_clear_glass {
     simd_float4 radii;
     simd_float4 reflection;
+    simd_float4 transmission;
     metal_optical_material material;
     uint32_t continuous;
     float feather;
@@ -35,6 +36,7 @@ typedef struct shader_clear_glass {
 
 typedef struct shader_liquid_lens {
     simd_float4 reflection;
+    simd_float4 transmission;
     simd_float2 center;
     simd_float2 band;
     metal_optical_material material;
@@ -132,8 +134,8 @@ typedef struct shader_caustics {
     float focusing;
 } shader_caustics;
 
-static_assert(sizeof(shader_clear_glass) == 80U && alignof(shader_clear_glass) == 16U);
-static_assert(sizeof(shader_liquid_lens) == 64U && alignof(shader_liquid_lens) == 16U);
+static_assert(sizeof(shader_clear_glass) == 96U && alignof(shader_clear_glass) == 16U);
+static_assert(sizeof(shader_liquid_lens) == 80U && alignof(shader_liquid_lens) == 16U);
 static_assert(sizeof(shader_glass_bevel) == 32U && alignof(shader_glass_bevel) == 16U);
 static_assert(sizeof(shader_glass_relief) == 80U && alignof(shader_glass_relief) == 16U);
 static_assert(sizeof(shader_fluted_glass) == 64U && alignof(shader_fluted_glass) == 16U);
