@@ -354,7 +354,7 @@ const ASE = {
         rgb: { model: 'RGB ', arity: 3, decode: ([r = 0, g = 0, b = 0]) => Value.cases.Color.make({ color: Color.of(spaces.sRGB, [r, g, b]) }), encode: (color: Color) => color.toGamut({ space: spaces.sRGB }).coords.map((channel) => channel ?? 0) },
         lab: { model: 'LAB ', arity: 3, decode: ([l = 0, a = 0, b = 0]) => Value.cases.Color.make({ color: Color.of(spaces.Lab, [l * 100, a, b]) }), encode: ({ coords: [l, a, b] }: Color) => [(l ?? 0) / 100, a ?? 0, b ?? 0] },
         cmyk: { model: 'CMYK', arity: 4, decode: ([c = 0, m = 0, y = 0, k = 0]) => Value.cases.Cmyk.make({ c: Color.clampUnit(c), m: Color.clampUnit(m), y: Color.clampUnit(y), k: Color.clampUnit(k) }), encode: ({ c, m, y, k }: typeof Value.cases.Cmyk.Type) => [c, m, y, k] },
-        gray: { model: 'GRAY', arity: 1, decode: ([gray = 0]) => Value.cases.Gray.make({ gray: Color.clampUnit(gray) }), encode: ({ gray }: typeof Value.cases.Gray.Type) => [gray] },
+        gray: { model: 'Gray', arity: 1, decode: ([gray = 0]) => Value.cases.Gray.make({ gray: Color.clampUnit(gray) }), encode: ({ gray }: typeof Value.cases.Gray.Type) => [gray] },
     } satisfies Record<string, { readonly model: string; readonly arity: number; readonly decode: (channels: readonly number[]) => typeof Value.Type; readonly encode: (value: never) => readonly number[] }>,
 } as const;
 

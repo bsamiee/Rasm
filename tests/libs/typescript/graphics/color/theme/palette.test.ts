@@ -30,10 +30,14 @@ const channels = ({ value }: Palette['swatches'][number]) => Palette.Swatch.fiel
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe(Palette, () => {
-    it('exchanges a spot color as Adobe writes it in an ASE file', () => {
-        const file = bigEndian([0x41_53, 0x45_46, 1, 0, 0, 1, 1, 0, 24, 2, 0x41, 0, 0x52_47, 0x42_20, 0x3f_80, 0, 0x3f_00, 0, 0, 0, 1]);
-        assert.deepStrictEqual(Result.getOrThrow(ORANGE.toAse()), file);
-        assert.deepStrictEqual(Result.getOrThrow(Palette.fromAse(file)), ORANGE);
+    it.each([
+        { name: 'a spot sRGB color', value: { _tag: 'Color', color: Color.of(spaces.sRGB, [1, 0.5, 0]) }, kind: 'spot', block: [24, 2, 0x41, 0, 0x52_47, 0x42_20, 0x3f_80, 0, 0x3f_00, 0, 0, 0, 1] },
+        { name: 'a process gray', value: { _tag: 'Gray', gray: 0.5 }, kind: 'process', block: [16, 2, 0x41, 0, 0x47_72, 0x61_79, 0x3f_00, 0, 2] },
+    ] as const)('exchanges $name as Adobe writes it in an ASE file', ({ value, kind, block }) => {
+        const palette = Palette.make({ swatches: [Palette.Swatch.make({ name: 'A', value, kind })] });
+        const file = bigEndian([0x41_53, 0x45_46, 1, 0, 0, 1, 1, 0, ...block]);
+        assert.deepStrictEqual(Result.getOrThrow(palette.toAse()), file);
+        assert.deepStrictEqual(Result.getOrThrow(Palette.fromAse(file)), palette);
     });
 
     it('carries groups, names, kinds, and every color model through ASE', () => {
