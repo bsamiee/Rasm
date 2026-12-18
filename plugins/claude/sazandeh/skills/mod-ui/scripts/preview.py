@@ -152,6 +152,8 @@ class _Record(msgspec.Struct, frozen=True):
         match self.event, self.answer, own:
             case event, _, True if event != "ui.render":
                 yield _Fact(_labeled(event.removeprefix("ui."), (*_leaves(self.args), *(() if self.answer is None else _leaves({"answer": self.answer})))))
+            case event, answer, False if event != "ui.render" and answer is not None and links:
+                yield _Fact(_labeled(f"answer {event.removeprefix('ui.')}", (*_leaves(self.args), *_leaves({"answer": answer}))))
             case "ui.render", answer, _ if answer is not None and (own or links):
                 yield _Fact(_labeled(f"draw {self.site}", (_jsx(answer),)))
             case "ui.render", _, _ if self.rewrote and links:
@@ -977,7 +979,7 @@ async def preview(
             login = {key: os.environ[key] for key in ("HOME", "LANG", "LOGNAME", "PATH", "SHELL", "TMPDIR", "USER") if key in os.environ}
             recorder = (await anyio.Path(__file__).resolve()).parent / _RECORDER_NAME
             async with _workspace(name) as work, _model() as (model, bodies):
-                environment = frozendict({"LANG": "en_US.UTF-8", **login, "CLAUDE_CODE_SANDBOXED": "1", "ANTHROPIC_BASE_URL": model})
+                environment = frozendict({"LANG": "en_US.UTF-8", **login, "CLAUDE_CODE_SANDBOXED": "1", "CLAUDE_CODE_RESTORE_CONFIG_FROM_BACKUP": "1", "ANTHROPIC_BASE_URL": model})
                 plan = _Plan(work, name, step, size, limit, watch, outside, environment, hooks, raised)
                 await anyio.gather(
                     anyio.to_thread.run_sync(shutil.copytree, source, work / "copy"),

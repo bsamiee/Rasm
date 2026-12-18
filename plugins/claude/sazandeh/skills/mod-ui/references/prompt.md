@@ -58,6 +58,8 @@ Rows and cells around the prompt draw from `render` rows over the one state valu
 - `fill({ text, mode, cursor })` places text with `replace`, `append`, or `insert`
 - Refused fills answer `isFilled: false` with a `refusal` (`dialog`, `no_composer`, `unanswered`)
 - `paint(runs)` styles ranges of the current text without changing text or caret, and paints again when the text changed between read and paint
-- `suggest({ text, origin })` shows a dim suggestion in an empty composer that Tab or the right arrow takes
+- `suggest({ text })` shows a dim suggestion in an empty composer that Tab or the right arrow takes, and the engine stamps `origin`
 - `suggest` answers `isShown: false` while the composer holds text or a turn runs
 - Hooks `prompt.fill`, `prompt.paint`, `prompt.suggest` rewrite or drop another plugin's composer calls, `{ isShown: false }` dropping a suggestion
+- `ui.offer` fires with `{ kind: 'suggestion', place: 'prompt' }` before the engine generates its own suggestion: `{ isShown: false }` declines it and saves the model request, asked anew each time
+- A `ui.offer` hook with no `match` hears toasts and suggestions alike: `hooks: { 'ui.offer': { match: { place: 'toast' }, run } }` hears toasts alone

@@ -309,7 +309,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
 <body>
 <main>
 <header class="section" id="top">
-    <span class="eyebrow">Claude Code 2.1.332 · mod interface</span>
+    <span class="eyebrow">Claude Code 2.1.352 · mod interface</span>
     <h1>Claude Code Mod Surfaces</h1>
     <p class="lede">Every place a mod can draw, message, or ask, where it sits in the terminal and beyond, and whether the model ever reads it. Facts come from the engine's own declarations, <code>.claude-plugin/types/claude-code/index.d.ts</code>.</p>
     <div class="ln-chips" style="display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.25rem">
@@ -866,7 +866,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
         <li><span class="n">20</span><span><b>toast</b> <code>$.ui.toast(text)</code> small box under the plugin's name on the stack at the transcript's top right, 4000 ms by default <span class="chips"><span class="chip plugin">plugin</span> <span class="chip person">person</span></span></span></li>
         <li><span class="n">21</span><span><b>removed toast</b> <code>$.ui.toast</code> · a click takes the toast off <span class="chips"><span class="chip plugin">plugin</span> <span class="chip person">person</span></span></span></li>
         <li><span class="n">22</span><span><b>held toast</b> <code>$.ui.toast(text, { timeoutMs })</code> the pointer over a toast holds it; <code>timeoutMs</code> sets how long it stays <span class="chips"><span class="chip plugin">plugin</span> <span class="chip person">person</span></span></span></li>
-        <li><span class="n">23</span><span><b>engine hint</b> <code>ui.offer → { isShown: false }</code> declines one of the engine's own hint or upsell toasts on the notification line by the prompt <span class="chips"><span class="chip engine">engine</span> <span class="chip person">person</span></span></span></li>
+        <li><span class="n">23</span><span><b>engine hint</b> <code>ui.offer → { isShown: false }</code> declines one of the engine's own offers: a <code>hint</code> or <code>upsell</code> toast on the notification line by the prompt (<code>place: 'toast'</code>, the answer kept per offer <code>id</code>), or the composer's suggestion before it is generated (<code>kind: 'suggestion'</code>, <code>place: 'prompt'</code>, asked each time, the model request saved); a hook naming no matcher declines both <span class="chips"><span class="chip engine">engine</span> <span class="chip person">person</span></span></span></li>
         <li><span class="n">24</span><span><b>ToolProgress</b> <code>ui.render ToolProgress</code> dim run-in-background pill under a running call; <code>""</code> draws nothing <span class="chips"><span class="chip engine">engine</span> <span class="chip person">person</span></span></span></li>
         <li><span class="n">25</span><span><b>debug log</b> <code>$.ui.log(text, { to: 'debug' })</code> goes to the debug log alone, led by the plugin's name; nothing on screen <span class="chips"><span class="chip plugin">plugin</span> <span class="chip person">person</span></span></span></li>
         <li><span class="n">26</span><span><b>agent message</b> <code>$.session.send({ to, text })</code> framed at the receiver as a peer's, the plugin's name beside the sender; delivered means queued, never read, and the receiver may hold it for its person <span class="chips"><span class="chip plugin">plugin</span> <span class="chip model">model</span></span></span></li>
@@ -1498,7 +1498,7 @@ figcaption a, #readers a { color: var(--fg); text-decoration: underline; text-de
         <li><span class="n">37</span><span><b>Questions rewrite</b> <code>next({ ...e, props: { questions } })</code> · a rewrite must fit the tool's schema or what the hook received is drawn; Claude Code's own confirmations draw as asked <span class="chips"><span class="chip plugin">plugin</span></span></span></li>
         <li><span class="n">38</span><span><b>Padded options</b> <code>$.ui.ask(question)</code> · fewer than two options are padded with Yes and No; Other stays <span class="chips"><span class="chip plugin">plugin</span></span></span></li>
         <li><span class="n">39</span><span><b>Painted draft</b> <code>$.prompt.paint({ text, decorations })</code> · this plugin's runs over the draft (color, bold, underline, <code>virtualText</code>), with no text, caret or undo change; <code>isPainted: false</code> when the box no longer reads <code>text</code>; the draft's next change drops them <span class="chips"><span class="chip plugin">plugin</span></span></span></li>
-        <li><span class="n">40</span><span><b>Suggestion</b> <code>$.prompt.suggest({ text })</code>, hook <code>prompt.suggest</code> · dim in the empty box, Tab or the right arrow takes it for editing; a hook rewrites <code>text</code> or drops it with <code>{ isShown: false }</code>, as core answers while the box holds text or a turn runs <span class="chips"><span class="chip plugin">plugin</span></span></span></li>
+        <li><span class="n">40</span><span><b>Suggestion</b> <code>$.prompt.suggest({ text })</code>, hook <code>prompt.suggest</code> · dim in the empty box, Tab or the right arrow takes it for editing; a hook rewrites <code>text</code> or drops it with <code>{ isShown: false }</code>, as core answers while the box holds text or a turn runs; before the engine generates its own guess it raises <code>ui.offer</code> <code>{ kind: 'suggestion', place: 'prompt' }</code>, where <code>{ isShown: false }</code> saves the model request <span class="chips"><span class="chip plugin">plugin</span></span></span></li>
         <li><span class="n">41</span><span><b>Filled draft</b> <code>$.prompt.fill({ text, mode })</code> · <code>replace</code> over the draft, <code>append</code> after it, <code>insert</code> at the cursor, through the other plugins' <code>prompt.fill</code> hooks; <code>isFilled: false</code>, refusal <code>dialog</code>, while a dialog holds the keys <span class="chips"><span class="chip plugin">plugin</span></span></span></li>
     </ol>
     <figcaption>Wireframe 2 · the fullscreen prompt area at rest: a band with one row from each of two plugins, the prompt between its two rules, a beside-prompt cell standing on the row under it, status rows and the hint line. The states band shows what one drawing cannot hold at once, from a collapsed or scrolled band and the sites mid-turn to the spinner's modes, the command and settings rows a hook rewrites, the dialogs that ask the person, and the draft a plugin paints, suggests or fills; on the main screen the notice sits under the dialog instead.</figcaption>
@@ -4900,7 +4900,7 @@ Save changes to brochure.indd?</span><span class="row dim">isSent false → toas
         <div><dt>When</dt><dd>Terminal sessions where rows are scarce; props are read-only and the logo shows until the first answer</dd></div>
     </dl>
     <div class="term" aria-hidden="true">
-        <div class="sk-line sk-hit"><span class="coral">✻</span> Claude Code 2.1.332 · Opus 5.5 · ~/Developer/project</div>
+        <div class="sk-line sk-hit"><span class="coral">✻</span> Claude Code 2.1.352 · Opus 5.5 · ~/Developer/project</div>
         <div class="sk-line dim">  ⎿ /model to change</div>
         <div class="sk-line sk-prompt">&gt; </div>
     </div>
@@ -4911,8 +4911,8 @@ Save changes to brochure.indd?</span><span class="row dim">isSent false → toas
     <div class="meta"><code>on('ui.offer', { kind: 'upsell' }, () =&gt; ({ isShown: false }))</code><span class="chip engine">engine</span></div>
     <dl class="lines">
         <div><dt>Purpose</dt><dd>Keep the toast stack for plugin facts</dd></div>
-        <div><dt>Content</dt><dd><code>{ isShown: false }</code> per offer kind; answer kept until plugins change</dd></div>
-        <div><dt>When</dt><dd>Upsell and hint toasts; warnings, results, and pinned notices never raise it</dd></div>
+        <div><dt>Content</dt><dd><code>{ isShown: false }</code> per offer <code>id</code>; a toast's answer kept until plugins change or <code>$.ui.invalidate("ui.offer")</code>, a suggestion's asked each time</dd></div>
+        <div><dt>When</dt><dd>Upsell and hint toasts, and the composer's suggestion before it is generated (<code>place: 'prompt'</code>); warnings, results, and pinned notices never raise it</dd></div>
     </dl>
     <div class="term" aria-hidden="true">
         <div class="sk-row"><span class="dim">● Read(plan.md)</span><span class="sk-hit dim"><s>Try the desktop app</s></span></div>

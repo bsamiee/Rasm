@@ -51,7 +51,7 @@ Built mod plugins take their bundle folder in place of a kit.
 - `say:` reaches rows of a reply's own words (`CodeBlock`, `AssistantMessage`), backticks written `\u0060`, as typed ones reached the model unmatched
 - Auto mode's check gets no usable answer from the fake model, so a call it checks reads `Not run`
 - `echo` runs under auto mode, and `ping`, `find /`, and `tail -f` take the kit's allow
-- Engines refuse a standalone `sleep`, so a call held running is `ping -c <seconds> 127.0.0.1` under the allow
+- A long `sleep` runs but moves to the background at its timeout or when a step types a message, so a call held running is `ping -c <seconds> 127.0.0.1` under the allow
 - Plugin names join the work folder's path, and tmux sockets sit there under short names, so long plugin names run
 
 ## [03]-[STAGES]

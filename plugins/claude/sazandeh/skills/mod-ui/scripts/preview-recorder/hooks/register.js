@@ -41,6 +41,6 @@ async function observed($, e, next) {
 export function register(on) {
     return [
         ...['ui.render', 'ui.press', 'ui.input', 'ui.select'].map((event) => on(event, { plugin: '*' }, observed)),
-        ...['ui.toast', 'ui.status', 'ui.notice', 'ui.notify', 'ui.open', 'ui.close', 'ui.place', 'theme.set', 'audio.play', 'audio.speak', 'session.append', 'prompt.context'].map((event) => on(event, observed)),
+        ...['ui.toast', 'ui.status', 'ui.notice', 'ui.notify', 'ui.offer', 'ui.open', 'ui.close', 'ui.place', 'theme.set', 'audio.play', 'audio.speak', 'session.append', 'prompt.context'].map((event) => on(event, observed)),
     ];
 }
