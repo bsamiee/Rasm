@@ -3,7 +3,7 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Rhino Toolbars">
+    <ItemGroup Label="Rhino Toolbars" Condition="'$(RhinoToolbarSdkDirectory)' != ''">
         <ProjectReference Include="$(RepositoryRoot)products/developer/rhino/Rasm.Rhino.Rui/Rasm.Rhino.Rui.csproj" OutputItemType="RhinoToolbarWriter" ReferenceOutputAssembly="false" Private="false" />
     </ItemGroup>
 
@@ -28,5 +28,5 @@
 
     <!-- [IMPORTS] ─────────────────────────────────────────────────────────────────── -->
 
-    <Import Project="$(RepositoryRoot)products/developer/rhino/Rasm.Rhino.Rui/buildTransitive/Rasm.Rhino.Rui.targets" />
+    <Import Project="$(RepositoryRoot)products/developer/rhino/Rasm.Rhino.Rui/buildTransitive/Rasm.Rhino.Rui.targets" Condition="'$(RhinoToolbarSdkDirectory)' != ''" />
 </Project>
