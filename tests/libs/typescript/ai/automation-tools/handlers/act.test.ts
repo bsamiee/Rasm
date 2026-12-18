@@ -23,7 +23,17 @@ const decodeAct = Schema.decodeUnknownEffect(Tools.act.parametersSchema);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.effect('retains contact through a nonbatchable key and remaps recording step markers from each delivered batch', () =>
+it.effect.each([
+    { last: Action.StepOutcome.make({ proof: 'accepted' }), continues: true },
+    {
+        last: Action.StepOutcome.make({
+            proof: 'posted',
+            inputDelivery: { posted: 2, processReceipt: false },
+            tried: [{ route: 'window', failure: AutomationError.of({ _tag: 'UnansweredMayHaveRun' }, 'return') }],
+        }),
+        continues: false,
+    },
+])('retains contact and sends the next batch only when the last response permits it', ({ last, continues }) =>
     Effect.gen(function* () {
         const batches = yield* Ref.make<readonly (readonly (typeof Action.Step.Type)[])[]>([]);
         const { run } = yield* open({
@@ -31,7 +41,7 @@ it.effect('retains contact through a nonbatchable key and remaps recording step 
                 act: ({ steps, record }) =>
                     Ref.update(batches, (held) => [...held, steps]).pipe(
                         Effect.as({
-                            outcomes: steps.map((_, index) => Result.succeed(Action.StepOutcome.make({ proof: (['delivered', 'posted', 'unchanged', 'accepted'] as const)[index] ?? 'unanswered' }))),
+                            outcomes: steps.map((_, index) => Result.succeed(index === 3 ? last : Action.StepOutcome.make({ proof: (['delivered', 'posted', 'unchanged'] as const)[index] ?? 'unanswered' }))),
                             state: instance.state,
                             released: [],
                             ...(record !== undefined && { frames: Result.succeed([Struct.assign(frame, { markers: [{ _tag: 'step' as const, index: 0, at: DateTime.makeUnsafe(1234) }] })]) }),
@@ -45,7 +55,7 @@ it.effect('retains contact through a nonbatchable key and remaps recording step 
         const sent = yield* Ref.get(batches);
         assert.deepStrictEqual(
             sent.map((steps) => steps.map((step) => (step._tag === 'key' ? step.key : undefined))),
-            [['a', 'escape', 'a', 'return'], ['b']],
+            [['a', 'escape', 'a', 'return'], ...(continues ? [['b']] : [])],
         );
         assert.deepStrictEqual(
             value.steps.map(({ index, outcome }) => [index, Result.map(outcome, ({ proof }) => proof)]),
@@ -53,15 +63,15 @@ it.effect('retains contact through a nonbatchable key and remaps recording step 
                 [0, Result.succeed('delivered' as const)],
                 [1, Result.succeed('posted' as const)],
                 [2, Result.succeed('unchanged' as const)],
-                [3, Result.succeed('accepted' as const)],
-                [4, Result.succeed('delivered' as const)],
+                [3, Result.succeed(last.proof)],
+                ...(continues ? [[4, Result.succeed('delivered' as const)]] : []),
             ],
         );
         assert.deepStrictEqual(
             value.frames?.pipe(Result.map((frames) => frames.flatMap(({ markers }) => markers))),
             Result.succeed([
                 { _tag: 'step' as const, index: 0, at: DateTime.makeUnsafe(1234) },
-                { _tag: 'step' as const, index: 4, at: DateTime.makeUnsafe(1234) },
+                ...(continues ? [{ _tag: 'step' as const, index: 4, at: DateTime.makeUnsafe(1234) }] : []),
             ]),
         );
     }),

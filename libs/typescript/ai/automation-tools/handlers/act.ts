@@ -24,18 +24,6 @@ type Contact = Data.TaggedEnum<{ Key: Pick<typeof Action.Step.cases.key.Type, 'k
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const Edges = { down: HashSet.add, up: HashSet.remove };
-const Terminal = {
-    accepted: { ends: false, unanswered: false },
-    change: { ends: false, unanswered: false },
-    value: { ends: false, unanswered: false },
-    scrollLimit: { ends: false, unanswered: false },
-    delivered: { ends: false, unanswered: false },
-    posted: { ends: false, unanswered: false },
-    unanswered: { ends: true, unanswered: true },
-    exit: { ends: true, unanswered: false },
-    unchanged: { ends: false, unanswered: false },
-    skipped: { ends: true, unanswered: false },
-} as const satisfies Record<(typeof Action.StepOutcome.Type)['proof'], { readonly ends: boolean; readonly unanswered: boolean }>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -44,6 +32,7 @@ const Unbatchable = { key: Schema.is(Element.KeyName.pick(['return', 'enter', 'e
 const isPointerOperation = Schema.is(InterfaceDescription.Operation.cases.pointer);
 const isValue = Schema.is(Element.Value);
 const isOpening = Event.InstanceEvent.fields.change.isAnyOf(['opened', 'prompting']);
+const mayHaveRun = AutomationError.refuses('UnansweredMayHaveRun');
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -56,7 +45,9 @@ const edgeContact = Action.Step.matchOrElse(
     Option.none,
 );
 const isBatchable = Action.Step.match({ hold: Function.constTrue, press: Function.constFalse, pointer: ({ button, by }) => button === 'none' && by === undefined, key: ({ key, text = '', modifiers }) => !Unbatchable.key(key) && !Unbatchable.text.test(text) && !modifiers.some(Unbatchable.modifier) });
-const ended = ({ outcomes }: { readonly outcomes: readonly Result.Result<typeof Action.StepOutcome.Type, unknown>[] }) => outcomes.some((outcome) => Result.isFailure(outcome) || Terminal[outcome.success.proof].ends);
+const unanswered = ({ proof, tried }: typeof Action.StepOutcome.Type) => proof === 'unanswered' || (proof === 'posted' && Option.exists(Array.last(tried), ({ failure }) => mayHaveRun(failure)));
+const ended = ({ outcomes }: Pick<typeof Action.Outcome.Type, 'outcomes'>) =>
+    outcomes.some((outcome) => Result.match(outcome, { onFailure: Function.constTrue, onSuccess: (step) => step.proof === 'exit' || step.proof === 'skipped' || unanswered(step) }));
 const responding = Instance.State.matchOrElse({ running: ({ status }) => Instance.State.Status.guards.responding(status) }, Function.constFalse);
 const locate = ({ element, containers }: Parameters<typeof InterfaceIndex.open>[1]) => (element._tag === 'control' ? Option.some({ container: Array.lastNonEmpty<{ readonly locator: string }>(containers).locator, control: element.locator }) : Option.none());
 const read = (target: Effect.Success<typeof Target.current>) => Effect.flatMap(InterfaceIndex.lastOf(target.live.instance), Option.match({ onNone: () => InterfaceIndex.read(target), onSome: Effect.succeed }));
@@ -279,7 +270,7 @@ const Act = {
             events: observed,
             ...(yield* Target.condition(
                 [live.instance],
-                ran.some(({ outcome }) => Result.isFailure(outcome) || Terminal[outcome.success.proof].unanswered),
+                ran.some(({ outcome }) => Result.match(outcome, { onFailure: Function.constTrue, onSuccess: unanswered })),
             )),
         } satisfies Tool.Success<typeof Tools.act>;
     }, Effect.scoped),

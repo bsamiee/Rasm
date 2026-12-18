@@ -50,10 +50,12 @@ const NativeRoute = Schema.optionalKey(Kind.pick(['accessibility', 'window', 'fo
 
 class StepOutcome extends Schema.Opaque<StepOutcome>()(
     Schema.Struct({
-        proof: Schema.Literals(['accepted', 'change', 'value', 'scrollLimit', 'delivered', 'posted', 'unanswered', 'exit', 'unchanged', 'skipped']),
+        proof: Schema.Literals(['accepted', 'change', 'value', 'scrollLimit', 'delivered', 'posted', 'unanswered', 'exit', 'unchanged', 'skipped']).annotate({
+            description: 'Accepted records action acknowledgement. Delivered records process receipt. Posted records the send. Change and value report observed results. Unanswered means the expected result could not be established.',
+        }),
         frame: Schema.optionalKey(Element.Frame),
         route: Schema.optionalKey(Route),
-        inputDelivery: Schema.optionalKey(Schema.Struct({ posted: Schema.Natural, processReceipt: Schema.Boolean })),
+        inputDelivery: Schema.optionalKey(Schema.Struct({ posted: Schema.Natural, processReceipt: Schema.Boolean }).annotate({ description: 'Posted event count and receipt from the target process, independent of the observed result.' })),
         tried: omitDefault.list(Schema.Struct({ route: Kind, failure: AutomationError.Stated })),
         activation: Schema.optionalKey(Instance.ActivationState),
         popUps: omitDefault.list(Schema.Struct({ window: Element.WindowNumber, closed: Schema.Boolean })),
