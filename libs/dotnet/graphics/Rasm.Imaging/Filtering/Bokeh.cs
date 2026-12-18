@@ -69,10 +69,16 @@ public static class Bokeh {
         => from valid in Validated(fringe, catEye, swirl, highlights)
            from validFocus in Fault.Unless(focusDistance.ForAll(static d => d > UnitsNet.Length.Zero && double.IsFinite((double)d.Meters)), ImagingReason.Range, focusDistance)
            let reach = Gaussian.Reach(radius)
-           let resolved = lens.Match(
-               Some: optical => camera.Rectilinear.Map(rectilinear => (
+           from optics in lens.Traverse(optical =>
+               from projection in camera.Rectilinear.ToFin(Fault.Of(ImagingReason.Unsupported, camera.Lens))
+               from focus in focusDistance.Match(
+                   Some: distance => LensFocus.Validated(optical.FocalLength, distance, optical.FNumber),
+                   None: () => optical)
+               select (Projection: projection, Focus: focus)).As()
+           let resolved = optics.Match(
+               Some: optical => Some((
                    Cap: reach,
-                   Operation: new PositionalOperation.BokehDepth(optical, rectilinear, reach, radius with { Value = reach is 0d ? 0f : (float)(radius.Value / reach) }))),
+                   Operation: new PositionalOperation.BokehDepth(optical.Focus, optical.Projection, reach, radius with { Value = reach is 0d ? 0f : (float)(radius.Value / reach) }))),
                None: () => (focusDistance || camera.Focus.Map(static held => held.FocusDistance))
                    .Map(focus => (
                        Cap: 1.5d * reach,

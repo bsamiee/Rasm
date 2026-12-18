@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using CsCheck;
+using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Testing;
@@ -152,12 +153,35 @@ public sealed class PixelsWarpingProceduralTests {
     public void CrossingTheFrameEdgesCannotFoldThePictureInTwo() => Expect.FailedReason(FrameQuad.Validated(new(0f, 0f), new(10f, 0f), new(0f, 10f), new(10f, 10f)), ImagingReason.Degenerate);
 
     [Theory]
-    [InlineData(40d, 2.8d)]
-    [InlineData(50d, 2.8d)]
-    [InlineData(100d, 0d)]
-    [InlineData(100d, double.PositiveInfinity)]
-    public void ASingularLensCannotProduceFiniteBlur(double focus, double aperture)
-        => Expect.FailedReason(LensFocus.Validated(UnitsNet.Length.FromMillimeters(50d), UnitsNet.Length.FromMillimeters(focus), aperture), ImagingReason.Range);
+    [InlineData(40d, 2.8d, false)]
+    [InlineData(50d, 2.8d, false)]
+    [InlineData(100d, 0d, false)]
+    [InlineData(100d, double.PositiveInfinity, false)]
+    [InlineData(850d, 2.8d, true)]
+    [InlineData(null, 2.8d, true)]
+    public void OpticalDefocusUsesTheEditedFocusAndRefusesSingularSettings(double? focus, double aperture, bool accepted) {
+        PixelExtent extent = PixelExtent.Validated(320, 180).ThrowIfFail();
+        Camera camera = new(Matrix4x4.Identity, new Projection.Rectilinear(extent, ViewWindow.Centered(1f, extent).ThrowIfFail()), None);
+        UnitsNet.Length lensFocus = UnitsNet.Length.FromMeters(2d);
+        Option<UnitsNet.Length> distance = Optional(focus).Map(static value => UnitsNet.Length.FromMillimeters(value));
+        Fin<Option<PixelPass>> adjusted =
+            from optics in LensFocus.Validated(UnitsNet.Length.FromMillimeters(50d), lensFocus, aperture)
+            from moved in Bokeh.Depth(new PixelPass.Frame(), new PixelPass.Frame(), Iris.Create(6, 0d, 1d, 0d, 1d), 0d, camera, new VaryingNumber(8f),
+                distance, Some(optics))
+            select moved;
+
+        double? focused = adjusted.Match<double?>(
+            Succ: picture => {
+                ImageFilter.BokehGather gather = Assert.IsType<ImageFilter.BokehGather>(Assert.IsType<PixelPass.Filtered>(Assert.Single(picture.ToSeq())).Filter);
+                return Assert.IsType<PositionalOperation.BokehDepth>(Assert.IsType<PixelPass.Positional>(gather.Radius).Operation).FocusDistance;
+            },
+            Fail: error => {
+                _ = Expect.FailedReason(Fin.Fail<Option<PixelPass>>(error), ImagingReason.Range);
+                return null;
+            });
+
+        Assert.Equal(accepted ? (double)distance.IfNone(lensFocus).Meters : (double?)null, focused);
+    }
 
     [Fact]
     public void AFullTurnHasNoFiniteStereographicFrame() => Expect.FailedReason(Projection.Stereographic.Validated(PixelExtent.Reference, Angle.FromRadians(double.Tau)), ImagingReason.Range);

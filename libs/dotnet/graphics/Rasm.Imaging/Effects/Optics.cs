@@ -179,7 +179,7 @@ public closed record Defocus : IEffect<Defocus>, IDomains<Defocus> {
     public sealed record Uniform : Defocus;
 
     public sealed record Depth : Defocus {
-        [Description("Focus distance in meters; leaves camera focus in place when unset")]
+        [Description("Focus distance in meters. When unset, uses the selected lens or camera focus")]
         public Option<UnitsNet.Length> FocusDistance { get; init; }
 
         [Description("Optical thin-lens override; leaves direct blur radius in place when unset")]

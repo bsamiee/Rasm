@@ -331,8 +331,8 @@ public sealed record Glass(
                 from light in Blur.Map(length => length.Pixels(context.Extent)).IfNone(0d) switch {
                     0d => input,
                     var radius => Aperture.Match(
-                        Some: iris => Bokeh.Uniform(input, context.Extent, iris, 0d, new VaryingNumber((float)radius), WrapMode.Clamp),
-                        None: () => new PixelPass.Filtered(input, new ImageFilter.Gaussian(radius, WrapMode.Clamp))),
+                        Some: iris => Bokeh.Uniform(input, context.Extent, iris, 0d, new VaryingNumber((float)radius), Resampling.Wrap),
+                        None: () => new PixelPass.Filtered(input, new ImageFilter.Gaussian(radius, Resampling.Wrap))),
                 }
                 select Some<EffectResult>(new EffectResult.Movement(new CoordinateMap.Gradient(
                     sigma > 0d ? new PixelPass.Filtered(surface, new ImageFilter.Gaussian(sigma, WrapMode.Clamp)) : surface,
