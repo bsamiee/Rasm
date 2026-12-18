@@ -46,6 +46,7 @@ from .formats import extension
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 _NATIVE: Final = MappingProxyType({TextKey.SCENE: "scene_name", TextKey.CAMERA: "camera_name", TextKey.FILE: "blend_name"})
+_PROJECT_ROOT: Final = "project_root"
 _CAPACITY: Final = Descriptor.of(bpy.types.RenderSettings, ("filepath",), bpy.types.StringProperty).prop.length_max
 _EDITED: Final = Setting(
     descriptor=Descriptor(root=bpy.types.SpaceNodeEditor, prop=bpy.types.SpaceNodeEditor.bl_rna.properties["tree_type"]), accepted=(bpy.types.CompositorNodeTree.__name__,)
@@ -211,12 +212,21 @@ class Pathed(msgspec.Struct, frozen=True, kw_only=True):
             return Ok((native, base)) if base.is_absolute() else Error(Fault.of(Refusal.REQUIRED, f"saved file or absolute output folder, {folder} resolving against the working directory"))
 
         def root(outputs: Outputs) -> Outcome[tuple[str, Path]]:
+            def directory(project: bpy.types.BlenderProject) -> Option[str]:
+                match outputs.variable, project.variables.get(outputs.variable):
+                    case key, _ if key == _PROJECT_ROOT:
+                        return Some(project.root_path)
+                    case _, bpy.types.ProjectVariableString(value=value, subtype="FILEPATH"):
+                        return Some(value)
+                    case _:
+                        return NOTHING
+
             return (
                 option
                 .of_optional(bpy.data.project)
-                .bind(lambda project: option.of_optional(project.variables.get(outputs.variable)))
-                .map(lambda variable: resolved(f"{{{variable.name}}}", variable.value))
-                .default_with(lambda: Error(Fault.of(Reason.ABSENT, "bpy.data.project.variables", member=outputs.variable)))
+                .bind(directory)
+                .map(lambda folder: resolved(f"{{{outputs.variable}}}", folder))
+                .default_with(lambda: Error(Fault.of(Reason.ABSENT, "Blender project path variable", member=outputs.variable)))
                 if outputs.use_variable
                 else rooted(bpy.types.Preferences, bpy.context)
                 .map(lambda preferences: preferences.filepaths.render_output_directory)
@@ -316,16 +326,18 @@ def image_path(scene: bpy.types.Scene, base: str, extension: str, view: Option[b
         safe = f"{safe[:-1]}_" if os.name == "nt" and safe.endswith(".") else safe
         return f"_{safe[1:]}" if reserved else safe
 
+    project = option.of_optional(bpy.data.project)
     variables = {
         _NATIVE[TextKey.SCENE]: filename(scene.name),
         **dict(option.of_optional(scene.camera).map(lambda camera: (_NATIVE[TextKey.CAMERA], filename(camera.name))).to_list()),
         _NATIVE[TextKey.FILE]: _path_bytes(ntpath.splitext(ntpath.basename(bpy.data.filepath))[0] if bpy.data.filepath else bpy.app.translations.pgettext_data("Unsaved")),
         **{
             variable.name: _path_bytes(variable.value) if variable.subtype == "FILEPATH" else filename(variable.value)
-            for project in option.of_optional(bpy.data.project).to_list()
-            for variable in project.variables
+            for current in project.to_list()
+            for variable in current.variables
             if isinstance(variable, bpy.types.ProjectVariableString)
         },
+        **project.map(lambda current: {_PROJECT_ROOT: _path_bytes(current.root_path), "project_name": filename(current.name)}).default_value({}),
     }
 
     def resolved(parts: tuple[tuple[str, str | None, str | None, str | None], ...]) -> str:
