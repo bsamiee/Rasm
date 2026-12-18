@@ -10,8 +10,21 @@ internal import WindowServer
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Standing: Sendable {
-    let pointer: CGPoint?
-    let motion: UInt32
+    struct Pointer: Sendable {
+        let location: CGPoint
+        let motion: UInt32
+
+        init?(locating: () -> CGPoint?, counting: () -> UInt32) {
+            let before = counting()
+            let point = locating()
+            let after = counting()
+            guard let point, before == after else { return nil }
+            location = point
+            motion = before
+        }
+    }
+
+    let pointer: Pointer?
     let front: pid_t?
     let keyFocus: pid_t?
     let stack: [WindowRecord]
@@ -40,7 +53,11 @@ struct Standing: Sendable {
     func broken(in after: Self, by target: pid_t, aimed: CGWindowID?, granted: Set<ActionStep.StepOutcome.Disturbance.Invariant>) -> [ActionStep.StepOutcome.Disturbance.Invariant] {
         let frame = { (standing: Self) in aimed.flatMap { number in standing.stack.first { window in window.id == number }?.bounds } }
         let moved = frame(self).flatMap { was in frame(after).map { now in was.origin != now.origin && was.size == now.size } } == true
-        let warped = motion == after.motion && pointer.flatMap { was in after.pointer.map { now in was != now } } == true
+        let warped =
+            switch (pointer, after.pointer) {
+            case (let was?, let now?): was.motion == now.motion && was.location != now.location
+            case (nil, _), (_, nil): false
+            }
         let behind = front != target
         let found: [ActionStep.StepOutcome.Disturbance.Invariant?] = [
             warped ? .pointer : nil, behind && after.front == target ? .front : nil, keyFocus != target && after.keyFocus == target ? .keyFocus : nil,
@@ -54,11 +71,12 @@ struct Standing: Sendable {
         by target: pid_t, aimed: CGWindowID?, granted: Set<ActionStep.StepOutcome.Disturbance.Invariant>
     ) async throws(AutomationError) -> [ActionStep.StepOutcome.Disturbance] {
         let left = { (read: Self) in Set(self.broken(in: read, by: target, aimed: aimed, granted: granted)) }
-        let remaining =
-            try await reads.first { read, last in last || read[case: \.success].map { standing in !left(standing).contains(.windowOrder) } != false }.map { read, _ throws(AutomationError) in
-                try left(read.get())
-            } ?? Set(broken)
-        return broken.map { invariant in ActionStep.StepOutcome.Disturbance(invariant: invariant, repaired: !remaining.contains(invariant)) }
+        let settled = try await reads.first { read, last in last || read[case: \.success].map { standing in !left(standing).contains(.windowOrder) } != false }.map { read, _ throws(AutomationError) in
+            try read.get()
+        }
+        let remaining = settled.map(left) ?? Set(broken)
+        let restoredPointer = pointer.map { was in settled?.pointer?.location == was.location } == true
+        return broken.map { invariant in ActionStep.StepOutcome.Disturbance(invariant: invariant, repaired: invariant == .pointer ? restoredPointer : !remaining.contains(invariant)) }
             + (rekeyed ? [ActionStep.StepOutcome.Disturbance(invariant: .keyWindow, repaired: false)] : [])
     }
 }
@@ -77,11 +95,10 @@ extension Standing {
         let holders = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in
             (front: try ProcessSerial.frontProcess(), keyFocus: try ProcessSerial.keyFocusProcess())
         }
+        let pointer = Pointer(
+            locating: { CGEvent(source: nil)?.location }, counting: { Self.motions.reduce(0) { total, type in total &+ CGEventSource.counterForEventType(.hidSystemState, eventType: type) } })
         let level = CGWindowLevelForKey(.normalWindow)
-        self.init(
-            pointer: CGEvent(source: nil)?.location,
-            motion: Self.motions.map { type in CGEventSource.counterForEventType(.hidSystemState, eventType: type) }.reduce(0) { total, count in total &+ count }, front: holders.front,
-            keyFocus: holders.keyFocus, stack: ServerConnection.stackedWindows.filter { record in record.level == level })
+        self.init(pointer: pointer, front: holders.front, keyFocus: holders.keyFocus, stack: ServerConnection.stackedWindows.filter { record in record.level == level })
     }
 
     func repaired(

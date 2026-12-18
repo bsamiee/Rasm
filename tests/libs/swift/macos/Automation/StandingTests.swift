@@ -31,9 +31,10 @@ private let covers: [(before: Standing, after: Standing, covered: Set<CGWindowID
 ]
 private let breaks: [(before: Standing, after: Standing, aimed: CGWindowID?, granted: Set<ActionStep.StepOutcome.Disturbance.Invariant>, broken: Set<ActionStep.StepOutcome.Disturbance.Invariant>)] = [
     (standing(resting), standing(resting), 4, [], []), (standing(resting), standing(resting, pointer: .zero), 4, [], [.pointer]),
-    (standing(resting), standing(resting, pointer: CGPoint(x: 640, y: 480), motion: 9), 4, [], []), (standing(resting), standing(resting, front: target), 4, [], [.front]),
-    (standing(resting), standing(resting, keyFocus: target), 4, [], [.keyFocus]), (standing(resting), standing(resting, keyFocus: target), nil, .opening, []),
-    (standing(resting), standing(risen), 4, [], [.windowOrder]), (standing(resting), standing([document, palette, inspector, dragged, backdrop]), 4, [], [.windowFrame]),
+    (standing(resting), standing(resting, pointer: .zero), 4, [.pointer], []), (standing(resting), standing(resting, pointer: CGPoint(x: 640, y: 480), motion: 9), 4, [], []),
+    (standing(resting), standing(resting, front: target), 4, [], [.front]), (standing(resting), standing(resting, keyFocus: target), 4, [], [.keyFocus]),
+    (standing(resting), standing(resting, keyFocus: target), nil, .opening, []), (standing(resting), standing(risen), 4, [], [.windowOrder]),
+    (standing(resting), standing([document, palette, inspector, dragged, backdrop]), 4, [], [.windowFrame]),
     (standing(resting), standing([document, palette, inspector, dragged, backdrop]), nil, [], []), (standing(resting), standing([document, palette, inspector, resized, backdrop]), 4, [], []),
     (standing(resting), standing(risen, front: target, keyFocus: target, pointer: .zero), 4, [], [.pointer, .front, .keyFocus, .windowOrder]),
     (standing(resting), standing(risen, front: target, keyFocus: target, pointer: .zero), 4, .foreground, [.pointer]),
@@ -44,8 +45,8 @@ private let settlings: [(reads: [(read: Result<Standing, AutomationError>, last:
     ([(.success(standing(risen)), false), (.success(standing(risen)), true)], false)
 ]
 
-private func standing(_ stack: [WindowRecord], front: pid_t = owner, keyFocus: pid_t = owner, pointer: CGPoint = CGPoint(x: 500, y: 400), motion: UInt32 = 7) -> Standing {
-    Standing(pointer: pointer, motion: motion, front: front, keyFocus: keyFocus, stack: stack)
+private func standing(_ stack: [WindowRecord], front: pid_t = owner, keyFocus: pid_t = owner, pointer: CGPoint? = CGPoint(x: 500, y: 400), motion: UInt32 = 7) -> Standing {
+    Standing(pointer: .init(locating: { pointer }, counting: { motion }), front: front, keyFocus: keyFocus, stack: stack)
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -59,6 +60,28 @@ struct StandingTests {
     @Test(arguments: breaks) func namesEachInvariantAStepBrokeWithoutConsent(
         before: Standing, after: Standing, aimed: CGWindowID?, granted: Set<ActionStep.StepOutcome.Disturbance.Invariant>, broken: Set<ActionStep.StepOutcome.Disturbance.Invariant>
     ) { expectNoDifference(Set(before.broken(in: after, by: target, aimed: aimed, granted: granted)), broken) }
+
+    @Test(arguments: [false, true]) func omitsPointerDisturbanceWhenHardwareMovesDuringEitherSample(_ firstSample: Bool) {
+        let original = CGPoint(x: 500, y: 400)
+        let initial: UInt32 = 7
+        var motion = initial
+        let sampled = Standing.Pointer(
+            locating: {
+                motion += 1
+                return firstSample ? original : .zero
+            }, counting: { motion })
+        let during = Standing(pointer: sampled, front: owner, keyFocus: owner, stack: resting)
+        let before = firstSample ? during : standing(resting, pointer: original, motion: initial)
+        let after = firstSample ? standing(resting, pointer: .zero, motion: motion) : during
+        #expect(before.broken(in: after, by: target, aimed: nil, granted: []).isEmpty)
+    }
+
+    @Test(arguments: [(standing(resting), true), (standing(resting, pointer: nil), false), (standing(resting, pointer: .zero, motion: 8), false)])
+    func reportsPointerRepairedOnlyWhenItObservesTheOriginalPosition(settled: Standing, repaired: Bool) async throws {
+        let reads = [(read: Result<Standing, AutomationError>.success(settled), last: true)]
+        let reported = try await standing(resting).disturbances([.pointer], rekeyed: false, settling: reads.async, by: target, aimed: nil, granted: [])
+        expectNoDifference(reported, [ActionStep.StepOutcome.Disturbance(invariant: .pointer, repaired: repaired)])
+    }
 
     @Test(arguments: settlings) func reportsTheWindowOrderRepairedOnTheFirstReadThatShowsItRestored(reads: [(read: Result<Standing, AutomationError>, last: Bool)], repaired: Bool) async throws {
         let reported = try await standing(resting).disturbances([.windowOrder], rekeyed: false, settling: reads.async, by: target, aimed: 4, granted: [])
