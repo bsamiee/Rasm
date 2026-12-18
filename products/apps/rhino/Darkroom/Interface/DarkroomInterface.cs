@@ -156,7 +156,7 @@ internal static class DarkroomInterface {
             _ when !finding && !room.RenderingPreview && room.Picture.Frame.IsNone => EmptyPicture(room, form.State),
             _ when !look => RenderPanel(room, form.State, form),
             _ when finding || room.RenderingPreview => new View.Scroll(PhysicalAxis.Vertical, form).Grown(),
-            _ => EffectRows.Picture(room, form, axis),
+            _ => EffectRows.Picture(room, form, layout),
         }).IfNone(static () => new View.Layers());
         return new View.Flex(PhysicalAxis.Vertical, rail, body) {
             Gap = Gap.Group,
