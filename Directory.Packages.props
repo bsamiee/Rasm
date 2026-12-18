@@ -568,6 +568,7 @@
         <PackageVersion Include="Azure.Storage.Files.DataLake"                            Version="12.29.0-beta.2" />                    <!-- Azure storage with real folders and POSIX ACLs -->
         <PackageVersion Include="ClickHouse.Driver"                                       Version="1.7.0" />                             <!-- ADO.NET driver for ClickHouse, the server for event analytics and time series -->
         <PackageVersion Include="ClickHouse.EntityFrameworkCore"                          Version="0.3.1" />                             <!-- Queries ClickHouse through an EF Core model -->
+        <PackageVersion Include="DistributedLock.Redis"                                  Version="1.1.1" />                             <!-- Coordinates cache factory leases through Valkey -->
         <PackageVersion Include="DuckDB.NET.Data.Full"                                    Version="2.0.1" />                             <!-- DuckDB in process, for SQL over Parquet, Arrow, Iceberg, PostgreSQL, and SQLite with no server -->
         <PackageVersion Include="EFCore.CheckConstraints"                                 Version="11.0.0" />                            <!-- Check constraints from a model's enums and validation attributes -->
         <PackageVersion Include="EFCore.NamingConventions"                                Version="11.0.0" />                            <!-- Maps C# names to snake_case tables and columns -->
@@ -746,7 +747,6 @@
         <PackageVersion Include="Wasmtime"                                                Version="50.0.1" />                            <!-- Runs untrusted WebAssembly plug-ins in process with limits -->
         <PackageVersion Include="ZiggyCreatures.FusionCache"                              Version="2.10.0" />                            <!-- Memory and Valkey cache tiers with fail-safe, soft timeouts, and stampede protection, usable as HybridCache -->
         <PackageVersion Include="ZiggyCreatures.FusionCache.Backplane.StackExchangeRedis" Version="2.10.0" />                            <!-- Clears other nodes' memory tier through Valkey pub/sub -->
-        <PackageVersion Include="ZiggyCreatures.FusionCache.Locking.Distributed.Redis"    Version="2.10.0" />                            <!-- Runs one cache factory per key across nodes through a Valkey lock -->
         <PackageVersion Include="ZiggyCreatures.FusionCache.OpenTelemetry"                Version="2.10.0" />                            <!-- Spans and metrics of cache reads and refreshes -->
         <PackageVersion Include="ZiggyCreatures.FusionCache.Serialization.SystemTextJson" Version="2.10.0" />                            <!-- JSON encoding of entries in the distributed tier -->
     </ItemGroup>

@@ -246,15 +246,6 @@
         "resolved": "1.0.8",
         "contentHash": "LAOsY8WxX8JU/n3lfXFz+f2pfnv0+4bHkCrOO3bwa28u9HrS3DlxSG6jf+u76SqesKs+KehZi0CndkfaUXBKvg=="
       },
-      "DistributedLock.Redis": {
-        "type": "Transitive",
-        "resolved": "1.1.1",
-        "contentHash": "6HZkVS+ozUJqqv6bmDRfT2ie6h+X721NlPmKZ3Mq6+oFhSiaTgGCFY5Kw9j34Je+rzFE5sO3BRxtr8bccS5Vzg==",
-        "dependencies": {
-          "DistributedLock.Core": "[1.0.8, 1.1.0)",
-          "StackExchange.Redis": "2.7.33"
-        }
-      },
       "Docker.DotNet.Enhanced": {
         "type": "Transitive",
         "resolved": "4.3.3",
@@ -478,6 +469,7 @@
         "type": "Project",
         "dependencies": {
           "ClickHouse.Driver": "[1.7.0, )",
+          "DistributedLock.Redis": "[1.1.1, )",
           "JasperFx": "[3.30.0, )",
           "JasperFx.Events": "[3.30.0, )",
           "LanguageExt.Core": "[5.0.0-beta-78.2, )",
@@ -503,7 +495,6 @@
           "Weasel.Postgresql": "[10.2.0, )",
           "ZiggyCreatures.FusionCache": "[2.10.0, )",
           "ZiggyCreatures.FusionCache.Backplane.StackExchangeRedis": "[2.10.0, )",
-          "ZiggyCreatures.FusionCache.Locking.Distributed.Redis": "[2.10.0, )",
           "ZiggyCreatures.FusionCache.OpenTelemetry": "[2.10.0, )",
           "ZiggyCreatures.FusionCache.Serialization.SystemTextJson": "[2.10.0, )",
           "linq2db": "[6.6.0, )"
@@ -544,6 +535,16 @@
         "requested": "[8.4.2, )",
         "resolved": "8.4.2",
         "contentHash": "2hmtrrU18x6NL3mbuAqwy0KpnoEEJOuK6sH5RKQfD/jHijn2pqvqBUC7WGy9dgNBL9BDA7eOC0kirsNPMp2f4Q=="
+      },
+      "DistributedLock.Redis": {
+        "type": "CentralTransitive",
+        "requested": "[1.1.1, )",
+        "resolved": "1.1.1",
+        "contentHash": "6HZkVS+ozUJqqv6bmDRfT2ie6h+X721NlPmKZ3Mq6+oFhSiaTgGCFY5Kw9j34Je+rzFE5sO3BRxtr8bccS5Vzg==",
+        "dependencies": {
+          "DistributedLock.Core": "[1.0.8, 1.1.0)",
+          "StackExchange.Redis": "2.7.33"
+        }
       },
       "JasperFx": {
         "type": "CentralTransitive",
@@ -869,17 +870,6 @@
         "contentHash": "Da9+sFcIEJVizK3+u2777sJ9M1icddozNivmRl4l6kh/YEIJ583BdevgSXSMYGOOAE9ufrSrmuipmTCmY5aIHQ==",
         "dependencies": {
           "StackExchange.Redis": "3.4.35",
-          "ZiggyCreatures.FusionCache": "2.10.0"
-        }
-      },
-      "ZiggyCreatures.FusionCache.Locking.Distributed.Redis": {
-        "type": "CentralTransitive",
-        "requested": "[2.10.0, )",
-        "resolved": "2.10.0",
-        "contentHash": "ynTYN/GTiM83rwVNcdWBKipbcrvJSg0xoDYpHF06R3KXu0rtmlAdShZ1xKu5AdiIzCAqm9HrwqPl5cU8TO2Hkg==",
-        "dependencies": {
-          "DistributedLock.Redis": "1.1.1",
-          "Microsoft.Bcl.AsyncInterfaces": "10.0.14",
           "ZiggyCreatures.FusionCache": "2.10.0"
         }
       },

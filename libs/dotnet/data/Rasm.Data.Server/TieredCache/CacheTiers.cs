@@ -1,8 +1,10 @@
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
+using Medallion.Threading.Redis;
 using Microsoft.Extensions.Caching.StackExchangeRedis;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.VisualStudio.Threading;
 using Nerdbank.MessagePack;
 using Rasm.Data.Server.Valkey;
 using StackExchange.Redis;
@@ -10,7 +12,7 @@ using ZiggyCreatures.Caching.Fusion;
 using ZiggyCreatures.Caching.Fusion.Backplane.StackExchangeRedis;
 using ZiggyCreatures.Caching.Fusion.Internals;
 using ZiggyCreatures.Caching.Fusion.Internals.Distributed;
-using ZiggyCreatures.Caching.Fusion.Locking.Distributed.Redis;
+using ZiggyCreatures.Caching.Fusion.Locking.Distributed;
 using ZiggyCreatures.Caching.Fusion.Serialization;
 using ZiggyCreatures.Caching.Fusion.Serialization.SystemTextJson;
 
@@ -26,7 +28,7 @@ internal sealed class CacheTiers : IAsyncDisposable {
 
     private static readonly NodaTime.Duration s_maxSpan = NodaTime.Duration.FromTimeSpan(TimeSpan.MaxValue);
 
-    private readonly HashMap<string, Microsoft.VisualStudio.Threading.AsyncLazy<ValkeyConnection>> _connections;
+    private readonly HashMap<string, AsyncLazy<ValkeyConnection>> _connections;
 
     private CacheTiers(TieredCacheAddress address, Option<ValkeyConnection> valkey) {
         ILoggerFactory loggers = address.Telemetry.Map(static held => held.Loggers).IfNone(NullLoggerFactory.Instance);
@@ -47,10 +49,10 @@ internal sealed class CacheTiers : IAsyncDisposable {
             (entry.SetSkipMemoryCache().ReThrowDistributedCacheExceptions, entry.ReThrowSerializationExceptions) = (true, true)));
         Cache = new FusionCache(options, logger: loggers.CreateLogger<FusionCache>());
         _connections = valkey.IsSome
-            ? HashMap<string, Microsoft.VisualStudio.Threading.AsyncLazy<ValkeyConnection>>()
+            ? HashMap<string, AsyncLazy<ValkeyConnection>>()
             : toHashMap((address.Distributed.Map(static held => held.Configuration).ToSeq() + address.Backplane.ToSeq()).Distinct().Map(configuration => (
                 configuration,
-                new Microsoft.VisualStudio.Threading.AsyncLazy<ValkeyConnection>(
+                new AsyncLazy<ValkeyConnection>(
                     () => ValkeyConnection.Open(
                             configuration,
                             static parsed => (parsed.AbortOnConnectFail, parsed.BacklogPolicy) = (false, BacklogPolicy.FailFast),
@@ -59,20 +61,18 @@ internal sealed class CacheTiers : IAsyncDisposable {
                         .AsTask(),
                     joinableTaskFactory: null))));
         _ = address.Distributed.Iter(held => {
-            Func<Task<IConnectionMultiplexer>> connect = Connected(held.Configuration);
+            AsyncLazy<ValkeyConnection> connection = Connection(held.Configuration);
             IFusionCacheSerializer serializer = valkey.IsSome
                 ? new FusionCacheMsgPackSerializer()
                 : new FusionCacheSystemTextJsonSerializer(new JsonSerializerOptions(address.JsonOptions.IfNone(static () => StoreCodec.JsonOptions())) {
                     TypeInfoResolverChain = { new DefaultJsonTypeInfoResolver() },
                 });
             _ = Cache
-                .SetupDistributedCache(new RedisCache(new RedisCacheOptions { ConnectionMultiplexerFactory = connect }), serializer)
-                .SetupDistributedLocker(new RedisDistributedLocker(
-                    new RedisDistributedLockerOptions { ConnectionMultiplexerFactory = connect },
-                    loggers.CreateLogger<RedisDistributedLocker>()));
+                .SetupDistributedCache(new RedisCache(new RedisCacheOptions { ConnectionMultiplexerFactory = () => Connected(connection) }), serializer)
+                .SetupDistributedLocker(new CacheLocker(connection));
         });
         _ = address.Backplane.Iter(configuration => Cache.SetupBackplane(new RedisBackplane(
-            new RedisBackplaneOptions { ConnectionMultiplexerFactory = Connected(configuration) },
+            new RedisBackplaneOptions { ConnectionMultiplexerFactory = () => Connected(Connection(configuration)) },
             loggers.CreateLogger<RedisBackplane>())));
     }
 
@@ -91,10 +91,13 @@ internal sealed class CacheTiers : IAsyncDisposable {
         await Valkey.Match(Some: static held => held.DisposeAsync(), None: static () => ValueTask.CompletedTask).ConfigureAwait(false);
     }
 
-    private Func<Task<IConnectionMultiplexer>> Connected(string configuration)
-        => Valkey.Match<Func<Task<IConnectionMultiplexer>>>(
-            Some: static connection => () => Task.FromResult<IConnectionMultiplexer>(connection.Multiplexer),
-            None: () => async () => (await _connections[configuration].GetValueAsync(CancellationToken.None).ConfigureAwait(false)).Multiplexer);
+    private AsyncLazy<ValkeyConnection> Connection(string configuration)
+        => Valkey.Match(
+            Some: static held => new AsyncLazy<ValkeyConnection>(() => Task.FromResult(held), joinableTaskFactory: null),
+            None: () => _connections[configuration]);
+
+    private static async Task<IConnectionMultiplexer> Connected(AsyncLazy<ValkeyConnection> connection)
+        => (await connection.GetValueAsync().ConfigureAwait(false)).Multiplexer;
 
     // --- [ENTRIES]
 
@@ -112,6 +115,25 @@ internal sealed class CacheTiers : IAsyncDisposable {
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+internal sealed class CacheLocker(AsyncLazy<ValkeyConnection> connection) : IFusionCacheDistributedLocker {
+    public object? AcquireLock(string cacheName, string cacheInstanceId, string operationId, string key, string lockName, TimeSpan timeout, ILogger? logger,
+        CancellationToken token)
+        => new RedisDistributedLock(lockName, connection.GetValue(token).Multiplexer.GetDatabase()).TryAcquire(timeout, token);
+
+    public async ValueTask<object?> AcquireLockAsync(string cacheName, string cacheInstanceId, string operationId, string key, string lockName, TimeSpan timeout, ILogger? logger,
+        CancellationToken token)
+        => await new RedisDistributedLock(lockName, (await connection.GetValueAsync(token).ConfigureAwait(false)).Multiplexer.GetDatabase())
+            .TryAcquireAsync(timeout, token).ConfigureAwait(false);
+
+    public void ReleaseLock(string cacheName, string cacheInstanceId, string operationId, string key, string lockName, object? lockObj, ILogger? logger,
+        CancellationToken token)
+        => ((RedisDistributedLockHandle?)lockObj)?.Dispose();
+
+    public ValueTask ReleaseLockAsync(string cacheName, string cacheInstanceId, string operationId, string key, string lockName, object? lockObj, ILogger? logger,
+        CancellationToken token)
+        => ((RedisDistributedLockHandle?)lockObj)?.DisposeAsync() ?? ValueTask.CompletedTask;
+}
 
 internal sealed class MetadataMarshaler : IMarshaler<FusionCacheEntryMetadata, (bool Stale, long? Eager, string? ETag, long? Modified, long? Size, byte? Priority)?> {
     public (bool Stale, long? Eager, string? ETag, long? Modified, long? Size, byte? Priority)? Marshal(FusionCacheEntryMetadata? value)
