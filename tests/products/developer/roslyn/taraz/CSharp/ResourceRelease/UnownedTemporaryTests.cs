@@ -6,8 +6,9 @@ namespace Taraz.Tests.CSharp.ResourceRelease;
 
 public sealed class UnownedTemporaryTests : CodeFixVerifier<UnownedTemporaryRule, CSharpCodeFix, CSharpCodeFixTest<UnownedTemporaryRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task AReceiverNeedsAnOwnerUntilTheReadFinishes() => VerifyAnalyzerAsync(
-        """
+    public Task AReceiverNeedsAnOwnerUntilTheReadFinishes()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using System.IO;
         using System.Text;

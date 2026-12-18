@@ -145,7 +145,7 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
             IConditionalAccessOperation { WhenNotNull: var member } => Through(member),
             IPropertyReferenceOperation {
                 Instance: { } wrapped,
-                Property: { ContainingType.OriginalDefinition.SpecialType: SpecialType.System_Nullable_T, Name: nameof(Nullable<>.Value) }
+                Property: { ContainingType.OriginalDefinition.SpecialType: SpecialType.System_Nullable_T, Name: nameof(Nullable<>.Value) },
             }
                 => Through(wrapped),
             IInvocationOperation {
@@ -349,8 +349,7 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
 
         private Reaching? _definitions;
 
-        private INamedTypeSymbol? ExceptionType
-            => Outer?.ExceptionType ?? (field ??= graph.OriginalOperation.SemanticModel?.Compilation.GetTypeByMetadataName(typeof(Exception).FullName));
+        private INamedTypeSymbol? ExceptionType => Outer?.ExceptionType ?? (field ??= graph.OriginalOperation.SemanticModel?.Compilation.GetTypeByMetadataName(typeof(Exception).FullName));
 
         private Graph(ControlFlowGraph graph, Graph outer, IOperation function) : this(graph) => (Outer, _function) = (outer, function);
 
@@ -366,8 +365,7 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
 
         internal ILookup<int, Step> Walked => field ??= Reached([Entry], static step => step.Leading.Select(static edge => edge.To)).ToLookup(static step => step.Block);
 
-        internal Reaching Definitions(CancellationToken token)
-            => _definitions ??= new Reaching(this, Stored, token);
+        internal Reaching Definitions(CancellationToken token) => _definitions ??= new Reaching(this, Stored, token);
 
         internal IMethodSymbol? Function
             => _function switch {
@@ -512,8 +510,7 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
             => field ??= _held.Where(static held => Target(held) is IMethodSymbol { MethodKind: MethodKind.LocalFunction } && !Inside<INameOfOperation>(held))
                 .ToLookup(static held => Declaration(Target(held)!), SymbolEqualityComparer.Default);
 
-        private ILookup<(SyntaxNode Syntax, OperationKind Kind), IOperation> Written
-            => field ??= _held.ToLookup(static held => (held.Syntax, Lowered(held.Kind)));
+        private ILookup<(SyntaxNode Syntax, OperationKind Kind), IOperation> Written => field ??= _held.ToLookup(static held => (held.Syntax, Lowered(held.Kind)));
 
         internal IOperation Original(IOperation lowered)
             => Written[(lowered.Syntax, Lowered(lowered.Kind))].FirstOrDefault(held => held.Kind != lowered.Kind

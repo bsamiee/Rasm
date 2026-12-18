@@ -6,8 +6,9 @@ namespace Taraz.Tests.CSharp.StoredDerivation;
 
 public sealed class StaleInitializerTests : CodeFixVerifier<StaleInitializerRule, CSharpCodeFix, CSharpCodeFixTest<StaleInitializerRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task RenamingACopyRecomputesDerivedMembersFromItsNewValues() => VerifyCodeFixAsync(
-        """
+    public Task RenamingACopyRecomputesDerivedMembersFromItsNewValues()
+        => VerifyCodeFixAsync(
+            """
         public sealed record Segment(double Start, double End) {
             public double {|TRZ3038:Width|} { get; } = End - Start;
         }
@@ -18,7 +19,7 @@ public sealed class StaleInitializerTests : CodeFixVerifier<StaleInitializerRule
             internal Job Renamed(string stem) => this with { Stem = stem };
         }
         """,
-        """
+            """
         public sealed record Segment(double Start, double End) {
             public double Width => End - Start;
         }
@@ -31,8 +32,9 @@ public sealed class StaleInitializerTests : CodeFixVerifier<StaleInitializerRule
         """);
 
     [Fact]
-    public Task ReportsStoredObjectsWithoutAFixAndKeepsIndependentMembers() => new CSharpCodeFixTest<StaleInitializerRule, CSharpCodeFix> {
-        TestCode = """
+    public Task ReportsStoredObjectsWithoutAFixAndKeepsIndependentMembers()
+        => new CSharpCodeFixTest<StaleInitializerRule, CSharpCodeFix> {
+            TestCode = """
         using System;
         using System.Collections.Generic;
         using System.Linq;
@@ -69,6 +71,6 @@ public sealed class StaleInitializerTests : CodeFixVerifier<StaleInitializerRule
             public int Twice { get; } = 2 * count;
         }
         """,
-        FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
-    }.RunAsync(TestContext.Current.CancellationToken);
+            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
+        }.RunAsync(TestContext.Current.CancellationToken);
 }

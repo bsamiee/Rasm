@@ -7,10 +7,11 @@ namespace Taraz.Tests.CSharp.Mapperly.MappingDeclaration;
 
 public sealed class MemberPathMappingTests : CodeFixVerifier<MemberPathMappingRule, CSharpCodeFix, CSharpCodeFixTest<MemberPathMappingRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task OnlyTheSelectedUnmodifiedProjectionCanBecomeAMemberPath() => new CSharpCodeFixTest<MemberPathMappingRule, CSharpCodeFix> {
-        Generators = [typeof(MapperGenerator)],
-        TestCode =
-            """
+    public Task OnlyTheSelectedUnmodifiedProjectionCanBecomeAMemberPath()
+        => new CSharpCodeFixTest<MemberPathMappingRule, CSharpCodeFix> {
+            Generators = [typeof(MapperGenerator)],
+            TestCode =
+                """
             using Riok.Mapperly.Abstractions;
 
             internal sealed record Name(string Value);
@@ -37,8 +38,8 @@ public sealed class MemberPathMappingTests : CodeFixVerifier<MemberPathMappingRu
                 private static string Trimmed(Entry source) => source.Label.Value.Trim();
             }
             """,
-        FixedCode =
-            """
+            FixedCode =
+                """
             using Riok.Mapperly.Abstractions;
 
             internal sealed record Name(string Value);
@@ -59,16 +60,17 @@ public sealed class MemberPathMappingTests : CodeFixVerifier<MemberPathMappingRu
                 private static string Trimmed(Entry source) => source.Label.Value.Trim();
             }
             """,
-        ExpectedDiagnostics = {
-            Diagnostic("TRZ1301").WithLocation(0).WithArguments("Label.Value"),
-        },
-    }.RunAsync(TestContext.Current.CancellationToken);
+            ExpectedDiagnostics = {
+                Diagnostic("TRZ1301").WithLocation(0).WithArguments("Label.Value"),
+            },
+        }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
-    public Task KeepsDifferentNullAndConversionPolicies() => new CSharpCodeFixTest<MemberPathMappingRule, CSharpCodeFix> {
-        Generators = [typeof(MapperGenerator)],
-        TestCode =
-            """
+    public Task KeepsDifferentNullAndConversionPolicies()
+        => new CSharpCodeFixTest<MemberPathMappingRule, CSharpCodeFix> {
+            Generators = [typeof(MapperGenerator)],
+            TestCode =
+                """
             using Riok.Mapperly.Abstractions;
 
             internal sealed record OptionalName(string Value);
@@ -108,5 +110,5 @@ public sealed class MemberPathMappingTests : CodeFixVerifier<MemberPathMappingRu
                 private static string Normalize(string text) => text.ToUpperInvariant();
             }
             """,
-    }.RunAsync(TestContext.Current.CancellationToken);
+        }.RunAsync(TestContext.Current.CancellationToken);
 }

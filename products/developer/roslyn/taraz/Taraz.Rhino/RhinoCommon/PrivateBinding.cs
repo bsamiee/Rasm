@@ -181,8 +181,7 @@ public sealed class PrivatePointerRule() : CompilationStartAnalyzer(Descriptors.
         ];
     }
 
-    private static ISymbol? Replacement(ISymbol target, ISymbol? id)
-        => id is not null && target.GetDocumentationCommentId() is "F:Rhino.PlugIns.PlugIn.m_id" ? id : null;
+    private static ISymbol? Replacement(ISymbol target, ISymbol? id) => id is not null && target.GetDocumentationCommentId() is "F:Rhino.PlugIns.PlugIn.m_id" ? id : null;
 
     private static bool CrossType(ITypeSymbol? left, ITypeSymbol right)
         => left is not null && string.Equals(DocumentationCommentId.CreateReferenceId(left), DocumentationCommentId.CreateReferenceId(right), StringComparison.Ordinal);

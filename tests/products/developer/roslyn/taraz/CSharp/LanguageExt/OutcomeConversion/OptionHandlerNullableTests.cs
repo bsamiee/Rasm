@@ -6,8 +6,9 @@ namespace Taraz.Tests.CSharp.LanguageExt.OutcomeConversion;
 
 public sealed class OptionHandlerNullableTests : CodeFixVerifier<OptionHandlerRule, CSharpCodeFix, CSharpCodeFixTest<OptionHandlerRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task ValueAndReferenceOptionsNeedDifferentNullConversions() => VerifyCodeFixAsync(
-        """
+    public Task ValueAndReferenceOptionsNeedDifferentNullConversions()
+        => VerifyCodeFixAsync(
+            """
         using LanguageExt;
         using LanguageExt.UnsafeValueAccess;
 
@@ -27,7 +28,7 @@ public sealed class OptionHandlerNullableTests : CodeFixVerifier<OptionHandlerRu
             internal Option<string> Value { get; init; }
         }
         """,
-        """
+            """
         using LanguageExt;
         using LanguageExt.UnsafeValueAccess;
 
@@ -49,8 +50,9 @@ public sealed class OptionHandlerNullableTests : CodeFixVerifier<OptionHandlerRu
         """);
 
     [Fact]
-    public Task KeepsTransformationsAndOptionsThatCanChangeBetweenReads() => VerifyAnalyzerAsync(
-        """
+    public Task KeepsTransformationsAndOptionsThatCanChangeBetweenReads()
+        => VerifyAnalyzerAsync(
+            """
         using LanguageExt;
 
         internal static class NullableKept {

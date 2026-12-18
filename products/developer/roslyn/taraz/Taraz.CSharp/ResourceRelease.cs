@@ -96,8 +96,7 @@ internal sealed class Ownership(CompilationStart host) {
 
     internal bool Releases(IMethodSymbol method) => Fulfills(method, contract => Among(contract, _runtime.Releases) || Among(contract, _closing));
 
-    internal bool Lost(IOperation value, CancellationToken token)
-        => Reached<IOperation?>([value], held => held is null ? [] : Followed(held, token)).All(static held => held is not null);
+    internal bool Lost(IOperation value, CancellationToken token) => Reached<IOperation?>([value], held => held is null ? [] : Followed(held, token)).All(static held => held is not null);
 
     internal bool Stored(IOperation value, CancellationToken token)
         => Consumer(value) switch {
@@ -234,8 +233,7 @@ public sealed class RetriedEffectRule() : CompilationStartAnalyzer(Descriptors.R
     private readonly record struct Effect(SyntaxReference Site, ImmutableArray<ISymbol> Variables, bool Unless) {
         internal static Effect Always(IOperation found) => new(found.Syntax.GetReference(), [], Unless: true);
 
-        internal bool Leaves(ISymbol body, ISymbol root)
-            => Unless ? !Variables.Any(variable => Owned(variable, body, root)) : Variables.Any(variable => !Owned(variable, body, root));
+        internal bool Leaves(ISymbol body, ISymbol root) => Unless ? !Variables.Any(variable => Owned(variable, body, root)) : Variables.Any(variable => !Owned(variable, body, root));
     }
 
     // --- [TABLES]
@@ -335,8 +333,7 @@ public sealed class RetriedEffectRule() : CompilationStartAnalyzer(Descriptors.R
             => Among(method, _rooting) || Marked(method, _throwing) is not null || method.Parameters.Any(parameter => Marked(parameter, _asserting) is not null)
                 || Bases(method.ContainingType).Any(type => Same(type, _failure));
 
-        private static bool Followed(IMethodSymbol method)
-            => method.IsStatic && IsInSource(method) && !method.IsExtern && method is not { IsPartialDefinition: true, PartialImplementationPart: null };
+        private static bool Followed(IMethodSymbol method) => method.IsStatic && IsInSource(method) && !method.IsExtern && method is not { IsPartialDefinition: true, PartialImplementationPart: null };
 
         private static IEnumerable<IOperation> Evaluated(IOperation value)
             => value.ChildOperations.Where(static held => held is not (IAnonymousFunctionOperation or ILocalFunctionOperation)).SelectMany(Evaluated).Prepend(value);
@@ -387,8 +384,7 @@ public sealed class RetriedEffectRule() : CompilationStartAnalyzer(Descriptors.R
                     from site in row.Roots.Select(CallGraph.Node).SelectMany(Repeated).Take(1)
                     select Diagnostic.Create(Descriptors.RetriedEffect, row.Site, row.Called, site.GetSyntax(token)));
 
-        private IEnumerable<SyntaxReference> Repeated(ISymbol root)
-            => Direct(root).Concat(_graph.Reached([root], Dispatched, Effects.Mutations.Defers).Select(static row => row.Site));
+        private IEnumerable<SyntaxReference> Repeated(ISymbol root) => Direct(root).Concat(_graph.Reached([root], Dispatched, Effects.Mutations.Defers).Select(static row => row.Site));
 
         private IEnumerable<SyntaxReference> Direct(ISymbol root)
             => Queued(root).Where(effect => effect.Leaves(root, root)).Select(static effect => effect.Site).OrderBy(static site => site.Span.Start)
@@ -580,8 +576,7 @@ public sealed class FinalizerDisposeRule() : CompilationStartAnalyzer(Descriptor
         private readonly Ownership _ownership = host.Table(static held => new Ownership(held));
         private readonly INamedTypeSymbol? _critical = host.Type("T:System.Runtime.ConstrainedExecution.CriticalFinalizerObject");
 
-        internal static bool Finalizing(IMethodSymbol method)
-            => Overridden(method).Last().ContainingType is { } root && Finalized(method.ContainingType).Any(type => Derives(type, root));
+        internal static bool Finalizing(IMethodSymbol method) => Overridden(method).Last().ContainingType is { } root && Finalized(method.ContainingType).Any(type => Derives(type, root));
 
         internal IEnumerable<IMemberReferenceOperation> Managed(IOperation found, Func<DataFlow> flow)
             => Released(found) is { Type: { IsReferenceType: true } type } receiver && Finalized(type).Any() && !Bases(type).Any(held => Same(held, _critical)) && flow() is var scope

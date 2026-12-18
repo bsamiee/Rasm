@@ -172,8 +172,7 @@ public sealed class TrySiblingRule() : CompilationStartAnalyzer(Descriptors.TryS
                     when !Written(read) && Among(getter.ContainingType, indexed) => getter,
                 _ => null,
             };
-        bool Parsed(IMethodSymbol method)
-            => method.Name is nameof(int.Parse) && (Same(method.ContainingType, enumeration) || method.ContainingType.AllInterfaces.Any(face => Same(face, parsable)));
+        bool Parsed(IMethodSymbol method) => method.Name is nameof(int.Parse) && (Same(method.ContainingType, enumeration) || method.ContainingType.AllInterfaces.Any(face => Same(face, parsable)));
         int Width(ITypeSymbol result)
             => result.SpecialType switch {
                 SpecialType.System_Byte or SpecialType.System_SByte => sizeof(byte),
@@ -233,8 +232,7 @@ public sealed class TrySiblingRule() : CompilationStartAnalyzer(Descriptors.TryS
         }
 
         bool Repeated(IInvocationOperation add, DataFlow flow) {
-            bool Observes(IOperation held, IOperation cell)
-                => mutations.Observed(held) is { } seen && DataFlow.SameIdentity(flow.Identity(seen), flow.Identity(cell));
+            bool Observes(IOperation held, IOperation cell) => mutations.Observed(held) is { } seen && DataFlow.SameIdentity(flow.Identity(seen), flow.Identity(cell));
             return Argument(add, ordinal: 0) is { } key && add.Instance is { } state && Variable(Stripped(state)) is IParameterSymbol { ContainingSymbol: var owner } current
                 && Ancestor<IAnonymousFunctionOperation>(add, function => Same(function.Symbol, owner)) is { } transition
                 && Fed(transition) is { } swap && mutations.Transition(swap) is { } cell && !References(add, current).Skip(1).Any()

@@ -6,8 +6,9 @@ namespace Taraz.Tests.CSharp.Thinktecture.KeyLookup;
 
 public sealed class EnumScanTests : CodeFixVerifier<EnumScanRule, CSharpCodeFix, CSharpCodeFixTest<EnumScanRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task ReportsLookupsOnlyWithTheGeneratedKeyEquality() => new CSharpCodeFixTest<EnumScanRule, CSharpCodeFix> {
-        TestCode = """
+    public Task ReportsLookupsOnlyWithTheGeneratedKeyEquality()
+        => new CSharpCodeFixTest<EnumScanRule, CSharpCodeFix> {
+            TestCode = """
         using System;
         using System.Collections.Generic;
         using System.Linq;
@@ -67,24 +68,25 @@ public sealed class EnumScanTests : CodeFixVerifier<EnumScanRule, CSharpCodeFix,
             internal static bool DistinctScan(int key) => Number.Items.Where(item => item.Key == key).Distinct().Any();
         }
         """,
-        Generators = MetadataReferences.Generators,
-        ExpectedDiagnostics = {
-            Diagnostic("TRZ1108").WithLocation(0).WithArguments("FirstOrDefault", "Number"),
-            Diagnostic("TRZ1108").WithLocation(1).WithArguments("FirstOrDefault", "Word"),
-            Diagnostic("TRZ1108").WithLocation(2).WithArguments("Any", "Word"),
-            Diagnostic("TRZ1108").WithLocation(3).WithArguments("FirstOrDefault", "ExactWord"),
-            Diagnostic("TRZ1108").WithLocation(4).WithArguments("FirstOrDefault", "Number"),
-            Diagnostic("TRZ1108").WithLocation(5).WithArguments("FirstOrDefault", "Number"),
-            Diagnostic("TRZ1108").WithLocation(6).WithArguments("Any", "Number"),
-            Diagnostic("TRZ1108").WithLocation(7).WithArguments("Find", "Number"),
-        },
-    }.RunAsync(TestContext.Current.CancellationToken);
+            Generators = MetadataReferences.Generators,
+            ExpectedDiagnostics = {
+                Diagnostic("TRZ1108").WithLocation(0).WithArguments("FirstOrDefault", "Number"),
+                Diagnostic("TRZ1108").WithLocation(1).WithArguments("FirstOrDefault", "Word"),
+                Diagnostic("TRZ1108").WithLocation(2).WithArguments("Any", "Word"),
+                Diagnostic("TRZ1108").WithLocation(3).WithArguments("FirstOrDefault", "ExactWord"),
+                Diagnostic("TRZ1108").WithLocation(4).WithArguments("FirstOrDefault", "Number"),
+                Diagnostic("TRZ1108").WithLocation(5).WithArguments("FirstOrDefault", "Number"),
+                Diagnostic("TRZ1108").WithLocation(6).WithArguments("Any", "Number"),
+                Diagnostic("TRZ1108").WithLocation(7).WithArguments("Find", "Number"),
+            },
+        }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
-    public Task TheRequiredLookupAndTheMembershipTestKeepDifferentFailureBehavior() => new CSharpCodeFixTest<EnumScanRule, CSharpCodeFix> {
-        Generators = MetadataReferences.Generators,
-        TestCode =
-            """
+    public Task TheRequiredLookupAndTheMembershipTestKeepDifferentFailureBehavior()
+        => new CSharpCodeFixTest<EnumScanRule, CSharpCodeFix> {
+            Generators = MetadataReferences.Generators,
+            TestCode =
+                """
             using System.Linq;
             using Thinktecture;
 
@@ -99,8 +101,8 @@ public sealed class EnumScanTests : CodeFixVerifier<EnumScanRule, CSharpCodeFix,
                 internal static bool Known(int key) => {|#1:Number.Items.Any(item => item.Key == key)|};
             }
             """,
-        FixedCode =
-            """
+            FixedCode =
+                """
             using System.Linq;
             using Thinktecture;
 
@@ -115,9 +117,9 @@ public sealed class EnumScanTests : CodeFixVerifier<EnumScanRule, CSharpCodeFix,
                 internal static bool Known(int key) => Number.TryGet(key, out _);
             }
             """,
-        ExpectedDiagnostics = {
-            Diagnostic("TRZ1108").WithLocation(0).WithArguments("First", "Number"),
-            Diagnostic("TRZ1108").WithLocation(1).WithArguments("Any", "Number"),
-        },
-    }.RunAsync(TestContext.Current.CancellationToken);
+            ExpectedDiagnostics = {
+                Diagnostic("TRZ1108").WithLocation(0).WithArguments("First", "Number"),
+                Diagnostic("TRZ1108").WithLocation(1).WithArguments("Any", "Number"),
+            },
+        }.RunAsync(TestContext.Current.CancellationToken);
 }

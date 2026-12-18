@@ -6,8 +6,9 @@ namespace Taraz.Tests.CSharp.Forwarding;
 
 public sealed class ForwardingPropertyTests : CodeFixVerifier<SingleReaderRule, CSharpCodeFix, CSharpCodeFixTest<SingleReaderRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task EveryReaderMustBeAbleToReachTheForwardedMember() => VerifyAnalyzerAsync(
-        """
+    public Task EveryReaderMustBeAbleToReachTheForwardedMember()
+        => VerifyAnalyzerAsync(
+            """
         using System.IO;
 
         public static class GenericReads<T> {
@@ -52,13 +53,14 @@ public sealed class ForwardingPropertyTests : CodeFixVerifier<SingleReaderRule, 
             internal static string Read(Reads reads) => reads.SharedName + reads.GuardedName + reads.ProtectedName + reads.WrittenName;
         }
         """,
-        Diagnostic("TRZ3012").WithLocation(0).WithArguments("Name", "File.Name"),
-        Diagnostic("TRZ3012").WithLocation(1).WithArguments("SharedName", "Shared.Name"),
-        Diagnostic("TRZ3012").WithLocation(2).WithArguments("Fields", "GenericReads<string>.Count"));
+            Diagnostic("TRZ3012").WithLocation(0).WithArguments("Name", "File.Name"),
+            Diagnostic("TRZ3012").WithLocation(1).WithArguments("SharedName", "Shared.Name"),
+            Diagnostic("TRZ3012").WithLocation(2).WithArguments("Fields", "GenericReads<string>.Count"));
 
     [Fact]
-    public Task ShadowingAndNameofCanMakeAPrivateForwarderNecessary() => VerifyAnalyzerAsync(
-        """
+    public Task ShadowingAndNameofCanMakeAPrivateForwarderNecessary()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using System.Collections.Generic;
         using System.IO;
@@ -85,12 +87,13 @@ public sealed class ForwardingPropertyTests : CodeFixVerifier<SingleReaderRule, 
             internal string ReadNamed() => NamedName + nameof(NamedName);
         }
         """,
-        Diagnostic("TRZ3012").WithLocation(0).WithArguments("Name", "Source.Name"),
-        Diagnostic("TRZ3012").WithLocation(1).WithArguments("Extension", "folder.Extension"));
+            Diagnostic("TRZ3012").WithLocation(0).WithArguments("Name", "Source.Name"),
+            Diagnostic("TRZ3012").WithLocation(1).WithArguments("Extension", "folder.Extension"));
 
     [Fact]
-    public Task ReportsUnchangedReturnOfAnotherMemberButNotATransformOrContract() => VerifyAnalyzerAsync(
-        """
+    public Task ReportsUnchangedReturnOfAnotherMemberButNotATransformOrContract()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using System.Collections;
         using System.Collections.Generic;
@@ -166,13 +169,14 @@ public sealed class ForwardingPropertyTests : CodeFixVerifier<SingleReaderRule, 
             }
         }
         """,
-        Diagnostic("TRZ3012").WithLocation(0).WithArguments("Utc", "DateTime.UtcNow"),
-        Diagnostic("TRZ3012").WithLocation(1).WithArguments("HeldCount", "Held.Value.Count"),
-        Diagnostic("TRZ3012").WithLocation(2).WithArguments("Clear", "Values.Clear"));
+            Diagnostic("TRZ3012").WithLocation(0).WithArguments("Utc", "DateTime.UtcNow"),
+            Diagnostic("TRZ3012").WithLocation(1).WithArguments("HeldCount", "Held.Value.Count"),
+            Diagnostic("TRZ3012").WithLocation(2).WithArguments("Clear", "Values.Clear"));
 
     [Fact]
-    public Task ReportsIndexerPassingItsParametersInOrderButNotPermutedShiftedOrWritable() => VerifyAnalyzerAsync(
-        """
+    public Task ReportsIndexerPassingItsParametersInOrderButNotPermutedShiftedOrWritable()
+        => VerifyAnalyzerAsync(
+            """
         using System.Collections.Generic;
 
         internal sealed class Listed(List<int> values) {
@@ -208,28 +212,29 @@ public sealed class ForwardingPropertyTests : CodeFixVerifier<SingleReaderRule, 
             }
         }
         """,
-        Diagnostic("TRZ3012").WithLocation(0).WithArguments("this[]", "Values[index]"),
-        Diagnostic("TRZ3012").WithLocation(1).WithArguments("this[]", "Grid[row, column]"));
+            Diagnostic("TRZ3012").WithLocation(0).WithArguments("this[]", "Values[index]"),
+            Diagnostic("TRZ3012").WithLocation(1).WithArguments("this[]", "Grid[row, column]"));
 
     [Fact]
-    public Task OnlyTheForwarderOwnedByThisProjectCanBeRemoved() => new CSharpCodeFixTest<SingleReaderRule, CSharpCodeFix> {
-        GlobalConfig = """
+    public Task OnlyTheForwarderOwnedByThisProjectCanBeRemoved()
+        => new CSharpCodeFixTest<SingleReaderRule, CSharpCodeFix> {
+            GlobalConfig = """
             is_global = true
             [/Shared.cs]
             build_metadata.Compile.Link = Shared.cs
             """,
-        TestState = { Sources = {
-            ("/Shared.cs", """
+            TestState = { Sources = {
+                ("/Shared.cs", """
             internal static class Shared {
                 internal static string Folder => System.Environment.CurrentDirectory;
             }
             """),
-            ("/Local.cs", """
+                ("/Local.cs", """
             internal static class Local {
                 internal static string {|TRZ3012:Folder|} => System.Environment.CurrentDirectory;
                 internal static string Read() => Shared.Folder + Folder;
             }
             """),
-        }, },
-    }.RunAsync(TestContext.Current.CancellationToken);
+            }, },
+        }.RunAsync(TestContext.Current.CancellationToken);
 }

@@ -6,8 +6,9 @@ namespace Taraz.Tests.CSharp.Thinktecture.FactoryValidation;
 
 public sealed class ThrowingFactoryTests : CodeFixVerifier<ThrowingFactoryRule, CSharpCodeFix, CSharpCodeFixTest<ThrowingFactoryRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task ReportsGeneratedThrowingFactoriesOnCallerData() => new CSharpCodeFixTest<ThrowingFactoryRule, CSharpCodeFix> {
-        TestCode = """
+    public Task ReportsGeneratedThrowingFactoriesOnCallerData()
+        => new CSharpCodeFixTest<ThrowingFactoryRule, CSharpCodeFix> {
+            TestCode = """
         using LanguageExt;
         using Thinktecture;
         using static LanguageExt.Prelude;
@@ -69,12 +70,13 @@ public sealed class ThrowingFactoryTests : CodeFixVerifier<ThrowingFactoryRule, 
             internal static Option<Progress> Checked(long value, long total) => Progress.Validate(value, total, out Progress? item) is null ? Optional(item) : None;
         }
         """,
-        Generators = MetadataReferences.Generators,
-    }.RunAsync(TestContext.Current.CancellationToken);
+            Generators = MetadataReferences.Generators,
+        }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
-    public Task ReportsThrowingOperationsInsideFactoryValidation() => new CSharpCodeFixTest<ThrowingFactoryRule, CSharpCodeFix> {
-        TestCode = """
+    public Task ReportsThrowingOperationsInsideFactoryValidation()
+        => new CSharpCodeFixTest<ThrowingFactoryRule, CSharpCodeFix> {
+            TestCode = """
         using System;
         using System.Globalization;
         using Thinktecture;
@@ -140,8 +142,8 @@ public sealed class ThrowingFactoryTests : CodeFixVerifier<ThrowingFactoryRule, 
                 validationError = Cents.Validate(amount, null, out Cents? _);
         }
         """,
-        Generators = MetadataReferences.Generators,
-    }.RunAsync(TestContext.Current.CancellationToken);
+            Generators = MetadataReferences.Generators,
+        }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
     public Task AThrowHelperIsRecognizedByItsContractAndNotByItsDeclaringType()

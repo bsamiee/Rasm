@@ -6,8 +6,9 @@ namespace Taraz.Tests.CSharp.Thinktecture.KeyLookup;
 
 public sealed class SpanKeyLookupTests : CodeFixVerifier<SpanKeyLookupRule, CSharpCodeFix, CSharpCodeFixTest<SpanKeyLookupRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task ReportsCopiesOnlyWhenTheGeneratedLookupUsesAnAlternateComparer() => new CSharpCodeFixTest<SpanKeyLookupRule, CSharpCodeFix> {
-        TestCode = """
+    public Task ReportsCopiesOnlyWhenTheGeneratedLookupUsesAnAlternateComparer()
+        => new CSharpCodeFixTest<SpanKeyLookupRule, CSharpCodeFix> {
+            TestCode = """
         using System;
         using System.Collections.Generic;
         using Thinktecture;
@@ -48,15 +49,16 @@ public sealed class SpanKeyLookupTests : CodeFixVerifier<SpanKeyLookupRule, CSha
             private static bool TryGet(string key, out Word? item) => Word.TryGet(key, out item);
         }
         """,
-        Generators = MetadataReferences.Generators,
-    }.RunAsync(TestContext.Current.CancellationToken);
+            Generators = MetadataReferences.Generators,
+        }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
-    public Task FixAllPreservesTheSliceAndTheGeneratedValidationOverload() => new CSharpCodeFixTest<SpanKeyLookupRule, CSharpCodeFix> {
-        Generators = MetadataReferences.Generators,
-        NumberOfFixAllIterations = 1,
-        TestCode =
-            """
+    public Task FixAllPreservesTheSliceAndTheGeneratedValidationOverload()
+        => new CSharpCodeFixTest<SpanKeyLookupRule, CSharpCodeFix> {
+            Generators = MetadataReferences.Generators,
+            NumberOfFixAllIterations = 1,
+            TestCode =
+                """
             using System;
             using Thinktecture;
 
@@ -71,8 +73,8 @@ public sealed class SpanKeyLookupTests : CodeFixVerifier<SpanKeyLookupRule, CSha
                 internal static ValidationError? Read(ReadOnlySpan<char> key) => Word.Validate({|TRZ1109:key.ToString()|}, provider: null, out _);
             }
             """,
-        FixedCode =
-            """
+            FixedCode =
+                """
             using System;
             using Thinktecture;
 
@@ -87,5 +89,5 @@ public sealed class SpanKeyLookupTests : CodeFixVerifier<SpanKeyLookupRule, CSha
                 internal static ValidationError? Read(ReadOnlySpan<char> key) => Word.Validate(key, provider: null, out _);
             }
             """,
-    }.RunAsync(TestContext.Current.CancellationToken);
+        }.RunAsync(TestContext.Current.CancellationToken);
 }

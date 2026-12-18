@@ -428,7 +428,7 @@ public sealed class OptionalFailureFieldRule() : CompilationStartAnalyzer(Descri
                 ISimpleAssignmentOperation {
                     Target: IMemberReferenceOperation {
                         Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }, Member: var member,
-                    }, Value: var value
+                    }, Value: var value,
                 } => (member, Stripped(value)),
                 IFieldInitializerOperation { InitializedFields: [var field], Value: var value } => (field, Stripped(value)),
                 IPropertyInitializerOperation { InitializedProperties: [var property], Value: var value } => (property, Stripped(value)),

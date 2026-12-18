@@ -6,8 +6,9 @@ namespace Taraz.Tests.CSharp.LanguageExt.QuadraticChain;
 
 public sealed class SeqSpreadTests : CodeFixVerifier<SeqSpreadRule, CSharpCodeFix, CSharpCodeFixTest<SeqSpreadRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task AppendingPreservesSourceOrderAndPrependingPlacesTheItemFirst() => VerifyCodeFixAsync(
-        """
+    public Task AppendingPreservesSourceOrderAndPrependingPlacesTheItemFirst()
+        => VerifyCodeFixAsync(
+            """
         using LanguageExt;
         using static LanguageExt.Prelude;
 
@@ -23,7 +24,7 @@ public sealed class SeqSpreadTests : CodeFixVerifier<SeqSpreadRule, CSharpCodeFi
             }
         }
         """,
-        """
+            """
         using LanguageExt;
         using static LanguageExt.Prelude;
 
@@ -41,8 +42,9 @@ public sealed class SeqSpreadTests : CodeFixVerifier<SeqSpreadRule, CSharpCodeFi
         """);
 
     [Fact]
-    public Task ReportsWithoutAFixASpreadHoldingACommentSeveralPrependedItemsOrAnArray() => new CSharpCodeFixTest<SeqSpreadRule, CSharpCodeFix> {
-        TestCode = """
+    public Task ReportsWithoutAFixASpreadHoldingACommentSeveralPrependedItemsOrAnArray()
+        => new CSharpCodeFixTest<SeqSpreadRule, CSharpCodeFix> {
+            TestCode = """
         using LanguageExt;
         using static LanguageExt.Prelude;
 
@@ -57,12 +59,13 @@ public sealed class SeqSpreadTests : CodeFixVerifier<SeqSpreadRule, CSharpCodeFi
             }
         }
         """,
-        FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
-    }.RunAsync(TestContext.Current.CancellationToken);
+            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
+        }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
-    public Task KeepsSpreadsOfSeedsAndOtherSequences() => VerifyAnalyzerAsync(
-        """
+    public Task KeepsSpreadsOfSeedsAndOtherSequences()
+        => VerifyAnalyzerAsync(
+            """
         using LanguageExt;
         using static LanguageExt.Prelude;
 

@@ -6,8 +6,9 @@ namespace Taraz.Tests.CSharp.IntegerArithmetic;
 
 public sealed class IntegralParityTests : CodeFixVerifier<IntegralParityRule, CSharpCodeFix, CSharpCodeFixTest<IntegralParityRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task ParityMustClassifyBothSignedRemaindersTheSameWay() => VerifyCodeFixAsync(
-        """
+    public Task ParityMustClassifyBothSignedRemaindersTheSameWay()
+        => VerifyCodeFixAsync(
+            """
         internal sealed record Ledger(int Count);
 
         internal static class Grid {
@@ -19,7 +20,7 @@ public sealed class IntegralParityTests : CodeFixVerifier<IntegralParityRule, CS
             internal static bool Counted(Ledger ledger) => {|TRZ3027:ledger.Count % 2 == 1|};
         }
         """,
-        """
+            """
         internal sealed record Ledger(int Count);
 
         internal static class Grid {
@@ -33,8 +34,9 @@ public sealed class IntegralParityTests : CodeFixVerifier<IntegralParityRule, CS
         """);
 
     [Fact]
-    public Task KeepsTestsRightForEverySign() => VerifyAnalyzerAsync(
-        """
+    public Task KeepsTestsRightForEverySign()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using System.Linq.Expressions;
 

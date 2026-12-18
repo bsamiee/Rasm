@@ -23,8 +23,7 @@ public sealed class RegistrationTests {
     }
 
     [Fact]
-    public void EveryRuleHasItsPage()
-        => Assert.Empty(s_rules.Where(static rule => !File.Exists(Page(rule))).Select(static rule => rule.HelpLinkUri));
+    public void EveryRuleHasItsPage() => Assert.Empty(s_rules.Where(static rule => !File.Exists(Page(rule))).Select(static rule => rule.HelpLinkUri));
 
     [Fact]
     public async Task TemplatesCompileUnderTheirOwnImports() {

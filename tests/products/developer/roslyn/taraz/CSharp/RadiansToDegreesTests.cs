@@ -5,8 +5,9 @@ namespace Taraz.Tests.CSharp;
 
 public sealed class RadiansToDegreesTests : CodeFixVerifier<TemplateRule, CSharpCodeFix, CSharpCodeFixTest<TemplateRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task ConversionKeepsThePrecisionOfTheAngleAndItsDivisor() => VerifyCodeFixAsync(
-        """
+    public Task ConversionKeepsThePrecisionOfTheAngleAndItsDivisor()
+        => VerifyCodeFixAsync(
+            """
         using System;
 
         internal static class Angles {
@@ -18,7 +19,7 @@ public sealed class RadiansToDegreesTests : CodeFixVerifier<TemplateRule, CSharp
             internal static Half Gradians(Half angle) => angle * (Half)200 / Half.Pi;
         }
         """,
-        """
+            """
         using System;
 
         internal static class Angles {

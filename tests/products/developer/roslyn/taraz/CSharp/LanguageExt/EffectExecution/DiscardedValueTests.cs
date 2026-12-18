@@ -6,8 +6,9 @@ namespace Taraz.Tests.CSharp.LanguageExt.EffectExecution;
 
 public sealed class DiscardedValueTests : CodeFixVerifier<DiscardedValueRule, CSharpCodeFix, CSharpCodeFixTest<DiscardedValueRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task DeletesAPureLeftOperandWhoseValueSequencingDrops() => VerifyCodeFixAsync(
-        """
+    public Task DeletesAPureLeftOperandWhoseValueSequencingDrops()
+        => VerifyCodeFixAsync(
+            """
         using LanguageExt;
 
         internal static class Sequences {
@@ -15,7 +16,7 @@ public sealed class DiscardedValueTests : CodeFixVerifier<DiscardedValueRule, CS
             internal static IO<string> Mapped(IO<int> first, IO<string> next) => {|TRZ1029:first.Map(static value => value + 1)|} >> next;
         }
         """,
-        """
+            """
         using LanguageExt;
 
         internal static class Sequences {
@@ -25,8 +26,9 @@ public sealed class DiscardedValueTests : CodeFixVerifier<DiscardedValueRule, CS
         """);
 
     [Fact]
-    public Task SequencingMustKeepObservableWorkEvenWhenItsValueIsDiscarded() => VerifyAnalyzerAsync(
-        """
+    public Task SequencingMustKeepObservableWorkEvenWhenItsValueIsDiscarded()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using LanguageExt;
 
@@ -42,8 +44,9 @@ public sealed class DiscardedValueTests : CodeFixVerifier<DiscardedValueRule, CS
         """);
 
     [Fact]
-    public Task AForeignShiftCanConsumeTheLeftValueEvenBesideAnIo() => VerifyAnalyzerAsync(
-        """
+    public Task AForeignShiftCanConsumeTheLeftValueEvenBesideAnIo()
+        => VerifyAnalyzerAsync(
+            """
         using LanguageExt;
 
         internal sealed record Batch(int Count) {

@@ -184,6 +184,5 @@ internal static class TextChanges {
             && (operand != inner.Target || Tight(string.Concat(inner.Text.Split(Edit.Operand).Zip(
                 inner.Operands.Select(location => location.SourceTree!.GetText(token).ToString(location.SourceSpan)).Append(""), static (literal, copied) => literal + copied))))));
 
-    private static bool Tight(string text)
-        => SyntaxFactory.ParseExpression(text + ".x") is MemberAccessExpressionSyntax { Expression.Span: var held } && held == new TextSpan(0, text.Length);
+    private static bool Tight(string text) => SyntaxFactory.ParseExpression(text + ".x") is MemberAccessExpressionSyntax { Expression.Span: var held } && held == new TextSpan(0, text.Length);
 }

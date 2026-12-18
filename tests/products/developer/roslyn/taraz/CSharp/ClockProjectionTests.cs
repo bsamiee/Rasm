@@ -5,8 +5,9 @@ namespace Taraz.Tests.CSharp;
 
 public sealed class ClockProjectionTests : CodeFixVerifier<TemplateRule, CSharpCodeFix, CSharpCodeFixTest<TemplateRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task ProjectingOneInstantReadsTheProviderExactlyOnce() => VerifyCodeFixAsync(
-        """
+    public Task ProjectingOneInstantReadsTheProviderExactlyOnce()
+        => VerifyCodeFixAsync(
+            """
         using System;
         using NodaTime;
         using NodaTime.Extensions;
@@ -19,7 +20,7 @@ public sealed class ClockProjectionTests : CodeFixVerifier<TemplateRule, CSharpC
             internal static Instant Static(Func<TimeProvider> acquire) => {|TRZ3031:Instant.FromDateTimeOffset(acquire().GetUtcNow())|};
         }
         """,
-        """
+            """
         using System;
         using NodaTime;
         using NodaTime.Extensions;
@@ -34,8 +35,9 @@ public sealed class ClockProjectionTests : CodeFixVerifier<TemplateRule, CSharpC
         """);
 
     [Fact]
-    public Task QualifiesATypeTheFileDoesNotImportAndLeavesAnExtensionItCannotReach() => new CSharpCodeFixTest<TemplateRule, CSharpCodeFix> {
-        TestCode = """
+    public Task QualifiesATypeTheFileDoesNotImportAndLeavesAnExtensionItCannotReach()
+        => new CSharpCodeFixTest<TemplateRule, CSharpCodeFix> {
+            TestCode = """
         using System;
         using NodaTime;
         using NodaTime.Extensions;
@@ -50,9 +52,9 @@ public sealed class ClockProjectionTests : CodeFixVerifier<TemplateRule, CSharpC
             internal static DateTimeZone Zone(TimeProvider clock) => {|TRZ3031:clock.ToZonedClock().Zone|};
         }
         """,
-        FixedState = {
-            Sources = {
-                """
+            FixedState = {
+                Sources = {
+                    """
                 using System;
                 using NodaTime;
                 using NodaTime.Extensions;
@@ -67,14 +69,15 @@ public sealed class ClockProjectionTests : CodeFixVerifier<TemplateRule, CSharpC
                     internal static DateTimeZone Zone(TimeProvider clock) => NodaTime.TimeZones.BclDateTimeZone.FromTimeZoneInfo(clock.LocalTimeZone);
                 }
                 """,
+                },
+                MarkupHandling = MarkupMode.Allow,
             },
-            MarkupHandling = MarkupMode.Allow,
-        },
-    }.RunAsync(TestContext.Current.CancellationToken);
+        }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
-    public Task KeepsClockLifetimesAndZonePolicy() => VerifyAnalyzerAsync(
-        """
+    public Task KeepsClockLifetimesAndZonePolicy()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using NodaTime;
         using NodaTime.Extensions;

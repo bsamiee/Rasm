@@ -253,8 +253,9 @@ public sealed class CapturedWriteTests : CodeFixVerifier<CapturedWriteRule, CSha
             """);
 
     [Fact]
-    public Task StateNeededByAnotherMemberOrTheConfiguredReleaseOutlivesTheCallback() => new CSharpCodeFixTest<CapturedWriteRule, CSharpCodeFix> {
-        TestCode = """
+    public Task StateNeededByAnotherMemberOrTheConfiguredReleaseOutlivesTheCallback()
+        => new CSharpCodeFixTest<CapturedWriteRule, CSharpCodeFix> {
+            TestCode = """
             using System;
             using System.Collections.Generic;
             using LanguageExt;
@@ -289,11 +290,11 @@ public sealed class CapturedWriteTests : CodeFixVerifier<CapturedWriteRule, CSha
                         _ => IO.lift(() => ignore(_layers.Value)));
             }
             """,
-        GlobalConfig = """
+            GlobalConfig = """
                 is_global = true
                 taraz.release_members = M:Scopes.Acquired``1(LanguageExt.IO{``0},System.Func{``0,LanguageExt.IO{LanguageExt.Unit}})
                 """,
-    }.RunAsync(TestContext.Current.CancellationToken);
+        }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
     public Task KeepsACellSiblingMembersOfAReturnedRecordShare()
@@ -330,8 +331,9 @@ public sealed class CapturedWriteTests : CodeFixVerifier<CapturedWriteRule, CSha
             """);
 
     [Fact]
-    public Task AWriteInANestedQueryBelongsToItsOwnRangeVariable() => VerifyAnalyzerAsync(
-        """
+    public Task AWriteInANestedQueryBelongsToItsOwnRangeVariable()
+        => VerifyAnalyzerAsync(
+            """
         using LanguageExt;
 
         internal static class Rows {

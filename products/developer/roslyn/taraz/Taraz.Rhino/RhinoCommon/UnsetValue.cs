@@ -27,8 +27,7 @@ public sealed class UnsetSentinelRule() : CompilationStartAnalyzer(Descriptors.U
         ISymbol? Unset(DataFlow flow, IOperation value) {
             ImmutableArray<IOperation> sources = flow.ReachingDefinitions(value);
             bool Subject(IOperation read) => Denotes(flow, value, read);
-            bool Sentinel(IOperation other)
-                => flow.ReachingDefinitions(other) is [var origin] && Among(Target(origin), sdk.Unsets) && Same(origin.Type, Stripped(value).Type);
+            bool Sentinel(IOperation other) => flow.ReachingDefinitions(other) is [var origin] && Among(Target(origin), sdk.Unsets) && Same(origin.Type, Stripped(value).Type);
             bool Valid(IOperation condition, bool outcome)
                 => Stripped(condition) switch {
                     IInvocationOperation { Arguments: [var input] } call when outcome && Among(call.TargetMethod, validity)

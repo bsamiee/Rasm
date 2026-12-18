@@ -7,8 +7,9 @@ namespace Taraz.Tests.CSharp.RestatedDeclaration;
 
 public sealed class AliasDeclarationTests : CodeFixVerifier<AliasDeclarationRule, CSharpCodeFix, CSharpCodeFixTest<AliasDeclarationRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task ReportsAliasesAcrossScopesAndTypeShapes() => VerifyAnalyzerAsync(
-        """
+    public Task ReportsAliasesAcrossScopesAndTypeShapes()
+        => VerifyAnalyzerAsync(
+            """
         global using {|TRZ3014:Pair|} = (int A, int B);
         global using {|TRZ3014:Bitmap|} = System.Drawing.Bitmap;
         namespace Shapes {
@@ -31,9 +32,10 @@ public sealed class AliasDeclarationTests : CodeFixVerifier<AliasDeclarationRule
         """);
 
     [Fact]
-    public Task OnlyAGlobalAliasCanDisambiguateColorsUsedInSeparateFiles() => new CSharpCodeFixTest<AliasDeclarationRule, CSharpCodeFix> {
-        TestState = { Sources = {
-            ("/Palette.cs", """
+    public Task OnlyAGlobalAliasCanDisambiguateColorsUsedInSeparateFiles()
+        => new CSharpCodeFixTest<AliasDeclarationRule, CSharpCodeFix> {
+            TestState = { Sources = {
+                ("/Palette.cs", """
             global using Printed = System.Drawing.Color;
             using {|TRZ3014:Local|} = System.Drawing.Color;
 
@@ -42,19 +44,20 @@ public sealed class AliasDeclarationTests : CodeFixVerifier<AliasDeclarationRule
                 internal static Local White => Local.White;
             }
             """),
-            ("/Display.cs", """
+                ("/Display.cs", """
             using Eto.Drawing;
 
             internal static class Display {
                 internal static Color Background => Colors.Blue;
             }
             """),
-        }, },
-    }.RunAsync(TestContext.Current.CancellationToken);
+            }, },
+        }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
-    public Task BothLocalColorTypesRequireTheAliasInTheirOwnFile() => VerifyAnalyzerAsync(
-        """
+    public Task BothLocalColorTypesRequireTheAliasInTheirOwnFile()
+        => VerifyAnalyzerAsync(
+            """
         using Eto.Drawing;
         using Printed = System.Drawing.Color;
 
@@ -65,8 +68,9 @@ public sealed class AliasDeclarationTests : CodeFixVerifier<AliasDeclarationRule
         """);
 
     [Fact]
-    public Task AnImportAloneCannotEstablishASecondUse() => VerifyAnalyzerAsync(
-        """
+    public Task AnImportAloneCannotEstablishASecondUse()
+        => VerifyAnalyzerAsync(
+            """
         using Eto.Drawing;
         using {|TRZ3014:Ink|} = System.Drawing.Color;
 

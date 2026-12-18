@@ -65,8 +65,7 @@ public sealed class RefusedArgumentRule() : CompilationStartAnalyzer(Descriptors
             ],
         };
 
-    private static IOperation? Passed(string name, IOperation found)
-        => Inputs(found).FirstOrDefault(input => string.Equals(input.Parameter?.Name, name, StringComparison.Ordinal)).Value;
+    private static IOperation? Passed(string name, IOperation found) => Inputs(found).FirstOrDefault(input => string.Equals(input.Parameter?.Name, name, StringComparison.Ordinal)).Value;
 
     private static ImmutableArray<IOperation> Values(IOperation input, DataFlow flow)
         => [
@@ -74,8 +73,7 @@ public sealed class RefusedArgumentRule() : CompilationStartAnalyzer(Descriptors
                 value, held => held != input && held.Parent is IConversionOperation { OperatorMethod: null, Type.IsValueType: true } converted ? converted : null).Last()),
         ];
 
-    private static IOperation Unconverted(IOperation value)
-        => Chain(value, static held => held is IConversionOperation { OperatorMethod: null, Operand: var operand } ? operand : null).Last();
+    private static IOperation Unconverted(IOperation value) => Chain(value, static held => held is IConversionOperation { OperatorMethod: null, Operand: var operand } ? operand : null).Last();
 
     private static IEnumerable<ITypeSymbol> Types(IOperation value, IOperation input)
         => Chain(value, static held => held.Parent as IConversionOperation).Append(Stripped(input)).Select(static held => held.Type).OfType<ITypeSymbol>();

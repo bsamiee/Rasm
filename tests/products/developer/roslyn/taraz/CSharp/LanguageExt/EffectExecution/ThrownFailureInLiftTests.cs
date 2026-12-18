@@ -6,8 +6,9 @@ namespace Taraz.Tests.CSharp.LanguageExt.EffectExecution;
 
 public sealed class ThrownFailureInLiftTests : CodeFixVerifier<ThrownFailureInLiftRule, CSharpCodeFix, CSharpCodeFixTest<ThrownFailureInLiftRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task KeepsNestedOptionsInTheFailureChannelAndReportsActualUnwrapping() => VerifyAnalyzerAsync(
-        """
+    public Task KeepsNestedOptionsInTheFailureChannelAndReportsActualUnwrapping()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using LanguageExt;
 
@@ -25,8 +26,9 @@ public sealed class ThrownFailureInLiftTests : CodeFixVerifier<ThrownFailureInLi
         """);
 
     [Fact]
-    public Task ReportsAComputedGetterButNotWhereTheErrorHasNoResultToEnter() => VerifyAnalyzerAsync(
-        """
+    public Task ReportsAComputedGetterButNotWhereTheErrorHasNoResultToEnter()
+        => VerifyAnalyzerAsync(
+            """
         using LanguageExt;
 
         internal interface ISized { int Size { get; } }
@@ -41,7 +43,7 @@ public sealed class ThrownFailureInLiftTests : CodeFixVerifier<ThrownFailureInLi
             internal static Option<int> Stated(Fin<Option<int>> value) => value.ThrowIfFail();
         }
         """,
-        Diagnostic("TRZ1023").WithLocation(0).WithArguments("length.ThrowIfFail()", "Fin<int>", "length"));
+            Diagnostic("TRZ1023").WithLocation(0).WithArguments("length.ThrowIfFail()", "Fin<int>", "length"));
 
     [Fact]
     public Task AnEffectCanLiftTheFailureWithoutThrowingInsideItsThunk()
@@ -57,8 +59,9 @@ public sealed class ThrownFailureInLiftTests : CodeFixVerifier<ThrownFailureInLi
             """);
 
     [Fact]
-    public Task AnUnrelatedCallbackCannotUnwrapAnEnclosingFailure() => VerifyAnalyzerAsync(
-        """
+    public Task AnUnrelatedCallbackCannotUnwrapAnEnclosingFailure()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using LanguageExt;
 

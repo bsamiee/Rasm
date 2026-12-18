@@ -5,9 +5,10 @@ namespace Taraz.Tests.CSharp;
 
 public sealed class FoldedSumTests : CodeFixVerifier<FoldedSumRule, CSharpCodeFix, CSharpCodeFixTest<FoldedSumRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task RewritesBothNestedFoldsInOneFixAllPass() => new CSharpCodeFixTest<FoldedSumRule, CSharpCodeFix> {
-        NumberOfFixAllIterations = 1,
-        TestCode = """
+    public Task RewritesBothNestedFoldsInOneFixAllPass()
+        => new CSharpCodeFixTest<FoldedSumRule, CSharpCodeFix> {
+            NumberOfFixAllIterations = 1,
+            TestCode = """
             using System.Collections.Generic;
             using System.Linq;
 
@@ -16,7 +17,7 @@ public sealed class FoldedSumTests : CodeFixVerifier<FoldedSumRule, CSharpCodeFi
                     rows.{|TRZ3122:Aggregate(0d, static (total, row) => total + row.{|TRZ3122:Aggregate(0d, static (subtotal, value) => subtotal + value)|})|};
             }
             """,
-        FixedCode = """
+            FixedCode = """
             using System.Collections.Generic;
             using System.Linq;
 
@@ -25,11 +26,12 @@ public sealed class FoldedSumTests : CodeFixVerifier<FoldedSumRule, CSharpCodeFi
                     rows.Sum(static row => row.Sum(static value => value));
             }
             """,
-    }.RunAsync(TestContext.Current.CancellationToken);
+        }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
-    public Task RewritesCheckedIntegerAndDecimalFoldsToBoundSelectors() => VerifyCodeFixAsync(
-        """
+    public Task RewritesCheckedIntegerAndDecimalFoldsToBoundSelectors()
+        => VerifyCodeFixAsync(
+            """
         using System.Collections.Generic;
         using System.Linq;
         using LanguageExt;
@@ -40,7 +42,7 @@ public sealed class FoldedSumTests : CodeFixVerifier<FoldedSumRule, CSharpCodeFi
             internal static decimal Sequence(Seq<decimal> values) => values.{|TRZ3122:Fold(0m, static (sum, item) => sum + item)|};
         }
         """,
-        """
+            """
         using System.Collections.Generic;
         using System.Linq;
         using LanguageExt;
@@ -53,8 +55,9 @@ public sealed class FoldedSumTests : CodeFixVerifier<FoldedSumRule, CSharpCodeFi
         """);
 
     [Fact]
-    public Task ReplacingAFoldMustPreserveItsSeedPrecisionAndOverflowBehavior() => VerifyAnalyzerAsync(
-        """
+    public Task ReplacingAFoldMustPreserveItsSeedPrecisionAndOverflowBehavior()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using System.Collections.Generic;
         using System.Linq;
@@ -75,8 +78,9 @@ public sealed class FoldedSumTests : CodeFixVerifier<FoldedSumRule, CSharpCodeFi
         """);
 
     [Fact]
-    public Task LeavesFoldsWhenASelectorBindsToAnotherSum() => VerifyAnalyzerAsync(
-        """
+    public Task LeavesFoldsWhenASelectorBindsToAnotherSum()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using System.Collections.Generic;
         using System.Linq;

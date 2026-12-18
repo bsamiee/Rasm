@@ -212,9 +212,10 @@ public sealed class TrySiblingTests : CodeFixVerifier<TrySiblingRule, CSharpCode
             Diagnostic("TRZ3110").WithLocation(5).WithArguments("int.Parse(provider: System.Globalization.CultureInfo.InvariantCulture, s: text)", nameof(int.TryParse)));
 
     [Fact]
-    public Task EveryCallerOfTheEarlyReturnWrapperMustBeAbleToForwardTheSameInputs() => new CSharpCodeFixTest<TrySiblingRule, CSharpCodeFix> {
-        TestState = { Sources = {
-            ("/Reader.cs", """
+    public Task EveryCallerOfTheEarlyReturnWrapperMustBeAbleToForwardTheSameInputs()
+        => new CSharpCodeFixTest<TrySiblingRule, CSharpCodeFix> {
+            TestState = { Sources = {
+                ("/Reader.cs", """
             internal static class Reader {
                 internal static int Take(string text) {
                     if (TryTake(text, out int value)) return value;
@@ -232,17 +233,17 @@ public sealed class TrySiblingTests : CodeFixVerifier<TrySiblingRule, CSharpCode
                     int.TryParse(text, out value) || int.TryParse(fallback, out value);
             }
             """),
-            ("/Orders.cs", """
+                ("/Orders.cs", """
             internal static class Orders {
                 internal static int Quantity(string text) => {|TRZ3111:Reader.Take(text)|};
                 internal static int Chosen(string text, string fallback) => Reader.First(text, fallback);
             }
             """),
-            ("/Inventory.cs", """
+                ("/Inventory.cs", """
             internal static class Inventory {
                 internal static int Remaining(string text) => {|TRZ3111:Reader.Take(text)|} - 1;
             }
             """),
-        }, },
-    }.RunAsync(TestContext.Current.CancellationToken);
+            }, },
+        }.RunAsync(TestContext.Current.CancellationToken);
 }

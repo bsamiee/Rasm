@@ -325,8 +325,7 @@ public sealed class SameNameEnumMappingRule() : CompilationStartAnalyzer(Descrip
                 ? type
                 : null;
 
-        private IOperation? Moved(IOperation held)
-            => Stripped(held) is IInvocationOperation call && Among(call.TargetMethod, _transforms) && Parameterless(call) ? Receiver(call) : null;
+        private IOperation? Moved(IOperation held) => Stripped(held) is IInvocationOperation call && Among(call.TargetMethod, _transforms) && Parameterless(call) ? Receiver(call) : null;
 
         private ITypeSymbol? Member(IOperation value)
             => Stripped(value) switch {
@@ -429,7 +428,7 @@ public sealed class ShadowedNameRule() : CompilationStartAnalyzer(Descriptors.Sh
             QualifiedNameSyntax name
             => name.Left,
             MemberAccessExpressionSyntax access => access.Expression,
-            _ => null
+            _ => null,
         }).LastOrDefault() switch {
             AliasQualifiedNameSyntax { Alias.Identifier.RawKind: not (int)SyntaxKind.GlobalKeyword } => false,
             IdentifierNameSyntax root => model.GetAliasInfo(root, token) is null,

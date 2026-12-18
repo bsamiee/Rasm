@@ -21,15 +21,16 @@ public sealed class NamedValueTests : CodeFixVerifier<NamedValueRule, CSharpCode
         }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
-    public Task WritesAValueReadOnceInPlace() => VerifyCodeFixAsync(
-        """
+    public Task WritesAValueReadOnceInPlace()
+        => VerifyCodeFixAsync(
+            """
         internal static class Labels {
             internal static string Trimmed(string text) => {|TRZ3045:text switch { var held => held.Trim() }|};
             internal static int Next(int count, int step) => {|TRZ3045:(count + step) switch { var total => total * 2 }|};
             internal static int Ignored(int count) => {|TRZ3045:count switch { _ => 1 }|};
         }
         """,
-        """
+            """
         internal static class Labels {
             internal static string Trimmed(string text) => text.Trim();
             internal static int Next(int count, int step) => (count + step) * 2;
@@ -38,8 +39,9 @@ public sealed class NamedValueTests : CodeFixVerifier<NamedValueRule, CSharpCode
         """);
 
     [Fact]
-    public Task InliningMustNotRepeatOrDeferEvaluationOfTheSubject() => new CSharpCodeFixTest<NamedValueRule, CSharpCodeFix> {
-        TestCode = """
+    public Task InliningMustNotRepeatOrDeferEvaluationOfTheSubject()
+        => new CSharpCodeFixTest<NamedValueRule, CSharpCodeFix> {
+            TestCode = """
         using System;
 
         internal static class Labels {
@@ -48,12 +50,13 @@ public sealed class NamedValueTests : CodeFixVerifier<NamedValueRule, CSharpCode
             internal static Func<int> Later(Func<int> read) => {|TRZ3045:read() switch { var held => () => held }|};
         }
         """,
-        FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
-    }.RunAsync(TestContext.Current.CancellationToken);
+            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
+        }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
-    public Task AGuardOrATypePatternStillMakesADecision() => VerifyAnalyzerAsync(
-        """
+    public Task AGuardOrATypePatternStillMakesADecision()
+        => VerifyAnalyzerAsync(
+            """
         internal static class Labels {
             internal static string Spelling(int count) => Describe(count switch { var held => held + 1 });
             private static string Describe(int value, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(value))] string text = "") => text;

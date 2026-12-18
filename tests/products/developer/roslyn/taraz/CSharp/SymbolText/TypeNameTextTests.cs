@@ -6,8 +6,9 @@ namespace Taraz.Tests.CSharp.SymbolText;
 
 public sealed class TypeNameTextTests : CodeFixVerifier<TypeNameTextRule, CSharpCodeFix, CSharpCodeFixTest<TypeNameTextRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task ReportsTypeNameStoredAsDataButNotTextRenderedForAPerson() => VerifyAnalyzerAsync(
-        """
+    public Task ReportsTypeNameStoredAsDataButNotTextRenderedForAPerson()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using System.Reflection;
         using LanguageExt;
@@ -68,17 +69,18 @@ public sealed class TypeNameTextTests : CodeFixVerifier<TypeNameTextRule, CSharp
             public override string ToString() => base.ToString();
         }
         """,
-        Diagnostic("TRZ3101").WithLocation(0).WithArguments("type.Name", "Label"),
-        Diagnostic("TRZ3101").WithLocation(1).WithArguments("nameof(T)", "Label"),
-        Diagnostic("TRZ3101").WithLocation(2).WithArguments("type.FullName", "Label"),
-        Diagnostic("TRZ3101").WithLocation(3).WithArguments("type.Name", "Tag"),
-        Diagnostic("TRZ3101").WithLocation(4).WithArguments("type.ToString()", "Label"),
-        Diagnostic("TRZ3101").WithLocation(5).WithArguments("type.Name", "Held"),
-        Diagnostic("TRZ3101").WithLocation(6).WithArguments("type.AssemblyQualifiedName", "Held"));
+            Diagnostic("TRZ3101").WithLocation(0).WithArguments("type.Name", "Label"),
+            Diagnostic("TRZ3101").WithLocation(1).WithArguments("nameof(T)", "Label"),
+            Diagnostic("TRZ3101").WithLocation(2).WithArguments("type.FullName", "Label"),
+            Diagnostic("TRZ3101").WithLocation(3).WithArguments("type.Name", "Tag"),
+            Diagnostic("TRZ3101").WithLocation(4).WithArguments("type.ToString()", "Label"),
+            Diagnostic("TRZ3101").WithLocation(5).WithArguments("type.Name", "Held"),
+            Diagnostic("TRZ3101").WithLocation(6).WithArguments("type.AssemblyQualifiedName", "Held"));
 
     [Fact]
-    public Task ReportsTypeNameWhoseValueReachesStorageButNotOneOverwrittenFirst() => VerifyAnalyzerAsync(
-        """
+    public Task ReportsTypeNameWhoseValueReachesStorageButNotOneOverwrittenFirst()
+        => VerifyAnalyzerAsync(
+            """
         using System;
 
         internal sealed record Label(string Text);
@@ -164,19 +166,20 @@ public sealed class TypeNameTextTests : CodeFixVerifier<TypeNameTextRule, CSharp
             private static Label Cycle(string text) => Cycle(text);
         }
         """,
-        Diagnostic("TRZ3101").WithLocation(0).WithArguments("type.Name", "Label"),
-        Diagnostic("TRZ3101").WithLocation(1).WithArguments("type.Name", "Label"),
-        Diagnostic("TRZ3101").WithLocation(2).WithArguments("type.Name", "Label"),
-        Diagnostic("TRZ3101").WithLocation(3).WithArguments("typeof(T).Name", "Label"),
-        Diagnostic("TRZ3101").WithLocation(4).WithArguments("type.Name", "Label"),
-        Diagnostic("TRZ3101").WithLocation(5).WithArguments("type.Name", "Label"),
-        Diagnostic("TRZ3101").WithLocation(6).WithArguments("type.Name", "Label"),
-        Diagnostic("TRZ3101").WithLocation(7).WithArguments("typeof(T).Name", "Label"));
+            Diagnostic("TRZ3101").WithLocation(0).WithArguments("type.Name", "Label"),
+            Diagnostic("TRZ3101").WithLocation(1).WithArguments("type.Name", "Label"),
+            Diagnostic("TRZ3101").WithLocation(2).WithArguments("type.Name", "Label"),
+            Diagnostic("TRZ3101").WithLocation(3).WithArguments("typeof(T).Name", "Label"),
+            Diagnostic("TRZ3101").WithLocation(4).WithArguments("type.Name", "Label"),
+            Diagnostic("TRZ3101").WithLocation(5).WithArguments("type.Name", "Label"),
+            Diagnostic("TRZ3101").WithLocation(6).WithArguments("type.Name", "Label"),
+            Diagnostic("TRZ3101").WithLocation(7).WithArguments("typeof(T).Name", "Label"));
 
     [Fact]
-    public Task TheOverloadChosenAcrossFilesDeterminesWhetherTheTypeNameIsStored() => new CSharpCodeFixTest<TypeNameTextRule, CSharpCodeFix> {
-        TestState = { Sources = {
-            ("/Models.cs", """
+    public Task TheOverloadChosenAcrossFilesDeterminesWhetherTheTypeNameIsStored()
+        => new CSharpCodeFixTest<TypeNameTextRule, CSharpCodeFix> {
+            TestState = { Sources = {
+                ("/Models.cs", """
             using System;
 
             internal sealed partial record Entry(Guid Key, string Text);
@@ -189,7 +192,7 @@ public sealed class TypeNameTextTests : CodeFixVerifier<TypeNameTextRule, CSharp
                 }
             }
             """),
-            ("/Calls.cs", """
+                ("/Calls.cs", """
             using System;
 
             internal static partial class Flow {
@@ -197,9 +200,9 @@ public sealed class TypeNameTextTests : CodeFixVerifier<TypeNameTextRule, CSharp
                 internal static Entry Printed(Type type, Guid key) => Build(key, type.Name);
             }
             """),
-        }, },
-        ExpectedDiagnostics = {
-            Diagnostic("TRZ3101").WithLocation(0).WithArguments("type.Name", "Entry"),
-        },
-    }.RunAsync(TestContext.Current.CancellationToken);
+            }, },
+            ExpectedDiagnostics = {
+                Diagnostic("TRZ3101").WithLocation(0).WithArguments("type.Name", "Entry"),
+            },
+        }.RunAsync(TestContext.Current.CancellationToken);
 }

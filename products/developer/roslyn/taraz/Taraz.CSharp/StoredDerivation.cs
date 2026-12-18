@@ -147,7 +147,7 @@ public sealed class StaleInitializerRule() : CompilationStartAnalyzer(Descriptor
                 && site.GetSyntax(token) is EqualsValueClauseSyntax {
                     Value: var value, Parent: PropertyDeclarationSyntax {
                         AccessorList.Accessors: [{ AttributeLists.Count: 0, Modifiers.Count: 0, Keyword.RawKind: (int)SyntaxKind.GetKeyword }],
-                    } declaration
+                    } declaration,
                 }
                 && model.GetOperation(value, token) is { } bound && RuntimeSymbols.Total(bound)
                 && bound.DescendantsAndSelf().OfType<IParameterReferenceOperation>()
@@ -163,17 +163,18 @@ public sealed class StaleInitializerRule() : CompilationStartAnalyzer(Descriptor
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class UnassignedMemberReadRule() : CompilationStartAnalyzer(Descriptors.UnassignedMemberRead) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) => [
-        new AnalyzerAction.Operation([OperationKind.PropertyReference, OperationKind.Invocation], (found, analysis) => {
-            if (analysis.ContainingSymbol is IMethodSymbol { MethodKind: MethodKind.Constructor, ContainingType: { TypeKind: TypeKind.Class } made }
-                && Own(found) is { } called && !Overwritten(found) && !Inside<INameOfOperation>(found) && !Inside<ILoopOperation>(found)
-                && Extent(found) is IConstructorBodyOperation body
-                && !Same(body.Initializer?.DescendantsAndSelf().OfType<IInvocationOperation>().FirstOrDefault()?.TargetMethod.ContainingType, made)
-                && Dereferenced(called, host, analysis.CancellationToken)
-                    .FirstOrDefault(member => Unset(member, made, analysis.CancellationToken) && !body.Descendants().Any(held => Assigns(held, member, found))) is { } unset)
-                analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.UnassignedMemberRead, found.Syntax.GetLocation(), called.Name, unset.Name));
-        }),
-    ];
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
+        => [
+            new AnalyzerAction.Operation([OperationKind.PropertyReference, OperationKind.Invocation], (found, analysis) => {
+                if (analysis.ContainingSymbol is IMethodSymbol { MethodKind: MethodKind.Constructor, ContainingType: { TypeKind: TypeKind.Class } made }
+                    && Own(found) is { } called && !Overwritten(found) && !Inside<INameOfOperation>(found) && !Inside<ILoopOperation>(found)
+                    && Extent(found) is IConstructorBodyOperation body
+                    && !Same(body.Initializer?.DescendantsAndSelf().OfType<IInvocationOperation>().FirstOrDefault()?.TargetMethod.ContainingType, made)
+                    && Dereferenced(called, host, analysis.CancellationToken)
+                        .FirstOrDefault(member => Unset(member, made, analysis.CancellationToken) && !body.Descendants().Any(held => Assigns(held, member, found))) is { } unset)
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.UnassignedMemberRead, found.Syntax.GetLocation(), called.Name, unset.Name));
+            }),
+        ];
 
     private static ISymbol? Own(IOperation held)
         => held switch {
@@ -215,17 +216,18 @@ public sealed class UnassignedMemberReadRule() : CompilationStartAnalyzer(Descri
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class RecursiveToStringRule() : CompilationStartAnalyzer(Descriptors.RecursiveToString) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) => [
-        new AnalyzerAction.Symbol([SymbolKind.Property], (symbol, analysis) => {
-            if (symbol is IPropertySymbol { IsVirtual: false, IsAbstract: false, ContainingType: { IsRecord: true } owner } property && Shown(property)
-                && MemberValues.Value(property, host, analysis.CancellationToken) is { } value and not IThrowOperation
-                && (Made(value, owner) ?? Printed(property, analysis.CancellationToken)) is { } made && Prints(made)
-                && Reached<ITypeSymbol>([made.OriginalDefinition], held => Bases(held).TakeWhile(IsInSource).SelectMany(static type => type.GetMembers()).Where(Shown)
-                        .Select(member => Printed(member, analysis.CancellationToken)?.OriginalDefinition).OfType<ITypeSymbol>(), SymbolEqualityComparer.Default)
-                    .Any(held => Bases(held).Any(type => Same(type, owner))))
-                analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.RecursiveToString, property.Locations[0], property.Name, made.ToDisplayString(s_shown)));
-        }),
-    ];
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
+        => [
+            new AnalyzerAction.Symbol([SymbolKind.Property], (symbol, analysis) => {
+                if (symbol is IPropertySymbol { IsVirtual: false, IsAbstract: false, ContainingType: { IsRecord: true } owner } property && Shown(property)
+                    && MemberValues.Value(property, host, analysis.CancellationToken) is { } value and not IThrowOperation
+                    && (Made(value, owner) ?? Printed(property, analysis.CancellationToken)) is { } made && Prints(made)
+                    && Reached<ITypeSymbol>([made.OriginalDefinition], held => Bases(held).TakeWhile(IsInSource).SelectMany(static type => type.GetMembers()).Where(Shown)
+                            .Select(member => Printed(member, analysis.CancellationToken)?.OriginalDefinition).OfType<ITypeSymbol>(), SymbolEqualityComparer.Default)
+                        .Any(held => Bases(held).Any(type => Same(type, owner))))
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.RecursiveToString, property.Locations[0], property.Name, made.ToDisplayString(s_shown)));
+            }),
+        ];
 
     private static ITypeSymbol? Made(IOperation value, INamedTypeSymbol owner)
         => value switch {
@@ -241,8 +243,7 @@ public sealed class RecursiveToStringRule() : CompilationStartAnalyzer(Descripto
         => Prints(type) && (type.IsSealed || (type.IsClosed && type.GetClosedDerivedTypeInfo(token) is { IsComplete: true, ClosedDerivedTypes: var cases }
             && cases.All(held => Settled(held, token))));
 
-    private static bool Prints(ITypeSymbol type)
-        => type.IsRecord && Synthesized(type, nameof(ToString)) && Bases(type).TakeWhile(IsInSource).All(static held => Synthesized(held, "PrintMembers"));
+    private static bool Prints(ITypeSymbol type) => type.IsRecord && Synthesized(type, nameof(ToString)) && Bases(type).TakeWhile(IsInSource).All(static held => Synthesized(held, "PrintMembers"));
 
     private static bool Synthesized(ITypeSymbol type, string name) => type.GetMembers(name).Any(static member => member.IsImplicitlyDeclared);
 
@@ -426,8 +427,7 @@ public sealed class StoredCollectionViewRule() : CompilationStartAnalyzer(Descri
                 _ => true,
             };
 
-        private bool Shared(ISymbol held)
-            => held is IParameterSymbol || held.DeclaredAccessibility is not Accessibility.Private || _given.ContainsKey(held) || Among(Typed(held), _concurrent);
+        private bool Shared(ISymbol held) => held is IParameterSymbol || held.DeclaredAccessibility is not Accessibility.Private || _given.ContainsKey(held) || Among(Typed(held), _concurrent);
 
         private bool Mutable(ITypeSymbol? type)
             => type is IArrayTypeSymbol || (type is not null && _mutable.GetOrAdd(type.OriginalDefinition, held => Among(held, _concurrent)

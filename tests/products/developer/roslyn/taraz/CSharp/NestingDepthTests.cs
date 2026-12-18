@@ -26,8 +26,9 @@ public sealed class NestingDepthTests : CodeFixVerifier<NestingDepthRule, CSharp
     [InlineData("\r")]
     [InlineData("\n")]
     [InlineData("\r\n")]
-    public Task EachFourthLevelRegionReportsItsOwnFirstLine(string lineEnding) => VerifyAnalyzerAsync(
-        """
+    public Task EachFourthLevelRegionReportsItsOwnFirstLine(string lineEnding)
+        => VerifyAnalyzerAsync(
+            """
         internal static class Counts {
             internal static int Total(int[][] rows) {
                 int total = 0;
@@ -45,11 +46,12 @@ public sealed class NestingDepthTests : CodeFixVerifier<NestingDepthRule, CSharp
             }
         }
         """.ReplaceLineEndings(lineEnding),
-        Diagnostic("TRZ3047").WithLocation(0).WithArguments("foreach (int other in row)", 4));
+            Diagnostic("TRZ3047").WithLocation(0).WithArguments("foreach (int other in row)", 4));
 
     [Fact]
-    public Task KeepsElseIfChainsConditionalChainsAndLambdasOfOneExpressionAtTheThirdLevel() => VerifyAnalyzerAsync(
-        """
+    public Task KeepsElseIfChainsConditionalChainsAndLambdasOfOneExpressionAtTheThirdLevel()
+        => VerifyAnalyzerAsync(
+            """
         using System.Linq;
 
         internal static class Counts {

@@ -57,12 +57,13 @@ public sealed class RejectedDeclarationTests : CodeFixVerifier<RejectedDeclarati
         }
         """);
 
-    public static TheoryData<string> RefusedConversions => [
-        "int {|TRZ2309:Count|}(string text) => text.Length",
-        "void {|TRZ2309:Count|}<T>(T text, out int count) => count = 0",
-        "void {|TRZ2309:Count|}(string text, ref int count) => count = text.Length",
-        "void {|TRZ2309:Count|}(string text, out string copy) => copy = text",
-    ];
+    public static TheoryData<string> RefusedConversions
+        => [
+            "int {|TRZ2309:Count|}(string text) => text.Length",
+            "void {|TRZ2309:Count|}<T>(T text, out int count) => count = 0",
+            "void {|TRZ2309:Count|}(string text, ref int count) => count = text.Length",
+            "void {|TRZ2309:Count|}(string text, out string copy) => copy = text",
+        ];
 
     [Theory]
     [MemberData(nameof(RefusedConversions))]

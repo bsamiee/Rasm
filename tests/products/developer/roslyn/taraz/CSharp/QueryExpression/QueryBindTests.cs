@@ -6,8 +6,9 @@ namespace Taraz.Tests.CSharp.QueryExpression;
 
 public sealed class QueryBindTests : CodeFixVerifier<QueryBindRule, CSharpCodeFix, CSharpCodeFixTest<QueryBindRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task KeepsTheReceiverWithTheContinuationAndItsEnclosingScope() => VerifyCodeFixAsync(
-        """
+    public Task KeepsTheReceiverWithTheContinuationAndItsEnclosingScope()
+        => VerifyCodeFixAsync(
+            """
         using System;
         using LanguageExt;
 
@@ -23,7 +24,7 @@ public sealed class QueryBindTests : CodeFixVerifier<QueryBindRule, CSharpCodeFi
                    select value|};
         }
         """,
-        """
+            """
         using System;
         using LanguageExt;
 
@@ -37,8 +38,9 @@ public sealed class QueryBindTests : CodeFixVerifier<QueryBindRule, CSharpCodeFi
         """);
 
     [Fact]
-    public Task ReportsWithoutAFixAQueryHoldingACommentOutsideItsOperands() => new CSharpCodeFixTest<QueryBindRule, CSharpCodeFix> {
-        TestCode = """
+    public Task ReportsWithoutAFixAQueryHoldingACommentOutsideItsOperands()
+        => new CSharpCodeFixTest<QueryBindRule, CSharpCodeFix> {
+            TestCode = """
         using LanguageExt;
 
         internal static class Steps {
@@ -48,12 +50,13 @@ public sealed class QueryBindTests : CodeFixVerifier<QueryBindRule, CSharpCodeFi
                    select value|};
         }
         """,
-        FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
-    }.RunAsync(TestContext.Current.CancellationToken);
+            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
+        }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
-    public Task PreservesAnUnderscoreReferencedByTheContinuation() => VerifyCodeFixAsync(
-        """
+    public Task PreservesAnUnderscoreReferencedByTheContinuation()
+        => VerifyCodeFixAsync(
+            """
         using System.Collections.Generic;
         using System.Linq;
 
@@ -66,7 +69,7 @@ public sealed class QueryBindTests : CodeFixVerifier<QueryBindRule, CSharpCodeFi
                  select found|};
         }
         """,
-        """
+            """
         using System.Collections.Generic;
         using System.Linq;
 
@@ -79,8 +82,9 @@ public sealed class QueryBindTests : CodeFixVerifier<QueryBindRule, CSharpCodeFi
         """);
 
     [Fact]
-    public Task BindingRequiresAnIdentityProjectionAndAKnownQueryProvider() => VerifyAnalyzerAsync(
-        """
+    public Task BindingRequiresAnIdentityProjectionAndAKnownQueryProvider()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using System.Linq;
 
@@ -111,8 +115,9 @@ public sealed class QueryBindTests : CodeFixVerifier<QueryBindRule, CSharpCodeFi
         """);
 
     [Fact]
-    public Task AnOverloadFromAnotherAssemblyCanChangeTheResultWithoutChangingItsType() => VerifyAnalyzerAsync(
-        """
+    public Task AnOverloadFromAnotherAssemblyCanChangeTheResultWithoutChangingItsType()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using System.Collections.Generic;
         using System.Linq;

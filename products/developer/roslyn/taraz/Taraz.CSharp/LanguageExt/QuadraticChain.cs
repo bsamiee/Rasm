@@ -50,8 +50,7 @@ public sealed class SeqSpreadRule() : CompilationStartAnalyzer(Descriptors.SeqSp
             $"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.ToArray)}", $"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.ToList)}",
             $"O:{typeof(ImmutableArray).FullName}.{nameof(ImmutableArray.ToImmutableArray)}");
         static bool Alike(ITypeSymbol? type, ITypeSymbol? other) => type is not null && SymbolEqualityComparer.Default.Equals(type, other);
-        static IOperation? Step(IOperation copy)
-            => Ancestor<IOperation>(copy, static step => step is IAnonymousFunctionOperation { Symbol.Parameters.Length: > 1 } or ILoopOperation);
+        static IOperation? Step(IOperation copy) => Ancestor<IOperation>(copy, static step => step is IAnonymousFunctionOperation { Symbol.Parameters.Length: > 1 } or ILoopOperation);
         static bool Folded(IOperation copy, IParameterSymbol state)
             => Step(copy) is IAnonymousFunctionOperation folder && Same(state.ContainingSymbol, folder.Symbol)
             && Consumer(folder) is IDelegateCreationOperation creation && Consumer(creation) is IArgumentOperation {

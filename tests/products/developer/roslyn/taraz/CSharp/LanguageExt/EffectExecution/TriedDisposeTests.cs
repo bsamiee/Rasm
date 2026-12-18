@@ -6,8 +6,9 @@ namespace Taraz.Tests.CSharp.LanguageExt.EffectExecution;
 
 public sealed class TriedDisposeTests : CodeFixVerifier<TriedDisposeRule, CSharpCodeFix, CSharpCodeFixTest<TriedDisposeRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task OnlyAnImmediatelyRunUnconditionalReleaseCanMoveToTheResourceScope() => VerifyAnalyzerAsync(
-        """
+    public Task OnlyAnImmediatelyRunUnconditionalReleaseCanMoveToTheResourceScope()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using System.IO;
         using LanguageExt;

@@ -35,8 +35,9 @@ public sealed class ActiveDocumentTests : CodeFixVerifier<ActiveDocumentRule, Rh
         """);
 
     [Fact]
-    public Task ImplicitDocumentOverloadsRequireAnExplicitChoiceOfArguments() => new CSharpCodeFixTest<ActiveDocumentRule, RhinoCodeFix> {
-        TestCode = """
+    public Task ImplicitDocumentOverloadsRequireAnExplicitChoiceOfArguments()
+        => new CSharpCodeFixTest<ActiveDocumentRule, RhinoCodeFix> {
+            TestCode = """
         using Rhino;
         using Rhino.Commands;
         using Rhino.Geometry;
@@ -61,16 +62,17 @@ public sealed class ActiveDocumentTests : CodeFixVerifier<ActiveDocumentRule, Rh
                 => new SweepOneRail { SweepTolerance = doc.ModelAbsoluteTolerance, AngleToleranceRadians = doc.ModelAngleToleranceRadians }.PerformSweep(rail, shape);
         }
         """,
-        FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
-        ExpectedDiagnostics = {
-            Diagnostic().WithLocation(0).WithArguments("RhinoApp.RunScript", "doc", "use `doc`"),
-            Diagnostic().WithLocation(1).WithArguments("SweepOneRail.PerformSweep", "doc", "set `AngleToleranceRadians` from the tolerances of `doc`"),
-        },
-    }.RunAsync(TestContext.Current.CancellationToken);
+            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
+            ExpectedDiagnostics = {
+                Diagnostic().WithLocation(0).WithArguments("RhinoApp.RunScript", "doc", "use `doc`"),
+                Diagnostic().WithLocation(1).WithArguments("SweepOneRail.PerformSweep", "doc", "set `AngleToleranceRadians` from the tolerances of `doc`"),
+            },
+        }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
-    public Task TheCommandDocumentDoesNotBelongToALaterIdleCallback() => VerifyAnalyzerAsync(
-        """
+    public Task TheCommandDocumentDoesNotBelongToALaterIdleCallback()
+        => VerifyAnalyzerAsync(
+            """
         using Rhino;
         using Rhino.Commands;
 

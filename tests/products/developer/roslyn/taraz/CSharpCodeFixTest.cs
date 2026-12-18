@@ -56,11 +56,9 @@ public sealed class CSharpCodeFixTest<TAnalyzer, TCodeFix> : CSharpCodeFixTest<T
         }
     } = "";
 
-    protected override CompilationOptions CreateCompilationOptions()
-        => new CSharpCompilationOptions(OutputKind, allowUnsafe: true, nullableContextOptions: NullableContextOptions.Enable);
+    protected override CompilationOptions CreateCompilationOptions() => new CSharpCompilationOptions(OutputKind, allowUnsafe: true, nullableContextOptions: NullableContextOptions.Enable);
 
-    protected override ParseOptions CreateParseOptions()
-        => new CSharpParseOptions(LanguageVersion, DocumentationMode.Parse);
+    protected override ParseOptions CreateParseOptions() => new CSharpParseOptions(LanguageVersion, DocumentationMode.Parse);
 
     protected override IEnumerable<DiagnosticAnalyzer> GetDiagnosticAnalyzers() => [.. base.GetDiagnosticAnalyzers(), .. Analyzers];
 

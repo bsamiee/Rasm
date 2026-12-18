@@ -71,6 +71,5 @@ public sealed class QueryKeywordNameRule() : CompilationStartAnalyzer(Descriptor
         })];
     }
 
-    private static bool Fixed(ISymbol symbol)
-        => symbol is IParameterSymbol { ContainingSymbol: var owner } && (Overridden(owner).Skip(1).Any() || Contracted(owner));
+    private static bool Fixed(ISymbol symbol) => symbol is IParameterSymbol { ContainingSymbol: var owner } && (Overridden(owner).Skip(1).Any() || Contracted(owner));
 }

@@ -105,8 +105,7 @@ public sealed class FinInEffectRule() : CompilationStartAnalyzer(Descriptors.Fin
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         LanguageExtSymbols package = host.Table(static held => new LanguageExtSymbols(held));
         ImmutableArray<INamedTypeSymbol> results = [.. new[] { package.Fin, package.Validation, package.Try }.OfType<INamedTypeSymbol>()];
-        bool Result(ITypeSymbol type)
-            => type is INamedTypeSymbol named && (Among(named, results) || (Same(named, package.Either) && Same(named.TypeArguments[0], package.Error)));
+        bool Result(ITypeSymbol type) => type is INamedTypeSymbol named && (Among(named, results) || (Same(named, package.Either) && Same(named.TypeArguments[0], package.Error)));
         bool Doubled(ITypeSymbol? type) => package.Effect(type) && type is INamedTypeSymbol { TypeArguments: [.., var value] } && Result(value);
         static (ITypeSymbol? Type, Location? At) Declared(ISymbol symbol)
             => symbol switch {
@@ -247,8 +246,7 @@ public sealed class StagedReleaseRule() : CompilationStartAnalyzer(Descriptors.S
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         LanguageExtSymbols package = host.Table(static held => new LanguageExtSymbols(held));
         RuntimeSymbols runtime = host.Table(static held => new RuntimeSymbols(held));
-        bool Staged(ITypeSymbol? returned)
-            => package.Effect(returned) && returned is INamedTypeSymbol { TypeArguments: [.., var inner] } && package.Effect(inner);
+        bool Staged(ITypeSymbol? returned) => package.Effect(returned) && returned is INamedTypeSymbol { TypeArguments: [.., var inner] } && package.Effect(inner);
         IOperation? Created(IOperation held, CancellationToken token)
             => package.Bound(held, token) is { } source && package.Opened(source) is IObjectCreationOperation created && runtime.Releasing(created.Type) ? source : null;
         bool Deferred(IOperation lease, IOperation source, CancellationToken token)

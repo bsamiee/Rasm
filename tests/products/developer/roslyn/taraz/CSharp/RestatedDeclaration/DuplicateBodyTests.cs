@@ -7,8 +7,9 @@ namespace Taraz.Tests.CSharp.RestatedDeclaration;
 
 public sealed class DuplicateBodyTests : CodeFixVerifier<DuplicateBodyRule, CSharpCodeFix, CSharpCodeFixTest<DuplicateBodyRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task MatchesRenamedBindingsAndResolvedCalls() => VerifyAnalyzerAsync(
-        """
+    public Task MatchesRenamedBindingsAndResolvedCalls()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using System.Linq;
 
@@ -29,40 +30,42 @@ public sealed class DuplicateBodyTests : CodeFixVerifier<DuplicateBodyRule, CSha
             }
         }
         """,
-        new DiagnosticResult("TRZ3037", DiagnosticSeverity.Error).WithLocation(1).WithLocation(0));
+            new DiagnosticResult("TRZ3037", DiagnosticSeverity.Error).WithLocation(1).WithLocation(0));
 
     [Fact]
-    public Task EveryCopyPointsToTheFirstDeclarationAcrossPartialFiles() => new CSharpCodeFixTest<DuplicateBodyRule, CSharpCodeFix> {
-        TestState = {
-            Sources = {
-                ("Orders.cs", """
+    public Task EveryCopyPointsToTheFirstDeclarationAcrossPartialFiles()
+        => new CSharpCodeFixTest<DuplicateBodyRule, CSharpCodeFix> {
+            TestState = {
+                Sources = {
+                    ("Orders.cs", """
                 internal static partial class Rows {
                     private static int {|#0:Rounded|}(int position, int stride) => (position + stride - 1) / stride;
                 }
                 """),
-                ("Routes.cs", """
+                    ("Routes.cs", """
                 internal static partial class Rows {
                     private static int {|#1:Ceiling|}(int offset, int width) {
                         return (offset + width - 1) / width;
                     }
                 }
                 """),
-                ("Totals.cs", """
+                    ("Totals.cs", """
                 internal static partial class Rows {
                     private static int {|#2:Blocks|}(int count, int capacity) => (count + capacity - 1) / capacity;
                 }
                 """),
+                },
             },
-        },
-        ExpectedDiagnostics = {
-            new DiagnosticResult("TRZ3037", DiagnosticSeverity.Error).WithLocation(1).WithLocation(0),
-            new DiagnosticResult("TRZ3037", DiagnosticSeverity.Error).WithLocation(2).WithLocation(0),
-        },
-    }.RunAsync(TestContext.Current.CancellationToken);
+            ExpectedDiagnostics = {
+                new DiagnosticResult("TRZ3037", DiagnosticSeverity.Error).WithLocation(1).WithLocation(0),
+                new DiagnosticResult("TRZ3037", DiagnosticSeverity.Error).WithLocation(2).WithLocation(0),
+            },
+        }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
-    public Task MatchesSwitchBindingsWithoutConfusingFields() => VerifyAnalyzerAsync(
-        """
+    public Task MatchesSwitchBindingsWithoutConfusingFields()
+        => VerifyAnalyzerAsync(
+            """
         internal sealed class Recorders {
             private readonly int _floor = 2;
             private readonly int _limit = 3;
@@ -85,11 +88,12 @@ public sealed class DuplicateBodyTests : CodeFixVerifier<DuplicateBodyRule, CSha
             };
         }
         """,
-        new DiagnosticResult("TRZ3037", DiagnosticSeverity.Error).WithLocation(1).WithLocation(0));
+            new DiagnosticResult("TRZ3037", DiagnosticSeverity.Error).WithLocation(1).WithLocation(0));
 
     [Fact]
-    public Task MatchesListPatternsAndRecordCopiesWithTheSameSlots() => VerifyAnalyzerAsync(
-        """
+    public Task MatchesListPatternsAndRecordCopiesWithTheSameSlots()
+        => VerifyAnalyzerAsync(
+            """
         internal static class Inventory {
             private record Bin(int Stored, int Reserved);
 
@@ -120,13 +124,14 @@ public sealed class DuplicateBodyTests : CodeFixVerifier<DuplicateBodyRule, CSha
             };
         }
         """,
-        new DiagnosticResult("TRZ3037", DiagnosticSeverity.Error).WithLocation(1).WithLocation(0),
-        new DiagnosticResult("TRZ3037", DiagnosticSeverity.Error).WithLocation(3).WithLocation(2),
-        new DiagnosticResult("TRZ3037", DiagnosticSeverity.Error).WithLocation(5).WithLocation(4));
+            new DiagnosticResult("TRZ3037", DiagnosticSeverity.Error).WithLocation(1).WithLocation(0),
+            new DiagnosticResult("TRZ3037", DiagnosticSeverity.Error).WithLocation(3).WithLocation(2),
+            new DiagnosticResult("TRZ3037", DiagnosticSeverity.Error).WithLocation(5).WithLocation(4));
 
     [Fact]
-    public Task MatchesInterpolatedValuesAndOutVariablesWhilePreservingFormatAndDeclarationIdentity() => VerifyAnalyzerAsync(
-        """
+    public Task MatchesInterpolatedValuesAndOutVariablesWhilePreservingFormatAndDeclarationIdentity()
+        => VerifyAnalyzerAsync(
+            """
         using System.Reflection;
 
         internal static class Readings {
@@ -146,12 +151,13 @@ public sealed class DuplicateBodyTests : CodeFixVerifier<DuplicateBodyRule, CSha
             private static string Display() => MethodBase.GetCurrentMethod()!.Name.ToUpperInvariant();
         }
         """,
-        new DiagnosticResult("TRZ3037", DiagnosticSeverity.Error).WithLocation(1).WithLocation(0),
-        new DiagnosticResult("TRZ3037", DiagnosticSeverity.Error).WithLocation(3).WithLocation(2));
+            new DiagnosticResult("TRZ3037", DiagnosticSeverity.Error).WithLocation(1).WithLocation(0),
+            new DiagnosticResult("TRZ3037", DiagnosticSeverity.Error).WithLocation(3).WithLocation(2));
 
     [Fact]
-    public Task PreservesDifferentCalleeBindingsEffectsAndContracts() => VerifyAnalyzerAsync(
-        """
+    public Task PreservesDifferentCalleeBindingsEffectsAndContracts()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using System.Linq.Expressions;
         using System.Runtime.CompilerServices;
@@ -183,8 +189,9 @@ public sealed class DuplicateBodyTests : CodeFixVerifier<DuplicateBodyRule, CSha
         """);
 
     [Fact]
-    public Task IdenticalCalculationsWithDifferentReceiverOrNullContractsAreNotDuplicates() => VerifyAnalyzerAsync(
-        """
+    public Task IdenticalCalculationsWithDifferentReceiverOrNullContractsAreNotDuplicates()
+        => VerifyAnalyzerAsync(
+            """
         internal struct Labels {
             internal readonly string Title(string text) => text.Trim().ToUpperInvariant();
             internal string Mutable(string text) => text.Trim().ToUpperInvariant();
@@ -194,13 +201,14 @@ public sealed class DuplicateBodyTests : CodeFixVerifier<DuplicateBodyRule, CSha
         """);
 
     [Fact]
-    public Task ProtectedImplementationsShareABodyWhileVirtualDispatchStaysDistinct() => VerifyAnalyzerAsync(
-        """
+    public Task ProtectedImplementationsShareABodyWhileVirtualDispatchStaysDistinct()
+        => VerifyAnalyzerAsync(
+            """
         public class Grid {
             protected int {|#0:Page|}(int item, int width) => (item - 1) / width;
             protected int {|#1:Row|}(int offset, int columns) => (offset - 1) / columns;
             protected virtual int Section(int index, int count) => (index - 1) / count;
         }
         """,
-        new DiagnosticResult("TRZ3037", DiagnosticSeverity.Error).WithLocation(1).WithLocation(0));
+            new DiagnosticResult("TRZ3037", DiagnosticSeverity.Error).WithLocation(1).WithLocation(0));
 }

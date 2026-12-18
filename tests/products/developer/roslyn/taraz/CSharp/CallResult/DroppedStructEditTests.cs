@@ -117,8 +117,9 @@ public sealed class DroppedStructEditTests : CodeFixVerifier<DroppedStructEditRu
             """);
 
     [Fact]
-    public Task ASourceMethodCanWriteThroughAnotherMemberOrMerelyObserveTheReceiver() => VerifyAnalyzerAsync(
-        """
+    public Task ASourceMethodCanWriteThroughAnotherMemberOrMerelyObserveTheReceiver()
+        => VerifyAnalyzerAsync(
+            """
         internal struct Count {
             private int _value;
             internal void Step() => Increment();

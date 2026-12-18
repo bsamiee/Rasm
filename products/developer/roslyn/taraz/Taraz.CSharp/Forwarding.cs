@@ -30,8 +30,7 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
     private static void Scoped(
         SymbolStartAnalysisContext scope, Folds folds, ConcurrentDictionary<INamedTypeSymbol, ConcurrentQueue<(ISymbol Member, IOperation? Read, ISymbol Reader)>> sightings) {
         INamedTypeSymbol type = (INamedTypeSymbol)scope.Symbol;
-        IEnumerable<ISymbol> Private(INamedTypeSymbol owner)
-            => owner.GetMembers().Where(member => member.DeclaredAccessibility is Accessibility.Private && folds.Eligible(member));
+        IEnumerable<ISymbol> Private(INamedTypeSymbol owner) => owner.GetMembers().Where(member => member.DeclaredAccessibility is Accessibility.Private && folds.Eligible(member));
         ImmutableArray<ISymbol> owned = [.. Private(type)];
         ImmutableArray<ISymbol> candidates = [.. owned, .. Containers(type.ContainingType).OfType<INamedTypeSymbol>().SelectMany(Private)];
         if (candidates.IsEmpty) return;
@@ -47,8 +46,7 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
             ILookup<ISymbol, (IOperation? Read, ISymbol Reader)> reads = (sightings.TryRemove(type, out ConcurrentQueue<(ISymbol Member, IOperation? Read, ISymbol Reader)>? seen)
                 ? seen : new())
                 .ToLookup(static row => row.Member, static row => (row.Read, row.Reader), DeclarationComparer.s_shared);
-            ImmutableArray<(IOperation Read, ISymbol Reader)> Lone(ISymbol member)
-                => reads[member].Take(2).ToImmutableArray() is [{ Read: { } read, Reader: var reader }] ? [(read, reader)] : [];
+            ImmutableArray<(IOperation Read, ISymbol Reader)> Lone(ISymbol member) => reads[member].Take(2).ToImmutableArray() is [{ Read: { } read, Reader: var reader }] ? [(read, reader)] : [];
             foreach (Diagnostic found in (
                 from member in owned
                 from single in Lone(member)
@@ -94,8 +92,7 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
                     && Valued(body, folds.Host.Model(body.SyntaxTree), token) is { } value
                     ? [value]
                     : []);
-            IEnumerable<ISymbol> Next(ISymbol held)
-                => Values(held).Select(Stripped).OfType<IInvocationOperation>().Select(static call => (ISymbol)call.TargetMethod.OriginalDefinition);
+            IEnumerable<ISymbol> Next(ISymbol held) => Values(held).Select(Stripped).OfType<IInvocationOperation>().Select(static call => (ISymbol)call.TargetMethod.OriginalDefinition);
             ImmutableArray<(IPropertyReferenceOperation Access, INamedTypeSymbol? Reader)> Uses(IPropertySymbol property)
                 => [
                     .. from read in Reads(property)
@@ -176,8 +173,7 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
     private static string Title(ISymbol symbol)
         => symbol is IMethodSymbol { MethodKind: MethodKind.Constructor or MethodKind.StaticConstructor } constructor ? constructor.ContainingType.Name : Member(symbol).Name;
 
-    private static bool Plain(IParameterSymbol parameter)
-        => parameter is { RefKind: RefKind.None, IsParams: false, HasExplicitDefaultValue: false } && parameter.GetAttributes().IsEmpty;
+    private static bool Plain(IParameterSymbol parameter) => parameter is { RefKind: RefKind.None, IsParams: false, HasExplicitDefaultValue: false } && parameter.GetAttributes().IsEmpty;
 
     private static bool Backed(IPropertySymbol property) => property.ContainingType.GetMembers().OfType<IFieldSymbol>().Any(field => Same(field.AssociatedSymbol, property));
 
@@ -213,8 +209,7 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
     private static SyntaxNode Removed(SyntaxNode declaration)
         => declaration is VariableDeclaratorSyntax { Parent: VariableDeclarationSyntax { Variables.Count: 1, Parent: FieldDeclarationSyntax field } } ? field : declaration;
 
-    private static SyntaxNode Site(ISymbol member, IOperation read)
-        => member is IMethodSymbol { IsAsync: true } && Consumer(read) is IAwaitOperation awaited ? awaited.Syntax : read.Syntax;
+    private static SyntaxNode Site(ISymbol member, IOperation read) => member is IMethodSymbol { IsAsync: true } && Consumer(read) is IAwaitOperation awaited ? awaited.Syntax : read.Syntax;
 
     private static (IOperation? Instance, ImmutableArray<IArgumentOperation> Arguments) Received(IOperation read)
         => read switch {

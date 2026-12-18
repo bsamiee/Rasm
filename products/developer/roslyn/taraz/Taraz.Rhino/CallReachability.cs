@@ -86,8 +86,7 @@ file sealed class ThreadFacts(CompilationStart host, CallGraph graph, RhinoCommo
         if (!scheduled && !turned) return;
 
         DataFlow flow = Host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken);
-        bool Pooled(IOperation scheduler)
-            => flow.ReachingDefinitions(scheduler) is { IsEmpty: false } origins && origins.All(origin => Among(Target(origin), _defaultScheduler));
+        bool Pooled(IOperation scheduler) => flow.ReachingDefinitions(scheduler) is { IsEmpty: false } origins && origins.All(origin => Among(Target(origin), _defaultScheduler));
         IOperation? Scheduler(IOperation made) => Sites.Arguments(made).FirstOrDefault(argument => Same(argument.Parameter?.Type, _scheduler))?.Value;
         if (scheduled && found is IInvocationOperation call && (Scheduler(call) is { } stated
                 ? Pooled(stated)
@@ -252,8 +251,7 @@ file sealed class ComponentThreads(CompilationStart host, CallGraph graph, Grass
         _written.TryAdd(Declaration(owner), [.. writes.SelectMany(write => Chosen(flow, write)).Concat(inherited || writes.IsEmpty ? [(Mode.Inherited, null)] : []).Distinct()]);
     }
 
-    private static ImmutableArray<IOperation> Executed(ImmutableArray<IOperation> blocks)
-        => [.. blocks.Select(Root).Distinct().SelectMany(static root => root.DescendantsAndSelf())];
+    private static ImmutableArray<IOperation> Executed(ImmutableArray<IOperation> blocks) => [.. blocks.Select(Root).Distinct().SelectMany(static root => root.DescendantsAndSelf())];
 
     internal IEnumerable<(IMethodSymbol Process, ImmutableArray<Mode> Modes)> Solves
         => graph.Implementations(sdk.Processes).Select(row => (row.Method, sdk.Hooks
@@ -277,8 +275,7 @@ file sealed class ComponentThreads(CompilationStart host, CallGraph graph, Grass
         => target is IPropertyReferenceOperation { Property: var property, Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } }
         && Same(property, threading);
 
-    private bool Writes(IOperation target)
-        => target is ITupleOperation { Elements: var elements } ? elements.Any(Writes) : Threaded(target);
+    private bool Writes(IOperation target) => target is ITupleOperation { Elements: var elements } ? elements.Any(Writes) : Threaded(target);
 
     private IOperation? Assigned(IOperation target, IOperation value)
         => (target, Stripped(value)) switch {
@@ -685,7 +682,7 @@ file sealed class SolveBodies(CompilationStart host, CallGraph graph, HeadlessDo
                 Before: [IVariableDeclarationGroupOperation { Declarations: [IVariableDeclarationOperation { Declarators: [var counter] }] }],
                 Condition: IBinaryOperation {
                     OperatorMethod: null, LeftOperand: ILocalReferenceOperation left,
-                    RightOperand.ConstantValue: { HasValue: true, Value: int limit }
+                    RightOperand.ConstantValue: { HasValue: true, Value: int limit },
                 } test,
                 AtLoopBottom: [IExpressionStatementOperation { Operation: var update }],
             } iteration when counter.Symbol.Type.SpecialType is SpecialType.System_Int32 && counter.Initializer?.Value.ConstantValue.HasValue is true

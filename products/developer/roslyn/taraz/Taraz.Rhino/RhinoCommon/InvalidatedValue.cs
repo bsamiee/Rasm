@@ -66,8 +66,7 @@ public sealed class StaleComponentIndexRule() : CompilationStartAnalyzer(Descrip
                             _ => false,
                         }));
 
-            bool Removed(IOperation value)
-                => SameValue(Stripped(value), Stripped(removed)) && flow.Definitions(Stripped(value)).SequenceEqual(flow.Definitions(Stripped(removed)));
+            bool Removed(IOperation value) => SameValue(Stripped(value), Stripped(removed)) && flow.Definitions(Stripped(value)).SequenceEqual(flow.Definitions(Stripped(removed)));
         }
 
         bool Invalidates(DataFlow flow, IOperation read, IOperation index, ImmutableArray<object> identity, IInvocationOperation edit)

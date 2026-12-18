@@ -351,8 +351,7 @@ public sealed class ErrorMessageMatchRule() : CompilationStartAnalyzer(Descripto
             .. Members(host.Type(typeof(Regex)), nameof(Regex.IsMatch), nameof(Regex.Match), nameof(Regex.Matches)),
             .. Members(host.Type("T:System.MemoryExtensions"), "Contains", "StartsWith", "EndsWith", "Equals", "SequenceEqual", "IndexOf"),
         ];
-        IOperation? Transformed(IOperation held)
-            => held is IInvocationOperation { Instance: { } inner } call && Among(call.TargetMethod, transforms) ? inner : null;
+        IOperation? Transformed(IOperation held) => held is IInvocationOperation { Instance: { } inner } call && Among(call.TargetMethod, transforms) ? inner : null;
         IOperation? Message(IEnumerable<IOperation> values, DataFlow flow)
             => Reached(values.SelectMany(value => flow.ReachingDefinitions(value, Transformed)), origin => origin is IInterpolatedStringOperation interpolated
                 ? interpolated.Parts.OfType<IInterpolationOperation>().SelectMany(part => flow.ReachingDefinitions(part.Expression, Transformed))
@@ -373,8 +372,7 @@ public sealed class ErrorMessageMatchRule() : CompilationStartAnalyzer(Descripto
                 _ => false,
             };
         static bool Literal(IOperation value) => Stripped(value).ConstantValue.Value is string;
-        static bool Textual(IOperation pattern)
-            => Literal(pattern) || pattern.DescendantsAndSelf().OfType<IConstantPatternOperation>().Any(static constant => Literal(constant.Value));
+        static bool Textual(IOperation pattern) => Literal(pattern) || pattern.DescendantsAndSelf().OfType<IConstantPatternOperation>().Any(static constant => Literal(constant.Value));
         return [new AnalyzerAction.Operation(
             [OperationKind.Binary, OperationKind.Invocation, OperationKind.IsPattern, OperationKind.SwitchExpression, OperationKind.Switch], (operation, analysis) => {
                 IEnumerable<IOperation>? values = operation switch {

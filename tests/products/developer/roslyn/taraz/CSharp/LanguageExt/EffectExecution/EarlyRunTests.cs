@@ -6,8 +6,9 @@ namespace Taraz.Tests.CSharp.LanguageExt.EffectExecution;
 
 public sealed class EarlyRunTests : CodeFixVerifier<EarlyRunRule, CSharpCodeFix, CSharpCodeFixTest<EarlyRunRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task OnlyRunsInsideEffectsNeedTheOuterEnvironment() => VerifyAnalyzerAsync(
-        """
+    public Task OnlyRunsInsideEffectsNeedTheOuterEnvironment()
+        => VerifyAnalyzerAsync(
+            """
         using LanguageExt;
 
         internal static class Composed {

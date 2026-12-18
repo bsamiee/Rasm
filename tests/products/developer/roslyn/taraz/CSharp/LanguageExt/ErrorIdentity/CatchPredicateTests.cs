@@ -6,8 +6,9 @@ namespace Taraz.Tests.CSharp.LanguageExt.ErrorIdentity;
 
 public sealed class CatchPredicateTests : CodeFixVerifier<CatchPredicateRule, CSharpCodeFix, CSharpCodeFixTest<CatchPredicateRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task RecoveryStillTestsThePredicateWhenFailureIsAlreadyAvailable() => VerifyCodeFixAsync(
-        """
+    public Task RecoveryStillTestsThePredicateWhenFailureIsAlreadyAvailable()
+        => VerifyCodeFixAsync(
+            """
         using System;
         using LanguageExt;
         using LanguageExt.Common;
@@ -26,7 +27,7 @@ public sealed class CatchPredicateTests : CodeFixVerifier<CatchPredicateRule, CS
                 => {|TRZ1013:IO.fail<int>(failure).Catch(static _ => false, static error => {|TRZ1013:IO.fail<int>(error).Catch(static _ => false, static _ => IO.pure(0))|})|};
         }
         """,
-        """
+            """
         using System;
         using LanguageExt;
         using LanguageExt.Common;
@@ -46,8 +47,9 @@ public sealed class CatchPredicateTests : CodeFixVerifier<CatchPredicateRule, CS
         """);
 
     [Fact]
-    public Task RecoveryFactoriesStillRunInWrittenOrderAfterRenamingThePredicate() => VerifyCodeFixAsync(
-        """
+    public Task RecoveryFactoriesStillRunInWrittenOrderAfterRenamingThePredicate()
+        => VerifyCodeFixAsync(
+            """
         using System;
         using LanguageExt;
         using LanguageExt.Common;
@@ -60,7 +62,7 @@ public sealed class CatchPredicateTests : CodeFixVerifier<CatchPredicateRule, CS
             internal static IO<int> EvaluatedArguments(Error failure) => {|TRZ1013:IO.fail<int>(failure).Catch(Fail: Recovery(), Predicate: Predicate())|};
         }
         """,
-        """
+            """
         using System;
         using LanguageExt;
         using LanguageExt.Common;
@@ -75,8 +77,9 @@ public sealed class CatchPredicateTests : CodeFixVerifier<CatchPredicateRule, CS
         """);
 
     [Fact]
-    public Task ReportsWithoutAFixACatchReadByAMemberAccess() => new CSharpCodeFixTest<CatchPredicateRule, CSharpCodeFix> {
-        TestCode = """
+    public Task ReportsWithoutAFixACatchReadByAMemberAccess()
+        => new CSharpCodeFixTest<CatchPredicateRule, CSharpCodeFix> {
+            TestCode = """
         using LanguageExt;
         using LanguageExt.Common;
 
@@ -84,12 +87,13 @@ public sealed class CatchPredicateTests : CodeFixVerifier<CatchPredicateRule, CS
             internal static IO<int> Chained(Error failure) => {|TRZ1013:IO.fail<int>(failure).Catch(static _ => false, static _ => IO.pure(0))|}.Map(static value => value + 1);
         }
         """,
-        FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
-    }.RunAsync(TestContext.Current.CancellationToken);
+            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
+        }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
-    public Task KeepsCatchWhenTheEffectHasNoEligibleFailureOrThePredicateAlwaysMatches() => VerifyAnalyzerAsync(
-        """
+    public Task KeepsCatchWhenTheEffectHasNoEligibleFailureOrThePredicateAlwaysMatches()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using LanguageExt;
         using LanguageExt.Common;
@@ -122,7 +126,8 @@ public sealed class CatchPredicateTests : CodeFixVerifier<CatchPredicateRule, CS
 
     [Fact]
     public Task RewritesCatchOnlyWhereFailureAssignmentReachesIt() {
-        static string Source(string recovery) => $$"""
+        static string Source(string recovery)
+            => $$"""
             using LanguageExt;
             using LanguageExt.Common;
             using LanguageExt.Traits;

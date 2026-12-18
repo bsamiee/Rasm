@@ -41,13 +41,11 @@ internal static class SymbolFacts {
 
     internal static IEnumerable<ITypeSymbol> Bases(ITypeSymbol? type) => Chain(type, static held => held.BaseType);
 
-    internal static ISymbol Enclosing(ISymbol symbol)
-        => Containers(symbol).First(static held => held is not IMethodSymbol { MethodKind: MethodKind.AnonymousFunction or MethodKind.LocalFunction });
+    internal static ISymbol Enclosing(ISymbol symbol) => Containers(symbol).First(static held => held is not IMethodSymbol { MethodKind: MethodKind.AnonymousFunction or MethodKind.LocalFunction });
 
     internal static bool Derives(ITypeSymbol? type, INamedTypeSymbol root) => Bases(type).Any(held => Same(held, root));
 
-    internal static AttributeData? Marked(ISymbol symbol, INamedTypeSymbol? attribute)
-        => symbol.GetAttributes().FirstOrDefault(data => attribute is not null && Same(data.AttributeClass, attribute));
+    internal static AttributeData? Marked(ISymbol symbol, INamedTypeSymbol? attribute) => symbol.GetAttributes().FirstOrDefault(data => attribute is not null && Same(data.AttributeClass, attribute));
 
     internal static bool InAssemblyOf(ISymbol? symbol, INamedTypeSymbol? package)
         => symbol is not null && package is not null && !IsInSource(symbol) && SymbolEqualityComparer.Default.Equals(symbol.ContainingAssembly, package.ContainingAssembly);
@@ -60,8 +58,7 @@ internal static class SymbolFacts {
         && host.Compilation.Assembly.GetAttributes().Any(mark => Same(mark.AttributeClass, friend) && mark.ConstructorArguments is [{ Value: string name }]
             && !(AssemblyIdentity.TryParseDisplayName(name, out AssemblyIdentity? identity) && string.Equals(identity.Name, tests, StringComparison.OrdinalIgnoreCase)));
 
-    internal static bool FixedDispatch(IMethodSymbol method)
-        => method.IsSealed || method.ContainingType.IsSealed || method is { IsVirtual: false, IsOverride: false, IsAbstract: false };
+    internal static bool FixedDispatch(IMethodSymbol method) => method.IsSealed || method.ContainingType.IsSealed || method is { IsVirtual: false, IsOverride: false, IsAbstract: false };
 
     internal static bool Exposed(ISymbol symbol)
         => symbol is IPropertySymbol { ExplicitInterfaceImplementations.IsEmpty: false } or IEventSymbol { ExplicitInterfaceImplementations.IsEmpty: false }
@@ -107,8 +104,7 @@ internal static class SymbolFacts {
             _ => null,
         };
 
-    internal static bool Backed(ISymbol member)
-        => member is IFieldSymbol || member.ContainingType.GetMembers().OfType<IFieldSymbol>().Any(field => Same(field.AssociatedSymbol, member));
+    internal static bool Backed(ISymbol member) => member is IFieldSymbol || member.ContainingType.GetMembers().OfType<IFieldSymbol>().Any(field => Same(field.AssociatedSymbol, member));
 
     internal static ISymbol Member(ISymbol symbol) => symbol is IMethodSymbol { AssociatedSymbol: { } associated } ? associated : symbol;
 

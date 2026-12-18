@@ -6,8 +6,9 @@ namespace Taraz.Tests.CSharp.TokenPlacement;
 
 public sealed class TrailingCommaTests : CodeFixVerifier<TrailingCommaRule, CSharpCodeFix, CSharpCodeFixTest<TrailingCommaRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task TheConditionalSeparatorMustRemainValidWithAndWithoutTheLastItem() => VerifyAnalyzerAsync(
-        """
+    public Task TheConditionalSeparatorMustRemainValidWithAndWithoutTheLastItem()
+        => VerifyAnalyzerAsync(
+            """
         internal static class Items {
             internal static int[] Read() => [
                 8
@@ -18,17 +19,18 @@ public sealed class TrailingCommaTests : CodeFixVerifier<TrailingCommaRule, CSha
         }
         """);
 
-    public static TheoryData<string, string, string> Lists => new() {
-        { "internal enum Kind {", "First, Second", "}" },
-        { "internal static Entry Object() => new() {", "A = 1, B = 2", "};" },
-        { "internal static List<int> Collection() => new() {", "1, 2", "};" },
-        { "internal static int[] Array() => new[] {", "1, 2", "};" },
-        { "internal static Entry With(Entry entry) => entry with {", "A = 2", "};" },
-        { "internal static int[] Expression() => [", "1, 2", "];" },
-        { "internal static object Anonymous() => new {", "A = 1, B = 2", "};" },
-        { "internal static int Switched(int value) => value switch {", "1 => 10, _ => 0", "};" },
-        { "internal static bool Pattern(Entry entry) => entry is {", "A: 1, B: 2", "};" },
-    };
+    public static TheoryData<string, string, string> Lists
+        => new() {
+            { "internal enum Kind {", "First, Second", "}" },
+            { "internal static Entry Object() => new() {", "A = 1, B = 2", "};" },
+            { "internal static List<int> Collection() => new() {", "1, 2", "};" },
+            { "internal static int[] Array() => new[] {", "1, 2", "};" },
+            { "internal static Entry With(Entry entry) => entry with {", "A = 2", "};" },
+            { "internal static int[] Expression() => [", "1, 2", "];" },
+            { "internal static object Anonymous() => new {", "A = 1, B = 2", "};" },
+            { "internal static int Switched(int value) => value switch {", "1 => 10, _ => 0", "};" },
+            { "internal static bool Pattern(Entry entry) => entry is {", "A: 1, B: 2", "};" },
+        };
 
     [Theory]
     [MemberData(nameof(Lists))]

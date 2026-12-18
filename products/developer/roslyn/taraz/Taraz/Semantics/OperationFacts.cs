@@ -22,8 +22,7 @@ internal static class OperationFacts {
 
     // --- [OPERATIONS]
 
-    internal static T? Ancestor<T>(IOperation operation, Func<T, bool> wanted) where T : class, IOperation
-        => Chain(operation.Parent, static held => held.Parent).OfType<T>().FirstOrDefault(wanted);
+    internal static T? Ancestor<T>(IOperation operation, Func<T, bool> wanted) where T : class, IOperation => Chain(operation.Parent, static held => held.Parent).OfType<T>().FirstOrDefault(wanted);
 
     internal static bool Inside<T>(IOperation operation) where T : class, IOperation => Ancestor<T>(operation, static _ => true) is not null;
 
@@ -128,8 +127,7 @@ internal static class OperationFacts {
 
     internal static bool Null(IOperation value) => value.ConstantValue is { HasValue: true, Value: null };
 
-    internal static IAnonymousFunctionOperation? Lambda(IOperation value)
-        => Stripped(value) is IDelegateCreationOperation { Target: IAnonymousFunctionOperation function } ? function : null;
+    internal static IAnonymousFunctionOperation? Lambda(IOperation value) => Stripped(value) is IDelegateCreationOperation { Target: IAnonymousFunctionOperation function } ? function : null;
 
     internal static ISymbol? Variable(IOperation reference)
         => reference switch {
@@ -145,8 +143,7 @@ internal static class OperationFacts {
             var held => Variable(held),
         };
 
-    internal static IEnumerable<IOperation> References(IOperation operation, ISymbol variable)
-        => Root(operation).DescendantsAndSelf().Where(held => Same(Variable(held), variable));
+    internal static IEnumerable<IOperation> References(IOperation operation, ISymbol variable) => Root(operation).DescendantsAndSelf().Where(held => Same(Variable(held), variable));
 
     internal static IOperation? Argument(IInvocationOperation call, int ordinal) => call.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == ordinal)?.Value;
 
@@ -161,11 +158,9 @@ internal static class OperationFacts {
             _ => null,
         };
 
-    internal static IOperation? Receiver(IInvocationOperation call)
-        => call.Instance ?? call.Arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 0)?.Value;
+    internal static IOperation? Receiver(IInvocationOperation call) => call.Instance ?? call.Arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 0)?.Value;
 
-    internal static bool Parameterless(IInvocationOperation call)
-        => (call.Instance is not null || call.TargetMethod.IsExtensionMethod) && call.Arguments.Length == (call.Instance is null ? 1 : 0);
+    internal static bool Parameterless(IInvocationOperation call) => (call.Instance is not null || call.TargetMethod.IsExtensionMethod) && call.Arguments.Length == (call.Instance is null ? 1 : 0);
 
     internal static IOperation Root(IOperation operation) => Chain(operation, static held => held.Parent).Last();
 
@@ -200,8 +195,7 @@ internal static class OperationFacts {
             _ => Variable(target) is { } variable ? [variable] : [],
         };
 
-    private static IOperation Assignee(IOperation reference)
-        => Chain(reference, static held => held.Parent is ITupleOperation or IDeclarationExpressionOperation ? held.Parent : null).Last();
+    private static IOperation Assignee(IOperation reference) => Chain(reference, static held => held.Parent is ITupleOperation or IDeclarationExpressionOperation ? held.Parent : null).Last();
 
     internal static bool Written(IOperation reference)
         => Assignee(reference) is var target && target.Parent switch {

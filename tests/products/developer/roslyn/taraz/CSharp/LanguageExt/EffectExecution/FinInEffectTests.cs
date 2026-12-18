@@ -6,8 +6,9 @@ namespace Taraz.Tests.CSharp.LanguageExt.EffectExecution;
 
 public sealed class FinInEffectTests : CodeFixVerifier<FinInEffectRule, CSharpCodeFix, CSharpCodeFixTest<FinInEffectRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task OnlyAnErrorAlternativeDuplicatesTheFailureChannel() => VerifyAnalyzerAsync(
-        """
+    public Task OnlyAnErrorAlternativeDuplicatesTheFailureChannel()
+        => VerifyAnalyzerAsync(
+            """
         using LanguageExt;
         using LanguageExt.Common;
 
@@ -20,22 +21,23 @@ public sealed class FinInEffectTests : CodeFixVerifier<FinInEffectRule, CSharpCo
         """);
 
     [Fact]
-    public Task OnlyTheDefiningPartialSignatureOwnsTheResultAndParameterFindings() => new CSharpCodeFixTest<FinInEffectRule, CSharpCodeFix> {
-        TestState = { Sources = {
-            ("/Body.cs", """
+    public Task OnlyTheDefiningPartialSignatureOwnsTheResultAndParameterFindings()
+        => new CSharpCodeFixTest<FinInEffectRule, CSharpCodeFix> {
+            TestState = { Sources = {
+                ("/Body.cs", """
             using LanguageExt;
 
             internal static partial class Parser {
                 internal static partial IO<Fin<int>> Decode(IO<Fin<int>> input) => input;
             }
             """),
-            ("/Contract.cs", """
+                ("/Contract.cs", """
             using LanguageExt;
 
             internal static partial class Parser {
                 internal static partial IO<Fin<int>> {|TRZ1019:Decode|}(IO<Fin<int>> {|TRZ1019:input|});
             }
             """),
-        }, },
-    }.RunAsync(TestContext.Current.CancellationToken);
+            }, },
+        }.RunAsync(TestContext.Current.CancellationToken);
 }

@@ -6,8 +6,9 @@ namespace Taraz.Tests.CSharp.IntermediateValue;
 
 public sealed class GraphPartitionTests : CodeFixVerifier<IntermediateValueRule, CSharpCodeFix, CSharpCodeFixTest<IntermediateValueRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task ReportsFreshGraphOnlyConsumedAsAPartition() => VerifyAnalyzerAsync(
-        """
+    public Task ReportsFreshGraphOnlyConsumedAsAPartition()
+        => VerifyAnalyzerAsync(
+            """
         using System.Collections.Generic;
         using QuikGraph;
         using QuikGraph.Algorithms;
@@ -23,8 +24,9 @@ public sealed class GraphPartitionTests : CodeFixVerifier<IntermediateValueRule,
         """);
 
     [Fact]
-    public Task AllowsGraphQueriesObservedMutationsAliasingAndRepeatedSnapshots() => VerifyAnalyzerAsync(
-        """
+    public Task AllowsGraphQueriesObservedMutationsAliasingAndRepeatedSnapshots()
+        => VerifyAnalyzerAsync(
+            """
         using System.Collections.Generic;
         using QuikGraph;
         using QuikGraph.Algorithms;

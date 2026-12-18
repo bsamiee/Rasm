@@ -87,8 +87,7 @@ public sealed class SingleUseInstanceRule() : CompilationStartAnalyzer(Descripto
             _ => null,
         };
 
-    private static bool Compared(IOperation read)
-        => Consumer(read) is IIsPatternOperation or IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals };
+    private static bool Compared(IOperation read) => Consumer(read) is IIsPatternOperation or IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals };
 
     private static bool Apart(IOperation read, IOperation built)
         => read != built && Chain(read.Parent, static held => held.Parent)

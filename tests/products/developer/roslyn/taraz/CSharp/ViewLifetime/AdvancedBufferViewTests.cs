@@ -6,8 +6,9 @@ namespace Taraz.Tests.CSharp.ViewLifetime;
 
 public sealed class AdvancedBufferViewTests : CodeFixVerifier<AdvancedBufferViewRule, CSharpCodeFix, CSharpCodeFixTest<AdvancedBufferViewRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task ReportsWritesAndWritableReturnsAfterAdvancing() => VerifyAnalyzerAsync(
-        """
+    public Task ReportsWritesAndWritableReturnsAfterAdvancing()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using System.Buffers;
         using CommunityToolkit.HighPerformance.Buffers;
@@ -82,8 +83,9 @@ public sealed class AdvancedBufferViewTests : CodeFixVerifier<AdvancedBufferView
         """);
 
     [Fact]
-    public Task AllowsFreshViewsUnrelatedWritersAndReadonlyResults() => VerifyAnalyzerAsync(
-        """
+    public Task AllowsFreshViewsUnrelatedWritersAndReadonlyResults()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using System.Buffers;
 

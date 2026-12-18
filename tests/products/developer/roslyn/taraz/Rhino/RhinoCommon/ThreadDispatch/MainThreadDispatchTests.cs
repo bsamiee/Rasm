@@ -5,10 +5,11 @@ using Xunit;
 namespace Taraz.Tests.Rhino.RhinoCommon.ThreadDispatch;
 
 public sealed class MainThreadDispatchTests : CodeFixVerifier<HostModeRule, RhinoCodeFix, CSharpCodeFixTest<HostModeRule, RhinoCodeFix>, DefaultVerifier> {
-    public static TheoryData<string> WorkerConditions => [
-        "RhinoApp.InvokeRequired",
-        "!RhinoApp.IsOnMainThread",
-    ];
+    public static TheoryData<string> WorkerConditions
+        => [
+            "RhinoApp.InvokeRequired",
+            "!RhinoApp.IsOnMainThread",
+        ];
 
     [Theory]
     [MemberData(nameof(WorkerConditions))]

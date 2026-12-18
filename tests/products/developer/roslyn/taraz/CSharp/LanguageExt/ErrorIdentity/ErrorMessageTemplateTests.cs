@@ -6,8 +6,9 @@ namespace Taraz.Tests.CSharp.LanguageExt.ErrorIdentity;
 
 public sealed class ErrorMessageTemplateTests : CodeFixVerifier<ErrorMessageTemplateRule, CSharpCodeFix, CSharpCodeFixTest<ErrorMessageTemplateRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task AnErrorConstructorDoesNotInterpolateANamedHoleOrItsFormat() => VerifyAnalyzerAsync(
-        """
+    public Task AnErrorConstructorDoesNotInterpolateANamedHoleOrItsFormat()
+        => VerifyAnalyzerAsync(
+            """
         using LanguageExt;
         using LanguageExt.Common;
 

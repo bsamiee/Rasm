@@ -65,13 +65,14 @@ public sealed class CachedInstanceTests : CodeFixVerifier<CachedInstanceRule, Rh
         }
         """);
 
-    public static TheoryData<string> SharedResources => [
-        "Fonts.Sans(12f)",
-        "StandardFonts.Sans()",
-        "SystemIcons.GetFileIcon(\"a.txt\", SystemIconSize.Small)",
-        "Cursors.Default",
-        "BrushExtensionMethods.ChequerTexture",
-    ];
+    public static TheoryData<string> SharedResources
+        => [
+            "Fonts.Sans(12f)",
+            "StandardFonts.Sans()",
+            "SystemIcons.GetFileIcon(\"a.txt\", SystemIconSize.Small)",
+            "Cursors.Default",
+            "BrushExtensionMethods.ChequerTexture",
+        ];
 
     [Theory]
     [MemberData(nameof(SharedResources))]

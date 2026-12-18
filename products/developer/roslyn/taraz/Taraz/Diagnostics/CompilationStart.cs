@@ -34,8 +34,7 @@ internal sealed partial class CompilationStart(Compilation compilation, Analyzer
 
     // --- [SYMBOLS]
 
-    internal ImmutableArray<string> Unresolved
-        => [.. _resolved.Where(static row => row.Value.IsEmpty).Select(static row => row.Key).Concat(_unknown).OrderBy(static id => id, StringComparer.Ordinal)];
+    internal ImmutableArray<string> Unresolved => [.. _resolved.Where(static row => row.Value.IsEmpty).Select(static row => row.Key).Concat(_unknown).OrderBy(static id => id, StringComparer.Ordinal)];
 
     internal DiagnosticDescriptor? Descriptor(string id) {
         if (_rules.TryGetValue(id, out DiagnosticDescriptor? rule)) return rule;

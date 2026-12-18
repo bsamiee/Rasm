@@ -326,8 +326,7 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
         private static IEnumerable<IOperation> Assignments(ImmutableArray<IOperation> initializers)
             => initializers.Select(static member => member is IAssignmentOperation { Value: var value } ? value : member);
 
-        private static bool Covers(ImmutableArray<SyntaxNode> reach, IOperation held)
-            => reach.Any(node => node.SyntaxTree == held.Syntax.SyntaxTree && node.Span.Contains(held.Syntax.Span));
+        private static bool Covers(ImmutableArray<SyntaxNode> reach, IOperation held) => reach.Any(node => node.SyntaxTree == held.Syntax.SyntaxTree && node.Span.Contains(held.Syntax.Span));
 
         private bool Aliased(IOperation receiver, IOperation read, OperationAnalysisContext analysis) => ReachingDefinitions(receiver, analysis).Overlaps(ReachingDefinitions(read, analysis));
 
@@ -422,17 +421,18 @@ public sealed class MutableStateRule() : CompilationStartAnalyzer(Descriptors.Mu
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class EventReplacementRule() : CompilationStartAnalyzer(Descriptors.EventReplacement) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) => [
-        new AnalyzerAction.Operation([OperationKind.SimpleAssignment], (found, analysis) => {
-            if (found is ISimpleAssignmentOperation {
-                    Target: IEventReferenceOperation { Event: var raised, Instance: null or IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } } target,
-                    Value: var value,
-                }
-                && Stripped(value) is IDelegateCreationOperation { Target: var handler }
-                && !(handler is IAnonymousFunctionOperation { Body: var body } && body.Descendants().All(static step => step.IsImplicit))
-                && analysis.ContainingSymbol is not IMethodSymbol { MethodKind: MethodKind.Constructor or MethodKind.StaticConstructor }
-                && !Root(found).Descendants().Any(held => held != target && held is IEventReferenceOperation { Event: var other } && Same(other, raised)))
-                analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.EventReplacement, found.Syntax.GetLocation(), raised.Name));
-        }),
-    ];
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
+        => [
+            new AnalyzerAction.Operation([OperationKind.SimpleAssignment], (found, analysis) => {
+                if (found is ISimpleAssignmentOperation {
+                        Target: IEventReferenceOperation { Event: var raised, Instance: null or IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } } target,
+                        Value: var value,
+                    }
+                    && Stripped(value) is IDelegateCreationOperation { Target: var handler }
+                    && !(handler is IAnonymousFunctionOperation { Body: var body } && body.Descendants().All(static step => step.IsImplicit))
+                    && analysis.ContainingSymbol is not IMethodSymbol { MethodKind: MethodKind.Constructor or MethodKind.StaticConstructor }
+                    && !Root(found).Descendants().Any(held => held != target && held is IEventReferenceOperation { Event: var other } && Same(other, raised)))
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.EventReplacement, found.Syntax.GetLocation(), raised.Name));
+            }),
+        ];
 }

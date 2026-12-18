@@ -177,23 +177,25 @@ internal sealed class LanguageExtSymbols(CompilationStart host) {
 
     internal ImmutableArray<INamedTypeSymbol> Failures { get; } = [.. new[] { host.Type(typeof(Exception)), host.Type("T:LanguageExt.Common.Error") }.OfType<INamedTypeSymbol>()];
 
-    internal ImmutableHashSet<ISymbol> Narrowings => field ??= [
-        with(SymbolEqualityComparer.Default),
-        .. Methods("As", WellKnownMemberNames.UnaryPlusOperatorName, WellKnownMemberNames.RightShiftOperatorName)
-            .Concat(from owner in _owners
-                    from block in owner.GetTypeMembers()
-                    where block.IsExtension
-                    from member in block.GetMembers().OfType<IMethodSymbol>()
-                    where member.Name is WellKnownMemberNames.UnaryPlusOperatorName or WellKnownMemberNames.RightShiftOperatorName
-                    select member)
-            .Where(method => method.Parameters is [{ Type: var carrier }, .. var lowered] && Same(carrier, Kind) && lowered.All(parameter => Same(parameter.Type, _lower))),
-    ];
+    internal ImmutableHashSet<ISymbol> Narrowings
+        => field ??= [
+            with(SymbolEqualityComparer.Default),
+            .. Methods("As", WellKnownMemberNames.UnaryPlusOperatorName, WellKnownMemberNames.RightShiftOperatorName)
+                .Concat(from owner in _owners
+                        from block in owner.GetTypeMembers()
+                        where block.IsExtension
+                        from member in block.GetMembers().OfType<IMethodSymbol>()
+                        where member.Name is WellKnownMemberNames.UnaryPlusOperatorName or WellKnownMemberNames.RightShiftOperatorName
+                        select member)
+                .Where(method => method.Parameters is [{ Type: var carrier }, .. var lowered] && Same(carrier, Kind) && lowered.All(parameter => Same(parameter.Type, _lower))),
+        ];
 
-    internal ImmutableArray<ISymbol> Sequences => field.IsDefault ? field = [
-        .. _owners.SelectMany(static owner => owner.GetTypeMembers().Where(static nested => nested.IsExtension).Prepend(owner))
-            .SelectMany(static owner => owner.GetMembers(WellKnownMemberNames.RightShiftOperatorName))
-            .Where(static member => member is IMethodSymbol { MethodKind: MethodKind.UserDefinedOperator }),
-    ] : field;
+    internal ImmutableArray<ISymbol> Sequences
+        => field.IsDefault ? field = [
+            .. _owners.SelectMany(static owner => owner.GetTypeMembers().Where(static nested => nested.IsExtension).Prepend(owner))
+                .SelectMany(static owner => owner.GetMembers(WellKnownMemberNames.RightShiftOperatorName))
+                .Where(static member => member is IMethodSymbol { MethodKind: MethodKind.UserDefinedOperator }),
+        ] : field;
 
     internal static INamedTypeSymbol? Module(INamedTypeSymbol? carrier) => carrier?.ContainingNamespace.GetTypeMembers(carrier.Name, 0).FirstOrDefault();
 
@@ -263,8 +265,7 @@ internal sealed class LanguageExtSymbols(CompilationStart host) {
             : Among(lift, Lifts) && Lambda(given) is { } lifted ? Sole(lifted.Body)
             : null;
 
-    internal IInvocationOperation? Scope(IOperation lease)
-        => Chain(lease.Parent, held => Closes(held) || !Sequenced(held) ? null : held.Parent).LastOrDefault(Closes) as IInvocationOperation;
+    internal IInvocationOperation? Scope(IOperation lease) => Chain(lease.Parent, held => Closes(held) || !Sequenced(held) ? null : held.Parent).LastOrDefault(Closes) as IInvocationOperation;
 
     private bool Closes(IOperation held) => held is IInvocationOperation { TargetMethod: var method } && (Among(method, _scopes) || Among(method, Runs));
 

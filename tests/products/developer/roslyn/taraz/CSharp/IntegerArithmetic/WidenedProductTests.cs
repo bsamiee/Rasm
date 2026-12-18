@@ -8,14 +8,15 @@ namespace Taraz.Tests.CSharp.IntegerArithmetic;
 
 public sealed class WidenedProductTests : CodeFixVerifier<WidenedProductRule, CSharpCodeFix, CSharpCodeFixTest<WidenedProductRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task MovesAWrittenCastOntoTheLeftOperand() => VerifyCodeFixAsync(
-        """
+    public Task MovesAWrittenCastOntoTheLeftOperand()
+        => VerifyCodeFixAsync(
+            """
         internal static class Sizes {
             internal static long Cast(int width, int height) => (long)({|TRZ3039:width * height|});
             internal static ulong Mask(int bit) => (ulong)({|TRZ3039:1 << bit|});
         }
         """,
-        """
+            """
         internal static class Sizes {
             internal static long Cast(int width, int height) => (long)width * height;
             internal static ulong Mask(int bit) => (ulong)1 << bit;
@@ -23,8 +24,9 @@ public sealed class WidenedProductTests : CodeFixVerifier<WidenedProductRule, CS
         """);
 
     [Fact]
-    public Task ReportsAnImplicitWideningAndACastThatWouldChangeTheTypeWithoutAFix() => new CSharpCodeFixTest<WidenedProductRule, CSharpCodeFix> {
-        TestCode = """
+    public Task ReportsAnImplicitWideningAndACastThatWouldChangeTheTypeWithoutAFix()
+        => new CSharpCodeFixTest<WidenedProductRule, CSharpCodeFix> {
+            TestCode = """
         using System;
 
         internal static class Sizes {
@@ -39,12 +41,13 @@ public sealed class WidenedProductTests : CodeFixVerifier<WidenedProductRule, CS
             internal static Int128 Wide(long left, long right) => {|TRZ3039:left * right|};
         }
         """,
-        FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
-    }.RunAsync(TestContext.Current.CancellationToken);
+            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
+        }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
-    public Task OnlyAProductThatCanLeaveItsTypeIsWidenedTooLate() => VerifyAnalyzerAsync(
-        """
+    public Task OnlyAProductThatCanLeaveItsTypeIsWidenedTooLate()
+        => VerifyAnalyzerAsync(
+            """
         internal static class Sizes {
             internal static long Seconds(short hours) => hours * 3_600;
             internal static long Widened(int width, int height) => (long)width * height;

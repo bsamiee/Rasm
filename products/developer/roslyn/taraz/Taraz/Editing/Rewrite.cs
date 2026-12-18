@@ -41,23 +41,18 @@ internal readonly ref struct Rewrite(int literalLength, int formattedCount) {
         _types.Add(type);
     }
 
-    public void AppendFormatted(IEnumerable<IArgumentOperation> items, string? format)
-        => Join(items, format, static (rewrite, item) => rewrite.AppendFormatted(item));
+    public void AppendFormatted(IEnumerable<IArgumentOperation> items, string? format) => Join(items, format, static (rewrite, item) => rewrite.AppendFormatted(item));
 
     public void AppendFormatted(IEnumerable<(IArgumentOperation Argument, IParameterSymbol Target)> items, string? format)
         => Join(items, format, static (rewrite, item) => rewrite.AppendFormatted(item));
 
-    public void AppendFormatted(IEnumerable<ITypeSymbol> items, string? format)
-        => Join(items, format, static (rewrite, item) => rewrite.AppendFormatted(item));
+    public void AppendFormatted(IEnumerable<ITypeSymbol> items, string? format) => Join(items, format, static (rewrite, item) => rewrite.AppendFormatted(item));
 
-    public void AppendFormatted(IEnumerable<ISymbol> items, string? format)
-        => Join(items, format, static (rewrite, item) => rewrite.AppendFormatted(item));
+    public void AppendFormatted(IEnumerable<ISymbol> items, string? format) => Join(items, format, static (rewrite, item) => rewrite.AppendFormatted(item));
 
-    public void AppendFormatted(IEnumerable<IOperation> items, string? format)
-        => Join(items, format, static (rewrite, item) => rewrite.AppendFormatted(item));
+    public void AppendFormatted(IEnumerable<IOperation> items, string? format) => Join(items, format, static (rewrite, item) => rewrite.AppendFormatted(item));
 
-    public void AppendFormatted(IEnumerable<SyntaxNode> items, string? format)
-        => Join(items, format, static (rewrite, item) => rewrite.AppendFormatted(item));
+    public void AppendFormatted(IEnumerable<SyntaxNode> items, string? format) => Join(items, format, static (rewrite, item) => rewrite.AppendFormatted(item));
 
     public void AppendFormatted(ISymbol member) => Name(member);
 
@@ -92,8 +87,7 @@ internal readonly ref struct Rewrite(int literalLength, int formattedCount) {
         Copy(Location.Create(written.SyntaxTree, TextSpan.FromBounds(name.Name.Span.End, written.Span.End)));
     }
 
-    internal static string Identifier(ISymbol member)
-        => SyntaxFacts.GetKeywordKind(member.Name) is SyntaxKind.None ? member.Name : "@" + member.Name;
+    internal static string Identifier(ISymbol member) => SyntaxFacts.GetKeywordKind(member.Name) is SyntaxKind.None ? member.Name : "@" + member.Name;
 
     private void Name(ISymbol member) {
         _text.Append(Identifier(member));
@@ -145,8 +139,7 @@ internal sealed class Draft(SyntaxTree source, ImmutableArray<Edit> held, Semant
 
     private readonly Dictionary<SyntaxTree, SemanticModel> _models = new() { [model.SyntaxTree] = model };
 
-    internal SemanticModel Read(SyntaxTree tree)
-        => _models.TryGetValue(tree, out SemanticModel? read) ? read : _models[tree] = model.Compilation.GetSemanticModel(tree);
+    internal SemanticModel Read(SyntaxTree tree) => _models.TryGetValue(tree, out SemanticModel? read) ? read : _models[tree] = model.Compilation.GetSemanticModel(tree);
 
     private readonly Dictionary<SyntaxNode, int> _levels = [];
 
@@ -156,17 +149,16 @@ internal sealed class Draft(SyntaxTree source, ImmutableArray<Edit> held, Semant
 
     private bool? _parses;
 
-    internal bool Parses => _parses ??= !Edited.GetDiagnostics(Token).Any(error => error.Severity is DiagnosticSeverity.Error
-        && (Origin(error.Location.SourceSpan.Start) is not { } origin || origin.SourceTree != Source || !Source.GetDiagnostics(Token)
-            .Any(before => string.Equals(before.Id, error.Id, StringComparison.Ordinal) && before.Location.SourceSpan.Start == origin.SourceSpan.Start)));
+    internal bool Parses
+        => _parses ??= !Edited.GetDiagnostics(Token).Any(error => error.Severity is DiagnosticSeverity.Error
+            && (Origin(error.Location.SourceSpan.Start) is not { } origin || origin.SourceTree != Source || !Source.GetDiagnostics(Token)
+                .Any(before => string.Equals(before.Id, error.Id, StringComparison.Ordinal) && before.Location.SourceSpan.Start == origin.SourceSpan.Start)));
 
     internal int Shifted(int position) => position + Held.TakeWhile(edit => edit.Target.SourceSpan.End <= position).Sum(Growth);
 
-    internal TextSpan Written(Edit edit)
-        => new(edit.Target.SourceSpan.Start + Held.TakeWhile(other => other.Target != edit.Target).Sum(Growth), edit.Target.SourceSpan.Length + Growth(edit));
+    internal TextSpan Written(Edit edit) => new(edit.Target.SourceSpan.Start + Held.TakeWhile(other => other.Target != edit.Target).Sum(Growth), edit.Target.SourceSpan.Length + Growth(edit));
 
-    private ImmutableArray<(Location Source, TextSpan Written)> Copies
-        => field.IsDefault ? field = [.. Held.SelectMany(Copied)] : field;
+    private ImmutableArray<(Location Source, TextSpan Written)> Copies => field.IsDefault ? field = [.. Held.SelectMany(Copied)] : field;
 
     private IEnumerable<(Location Source, TextSpan Written)> Copied(Edit edit) {
         int offset = Written(edit).Start;
@@ -318,14 +310,11 @@ internal sealed record Site(Draft Draft, Edit Edit, ImmutableArray<(SyntaxNode H
             _ => false,
         };
 
-    private bool Arguments(ImmutableArray<ITypeSymbol> left, ImmutableArray<ITypeSymbol> right)
-        => left.Length == right.Length && left.Zip(right, Alike).All(static same => same);
+    private bool Arguments(ImmutableArray<ITypeSymbol> left, ImmutableArray<ITypeSymbol> right) => left.Length == right.Length && left.Zip(right, Alike).All(static same => same);
 
-    private bool Typed(SyntaxNode held, SyntaxNode written, SemanticModel bound)
-        => Alike(Model.GetTypeInfo(held, Draft.Token).ConvertedType, bound.GetTypeInfo(written, Draft.Token).ConvertedType);
+    private bool Typed(SyntaxNode held, SyntaxNode written, SemanticModel bound) => Alike(Model.GetTypeInfo(held, Draft.Token).ConvertedType, bound.GetTypeInfo(written, Draft.Token).ConvertedType);
 
-    private static ExpressionSyntax? Expression(SyntaxNode node)
-        => node.DescendantNodesAndSelf().TakeWhile(held => held.Span == node.Span).OfType<ExpressionSyntax>().FirstOrDefault();
+    private static ExpressionSyntax? Expression(SyntaxNode node) => node.DescendantNodesAndSelf().TakeWhile(held => held.Span == node.Span).OfType<ExpressionSyntax>().FirstOrDefault();
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

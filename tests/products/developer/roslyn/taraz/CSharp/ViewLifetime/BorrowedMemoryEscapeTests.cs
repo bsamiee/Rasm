@@ -6,8 +6,9 @@ namespace Taraz.Tests.CSharp.ViewLifetime;
 
 public sealed class BorrowedMemoryEscapeTests : CodeFixVerifier<BorrowedMemoryEscapeRule, CSharpCodeFix, CSharpCodeFixTest<BorrowedMemoryEscapeRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task ReportsViewsReturnedFromUsingScopesAndThroughAliases() => VerifyAnalyzerAsync(
-        """
+    public Task ReportsViewsReturnedFromUsingScopesAndThroughAliases()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using System.Buffers;
 
@@ -51,8 +52,9 @@ public sealed class BorrowedMemoryEscapeTests : CodeFixVerifier<BorrowedMemoryEs
         """);
 
     [Fact]
-    public Task ReportsPooledSegmentsPastStreamDisposalAndAllowsOwnedCopies() => VerifyAnalyzerAsync(
-        """
+    public Task ReportsPooledSegmentsPastStreamDisposalAndAllowsOwnedCopies()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using System.Buffers;
         using Microsoft.IO;
@@ -76,8 +78,9 @@ public sealed class BorrowedMemoryEscapeTests : CodeFixVerifier<BorrowedMemoryEs
         """);
 
     [Fact]
-    public Task RejectsBothMemoryAndSpanBorrowedFromAToolkitOwner() => VerifyAnalyzerAsync(
-        """
+    public Task RejectsBothMemoryAndSpanBorrowedFromAToolkitOwner()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using CommunityToolkit.HighPerformance.Buffers;
 
@@ -95,8 +98,9 @@ public sealed class BorrowedMemoryEscapeTests : CodeFixVerifier<BorrowedMemoryEs
         """);
 
     [Fact]
-    public Task KeepsCopiesCallerOwnedViewsAndViewsConsumedBeforeDisposal() => VerifyAnalyzerAsync(
-        """
+    public Task KeepsCopiesCallerOwnedViewsAndViewsConsumedBeforeDisposal()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using System.Buffers;
 
@@ -149,8 +153,9 @@ public sealed class BorrowedMemoryEscapeTests : CodeFixVerifier<BorrowedMemoryEs
         """);
 
     [Fact]
-    public Task DisposingOneParameterDoesNotInvalidateTheOtherParametersSlice() => VerifyAnalyzerAsync(
-        """
+    public Task DisposingOneParameterDoesNotInvalidateTheOtherParametersSlice()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using System.Buffers;
 

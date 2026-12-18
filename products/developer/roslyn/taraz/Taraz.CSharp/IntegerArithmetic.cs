@@ -205,8 +205,7 @@ public sealed class WidenedProductRule() : CompilationStartAnalyzer(Descriptors.
                 _ when Among(type, runtime.Wide) => 127,
                 _ => 0,
             };
-        bool Scale(IOperation operand)
-            => operand is ISizeOfOperation || (operand is IInvocationOperation call && Among(call.TargetMethod, sizes));
+        bool Scale(IOperation operand) => operand is ISizeOfOperation || (operand is IInvocationOperation call && Among(call.TargetMethod, sizes));
         bool Product(IOperation input, IOperation factor, int held)
             => !Scale(input) && !Scale(factor) && factor.ConstantValue switch {
                 { HasValue: false } => Bits(input.Type) + Bits(factor.Type) > held,

@@ -6,8 +6,9 @@ namespace Taraz.Tests.CSharp.LanguageExt.OutcomeConversion;
 
 public sealed class OptionHandlerPassedTests : CodeFixVerifier<OptionHandlerRule, CSharpCodeFix, CSharpCodeFixTest<OptionHandlerRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task EliminatingAnIdentityHandlerPreservesWhenTheFallbackRuns() => VerifyCodeFixAsync(
-        """
+    public Task EliminatingAnIdentityHandlerPreservesWhenTheFallbackRuns()
+        => VerifyCodeFixAsync(
+            """
         using LanguageExt;
         using static LanguageExt.Prelude;
 
@@ -29,7 +30,7 @@ public sealed class OptionHandlerPassedTests : CodeFixVerifier<OptionHandlerRule
             internal static string Transformed(Option<string> value) => value.Match(Some: static held => held.Trim(), None: static () => "fallback");
         }
         """,
-        """
+            """
         using LanguageExt;
         using static LanguageExt.Prelude;
 

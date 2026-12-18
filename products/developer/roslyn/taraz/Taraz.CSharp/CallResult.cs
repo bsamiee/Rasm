@@ -35,8 +35,7 @@ public sealed class DroppedOutcomeRule() : CompilationStartAnalyzer(Descriptors.
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         ThinktectureSymbols generated = host.Table(static held => new ThinktectureSymbols(held));
         TestSymbols tests = host.Table(static held => new TestSymbols(held));
-        bool Outcome(IMethodSymbol method)
-            => method.ReturnType.SpecialType is SpecialType.System_Boolean || method.ReturnType.AllInterfaces.Any(face => Same(face, generated.ValidationError));
+        bool Outcome(IMethodSymbol method) => method.ReturnType.SpecialType is SpecialType.System_Boolean || method.ReturnType.AllInterfaces.Any(face => Same(face, generated.ValidationError));
         return [
             new AnalyzerAction.Operation(Drops.s_sites, (site, analysis) => {
                 if (Drops.At(site) is { TargetMethod: var method } call && Outcome(method)

@@ -6,8 +6,9 @@ namespace Taraz.Tests.CSharp.ClosedDispatch;
 
 public sealed class TypeParameterTestTests : CodeFixVerifier<TypeParameterTestRule, CSharpCodeFix, CSharpCodeFixTest<TypeParameterTestRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task OnlyConcreteDispatchOnATypeParameterNeedsAStaticVirtualMember() => VerifyAnalyzerAsync(
-        """
+    public Task OnlyConcreteDispatchOnATypeParameterNeedsAStaticVirtualMember()
+        => VerifyAnalyzerAsync(
+            """
         internal abstract record Stage;
 
         internal sealed record Dither(int Levels) : Stage;
@@ -28,8 +29,9 @@ public sealed class TypeParameterTestTests : CodeFixVerifier<TypeParameterTestRu
         """);
 
     [Fact]
-    public Task ATypeComparisonMustStillReferToTheOriginalTypeParameter() => VerifyAnalyzerAsync(
-        """
+    public Task ATypeComparisonMustStillReferToTheOriginalTypeParameter()
+        => VerifyAnalyzerAsync(
+            """
         using System;
 
         internal abstract record Stage;
@@ -57,8 +59,9 @@ public sealed class TypeParameterTestTests : CodeFixVerifier<TypeParameterTestRu
         """);
 
     [Fact]
-    public Task OnlyAnExternalOverrideCanRequireTheConcreteTypeTest() => VerifyAnalyzerAsync(
-        """
+    public Task OnlyAnExternalOverrideCanRequireTheConcreteTypeTest()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using System.Text.Json;
         using System.Text.Json.Serialization;

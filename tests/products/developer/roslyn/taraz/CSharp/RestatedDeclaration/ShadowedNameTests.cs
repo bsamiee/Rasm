@@ -7,8 +7,9 @@ namespace Taraz.Tests.CSharp.RestatedDeclaration;
 
 public sealed class ShadowedNameTests : CodeFixVerifier<ShadowedNameRule, CSharpCodeFix, CSharpCodeFixTest<ShadowedNameRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task ReportsAPackageNameAParameterLocalOrProjectTypeHides() => VerifyAnalyzerAsync(
-        """
+    public Task ReportsAPackageNameAParameterLocalOrProjectTypeHides()
+        => VerifyAnalyzerAsync(
+            """
         using System.Collections.Immutable;
         using LanguageExt;
         using static LanguageExt.Prelude;
@@ -26,13 +27,14 @@ public sealed class ShadowedNameTests : CodeFixVerifier<ShadowedNameRule, CSharp
             internal static {|#3:System.Collections.Immutable.ImmutableArray<int>|} TypeShadow => [];
         }
         """,
-        Diagnostic("TRZ3009").WithLocation(0).WithArguments("Prelude.unit", "int unit"),
-        Diagnostic("TRZ3009").WithLocation(1).WithArguments("Prelude.unit", "int unit"),
-        Diagnostic("TRZ3009").WithLocation(3).WithArguments("System.Collections.Immutable.ImmutableArray<int>", "ImmutableArray<T>"));
+            Diagnostic("TRZ3009").WithLocation(0).WithArguments("Prelude.unit", "int unit"),
+            Diagnostic("TRZ3009").WithLocation(1).WithArguments("Prelude.unit", "int unit"),
+            Diagnostic("TRZ3009").WithLocation(3).WithArguments("System.Collections.Immutable.ImmutableArray<int>", "ImmutableArray<T>"));
 
     [Fact]
-    public Task ReportsAnImportedNameAndAGlobalQualifierAProjectTypeHides() => VerifyAnalyzerAsync(
-        """
+    public Task ReportsAnImportedNameAndAGlobalQualifierAProjectTypeHides()
+        => VerifyAnalyzerAsync(
+            """
         using System;
 
         namespace Hidden {
@@ -51,12 +53,13 @@ public sealed class ShadowedNameTests : CodeFixVerifier<ShadowedNameRule, CSharp
             }
         }
         """,
-        Diagnostic("TRZ3009").WithLocation(0).WithArguments("System.DateTime", "DateTime"),
-        Diagnostic("TRZ3009").WithLocation(1).WithArguments("global::System", "System"));
+            Diagnostic("TRZ3009").WithLocation(0).WithArguments("System.DateTime", "DateTime"),
+            Diagnostic("TRZ3009").WithLocation(1).WithArguments("global::System", "System"));
 
     [Fact]
-    public Task KeepsReferencedTypesThatClashAndMembersNoImportReaches() => VerifyAnalyzerAsync(
-        """
+    public Task KeepsReferencedTypesThatClashAndMembersNoImportReaches()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using System.Drawing;
         using Eto.Drawing;
@@ -90,9 +93,10 @@ public sealed class ShadowedNameTests : CodeFixVerifier<ShadowedNameRule, CSharp
     }
 
     [Fact]
-    public Task OnlyTheImportInScopeAtTheQualifiedReadCanMakeANameAmbiguous() => new CSharpCodeFixTest<ShadowedNameRule, CSharpCodeFix> {
-        TestState = { Sources = {
-            ("/Imports.cs", """
+    public Task OnlyTheImportInScopeAtTheQualifiedReadCanMakeANameAmbiguous()
+        => new CSharpCodeFixTest<ShadowedNameRule, CSharpCodeFix> {
+            TestState = { Sources = {
+                ("/Imports.cs", """
             using System;
             using static System.Math;
 
@@ -100,11 +104,11 @@ public sealed class ShadowedNameTests : CodeFixVerifier<ShadowedNameRule, CSharp
                 internal static double Top(int PI) => {|TRZ3009:Math.PI|} + PI;
             }
             """),
-            ("/Plain.cs", """
+                ("/Plain.cs", """
             internal static partial class Bounds {
                 internal static double Bottom(int PI) => System.Math.PI - PI;
             }
             """),
-        }, },
-    }.RunAsync(TestContext.Current.CancellationToken);
+            }, },
+        }.RunAsync(TestContext.Current.CancellationToken);
 }

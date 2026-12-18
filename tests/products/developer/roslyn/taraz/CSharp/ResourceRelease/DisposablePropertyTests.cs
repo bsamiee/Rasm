@@ -6,8 +6,9 @@ namespace Taraz.Tests.CSharp.ResourceRelease;
 
 public sealed class DisposablePropertyTests : CodeFixVerifier<DisposablePropertyRule, CSharpCodeFix, CSharpCodeFixTest<DisposablePropertyRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task AGetterMustNotLeaveTheCallerOwningAFreshResource() => VerifyAnalyzerAsync(
-        """
+    public Task AGetterMustNotLeaveTheCallerOwningAFreshResource()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using System.IO;
         using System.Threading.Tasks;
@@ -40,8 +41,9 @@ public sealed class DisposablePropertyTests : CodeFixVerifier<DisposableProperty
         """);
 
     [Fact]
-    public Task ReturningThroughALocalTransfersOwnershipOnlyWhenTheGetterCreatesTheStream() => VerifyAnalyzerAsync(
-        """
+    public Task ReturningThroughALocalTransfersOwnershipOnlyWhenTheGetterCreatesTheStream()
+        => VerifyAnalyzerAsync(
+            """
         using System.IO;
 
         internal sealed class Archive(byte[] data) {

@@ -307,7 +307,7 @@ public sealed class IntermediateValueRule() : CompilationStartAnalyzer(Descripto
                     || (reference.Parent is IPropertyReferenceOperation property && property.Instance == reference && Same(property.Property, item)),
                 IPropertyReferenceOperation {
                     Instance: IParameterReferenceOperation reference,
-                    Arguments: [{ Value.ConstantValue: { HasValue: true, Value: int index } }]
+                    Arguments: [{ Value.ConstantValue: { HasValue: true, Value: int index } }],
                 } property
                     => Same(reference.Parameter, window) && Same(property.Property, item) && index >= 0 && index < size,
                 IBinaryOperation binary => binary.OperatorMethod is null,

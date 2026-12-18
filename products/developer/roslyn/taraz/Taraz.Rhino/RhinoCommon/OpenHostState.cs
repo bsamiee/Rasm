@@ -17,8 +17,7 @@ public sealed class OpenHostStateRule() : CompilationStartAnalyzer(Descriptors.O
 
         ImmutableHashSet<ISymbol> closings = [with(SymbolEqualityComparer.Default), .. sdk.Closes.Values];
 
-        static bool SameReceiver(DataFlow flow, IOperation? left, IOperation? right)
-            => flow.SameOrigin(left, right, static property => !IsInSource(property));
+        static bool SameReceiver(DataFlow flow, IOperation? left, IOperation? right) => flow.SameOrigin(left, right, static property => !IsInSource(property));
 
         static IOperation? Instance(IOperation held)
             => held switch {
@@ -39,8 +38,7 @@ public sealed class OpenHostStateRule() : CompilationStartAnalyzer(Descriptors.O
         bool Leaks(DataFlow flow, IOperation open, ISymbol close) {
             bool undo = open is IInvocationOperation record && Among(record.TargetMethod, sdk.UndoRecords);
             bool Serial(IOperation value) => flow.ReachingDefinitions(value) is [var source] && source.Syntax == open.Syntax;
-            bool Rejected(IOperation condition, bool outcome)
-                => DataFlow.UndoState(condition, outcome) is (var value, false) && Serial(value);
+            bool Rejected(IOperation condition, bool outcome) => DataFlow.UndoState(condition, outcome) is (var value, false) && Serial(value);
             bool Nested(IOperation held)
                 => open is IInvocationOperation start && held is IInvocationOperation next
                     && sdk.Closes.TryGetValue(Declaration(next.TargetMethod), out ISymbol? release) && Same(close, release)
@@ -85,7 +83,7 @@ public sealed class OpenHostStateRule() : CompilationStartAnalyzer(Descriptors.O
             bool Ends(IOperation step)
                 => Same(Target(step), close) && (SameReceiver(flow, Instance(found), Instance(step))
                     || Instance(step)?.DescendantsAndSelf().Any(static part => Variable(part) is IParameterSymbol {
-                        ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.AnonymousFunction }
+                        ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.AnonymousFunction },
                     }) is true);
         }
 
@@ -96,8 +94,7 @@ public sealed class OpenHostStateRule() : CompilationStartAnalyzer(Descriptors.O
             && Among(property.Property, sdk.DrawPipeline) && flow.ReachingDefinitions(receiver) is [IParameterReferenceOperation argument]
             && Same(argument.Parameter.ContainingSymbol, method);
 
-        static Diagnostic Missing(IOperation open, ISymbol member, ISymbol close)
-            => Diagnostic.Create(Descriptors.OpenHostState, open.Syntax.GetLocation(), Label(member), Label(close));
+        static Diagnostic Missing(IOperation open, ISymbol member, ISymbol close) => Diagnostic.Create(Descriptors.OpenHostState, open.Syntax.GetLocation(), Label(member), Label(close));
 
         static int Least(DataFlow flow, IOperation start, ImmutableArray<IInvocationOperation> pops, int limit) {
             bool Pops(IOperation held) => pops.Any(pop => pop.Syntax == held.Syntax);
@@ -133,8 +130,9 @@ public sealed class OpenHostStateRule() : CompilationStartAnalyzer(Descriptors.O
                select Missing(site, Target(open)!, close);
 
         IEnumerable<Diagnostic> Separated(DataFlow flow, ImmutableArray<IOperation> earlier, ImmutableArray<IOperation> later, bool masked) {
-            bool Scoped(IOperation step) => flow.ReachingDefinitions(step) is [IInvocationOperation use] && Among(use.TargetMethod, effects.Uses)
-                && use.TargetMethod.TypeArguments is [var resource] && Same(resource, effects.Unit);
+            bool Scoped(IOperation step)
+                => flow.ReachingDefinitions(step) is [IInvocationOperation use] && Among(use.TargetMethod, effects.Uses)
+                    && use.TargetMethod.TypeArguments is [var resource] && Same(resource, effects.Unit);
             return [
                 .. from opening in earlier.Select((step, index) => (Step: step, After: earlier.Length - index - 1))
                    from closing in later.Select((step, index) => (Step: step, Before: index))

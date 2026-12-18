@@ -40,8 +40,7 @@ public sealed class BlockedReleaseRule() : CompilationStartAnalyzer(Descriptors.
                 _ => null,
             };
 
-        IOperation? TaskSource(IOperation value)
-            => value is IInvocationOperation { Instance: { } task } call && Among(call.TargetMethod, sdk.Awaiters) ? task : null;
+        IOperation? TaskSource(IOperation value) => value is IInvocationOperation { Instance: { } task } call && Among(call.TargetMethod, sdk.Awaiters) ? task : null;
 
         bool Pending(DataFlow flow, IOperation wait, IOperation task)
             => flow.ReachingDefinitions(task, TaskSource) is { IsEmpty: false } posts

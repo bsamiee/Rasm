@@ -6,9 +6,10 @@ namespace Taraz.Tests.CSharp.ResourceRelease;
 
 public sealed class RetriedEffectTests : CodeFixVerifier<RetriedEffectRule, CSharpCodeFix, CSharpCodeFixTest<RetriedEffectRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task OnlyTheResourceThatEscapesTheRetriedFactoryCanLeakOnAConflict() => new CSharpCodeFixTest<RetriedEffectRule, CSharpCodeFix> {
-        TestState = { Sources = {
-            ("/Cache.cs", """
+    public Task OnlyTheResourceThatEscapesTheRetriedFactoryCanLeakOnAConflict()
+        => new CSharpCodeFixTest<RetriedEffectRule, CSharpCodeFix> {
+            TestState = { Sources = {
+                ("/Cache.cs", """
             using System.Collections.Concurrent;
             using System.IO;
 
@@ -20,7 +21,7 @@ public sealed class RetriedEffectTests : CodeFixVerifier<RetriedEffectRule, CSha
                     => entries.GetOrAdd(key, static _ => Factories.Size());
             }
             """),
-            ("/Factories.cs", """
+                ("/Factories.cs", """
             using System.IO;
 
             internal static class Factories {
@@ -33,12 +34,13 @@ public sealed class RetriedEffectTests : CodeFixVerifier<RetriedEffectRule, CSha
                 }
             }
             """),
-        }, },
-    }.RunAsync(TestContext.Current.CancellationToken);
+            }, },
+        }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
-    public Task FollowsStoredFactoriesAndDistinguishesSharedAliasesFromLocalParseResults() => VerifyAnalyzerAsync(
-        """
+    public Task FollowsStoredFactoriesAndDistinguishesSharedAliasesFromLocalParseResults()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using System.Collections.Concurrent;
         using System.Collections.Generic;
@@ -64,11 +66,12 @@ public sealed class RetriedEffectTests : CodeFixVerifier<RetriedEffectRule, CSha
             }
         }
         """,
-        Diagnostic("TRZ3123").WithLocation(0).WithArguments("ConcurrentDictionary.GetOrAdd", "alias.Add(value);"));
+            Diagnostic("TRZ3123").WithLocation(0).WithArguments("ConcurrentDictionary.GetOrAdd", "alias.Add(value);"));
 
     [Fact]
-    public Task SeparatesFactoryLocalDeconstructionFromWritesOutsideTheFactory() => VerifyAnalyzerAsync(
-        """
+    public Task SeparatesFactoryLocalDeconstructionFromWritesOutsideTheFactory()
+        => VerifyAnalyzerAsync(
+            """
         using System.Collections.Concurrent;
         using System.Linq;
 
@@ -97,8 +100,9 @@ public sealed class RetriedEffectTests : CodeFixVerifier<RetriedEffectRule, CSha
         """);
 
     [Fact]
-    public Task SeparatesLocalArraysAndOutArgumentsFromSharedOnes() => VerifyAnalyzerAsync(
-        """
+    public Task SeparatesLocalArraysAndOutArgumentsFromSharedOnes()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using System.Collections.Concurrent;
 
@@ -140,8 +144,9 @@ public sealed class RetriedEffectTests : CodeFixVerifier<RetriedEffectRule, CSha
         """);
 
     [Fact]
-    public Task SeparatesDeferredFactoriesAndConstructedMembersFromRepeatedEffects() => VerifyAnalyzerAsync(
-        """
+    public Task SeparatesDeferredFactoriesAndConstructedMembersFromRepeatedEffects()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using System.Collections.Concurrent;
         using System.IO;
@@ -208,8 +213,9 @@ public sealed class RetriedEffectTests : CodeFixVerifier<RetriedEffectRule, CSha
             """);
 
     [Fact]
-    public Task AFactoryCanReachAnAsyncResourceThroughAnInterfaceImplementation() => VerifyAnalyzerAsync(
-        """
+    public Task AFactoryCanReachAnAsyncResourceThroughAnInterfaceImplementation()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using System.Collections.Concurrent;
         using System.Threading.Tasks;

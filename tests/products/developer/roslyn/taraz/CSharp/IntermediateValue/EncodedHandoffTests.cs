@@ -118,8 +118,9 @@ public sealed class EncodedHandoffTests : CodeFixVerifier<IntermediateValueRule,
             Diagnostic("TRZ3055").WithLocation(7).WithArguments("SKPixmap.Encode", "copy the pixels between the rasters in place of `SKBitmap.Decode`"));
 
     [Fact]
-    public Task CopyingIntoThePngStreamReplacesItsContentsButCopyingOutLeavesThemIntact() => VerifyAnalyzerAsync(
-        """
+    public Task CopyingIntoThePngStreamReplacesItsContentsButCopyingOutLeavesThemIntact()
+        => VerifyAnalyzerAsync(
+            """
         using System.Drawing;
         using System.Drawing.Imaging;
         using System.IO;

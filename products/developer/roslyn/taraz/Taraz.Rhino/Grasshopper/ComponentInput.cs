@@ -226,8 +226,7 @@ public sealed class MismatchedAccessRule() : CompilationStartAnalyzer(Descriptor
                 IArrayTypeSymbol array => Closed(array.ElementType),
                 _ => false,
             };
-        static ITypeSymbol Value(ITypeSymbol type)
-            => type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T, TypeArguments: [var value] } ? value : type;
+        static ITypeSymbol Value(ITypeSymbol type) => type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T, TypeArguments: [var value] } ? value : type;
 
         return [
             Side(sdk.InputDeclarations, sdk.Reads, queries.FirstOrDefault()),

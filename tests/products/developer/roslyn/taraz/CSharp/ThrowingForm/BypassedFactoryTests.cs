@@ -6,8 +6,9 @@ namespace Taraz.Tests.CSharp.ThrowingForm;
 
 public sealed class BypassedFactoryTests : CodeFixVerifier<BypassedFactoryRule, CSharpCodeFix, CSharpCodeFixTest<BypassedFactoryRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task RequiresAFactoryThatTestsWhatTheConstructorTakes() => VerifyAnalyzerAsync(
-        """
+    public Task RequiresAFactoryThatTestsWhatTheConstructorTakes()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using LanguageExt;
         using LanguageExt.Common;

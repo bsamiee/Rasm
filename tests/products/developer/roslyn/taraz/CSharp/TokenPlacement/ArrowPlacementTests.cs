@@ -6,25 +6,26 @@ namespace Taraz.Tests.CSharp.TokenPlacement;
 
 public sealed class ArrowPlacementTests : CodeFixVerifier<ArrowPlacementRule, CSharpCodeFix, CSharpCodeFixTest<ArrowPlacementRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task SplittingAMultilineBodyShiftsItsContinuationByTheSameIndent() => new CSharpCodeFixTest<ArrowPlacementRule, CSharpCodeFix> {
-        TestCode = """
+    public Task SplittingAMultilineBodyShiftsItsContinuationByTheSameIndent()
+        => new CSharpCodeFixTest<ArrowPlacementRule, CSharpCodeFix> {
+            TestCode = """
                 internal static class Shapes {
                     internal static int Area(int width, int height) {|TRZ3050:=>|} width
                         * height;
                 }
                 """,
-        FixedCode = """
+            FixedCode = """
                 internal static class Shapes {
                     internal static int Area(int width, int height)
                         => width
                             * height;
                 }
                 """,
-        GlobalConfig = """
+            GlobalConfig = """
                 is_global = true
                 indent_size = 4
                 """,
-    }.RunAsync(TestContext.Current.CancellationToken);
+        }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
     public Task TheSemicolonCanOccupyTheLastColumnButCannotPassIt() {
@@ -74,21 +75,23 @@ public sealed class ArrowPlacementTests : CodeFixVerifier<ArrowPlacementRule, CS
     }
 
     [Fact]
-    public Task TheLastLineUsesTheFilesLineEndingAndConfiguredTabWidth() => new CSharpCodeFixTest<ArrowPlacementRule, CSharpCodeFix> {
-        GlobalConfig = """
+    public Task TheLastLineUsesTheFilesLineEndingAndConfiguredTabWidth()
+        => new CSharpCodeFixTest<ArrowPlacementRule, CSharpCodeFix> {
+            GlobalConfig = """
             is_global = true
             indent_style = space
             indent_size = tab
             tab_width = 2
             max_line_length = 36
             """,
-        TestCode = "internal static class Shapes {\r\n  internal static int Double(int value) {|TRZ3050:=>|} 2 * value; }",
-        FixedCode = "internal static class Shapes {\r\n  internal static int Double(int value)\r\n    => 2 * value; }",
-    }.RunAsync(TestContext.Current.CancellationToken);
+            TestCode = "internal static class Shapes {\r\n  internal static int Double(int value) {|TRZ3050:=>|} 2 * value; }",
+            FixedCode = "internal static class Shapes {\r\n  internal static int Double(int value)\r\n    => 2 * value; }",
+        }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
-    public Task WithoutAWidthOnlyMultilineDeclarationBodiesCanBeMisplaced() => VerifyAnalyzerAsync(
-        """
+    public Task WithoutAWidthOnlyMultilineDeclarationBodiesCanBeMisplaced()
+        => VerifyAnalyzerAsync(
+            """
         using System;
 
         internal static class Kept {

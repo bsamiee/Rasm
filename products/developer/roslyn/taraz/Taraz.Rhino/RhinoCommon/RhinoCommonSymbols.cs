@@ -191,21 +191,22 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
 
     internal ImmutableArray<ISymbol> Serials { get; } = host.Members("P:Rhino.RhinoDoc.RuntimeSerialNumber");
 
-    internal ImmutableDictionary<ISymbol, ImmutableArray<ISymbol>> DocumentOverloads => field ??= Pairs(
-        from active in host.Members(
-            "O:Rhino.RhinoApp.RunScript", "O:Rhino.RhinoApp.SetFocusToMainWindow",
-            "O:Rhino.UI.StatusBar.ShowProgressMeter", "O:Rhino.UI.StatusBar.UpdateProgressMeter", "O:Rhino.UI.StatusBar.HideProgressMeter",
-            "O:Rhino.UI.Panels.ClosePanel", "O:Rhino.UI.DrawingUtilities.CreateMeshPreviewImage",
-            "O:Rhino.Input.RhinoGet.GetPointOnMesh", "O:Rhino.Render.RenderContentType.NewContentFromTypeId").OfType<IMethodSymbol>()
-        from stated in active.ContainingType.GetMembers(active.Name).OfType<IMethodSymbol>()
-        where stated.Parameters.Length == active.Parameters.Length + 1 && stated.Parameters.Any(document =>
-            (document.Type.SpecialType is SpecialType.System_UInt32 || Same(document.Type, Document))
-            && stated.Arity == active.Arity && stated.IsStatic == active.IsStatic
-            && SymbolEqualityComparer.Default.Equals(stated.ReturnType, active.ReturnType)
-            && stated.Parameters.Where(parameter => parameter.Ordinal != document.Ordinal)
-                .Zip(active.Parameters, static (given, required) => given.RefKind == required.RefKind && SymbolEqualityComparer.Default.Equals(given.Type, required.Type))
-                .All(static matches => matches))
-        select ((ISymbol)active, (ISymbol)stated));
+    internal ImmutableDictionary<ISymbol, ImmutableArray<ISymbol>> DocumentOverloads
+        => field ??= Pairs(
+            from active in host.Members(
+                "O:Rhino.RhinoApp.RunScript", "O:Rhino.RhinoApp.SetFocusToMainWindow",
+                "O:Rhino.UI.StatusBar.ShowProgressMeter", "O:Rhino.UI.StatusBar.UpdateProgressMeter", "O:Rhino.UI.StatusBar.HideProgressMeter",
+                "O:Rhino.UI.Panels.ClosePanel", "O:Rhino.UI.DrawingUtilities.CreateMeshPreviewImage",
+                "O:Rhino.Input.RhinoGet.GetPointOnMesh", "O:Rhino.Render.RenderContentType.NewContentFromTypeId").OfType<IMethodSymbol>()
+            from stated in active.ContainingType.GetMembers(active.Name).OfType<IMethodSymbol>()
+            where stated.Parameters.Length == active.Parameters.Length + 1 && stated.Parameters.Any(document =>
+                (document.Type.SpecialType is SpecialType.System_UInt32 || Same(document.Type, Document))
+                && stated.Arity == active.Arity && stated.IsStatic == active.IsStatic
+                && SymbolEqualityComparer.Default.Equals(stated.ReturnType, active.ReturnType)
+                && stated.Parameters.Where(parameter => parameter.Ordinal != document.Ordinal)
+                    .Zip(active.Parameters, static (given, required) => given.RefKind == required.RefKind && SymbolEqualityComparer.Default.Equals(given.Type, required.Type))
+                    .All(static matches => matches))
+            select ((ISymbol)active, (ISymbol)stated));
 
     internal ImmutableArray<ISymbol> Headless { get; } = host.Members("O:Rhino.RhinoDoc.CreateHeadless", "O:Rhino.RhinoDoc.OpenHeadless");
 
@@ -311,8 +312,7 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
 
     internal ImmutableArray<ISymbol> Posts => field.IsDefault ? field = [.. Posting, .. host.Members("O:Eto.Forms.Application.AsyncInvoke")] : field;
 
-    internal ImmutableArray<ISymbol> Dispatchers
-        => field.IsDefault ? field = [.. Blocking, .. Posts, .. host.Members("O:Rhino.RhinoApp.InvokeOnUiThread")] : field;
+    internal ImmutableArray<ISymbol> Dispatchers => field.IsDefault ? field = [.. Blocking, .. Posts, .. host.Members("O:Rhino.RhinoApp.InvokeOnUiThread")] : field;
 
     internal ImmutableArray<ISymbol> Waits { get; } = host.Members(
         "O:System.Threading.Tasks.Task.Wait", "P:System.Threading.Tasks.Task`1.Result", "O:System.Runtime.CompilerServices.TaskAwaiter.GetResult",
@@ -526,8 +526,7 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
 
     internal ImmutableArray<ISymbol> LegacySweeper { get; } = host.Members("P:Rhino.Geometry.SweepTwoRail.UseLegacySweeper");
 
-    internal ImmutableArray<ISymbol> RailSweeps
-        => field.IsDefault ? field = [.. Sweeps.Where(sweep => LegacySweeper.Any(legacy => Same(legacy.ContainingType, sweep.ContainingType)))] : field;
+    internal ImmutableArray<ISymbol> RailSweeps => field.IsDefault ? field = [.. Sweeps.Where(sweep => LegacySweeper.Any(legacy => Same(legacy.ContainingType, sweep.ContainingType)))] : field;
 
     internal ImmutableArray<(ImmutableArray<ISymbol> Outputs, ImmutableArray<ISymbol> Requests)> Requested { get; } = [
         (host.Members("P:Rhino.Geometry.MeshSplitOptions.OpenCutEnds"), host.Members("P:Rhino.Geometry.MeshSplitOptions.RequestOpenCutEnds")),
@@ -567,8 +566,7 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
 
     internal bool Bound(ISymbol member) => EtoMember(member) || Among(member, ThreadBound);
 
-    internal bool InterfaceType(ITypeSymbol? type)
-        => type?.ContainingNamespace is { } space && Containers(host.Compilation.GetCompilationNamespace(space)).Any(held => Same(held, _interface));
+    internal bool InterfaceType(ITypeSymbol? type) => type?.ContainingNamespace is { } space && Containers(host.Compilation.GetCompilationNamespace(space)).Any(held => Same(held, _interface));
 
     private static ImmutableDictionary<ISymbol, ImmutableArray<ISymbol>> Pairs(IEnumerable<(ISymbol Key, ISymbol Value)> rows)
         => rows.GroupBy(static row => row.Key, static row => row.Value, SymbolEqualityComparer.Default)

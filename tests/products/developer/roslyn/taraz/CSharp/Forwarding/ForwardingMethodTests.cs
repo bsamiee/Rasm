@@ -6,8 +6,9 @@ namespace Taraz.Tests.CSharp.Forwarding;
 
 public sealed class ForwardingMethodTests : CodeFixVerifier<SingleReaderRule, CSharpCodeFix, CSharpCodeFixTest<SingleReaderRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task ReportsDirectCallsWhenEveryUseBindsTheSameOverload() => VerifyAnalyzerAsync(
-        """
+    public Task ReportsDirectCallsWhenEveryUseBindsTheSameOverload()
+        => VerifyAnalyzerAsync(
+            """
         using System;
 
         internal static class Source {
@@ -47,12 +48,13 @@ public sealed class ForwardingMethodTests : CodeFixVerifier<SingleReaderRule, CS
             internal static int Start(int seed) => Initialized.Shift(seed) + Initialized.Shift(seed + 1);
         }
         """,
-        Diagnostic("TRZ3023").WithLocation(0).WithArguments("Forward.Shift", "Source.Step"),
-        Diagnostic("TRZ3023").WithLocation(1).WithArguments("Forward.Identity", "Source.Same"));
+            Diagnostic("TRZ3023").WithLocation(0).WithArguments("Forward.Shift", "Source.Step"),
+            Diagnostic("TRZ3023").WithLocation(1).WithArguments("Forward.Identity", "Source.Same"));
 
     [Fact]
-    public Task KeepsCallsWhoseIdentityOrSpellingIsObserved() => VerifyAnalyzerAsync(
-        """
+    public Task KeepsCallsWhoseIdentityOrSpellingIsObserved()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using System.Linq.Expressions;
         using System.Runtime.CompilerServices;
@@ -78,11 +80,12 @@ public sealed class ForwardingMethodTests : CodeFixVerifier<SingleReaderRule, CS
             private static string Captured(this int value, [CallerArgumentExpression(nameof(value))] string text = "") => text;
         }
         """,
-        Diagnostic("TRZ3023").WithLocation(0).WithArguments("Forward.Explicit", "Source.Step"));
+            Diagnostic("TRZ3023").WithLocation(0).WithArguments("Forward.Explicit", "Source.Step"));
 
     [Fact]
-    public Task MutuallyRecursiveForwardersHaveNoDirectTarget() => VerifyAnalyzerAsync(
-        """
+    public Task MutuallyRecursiveForwardersHaveNoDirectTarget()
+        => VerifyAnalyzerAsync(
+            """
         internal static class Left {
             internal static int Step(int n) => Right.Step(n);
         }

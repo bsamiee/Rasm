@@ -7,10 +7,11 @@ namespace Taraz.Tests.CSharp.Mapperly.MappingDeclaration;
 
 public sealed class WrappedMappingResultTests : CodeFixVerifier<WrappedMappingResultRule, CSharpCodeFix, CSharpCodeFixTest<WrappedMappingResultRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task MapperDiscoveryAppliesToBothInputsAndResultsButExcludesIgnoredMethods() => new CSharpCodeFixTest<WrappedMappingResultRule, CSharpCodeFix> {
-        Generators = [typeof(MapperGenerator)],
-        TestCode =
-            """
+    public Task MapperDiscoveryAppliesToBothInputsAndResultsButExcludesIgnoredMethods()
+        => new CSharpCodeFixTest<WrappedMappingResultRule, CSharpCodeFix> {
+            Generators = [typeof(MapperGenerator)],
+            TestCode =
+                """
             using LanguageExt;
             using Riok.Mapperly.Abstractions;
 
@@ -49,5 +50,5 @@ public sealed class WrappedMappingResultTests : CodeFixVerifier<WrappedMappingRe
                 internal static int Count({|TRZ1302:Fin<int>|} input) => input.IfFail(0);
             }
             """,
-    }.RunAsync(TestContext.Current.CancellationToken);
+        }.RunAsync(TestContext.Current.CancellationToken);
 }

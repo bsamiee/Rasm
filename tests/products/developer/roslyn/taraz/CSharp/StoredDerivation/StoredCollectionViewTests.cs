@@ -34,9 +34,10 @@ public sealed class StoredCollectionViewTests : CodeFixVerifier<StoredCollection
             """);
 
     [Fact]
-    public Task AViewRetainsTheArrayThatAnotherPartOfTheTypeStillUses() => new CSharpCodeFixTest<StoredCollectionViewRule, CSharpCodeFix> {
-        TestState = { Sources = {
-            ("/Storage.cs", """
+    public Task AViewRetainsTheArrayThatAnotherPartOfTheTypeStillUses()
+        => new CSharpCodeFixTest<StoredCollectionViewRule, CSharpCodeFix> {
+            TestState = { Sources = {
+                ("/Storage.cs", """
             using System;
 
             internal sealed partial class Block(byte[] source, byte[] input) {
@@ -44,11 +45,11 @@ public sealed class StoredCollectionViewTests : CodeFixVerifier<StoredCollection
                 internal ReadOnlyMemory<byte> Independent { get; } = new ReadOnlyMemory<byte>(length: 1, start: 0, array: input);
             }
             """),
-            ("/Writes.cs", """
+                ("/Writes.cs", """
             internal sealed partial class Block {
                 internal void Replace(byte[] next) => source = next;
             }
             """),
-        }, },
-    }.RunAsync(TestContext.Current.CancellationToken);
+            }, },
+        }.RunAsync(TestContext.Current.CancellationToken);
 }

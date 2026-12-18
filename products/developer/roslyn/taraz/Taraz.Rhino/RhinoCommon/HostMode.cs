@@ -190,8 +190,9 @@ public sealed class HostModeRule() : CompilationStartAnalyzer(Descriptors.MainTh
         }
 
         ISymbol? Partial(DataFlow flow, IInvocationOperation call) {
-            bool Covered(ISymbol mode) => flow.Guarded(call, (condition, outcome) => !outcome && Target(Stripped(condition)) is { } test
-                && (Same(test, mode) || Among(test, sdk.Unattended)));
+            bool Covered(ISymbol mode)
+                => flow.Guarded(call, (condition, outcome) => !outcome && Target(Stripped(condition)) is { } test
+                    && (Same(test, mode) || Among(test, sdk.Unattended)));
             return sdk.PartlyUnattended is [_, _] && sdk.PartlyUnattended.Where(Covered).ToImmutableArray() is [var only] ? only : null;
         }
 

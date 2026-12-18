@@ -186,8 +186,7 @@ public sealed class CatchAllArmRule() : CompilationStartAnalyzer(Descriptors.Cov
         ];
     }
 
-    private static ITypeSymbol? Unwrapped(ITypeSymbol? type)
-        => type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T, TypeArguments: [var held] } ? held : type;
+    private static ITypeSymbol? Unwrapped(ITypeSymbol? type) => type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T, TypeArguments: [var held] } ? held : type;
 
     // --- [PATTERNS]
 
@@ -290,8 +289,7 @@ public sealed class CatchAllArmRule() : CompilationStartAnalyzer(Descriptors.Cov
             _ => null,
         };
 
-    private static bool Retests(IOperation condition, IOperation opened)
-        => Opened(condition) is ( { } held, _) && Same(held.Type, opened.Type) && SameValue(held, opened);
+    private static bool Retests(IOperation condition, IOperation opened) => Opened(condition) is ( { } held, _) && Same(held.Type, opened.Type) && SameValue(held, opened);
 
     private static IOperation? Successor(IConditionalOperation link) => link.WhenFalse ?? (Exits(link.WhenTrue) ? Sibling(link, offset: 1) : null);
 

@@ -6,8 +6,9 @@ namespace Taraz.Tests.CSharp.Forwarding;
 
 public sealed class SingleReaderTests : CodeFixVerifier<SingleReaderRule, CSharpCodeFix, CSharpCodeFixTest<SingleReaderRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task FoldsMembersReadOnceWithTheirArgumentsInPlaceOfTheirParameters() => VerifyCodeFixAsync(
-        """
+    public Task FoldsMembersReadOnceWithTheirArgumentsInPlaceOfTheirParameters()
+        => VerifyCodeFixAsync(
+            """
         using System;
         using System.Linq;
 
@@ -52,15 +53,15 @@ public sealed class SingleReaderTests : CodeFixVerifier<SingleReaderRule, CSharp
             private static int {|#4:Halved|}(int value) => value / 2;
         }
         """,
-        [
-            Diagnostic("TRZ3001").WithLocation(0).WithArguments("Area", "Size"),
-            Diagnostic("TRZ3001").WithLocation(1).WithArguments("Doubled", "Called"),
-            Diagnostic("TRZ3001").WithLocation(2).WithArguments("Difference", "Reordered"),
-            Diagnostic("TRZ3001").WithLocation(3).WithArguments("Raised", "Underscored"),
-            Diagnostic("TRZ3001").WithLocation(4).WithArguments("Halved", "Renamed"),
-            Diagnostic("TRZ3001").WithLocation(5).WithArguments("Moved", "Grouped"),
-        ],
-        """
+            [
+                Diagnostic("TRZ3001").WithLocation(0).WithArguments("Area", "Size"),
+                Diagnostic("TRZ3001").WithLocation(1).WithArguments("Doubled", "Called"),
+                Diagnostic("TRZ3001").WithLocation(2).WithArguments("Difference", "Reordered"),
+                Diagnostic("TRZ3001").WithLocation(3).WithArguments("Raised", "Underscored"),
+                Diagnostic("TRZ3001").WithLocation(4).WithArguments("Halved", "Renamed"),
+                Diagnostic("TRZ3001").WithLocation(5).WithArguments("Moved", "Grouped"),
+            ],
+            """
         using System;
         using System.Linq;
 
@@ -95,8 +96,9 @@ public sealed class SingleReaderTests : CodeFixVerifier<SingleReaderRule, CSharp
         """);
 
     [Fact]
-    public Task KeepsConstantsNamingTheirLiteralsReadOnce() => VerifyAnalyzerAsync(
-        """
+    public Task KeepsConstantsNamingTheirLiteralsReadOnce()
+        => VerifyAnalyzerAsync(
+            """
         internal static class NamedConstants {
             internal static int Run() => Attempt(Retries) + Attempt(DefaultWidth) + Attempt(Flags) + (int)Scale;
 
@@ -122,8 +124,9 @@ public sealed class SingleReaderTests : CodeFixVerifier<SingleReaderRule, CSharp
         """);
 
     [Fact]
-    public Task FoldsTwoAdjacentFieldsAfterTheOpeningBraceAloneOrTogether() => VerifyCodeFixAsync(
-        """
+    public Task FoldsTwoAdjacentFieldsAfterTheOpeningBraceAloneOrTogether()
+        => VerifyCodeFixAsync(
+            """
         using System;
 
         internal static class Joined {
@@ -134,11 +137,11 @@ public sealed class SingleReaderTests : CodeFixVerifier<SingleReaderRule, CSharp
             internal static string Read() => s_first.Name + s_second.Name;
         }
         """,
-        [
-            Diagnostic("TRZ3001").WithLocation(0).WithArguments("s_first", "Read"),
-            Diagnostic("TRZ3001").WithLocation(1).WithArguments("s_second", "Read"),
-        ],
-        """
+            [
+                Diagnostic("TRZ3001").WithLocation(0).WithArguments("s_first", "Read"),
+                Diagnostic("TRZ3001").WithLocation(1).WithArguments("s_second", "Read"),
+            ],
+            """
         using System;
 
         internal static class Joined {
@@ -147,8 +150,9 @@ public sealed class SingleReaderTests : CodeFixVerifier<SingleReaderRule, CSharp
         """);
 
     [Fact]
-    public Task FoldsGenericAndNestedReadsButNotStructInstanceNamedOrUnsafeMembers() => VerifyAnalyzerAsync(
-        """
+    public Task FoldsGenericAndNestedReadsButNotStructInstanceNamedOrUnsafeMembers()
+        => VerifyAnalyzerAsync(
+            """
         internal readonly struct Grid(int width) {
             internal int Shifted(int row) {
                 int offset = Offset(row);
@@ -194,12 +198,13 @@ public sealed class SingleReaderTests : CodeFixVerifier<SingleReaderRule, CSharp
             private static unsafe int Pointed(nint address) => *(int*)address;
         }
         """,
-        Diagnostic("TRZ3001").WithLocation(0).WithArguments("First", "Copied"),
-        Diagnostic("TRZ3001").WithLocation(1).WithArguments("Outer", "Read"));
+            Diagnostic("TRZ3001").WithLocation(0).WithArguments("First", "Copied"),
+            Diagnostic("TRZ3001").WithLocation(1).WithArguments("Outer", "Read"));
 
     [Fact]
-    public Task KeepsAMemberTakingTheAddressOfAParameterItsReaderWouldCapture() => VerifyAnalyzerAsync(
-        """
+    public Task KeepsAMemberTakingTheAddressOfAParameterItsReaderWouldCapture()
+        => VerifyAnalyzerAsync(
+            """
         using System;
 
         internal static unsafe class Addresses {
@@ -210,8 +215,9 @@ public sealed class SingleReaderTests : CodeFixVerifier<SingleReaderRule, CSharp
         """);
 
     [Fact]
-    public Task KeepsFoldsPastThreeLevelsOrNeedingACastParenthesesOrTypeArguments() => VerifyAnalyzerAsync(
-        """
+    public Task KeepsFoldsPastThreeLevelsOrNeedingACastParenthesesOrTypeArguments()
+        => VerifyAnalyzerAsync(
+            """
         using System.Linq;
 
         internal static class Budgets {
@@ -241,8 +247,9 @@ public sealed class SingleReaderTests : CodeFixVerifier<SingleReaderRule, CSharp
         """);
 
     [Fact]
-    public Task FoldsAnInstanceMemberReadThroughAnotherInstanceOntoThatInstance() => VerifyCodeFixAsync(
-        """
+    public Task FoldsAnInstanceMemberReadThroughAnotherInstanceOntoThatInstance()
+        => VerifyCodeFixAsync(
+            """
         internal sealed class Scaled(int width) {
             private readonly int _width = width;
 
@@ -253,8 +260,8 @@ public sealed class SingleReaderTests : CodeFixVerifier<SingleReaderRule, CSharp
             private int {|#0:Doubled|}() => _width * 2;
         }
         """,
-        [Diagnostic("TRZ3001").WithLocation(0).WithArguments("Doubled", "Compare")],
-        """
+            [Diagnostic("TRZ3001").WithLocation(0).WithArguments("Doubled", "Compare")],
+            """
         internal sealed class Scaled(int width) {
             private readonly int _width = width;
 
@@ -265,24 +272,26 @@ public sealed class SingleReaderTests : CodeFixVerifier<SingleReaderRule, CSharp
         """);
 
     [Fact]
-    public Task FoldsAGenericMemberWithTheTypeArgumentsOfItsRead() => VerifyCodeFixAsync(
-        """
+    public Task FoldsAGenericMemberWithTheTypeArgumentsOfItsRead()
+        => VerifyCodeFixAsync(
+            """
         internal static class Budgets {
             internal static string Typed() => Described<int>();
 
             private static string {|#0:Described|}<T>() => typeof(T).Name;
         }
         """,
-        [Diagnostic("TRZ3001").WithLocation(0).WithArguments("Described", "Typed")],
-        """
+            [Diagnostic("TRZ3001").WithLocation(0).WithArguments("Described", "Typed")],
+            """
         internal static class Budgets {
             internal static string Typed() => typeof(int).Name;
         }
         """);
 
     [Fact]
-    public Task KeepsMembersWhoseBodyWouldReadDifferentlyAtTheReader() => VerifyAnalyzerAsync(
-        """
+    public Task KeepsMembersWhoseBodyWouldReadDifferentlyAtTheReader()
+        => VerifyAnalyzerAsync(
+            """
         using System;
 
         internal static class Substituted {
@@ -324,8 +333,9 @@ public sealed class SingleReaderTests : CodeFixVerifier<SingleReaderRule, CSharp
         """);
 
     [Fact]
-    public Task KeepsCallerInformationOverflowContextAndValueCopies() => VerifyAnalyzerAsync(
-        """
+    public Task KeepsCallerInformationOverflowContextAndValueCopies()
+        => VerifyAnalyzerAsync(
+            """
         using System.Runtime.CompilerServices;
 
         internal struct Cell {
@@ -367,8 +377,9 @@ public sealed class SingleReaderTests : CodeFixVerifier<SingleReaderRule, CSharp
         """);
 
     [Fact]
-    public Task KeepsMembershipCallsRepresentableInAnExpressionTree() => VerifyAnalyzerAsync(
-        """
+    public Task KeepsMembershipCallsRepresentableInAnExpressionTree()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using System.Linq;
         using System.Linq.Expressions;
@@ -381,8 +392,9 @@ public sealed class SingleReaderTests : CodeFixVerifier<SingleReaderRule, CSharp
         """);
 
     [Fact]
-    public Task RewritesASetReadOnceToAPatternWithTheSameMembershipButNotASetWithAComparerOwnContainsOrWiderElement() => VerifyCodeFixAsync(
-        """
+    public Task RewritesASetReadOnceToAPatternWithTheSameMembershipButNotASetWithAComparerOwnContainsOrWiderElement()
+        => VerifyCodeFixAsync(
+            """
         using System;
         using System.Collections.Frozen;
         using System.Collections.Generic;
@@ -433,12 +445,12 @@ public sealed class SingleReaderTests : CodeFixVerifier<SingleReaderRule, CSharp
             }
         }
         """,
-        [
-            Diagnostic("TRZ3001").WithLocation(0).WithArguments("Known", "Unsupported"),
-            Diagnostic("TRZ3001").WithLocation(1).WithArguments("Separators", "Split"),
-            Diagnostic("TRZ3001").WithLocation(2).WithArguments("Kinds", "Kind"),
-        ],
-        """
+            [
+                Diagnostic("TRZ3001").WithLocation(0).WithArguments("Known", "Unsupported"),
+                Diagnostic("TRZ3001").WithLocation(1).WithArguments("Separators", "Split"),
+                Diagnostic("TRZ3001").WithLocation(2).WithArguments("Kinds", "Kind"),
+            ],
+            """
         using System;
         using System.Collections.Frozen;
         using System.Collections.Generic;
@@ -517,8 +529,9 @@ public sealed class SingleReaderTests : CodeFixVerifier<SingleReaderRule, CSharp
             """);
 
     [Fact]
-    public Task FoldsAChainOfSingleReaderMembersDownToItsNamedConstant() => VerifyCodeFixAsync(
-        """
+    public Task FoldsAChainOfSingleReaderMembersDownToItsNamedConstant()
+        => VerifyCodeFixAsync(
+            """
         internal static class Sample {
             internal static int Value => ReadRead();
 
@@ -531,7 +544,7 @@ public sealed class SingleReaderTests : CodeFixVerifier<SingleReaderRule, CSharp
             private static int {|TRZ3001:ReadReadRead|}() => ReadValue;
         }
         """,
-        """
+            """
         internal static class Sample {
             internal static int Value => ReadValue;
 
@@ -540,71 +553,73 @@ public sealed class SingleReaderTests : CodeFixVerifier<SingleReaderRule, CSharp
         """);
 
     [Fact]
-    public Task FixAllRespectsDocumentProjectAndSolutionBoundaries() => new CSharpCodeFixTest<SingleReaderRule, CSharpCodeFix> {
-        NumberOfFixAllInDocumentIterations = 3,
-        NumberOfFixAllInProjectIterations = 2,
-        NumberOfFixAllIterations = 1,
-        TestState = {
-            Sources = {
-                ("/First.cs", """
+    public Task FixAllRespectsDocumentProjectAndSolutionBoundaries()
+        => new CSharpCodeFixTest<SingleReaderRule, CSharpCodeFix> {
+            NumberOfFixAllInDocumentIterations = 3,
+            NumberOfFixAllInProjectIterations = 2,
+            NumberOfFixAllIterations = 1,
+            TestState = {
+                Sources = {
+                    ("/First.cs", """
                 internal static class First {
                     internal static int Value => Read(1);
 
                     private static int {|TRZ3001:Read|}(int read) => read;
                 }
                 """),
-                ("/Second.cs", """
+                    ("/Second.cs", """
                 internal static class Second {
                     internal static int Value => Read(2);
 
                     private static int {|TRZ3001:Read|}(int read) => read + 1;
                 }
                 """),
-            },
-            AdditionalProjects = {
-                ["Other"] = {
-                    Sources = {
-                        ("/Other/First.cs", """
+                },
+                AdditionalProjects = {
+                    ["Other"] = {
+                        Sources = {
+                            ("/Other/First.cs", """
                         internal static class First {
                             internal static int Value => Read(3);
 
                             private static int {|TRZ3001:Read|}(int read) => read * 2;
                         }
                         """),
+                        },
                     },
                 },
             },
-        },
-        FixedState = {
-            Sources = {
-                ("/First.cs", """
+            FixedState = {
+                Sources = {
+                    ("/First.cs", """
                 internal static class First {
                     internal static int Value => 1;
                 }
                 """),
-                ("/Second.cs", """
+                    ("/Second.cs", """
                 internal static class Second {
                     internal static int Value => 2 + 1;
                 }
                 """),
-            },
-            AdditionalProjects = {
-                ["Other"] = {
-                    Sources = {
-                        ("/Other/First.cs", """
+                },
+                AdditionalProjects = {
+                    ["Other"] = {
+                        Sources = {
+                            ("/Other/First.cs", """
                         internal static class First {
                             internal static int Value => 3 * 2;
                         }
                         """),
+                        },
                     },
                 },
             },
-        },
-    }.RunAsync(TestContext.Current.CancellationToken);
+        }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
-    public Task KeepsAMethodWhoseLambdaWouldNestInsideTheLambdaOfAnOverloadedGenericCall() => VerifyAnalyzerAsync(
-        """
+    public Task KeepsAMethodWhoseLambdaWouldNestInsideTheLambdaOfAnOverloadedGenericCall()
+        => VerifyAnalyzerAsync(
+            """
         using System.Collections.Generic;
         using System.Linq;
 
@@ -616,8 +631,9 @@ public sealed class SingleReaderTests : CodeFixVerifier<SingleReaderRule, CSharp
         """);
 
     [Fact]
-    public Task AUserConversionInAStaticFieldMustNotRunAgainAtEveryRead() => VerifyAnalyzerAsync(
-        """
+    public Task AUserConversionInAStaticFieldMustNotRunAgainAtEveryRead()
+        => VerifyAnalyzerAsync(
+            """
         internal readonly record struct Ticket(int Id) {
             private static int issued;
 

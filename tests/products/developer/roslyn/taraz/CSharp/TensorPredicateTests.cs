@@ -7,8 +7,9 @@ namespace Taraz.Tests.CSharp;
 
 public sealed class TensorPredicateTests : CodeFixVerifier<TensorPredicateRule, CSharpCodeFix, CSharpCodeFixTest<TensorPredicateRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task AllMustStillAcceptAnEmptySpanAfterTheCopyIsRemoved() => VerifyAnalyzerAsync(
-        """
+    public Task AllMustStillAcceptAnEmptySpanAfterTheCopyIsRemoved()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using System.Linq;
         using static LanguageExt.Prelude;
@@ -35,13 +36,14 @@ public sealed class TensorPredicateTests : CodeFixVerifier<TensorPredicateRule, 
                 => new[] { value, -0f }.{|TRZ3032:Any(float.IsNegative)|};
         }
         """,
-        Diagnostic("TRZ3032").WithLocation(0).WithArguments(nameof(TensorPrimitives.IsFiniteAll), ""),
-        Diagnostic("TRZ3032").WithLocation(1).WithArguments(nameof(TensorPrimitives.IsFiniteAll), " and accept an empty span"),
-        Diagnostic("TRZ3032").WithLocation(2).WithArguments(nameof(TensorPrimitives.IsFiniteAll), " and accept an empty span"));
+            Diagnostic("TRZ3032").WithLocation(0).WithArguments(nameof(TensorPrimitives.IsFiniteAll), ""),
+            Diagnostic("TRZ3032").WithLocation(1).WithArguments(nameof(TensorPrimitives.IsFiniteAll), " and accept an empty span"),
+            Diagnostic("TRZ3032").WithLocation(2).WithArguments(nameof(TensorPrimitives.IsFiniteAll), " and accept an empty span"));
 
     [Fact]
-    public Task PreservesNullThrowingPredicatesDeferredSourcesAndQuotedCode() => VerifyAnalyzerAsync(
-        """
+    public Task PreservesNullThrowingPredicatesDeferredSourcesAndQuotedCode()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using System.Linq;
         using System.Linq.Expressions;

@@ -26,16 +26,17 @@ public sealed class ScriptedMemberRule() : CompilationStartAnalyzer(Descriptors.
                 row.Value.All(static member => member is IMethodSymbol { Parameters.IsEmpty: false })), sdk.ScriptedCommands.KeyComparer);
         int length = commands.Keys.Select(static name => name.Count(char.IsWhiteSpace) + 1).DefaultIfEmpty().Max();
 
-        (string? Name, string? Target) Whole(ImmutableArray<string> tokens) => (
-            from count in Enumerable.Range(1, Math.Min(length, tokens.Length)).Reverse()
-            let name = string.Join(" ", tokens.Take(count).Select(static word => word.TrimStart(s_prefixes)))
-            where commands.ContainsKey(name)
-            let command = commands[name]
-            let rest = tokens.RemoveRange(0, count)
-            where (!command.Prompts || tokens[0].TrimStart('_', '\'') is ['-', ..])
-                && (!command.Reads || (rest is [var file, ..] && Names(file)))
-                && rest.Skip(command.Reads ? 1 : 0).All(static word => string.Equals(word.TrimStart(s_prefixes), "Enter", StringComparison.OrdinalIgnoreCase))
-            select (name, command.Target)).FirstOrDefault();
+        (string? Name, string? Target) Whole(ImmutableArray<string> tokens)
+            => (
+                from count in Enumerable.Range(1, Math.Min(length, tokens.Length)).Reverse()
+                let name = string.Join(" ", tokens.Take(count).Select(static word => word.TrimStart(s_prefixes)))
+                where commands.ContainsKey(name)
+                let command = commands[name]
+                let rest = tokens.RemoveRange(0, count)
+                where (!command.Prompts || tokens[0].TrimStart('_', '\'') is ['-', ..])
+                    && (!command.Reads || (rest is [var file, ..] && Names(file)))
+                    && rest.Skip(command.Reads ? 1 : 0).All(static word => string.Equals(word.TrimStart(s_prefixes), "Enter", StringComparison.OrdinalIgnoreCase))
+                select (name, command.Target)).FirstOrDefault();
 
         return commands.IsEmpty ? [] : [
             new AnalyzerAction.MemberReference(sdk.Scripts, (found, analysis) => {
@@ -51,8 +52,7 @@ public sealed class ScriptedMemberRule() : CompilationStartAnalyzer(Descriptors.
         ];
     }
 
-    private static bool Names(string word)
-        => word is ['"', _, .., '"'] || (word.Contains('.') && !word.Contains(Unknown) && word[0] is not ('_' or '-'));
+    private static bool Names(string word) => word is ['"', _, .., '"'] || (word.Contains('.') && !word.Contains(Unknown) && word[0] is not ('_' or '-'));
 
     private static IEnumerable<string> Pieces(IOperation script)
         => Stripped(script) switch {

@@ -66,12 +66,13 @@ public sealed class UnstoredObjectTests : CodeFixVerifier<UnstoredObjectRule, Rh
         }
         """);
 
-    public static TheoryData<string, string> BrokenRoundTrips => new() {
-        { "", "base.Store(writer);" },
-        { "internal Offset(IReader reader) : base(Nomen.Empty) { }", "base.Store(writer);" },
-        { "internal Offset(IReader reader) : base(reader) { }", "base.Store(Other);" },
-        { "internal Offset(IReader reader) : base(reader) { }", "if (Save) base.Store(writer);" },
-    };
+    public static TheoryData<string, string> BrokenRoundTrips
+        => new() {
+            { "", "base.Store(writer);" },
+            { "internal Offset(IReader reader) : base(Nomen.Empty) { }", "base.Store(writer);" },
+            { "internal Offset(IReader reader) : base(reader) { }", "base.Store(Other);" },
+            { "internal Offset(IReader reader) : base(reader) { }", "if (Save) base.Store(writer);" },
+        };
 
     [Theory]
     [MemberData(nameof(BrokenRoundTrips))]

@@ -105,8 +105,7 @@ public sealed class TypeNameTextRule() : CompilationStartAnalyzer(Descriptors.Ty
             => Inside<IThrowOperation>(value)
             || Ancestor<IArgumentOperation>(value, argument => argument.Parent is IInvocationOperation call && Among(call.TargetMethod, Failures)) is not null;
 
-        private static bool Backed(ISymbol stored, INamedTypeSymbol made)
-            => stored is IFieldSymbol || made.GetMembers().OfType<IFieldSymbol>().Any(field => Same(field.AssociatedSymbol, stored));
+        private static bool Backed(ISymbol stored, INamedTypeSymbol made) => stored is IFieldSymbol || made.GetMembers().OfType<IFieldSymbol>().Any(field => Same(field.AssociatedSymbol, stored));
 
         private static ImmutableArray<ISymbol> Spelled(INamedTypeSymbol? type)
             => [
@@ -159,8 +158,7 @@ public sealed class MissingAccessorTargetRule() : CompilationStartAnalyzer(Descr
         ImmutableArray<(IFieldSymbol? Kind, string Shown)> kinds = [
             (made, "constructor"), (method, "instance method"), (shared, "static method"), (field, "instance field"), (global, "static field"),
         ];
-        bool Omits(INamedTypeSymbol type)
-            => !IsInSource(type) && Marked(type.ContainingAssembly, host.Whole.GetTypeByMetadataName(typeof(ReferenceAssemblyAttribute).FullName)) is not null;
+        bool Omits(INamedTypeSymbol type) => !IsInSource(type) && Marked(type.ContainingAssembly, host.Whole.GetTypeByMetadataName(typeof(ReferenceAssemblyAttribute).FullName)) is not null;
         INamedTypeSymbol? Spelled(string name)
             => name.Split([','], count: 2) is [var type, var assembly] && !type.Contains('[')
                 && AssemblyIdentity.TryParseDisplayName(assembly.Trim(), out AssemblyIdentity? identity)
@@ -168,8 +166,7 @@ public sealed class MissingAccessorTargetRule() : CompilationStartAnalyzer(Descr
                     => string.Equals(held.Identity.Name, identity.Name, StringComparison.OrdinalIgnoreCase)) is { } owner
                     ? owner.GetTypeByMetadataName(type.Trim())
                     : null;
-        string? Stated(ImmutableArray<AttributeData> marks)
-            => marks.FirstOrDefault(mark => Same(mark.AttributeClass, stated))?.ConstructorArguments is [{ Value: string name }] ? name : null;
+        string? Stated(ImmutableArray<AttributeData> marks) => marks.FirstOrDefault(mark => Same(mark.AttributeClass, stated))?.ConstructorArguments is [{ Value: string name }] ? name : null;
         INamedTypeSymbol? Target(ITypeSymbol type, ImmutableArray<AttributeData> marks)
             => Stated(marks) is { } name ? Spelled(name)
                 : type is INamedTypeSymbol { TypeKind: not TypeKind.Error } local && IsInSource(local) ? local

@@ -26,16 +26,17 @@ internal sealed class Mutations(CompilationStart host, LanguageExtSymbols packag
     ];
     private static readonly ImmutableArray<string> s_answered = ["Swap", "Commute", "Dequeue", "FindOr"];
     private readonly ConcurrentDictionary<ISymbol, bool> _mutates = new(SymbolEqualityComparer.Default);
-    private ImmutableHashSet<ISymbol> Observations => field ??= [
-        with(SymbolEqualityComparer.Default),
-        .. package.Atoms.SelectMany(static owner => owner.GetMembers()).Where(member => !Writes.Contains(member) && member switch {
-            IPropertySymbol { IsStatic: false } => true,
-            IMethodSymbol { MethodKind: MethodKind.Ordinary, IsStatic: false, IsOverride: false } method => !Same(method.ReturnType, package.Unit),
-            IMethodSymbol { MethodKind: MethodKind.Conversion, Parameters: [{ Type: var source }] } => Same(source, member.ContainingType),
-            _ => false,
-        }),
-        .. host.Members("O:LanguageExt.Prelude.valueIO", "O:LanguageExt.AtomSeqExtensions.HeadOrInvalid", "O:LanguageExt.AtomSeqExtensions.LastOrInvalid"),
-    ];
+    private ImmutableHashSet<ISymbol> Observations
+        => field ??= [
+            with(SymbolEqualityComparer.Default),
+            .. package.Atoms.SelectMany(static owner => owner.GetMembers()).Where(member => !Writes.Contains(member) && member switch {
+                IPropertySymbol { IsStatic: false } => true,
+                IMethodSymbol { MethodKind: MethodKind.Ordinary, IsStatic: false, IsOverride: false } method => !Same(method.ReturnType, package.Unit),
+                IMethodSymbol { MethodKind: MethodKind.Conversion, Parameters: [{ Type: var source }] } => Same(source, member.ContainingType),
+                _ => false,
+            }),
+            .. host.Members("O:LanguageExt.Prelude.valueIO", "O:LanguageExt.AtomSeqExtensions.HeadOrInvalid", "O:LanguageExt.AtomSeqExtensions.LastOrInvalid"),
+        ];
     private readonly ImmutableHashSet<ISymbol> _suspended = [with(SymbolEqualityComparer.Default), .. package.Lifts, .. package.Transactions];
     private readonly ImmutableHashSet<ISymbol> _mutators = [
         with(SymbolEqualityComparer.Default),
@@ -72,8 +73,7 @@ internal sealed class Mutations(CompilationStart host, LanguageExtSymbols packag
             "O:LanguageExt.Prelude.swap", "O:LanguageExt.Prelude.swapIO", "O:LanguageExt.Prelude.commute", "O:LanguageExt.Prelude.commuteIO", "O:LanguageExt.Prelude.writeIO"),
     ];
 
-    internal bool Mutates(ISymbol member)
-        => _mutates.GetOrAdd(Declaration(member), held => Changes(held) || Fulfilled(held).Skip(1).Any(member => Changes(Declaration(member))));
+    internal bool Mutates(ISymbol member) => _mutates.GetOrAdd(Declaration(member), held => Changes(held) || Fulfilled(held).Skip(1).Any(member => Changes(Declaration(member))));
 
     internal IOperation? Mutated(IInvocationOperation call) => Writes.Contains(Declaration(call.TargetMethod)) ? Receiver(call) : null;
 
@@ -136,16 +136,16 @@ internal sealed class RuntimeSymbols(CompilationStart host) {
                 or IDefaultValueOperation or IParenthesizedOperation or ITupleOperation or IConditionalOperation or ICoalesceOperation => true,
             IConversionOperation {
                 OperatorMethod: null, IsChecked: false, Conversion: { IsIdentity: true } or { IsImplicit: true },
-                Operand.Type.TypeKind: not TypeKind.Dynamic
+                Operand.Type.TypeKind: not TypeKind.Dynamic,
             } => true,
             IUnaryOperation { OperatorMethod: null, IsChecked: false, Type: { TypeKind: not TypeKind.Dynamic, SpecialType: not SpecialType.System_Decimal } } => true,
             IBinaryOperation {
                 OperatorKind: BinaryOperatorKind.Add, OperatorMethod: null,
-                LeftOperand.Type.SpecialType: SpecialType.System_String, RightOperand.Type.SpecialType: SpecialType.System_String
+                LeftOperand.Type.SpecialType: SpecialType.System_String, RightOperand.Type.SpecialType: SpecialType.System_String,
             } => true,
             IBinaryOperation {
                 OperatorMethod: null, IsChecked: false, OperatorKind: not (BinaryOperatorKind.Divide or BinaryOperatorKind.Remainder),
-                Type: { TypeKind: not TypeKind.Dynamic, SpecialType: not (SpecialType.System_Decimal or SpecialType.System_String) }
+                Type: { TypeKind: not TypeKind.Dynamic, SpecialType: not (SpecialType.System_Decimal or SpecialType.System_String) },
             } => true,
             _ => false,
         });
@@ -210,7 +210,6 @@ internal sealed class RuntimeSymbols(CompilationStart host) {
 
 internal static class AttributeOptions {
     extension(AttributeData? mark) {
-        internal TypedConstant Option(ISymbol? option)
-            => mark?.NamedArguments.FirstOrDefault(argument => string.Equals(argument.Key, option?.Name, StringComparison.Ordinal)).Value ?? default;
+        internal TypedConstant Option(ISymbol? option) => mark?.NamedArguments.FirstOrDefault(argument => string.Equals(argument.Key, option?.Name, StringComparison.Ordinal)).Value ?? default;
     }
 }

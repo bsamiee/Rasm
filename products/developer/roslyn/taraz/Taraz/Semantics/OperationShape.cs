@@ -17,8 +17,7 @@ internal readonly record struct OperationShape(OperationKind Kind, int Children,
     internal static OperationShape Of(IOperation operation, Func<ISymbol, int?> bound, IMethodSymbol? excluded) {
         OperationShape With(ISymbol? member = null, object? detail = null)
             => new(operation.Kind, operation.ChildOperations.Count, operation is IPatternOperation pattern ? pattern.NarrowedType : operation.Type, member, detail);
-        OperationShape Bound(ISymbol symbol, ITypeSymbol type, RefKind reference)
-            => bound(symbol) is { } ordinal ? With(type, (ordinal, reference)) : default;
+        OperationShape Bound(ISymbol symbol, ITypeSymbol type, RefKind reference) => bound(symbol) is { } ordinal ? With(type, (ordinal, reference)) : default;
         return operation switch {
             { Type: IErrorTypeSymbol } => default,
             IParameterReferenceOperation { Parameter: var held } => Bound(held, held.Type, held.RefKind),

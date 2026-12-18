@@ -6,8 +6,9 @@ namespace Taraz.Tests.CSharp.IntermediateValue;
 
 public sealed class QuantityProjectionTests : CodeFixVerifier<IntermediateValueRule, CSharpCodeFix, CSharpCodeFixTest<IntermediateValueRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task AReadOfOnlyTheMagnitudeKeepsTheSelectedUnitAndConverter() => VerifyCodeFixAsync(
-        """
+    public Task AReadOfOnlyTheMagnitudeKeepsTheSelectedUnitAndConverter()
+        => VerifyCodeFixAsync(
+            """
         using UnitsNet;
         using UnitsNet.Units;
 
@@ -25,7 +26,7 @@ public sealed class QuantityProjectionTests : CodeFixVerifier<IntermediateValueR
                 {|TRZ3055:angle.ToUnit(unit, converter).Value|};
         }
         """,
-        """
+            """
         using UnitsNet;
         using UnitsNet.Units;
 
@@ -45,8 +46,9 @@ public sealed class QuantityProjectionTests : CodeFixVerifier<IntermediateValueR
         """);
 
     [Fact]
-    public Task KeepsQuantitiesAndUnprovenConstruction() => VerifyAnalyzerAsync(
-        """
+    public Task KeepsQuantitiesAndUnprovenConstruction()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using System.Runtime.CompilerServices;
         using UnitsNet;

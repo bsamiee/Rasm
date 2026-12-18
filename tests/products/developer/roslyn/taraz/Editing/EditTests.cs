@@ -26,13 +26,14 @@ public sealed class EditTests : CodeFixVerifier<SingleReaderRule, CSharpCodeFix,
         }
         """);
 
-    public static TheoryData<string, string> RepeatedOperands => new() {
-        { "(int)2L", "int" },
-        { "(1 + 1)", "int" },
-        { "Units.Pair", "int" },
-        { "Units<int>.Pair", "System.Int32" },
-        { "default(\n            int)", "int" },
-    };
+    public static TheoryData<string, string> RepeatedOperands
+        => new() {
+            { "(int)2L", "int" },
+            { "(1 + 1)", "int" },
+            { "Units.Pair", "int" },
+            { "Units<int>.Pair", "System.Int32" },
+            { "default(\n            int)", "int" },
+        };
 
     [Theory]
     [MemberData(nameof(RepeatedOperands))]

@@ -12,8 +12,7 @@ namespace Taraz;
 internal readonly record struct Operand(IOperation Value, ImmutableArray<ISymbol> Over) {
     internal bool Implied => Value is IInstanceReferenceOperation { IsImplicit: true };
 
-    internal bool Matches(IOperation value, ImmutableArray<ISymbol> over)
-        => Over.SequenceEqual(over, SymbolEqualityComparer.Default) && OperationShape.Equivalent(Value, value);
+    internal bool Matches(IOperation value, ImmutableArray<ISymbol> over) => Over.SequenceEqual(over, SymbolEqualityComparer.Default) && OperationShape.Equivalent(Value, value);
 
     internal string Prefix
         => Over switch {
@@ -22,8 +21,7 @@ internal readonly record struct Operand(IOperation Value, ImmutableArray<ISymbol
             [var first, ..] => $"{Modifier(first)}({string.Join(", ", Over.Select(Rewrite.Identifier))}) => ",
         };
 
-    private static string Modifier(ISymbol variable)
-        => variable.ContainingSymbol is IMethodSymbol { MethodKind: MethodKind.AnonymousFunction, IsStatic: true } ? "static " : "";
+    private static string Modifier(ISymbol variable) => variable.ContainingSymbol is IMethodSymbol { MethodKind: MethodKind.AnonymousFunction, IsStatic: true } ? "static " : "";
 }
 
 internal readonly record struct Piece(string Literal, SyntaxNode? Operand = null, ITypeSymbol? Type = null) {
@@ -65,8 +63,7 @@ internal sealed class BoundTemplate(DiagnosticDescriptor rule, IMethodSymbol own
             .Select(Declaration).Distinct(SymbolEqualityComparer.Default),
     ];
 
-    internal IOperation Root
-        => field ??= Expression ? Sole(written.Body)! : Steps[Anchor] is IExpressionStatementOperation { Operation: var called } ? Stripped(called) : Steps[Anchor];
+    internal IOperation Root => field ??= Expression ? Sole(written.Body)! : Steps[Anchor] is IExpressionStatementOperation { Operation: var called } ? Stripped(called) : Steps[Anchor];
 
     internal bool Complete => (Expression ? Sole(written.Body) is not null : Anchor < Steps.Length) && Placed.All(use => Replaced.Contains(use.Key));
 
@@ -80,8 +77,7 @@ internal sealed class BoundTemplate(DiagnosticDescriptor rule, IMethodSymbol own
 
     // --- [FINDINGS]
 
-    internal bool Covers(IOperation subject, DiagnosticDescriptor descriptor)
-        => rule.Equals(descriptor) && Expression && Matches(Root, subject, Bindings.s_empty).Any(Sound);
+    internal bool Covers(IOperation subject, DiagnosticDescriptor descriptor) => rule.Equals(descriptor) && Expression && Matches(Root, subject, Bindings.s_empty).Any(Sound);
 
     internal Diagnostic? Find(IOperation subject, CompilationStart host, CancellationToken token)
         => subject.SemanticModel is { } model && (Expression ? Whole(subject, token) : Run(subject, token)) is { } found
@@ -123,10 +119,11 @@ internal sealed class BoundTemplate(DiagnosticDescriptor rule, IMethodSymbol own
         if (Placed.Any(row => !match.Operands.ContainsKey(row.Key))) return false;
 
         ImmutableArray<int> evaluated = [.. match.Operands.Where(static pair => pair.Value.Over.IsEmpty).Select(static pair => pair.Key)];
-        bool Deferred(SyntaxNode use) => use.Ancestors().TakeWhile(node => node != written.Syntax && node != Wanted)
-            .Any(node => node is AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax or ForStatementSyntax or WhileStatementSyntax
-                or DoStatementSyntax or ConditionalExpressionSyntax or SwitchExpressionArmSyntax
-                || (node is CommonForEachStatementSyntax loop && !loop.Expression.Span.Contains(use.Span)));
+        bool Deferred(SyntaxNode use)
+            => use.Ancestors().TakeWhile(node => node != written.Syntax && node != Wanted)
+                .Any(node => node is AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax or ForStatementSyntax or WhileStatementSyntax
+                    or DoStatementSyntax or ConditionalExpressionSyntax or SwitchExpressionArmSyntax
+                    || (node is CommonForEachStatementSyntax loop && !loop.Expression.Span.Contains(use.Span)));
         return evaluated.All(ordinal => Pure(match.Operands[ordinal].Value))
             || (evaluated.All(ordinal => Replaced[ordinal].Count() is 1 && Placed[ordinal].Count() is 1
 && !Replaced[ordinal].Concat(Placed[ordinal]).Any(Deferred))
@@ -212,8 +209,7 @@ internal sealed class BoundTemplate(DiagnosticDescriptor rule, IMethodSymbol own
     private static IEnumerable<IOperation> Ordered(ImmutableArray<IArgumentOperation> arguments)
         => arguments.OrderBy(static argument => argument.Parameter?.Ordinal).Select(static argument => argument.Value);
 
-    private static ImmutableArray<IOperation> Body(IBlockOperation block)
-        => [.. block.Operations.Where(static step => step is not IReturnOperation { ReturnedValue: null, IsImplicit: true })];
+    private static ImmutableArray<IOperation> Body(IBlockOperation block) => [.. block.Operations.Where(static step => step is not IReturnOperation { ReturnedValue: null, IsImplicit: true })];
 
     private IEnumerable<Bindings> Sequence(ImmutableArray<IOperation> pattern, ImmutableArray<IOperation> subject, Bindings held)
         => pattern.Length == subject.Length
@@ -364,8 +360,7 @@ public abstract class TemplateAnalyzer(params DiagnosticDescriptor[] rules) : Co
         ];
     }
 
-    private static IEnumerable<OperationKind> Kinds(IOperation root)
-        => Combination.FamilyOf(root) is BinaryOperatorKind.Add ? [OperationKind.Binary, OperationKind.Unary] : [root.Kind];
+    private static IEnumerable<OperationKind> Kinds(IOperation root) => Combination.FamilyOf(root) is BinaryOperatorKind.Add ? [OperationKind.Binary, OperationKind.Unary] : [root.Kind];
 
     private static bool Folds(IOperation operation)
         => operation switch {

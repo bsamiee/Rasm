@@ -6,8 +6,9 @@ namespace Taraz.Tests.CSharp;
 
 public sealed class StatementTests : CodeFixVerifier<StatementRule, CSharpCodeFix, CSharpCodeFixTest<StatementRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task ReportsOnlyUnconditionalFallbacksWhoseValuesCanBeLifted() => VerifyAnalyzerAsync(
-        """
+    public Task ReportsOnlyUnconditionalFallbacksWhoseValuesCanBeLifted()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using System.Threading.Tasks;
 
@@ -61,8 +62,9 @@ public sealed class StatementTests : CodeFixVerifier<StatementRule, CSharpCodeFi
         """);
 
     [Fact]
-    public Task AcceptsSpanWritesRefIterationAndOwnedResultArrays() => VerifyAnalyzerAsync(
-        """
+    public Task AcceptsSpanWritesRefIterationAndOwnedResultArrays()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using System.Buffers;
         using System.Buffers.Binary;
@@ -164,8 +166,9 @@ public sealed class StatementTests : CodeFixVerifier<StatementRule, CSharpCodeFi
         """);
 
     [Fact]
-    public Task ReportsUnrelatedChangesEscapedArraysAndImitationWrites() => VerifyAnalyzerAsync(
-        """
+    public Task ReportsUnrelatedChangesEscapedArraysAndImitationWrites()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using System.Globalization;
         using System.IO;
@@ -271,8 +274,9 @@ public sealed class StatementTests : CodeFixVerifier<StatementRule, CSharpCodeFi
         """);
 
     [Fact]
-    public Task AcceptsImmediateSdkActionWithoutLosingStatementDiagnostics() => VerifyAnalyzerAsync(
-        """
+    public Task AcceptsImmediateSdkActionWithoutLosingStatementDiagnostics()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using System.Runtime.InteropServices;
         using SkiaSharp;
@@ -369,8 +373,9 @@ public sealed class StatementTests : CodeFixVerifier<StatementRule, CSharpCodeFi
         """);
 
     [Fact]
-    public Task AnOverrideMayRepeatAHostActionButMustExpressAnAccumulationAsAFold() => VerifyAnalyzerAsync(
-        """
+    public Task AnOverrideMayRepeatAHostActionButMustExpressAnAccumulationAsAFold()
+        => VerifyAnalyzerAsync(
+            """
         using Grasshopper2.Components;
         using Grasshopper2.Doc;
         using Grasshopper2.UI;
@@ -403,9 +408,10 @@ public sealed class StatementTests : CodeFixVerifier<StatementRule, CSharpCodeFi
         """);
 
     [Fact]
-    public Task ADelegatedBufferWriteMustReachTheDestinationOfThisLoop() => new CSharpCodeFixTest<StatementRule, CSharpCodeFix> {
-        TestState = { Sources = {
-            ("/Kernels.cs", """
+    public Task ADelegatedBufferWriteMustReachTheDestinationOfThisLoop()
+        => new CSharpCodeFixTest<StatementRule, CSharpCodeFix> {
+            TestState = { Sources = {
+                ("/Kernels.cs", """
             using System;
 
             internal static class Kernels {
@@ -420,7 +426,7 @@ public sealed class StatementTests : CodeFixVerifier<StatementRule, CSharpCodeFi
                 }
             }
             """),
-            ("/Encoder.cs", """
+                ("/Encoder.cs", """
             using System;
 
             internal static class Encoder {
@@ -431,6 +437,6 @@ public sealed class StatementTests : CodeFixVerifier<StatementRule, CSharpCodeFi
                 }
             }
             """),
-        }, },
-    }.RunAsync(TestContext.Current.CancellationToken);
+            }, },
+        }.RunAsync(TestContext.Current.CancellationToken);
 }

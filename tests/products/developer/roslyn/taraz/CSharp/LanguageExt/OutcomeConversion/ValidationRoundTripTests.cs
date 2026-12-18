@@ -7,8 +7,9 @@ namespace Taraz.Tests.CSharp.LanguageExt.OutcomeConversion;
 
 public sealed class ValidationRoundTripTests : CodeFixVerifier<ValidationRoundTripRule, CSharpCodeFix, CSharpCodeFixTest<ValidationRoundTripRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task NestedConversionsKeepTheChosenBranchAndEvaluateItOnce() => VerifyCodeFixAsync(
-        """
+    public Task NestedConversionsKeepTheChosenBranchAndEvaluateItOnce()
+        => VerifyCodeFixAsync(
+            """
         using LanguageExt;
         using LanguageExt.Common;
 
@@ -19,7 +20,7 @@ public sealed class ValidationRoundTripTests : CodeFixVerifier<ValidationRoundTr
             internal static Fin<int> Static(int value) => ValidationExtensions.{|TRZ1004:ToFin(Positive(value).ToValidation())|};
         }
         """,
-        """
+            """
         using LanguageExt;
         using LanguageExt.Common;
 
@@ -32,8 +33,9 @@ public sealed class ValidationRoundTripTests : CodeFixVerifier<ValidationRoundTr
         """);
 
     [Fact]
-    public Task DeletesARoundTripThroughApplyOrTraverseWithEveryInnerConversion() => VerifyCodeFixAsync(
-        """
+    public Task DeletesARoundTripThroughApplyOrTraverseWithEveryInnerConversion()
+        => VerifyCodeFixAsync(
+            """
         using LanguageExt;
         using LanguageExt.Common;
 
@@ -52,7 +54,7 @@ public sealed class ValidationRoundTripTests : CodeFixVerifier<ValidationRoundTr
                      select second).ToValidation()).As().{|TRZ1004:ToFin()|};
         }
         """,
-        """
+            """
         using LanguageExt;
         using LanguageExt.Common;
 
@@ -72,20 +74,22 @@ public sealed class ValidationRoundTripTests : CodeFixVerifier<ValidationRoundTr
         """);
 
     [Fact]
-    public Task ReportsWithoutAFixARoundTripAroundAComment() => new CSharpCodeFixTest<ValidationRoundTripRule, CSharpCodeFix> {
-        TestCode = """
+    public Task ReportsWithoutAFixARoundTripAroundAComment()
+        => new CSharpCodeFixTest<ValidationRoundTripRule, CSharpCodeFix> {
+            TestCode = """
         using LanguageExt;
 
         internal static class ValidationRoundTrip {
             internal static Fin<int> Commented(Fin<int> value) => value.ToValidation(/* conversion */).{|TRZ1004:ToFin()|};
         }
         """,
-        FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
-    }.RunAsync(TestContext.Current.CancellationToken);
+            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
+        }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
-    public Task KeepsAValidationNotFromFinAndUserDefinedConversions() => VerifyAnalyzerAsync(
-        """
+    public Task KeepsAValidationNotFromFinAndUserDefinedConversions()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using LanguageExt;
         using LanguageExt.Common;
@@ -121,13 +125,14 @@ public sealed class ValidationRoundTripTests : CodeFixVerifier<ValidationRoundTr
         """);
 
     [Fact]
-    public Task DeletesARoundTripInATopLevelStatement() => new CSharpCodeFixTest<ValidationRoundTripRule, CSharpCodeFix> {
-        OutputKind = OutputKind.ConsoleApplication,
-        TestCode = """
+    public Task DeletesARoundTripInATopLevelStatement()
+        => new CSharpCodeFixTest<ValidationRoundTripRule, CSharpCodeFix> {
+            OutputKind = OutputKind.ConsoleApplication,
+            TestCode = """
             LanguageExt.ValidationExtensions.{|TRZ1004:ToFin(LanguageExt.Fin.Succ(1).ToValidation())|};
             """,
-        FixedCode = """
+            FixedCode = """
             LanguageExt.Fin.Succ(1);
             """,
-    }.RunAsync(TestContext.Current.CancellationToken);
+        }.RunAsync(TestContext.Current.CancellationToken);
 }

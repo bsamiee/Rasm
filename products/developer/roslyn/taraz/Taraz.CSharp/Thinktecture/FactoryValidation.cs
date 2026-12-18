@@ -57,8 +57,7 @@ public sealed class ThrowingFactoryRule() : CompilationStartAnalyzer(Descriptors
             _ => origin.ChildOperations,
         };
 
-    private static bool Listed(IOperation callback)
-        => Fed(callback) is { } source && source.DescendantsAndSelf().All(static held => held.ConstantValue.HasValue || held.ChildOperations.Any());
+    private static bool Listed(IOperation callback) => Fed(callback) is { } source && source.DescendantsAndSelf().All(static held => held.ConstantValue.HasValue || held.ChildOperations.Any());
 
     private static IOperation? Fed(IOperation callback)
         => Consumer(callback) is IDelegateCreationOperation creation && Consumer(creation) is IArgumentOperation { Parent: IInvocationOperation call } argument
@@ -115,8 +114,7 @@ public sealed class ThrowingFactoryRule() : CompilationStartAnalyzer(Descriptors
                     .Select(type.FindImplementationForInterfaceMember).OfType<IMethodSymbol>().Select(static parse => parse.Name),
             ]);
 
-        private bool Creates(IMethodSymbol method)
-            => _generated.Factory(method) && SymbolEqualityComparer.Default.Equals(method.ReturnType, method.ContainingType) && Validated(method.ContainingType);
+        private bool Creates(IMethodSymbol method) => _generated.Factory(method) && SymbolEqualityComparer.Default.Equals(method.ReturnType, method.ContainingType) && Validated(method.ContainingType);
 
         private bool Converts(IMethodSymbol method)
             => method.MethodKind is MethodKind.Conversion && SymbolEqualityComparer.Default.Equals(method.ReturnType, method.ContainingType) && _generated.Emitted(method);
@@ -174,7 +172,7 @@ public sealed class OneSidedBoundRule() : CompilationStartAnalyzer(Descriptors.O
         => operation switch {
             IBinaryOperation {
                 OperatorKind: BinaryOperatorKind.LessThan or BinaryOperatorKind.LessThanOrEqual
-                or BinaryOperatorKind.GreaterThan or BinaryOperatorKind.GreaterThanOrEqual
+                or BinaryOperatorKind.GreaterThan or BinaryOperatorKind.GreaterThanOrEqual,
             } binary
                 => Refers(binary.LeftOperand, input) || Refers(binary.RightOperand, input),
             IIsPatternOperation test when Refers(test.Value, input) => test.Pattern.DescendantsAndSelf().Any(static pattern => pattern is IRelationalPatternOperation),

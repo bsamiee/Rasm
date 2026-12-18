@@ -6,8 +6,9 @@ namespace Taraz.Tests.CSharp.LanguageExt.OutcomeConversion;
 
 public sealed class MapFlattenTests : CodeFixVerifier<MapFlattenRule, CSharpCodeFix, CSharpCodeFixTest<MapFlattenRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task RewritesAOneArgumentMapThenFlattenToBindAndKeepsIndexedOrForeignMap() => VerifyCodeFixAsync(
-        """
+    public Task RewritesAOneArgumentMapThenFlattenToBindAndKeepsIndexedOrForeignMap()
+        => VerifyCodeFixAsync(
+            """
         using System;
         using LanguageExt;
         using Local;
@@ -30,7 +31,7 @@ public sealed class MapFlattenTests : CodeFixVerifier<MapFlattenRule, CSharpCode
             }
         }
         """,
-        """
+            """
         using System;
         using LanguageExt;
         using Local;
@@ -55,8 +56,9 @@ public sealed class MapFlattenTests : CodeFixVerifier<MapFlattenRule, CSharpCode
         """);
 
     [Fact]
-    public Task ReportsWithoutAFixAMapThenFlattenHoldingACommentBetweenTheCalls() => new CSharpCodeFixTest<MapFlattenRule, CSharpCodeFix> {
-        TestCode = """
+    public Task ReportsWithoutAFixAMapThenFlattenHoldingACommentBetweenTheCalls()
+        => new CSharpCodeFixTest<MapFlattenRule, CSharpCodeFix> {
+            TestCode = """
         using LanguageExt;
 
         internal static class Flattened {
@@ -65,8 +67,8 @@ public sealed class MapFlattenTests : CodeFixVerifier<MapFlattenRule, CSharpCode
             private static Option<int> Find(string key) => key.Length;
         }
         """,
-        FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
-    }.RunAsync(TestContext.Current.CancellationToken);
+            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
+        }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
     public Task BindCannotInferTheResultTypeFromADefaultLiteral()

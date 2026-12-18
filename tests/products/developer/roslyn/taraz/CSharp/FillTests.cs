@@ -5,8 +5,9 @@ namespace Taraz.Tests.CSharp;
 
 public sealed class FillTests : CodeFixVerifier<TemplateRule, CSharpCodeFix, CSharpCodeFixTest<TemplateRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task FillCoversEveryElementInEitherDirection() => VerifyCodeFixAsync(
-        """
+    public Task FillCoversEveryElementInEitherDirection()
+        => VerifyCodeFixAsync(
+            """
         using System;
 
         internal static class Buffers {
@@ -23,7 +24,7 @@ public sealed class FillTests : CodeFixVerifier<TemplateRule, CSharpCodeFix, CSh
             }
         }
         """,
-        """
+            """
         using System;
 
         internal static class Buffers {
@@ -42,20 +43,22 @@ public sealed class FillTests : CodeFixVerifier<TemplateRule, CSharpCodeFix, CSh
         """);
 
     [Fact]
-    public Task ReportsAnArrayLoopWithoutAFix() => new CSharpCodeFixTest<TemplateRule, CSharpCodeFix> {
-        TestCode = """
+    public Task ReportsAnArrayLoopWithoutAFix()
+        => new CSharpCodeFixTest<TemplateRule, CSharpCodeFix> {
+            TestCode = """
         internal static class Buffers {
             internal static void Reset(int[] cells, int value) {
                 {|TRZ3126:for (int index = 0; index < cells.Length; index++) cells[index] = value;|}
             }
         }
         """,
-        FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
-    }.RunAsync(TestContext.Current.CancellationToken);
+            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
+        }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
-    public Task FillCannotSkipAReadOrReuseAValueThatChangesEachIteration() => VerifyAnalyzerAsync(
-        """
+    public Task FillCannotSkipAReadOrReuseAValueThatChangesEachIteration()
+        => VerifyAnalyzerAsync(
+            """
         using System;
 
         internal static class Buffers {

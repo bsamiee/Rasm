@@ -85,8 +85,7 @@ public sealed class WrappedMappingResultRule() : CompilationStartAnalyzer(Descri
         LanguageExtSymbols package = host.Table(static held => new LanguageExtSymbols(held));
         INamedTypeSymbol? unreachable = host.Type("T:System.Diagnostics.UnreachableException");
         bool Optional(ITypeSymbol type) => Same(type, package.Option);
-        bool Carried(ITypeSymbol type)
-            => package.Wrapper(type) && !type.AllInterfaces.Any(static face => face.OriginalDefinition.SpecialType is SpecialType.System_Collections_Generic_IEnumerable_T);
+        bool Carried(ITypeSymbol type) => package.Wrapper(type) && !type.AllInterfaces.Any(static face => face.OriginalDefinition.SpecialType is SpecialType.System_Collections_Generic_IEnumerable_T);
         string remedy = package.Kind is null
             ? "validate the source before the mapping"
             : "map success types and call that mapping inside `Map`, `Bind`, or a traversal at the boundary";
@@ -100,7 +99,7 @@ public sealed class WrappedMappingResultRule() : CompilationStartAnalyzer(Descri
         bool Exhausted(IOperation thrown)
             => thrown is IThrowOperation {
                 Exception: { } exception,
-                Parent: ISwitchExpressionArmOperation { Pattern: IDiscardPatternOperation, Guard: null, Parent: ISwitchExpressionOperation switched }
+                Parent: ISwitchExpressionArmOperation { Pattern: IDiscardPatternOperation, Guard: null, Parent: ISwitchExpressionOperation switched },
             }
             && Stripped(exception) is IObjectCreationOperation { Type: { } created } && Same(created, unreachable)
             && switched.Arms.All(static arm

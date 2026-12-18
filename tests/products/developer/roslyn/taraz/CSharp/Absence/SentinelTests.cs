@@ -6,8 +6,9 @@ namespace Taraz.Tests.CSharp.Absence;
 
 public sealed class SentinelTests : CodeFixVerifier<SentinelRule, CSharpCodeFix, CSharpCodeFixTest<SentinelRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task OnlyTheSentinelThatReachesTheStoredMemberRepresentsAbsence() => new CSharpCodeFixTest<SentinelRule, CSharpCodeFix> {
-        TestCode = """
+    public Task OnlyTheSentinelThatReachesTheStoredMemberRepresentsAbsence()
+        => new CSharpCodeFixTest<SentinelRule, CSharpCodeFix> {
+            TestCode = """
             using System;
             using LanguageExt;
             using Rhino;
@@ -54,12 +55,13 @@ public sealed class SentinelTests : CodeFixVerifier<SentinelRule, CSharpCodeFix,
                 }
             }
             """,
-    }.RunAsync(TestContext.Current.CancellationToken);
+        }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
-    public Task ReportsEmptyTextOnlyForARecordMemberAnotherFileTestsForEmptiness() => new CSharpCodeFixTest<SentinelRule, CSharpCodeFix> {
-        TestState = { Sources = {
-            ("/Models.cs", """
+    public Task ReportsEmptyTextOnlyForARecordMemberAnotherFileTestsForEmptiness()
+        => new CSharpCodeFixTest<SentinelRule, CSharpCodeFix> {
+            TestState = { Sources = {
+                ("/Models.cs", """
             using System;
 
             internal sealed partial record Entry(Guid Key, string Text);
@@ -82,17 +84,18 @@ public sealed class SentinelTests : CodeFixVerifier<SentinelRule, CSharpCodeFix,
                 internal static Shown Unstored(Shown other) => new(other, "");
             }
             """),
-            ("/Checks.cs", """
+                ("/Checks.cs", """
             internal sealed partial record Entry {
                 internal bool Missing => string.IsNullOrEmpty(Text);
             }
             """),
-        }, },
-    }.RunAsync(TestContext.Current.CancellationToken);
+            }, },
+        }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
-    public Task AnEmptyFallbackOnlyEscapesWhenAPathReturnsItOnItsOwn() => VerifyAnalyzerAsync(
-        """
+    public Task AnEmptyFallbackOnlyEscapesWhenAPathReturnsItOnItsOwn()
+        => VerifyAnalyzerAsync(
+            """
         using System.Runtime.CompilerServices;
         using LanguageExt;
 
@@ -123,8 +126,9 @@ public sealed class SentinelTests : CodeFixVerifier<SentinelRule, CSharpCodeFix,
         """);
 
     [Fact]
-    public Task ReportsDefaultsDecodedAsAbsenceAndKeepsActualDefaultValues() => VerifyAnalyzerAsync(
-        """
+    public Task ReportsDefaultsDecodedAsAbsenceAndKeepsActualDefaultValues()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using LanguageExt;
         using static LanguageExt.Prelude;

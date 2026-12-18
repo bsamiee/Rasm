@@ -6,8 +6,9 @@ namespace Taraz.Tests.CSharp.IntermediateValue;
 
 public sealed class DerivativeElementTests : CodeFixVerifier<IntermediateValueRule, CSharpCodeFix, CSharpCodeFixTest<IntermediateValueRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task DirectCoefficientReadsKeepBothHessianIndicesInOrder() => VerifyCodeFixAsync(
-        """
+    public Task DirectCoefficientReadsKeepBothHessianIndicesInOrder()
+        => VerifyCodeFixAsync(
+            """
         using System.Numerics;
         using HyperJet;
 
@@ -24,7 +25,7 @@ public sealed class DerivativeElementTests : CodeFixVerifier<IntermediateValueRu
             private static double Read(in double value) => value;
         }
         """,
-        """
+            """
         using System.Numerics;
         using HyperJet;
 
@@ -43,8 +44,9 @@ public sealed class DerivativeElementTests : CodeFixVerifier<IntermediateValueRu
         """);
 
     [Fact]
-    public Task KeepsBoundsFailuresAndIndependentDerivativeBuffers() => VerifyAnalyzerAsync(
-        """
+    public Task KeepsBoundsFailuresAndIndependentDerivativeBuffers()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using System.Linq.Expressions;
         using System.Runtime.CompilerServices;

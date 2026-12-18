@@ -14,8 +14,7 @@ namespace Taraz.CSharp;
 internal static class SuppressionHost {
     private static readonly ConditionalWeakTable<Compilation, CompilationStart> s_hosts = new();
 
-    internal static CompilationStart Of(SuppressionAnalysisContext context)
-        => s_hosts.GetValue(context.Compilation, compilation => new(compilation, context.Options, []));
+    internal static CompilationStart Of(SuppressionAnalysisContext context) => s_hosts.GetValue(context.Compilation, compilation => new(compilation, context.Options, []));
 }
 
 public abstract class RuleSuppressor(SuppressionDescriptor rule) : DiagnosticSuppressor {

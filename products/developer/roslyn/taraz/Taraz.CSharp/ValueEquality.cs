@@ -52,8 +52,7 @@ internal sealed class ComparerContracts(CompilationStart host) {
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ValueEqualityRule() : CompilationStartAnalyzer(Descriptors.ValueEquality) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
-        => [new AnalyzerAction.CompilationEnd(() => new Comparisons(new Equality(host)))];
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) => [new AnalyzerAction.CompilationEnd(() => new Comparisons(new Equality(host)))];
 
     private sealed class Equality(CompilationStart host) {
         private static readonly ImmutableArray<Type> s_referenced = [

@@ -7,8 +7,9 @@ namespace Taraz.Tests.CSharp.LanguageExt.AtomTransition;
 
 public sealed class ReadThenSwapTests : CodeFixVerifier<ReadThenSwapRule, CSharpCodeFix, CSharpCodeFixTest<ReadThenSwapRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task RequiresAnEarlierReadOfTheSameAtomReachingTheSwap() => VerifyAnalyzerAsync(
-        """
+    public Task RequiresAnEarlierReadOfTheSameAtomReachingTheSwap()
+        => VerifyAnalyzerAsync(
+            """
         using LanguageExt;
         using static LanguageExt.Prelude;
 
@@ -87,10 +88,10 @@ public sealed class ReadThenSwapTests : CodeFixVerifier<ReadThenSwapRule, CSharp
             internal static int ConvertedInside(Atom<int> state) => state.Swap(_ => (int)state + 1);
         }
         """,
-        new DiagnosticResult("TRZ1022", DiagnosticSeverity.Error).WithLocation(0).WithLocation(5),
-        new DiagnosticResult("TRZ1022", DiagnosticSeverity.Error).WithLocation(1).WithLocation(6),
-        new DiagnosticResult("TRZ1022", DiagnosticSeverity.Error).WithLocation(2).WithLocation(7),
-        new DiagnosticResult("TRZ1022", DiagnosticSeverity.Error).WithLocation(3).WithLocation(8));
+            new DiagnosticResult("TRZ1022", DiagnosticSeverity.Error).WithLocation(0).WithLocation(5),
+            new DiagnosticResult("TRZ1022", DiagnosticSeverity.Error).WithLocation(1).WithLocation(6),
+            new DiagnosticResult("TRZ1022", DiagnosticSeverity.Error).WithLocation(2).WithLocation(7),
+            new DiagnosticResult("TRZ1022", DiagnosticSeverity.Error).WithLocation(3).WithLocation(8));
 
     [Fact]
     public Task OnlyTheDelegateThatPublishesTheSnapshotCanLoseAConcurrentWrite()

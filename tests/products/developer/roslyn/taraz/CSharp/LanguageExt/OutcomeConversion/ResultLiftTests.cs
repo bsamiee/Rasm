@@ -6,8 +6,9 @@ namespace Taraz.Tests.CSharp.LanguageExt.OutcomeConversion;
 
 public sealed class ResultLiftTests : CodeFixVerifier<ResultLiftRule, CSharpCodeFix, CSharpCodeFixTest<ResultLiftRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task RewritesFinFactoryReturnedFromCallbackToValue() => VerifyCodeFixAsync(
-        """
+    public Task RewritesFinFactoryReturnedFromCallbackToValue()
+        => VerifyCodeFixAsync(
+            """
         using System;
         using LanguageExt;
         using LanguageExt.Common;
@@ -19,7 +20,7 @@ public sealed class ResultLiftTests : CodeFixVerifier<ResultLiftRule, CSharpCode
                 Error.New("none"))|});
         }
         """,
-        """
+            """
         using System;
         using LanguageExt;
         using LanguageExt.Common;
@@ -32,8 +33,9 @@ public sealed class ResultLiftTests : CodeFixVerifier<ResultLiftRule, CSharpCode
         """);
 
     [Fact]
-    public Task RewritesFactoryOrCastInConditionalOrSwitchArmToValue() => VerifyCodeFixAsync(
-        """
+    public Task RewritesFactoryOrCastInConditionalOrSwitchArmToValue()
+        => VerifyCodeFixAsync(
+            """
         using LanguageExt;
         using LanguageExt.Common;
         using static LanguageExt.Prelude;
@@ -46,7 +48,7 @@ public sealed class ResultLiftTests : CodeFixVerifier<ResultLiftRule, CSharpCode
             internal static Validation<Error, int> Armed(int count, Fin<int> value) => (count switch { > 0 => value, _ => {|TRZ1001:Fin.Succ(count)|} }).ToValidation();
         }
         """,
-        """
+            """
         using LanguageExt;
         using LanguageExt.Common;
         using static LanguageExt.Prelude;
@@ -61,8 +63,9 @@ public sealed class ResultLiftTests : CodeFixVerifier<ResultLiftRule, CSharpCode
         """);
 
     [Fact]
-    public Task RewritesAFactoryInANestedCallbackWhoseSiblingStatesTheResultType() => VerifyCodeFixAsync(
-        """
+    public Task RewritesAFactoryInANestedCallbackWhoseSiblingStatesTheResultType()
+        => VerifyCodeFixAsync(
+            """
         using LanguageExt;
 
         internal static class SiblingArm {
@@ -70,7 +73,7 @@ public sealed class ResultLiftTests : CodeFixVerifier<ResultLiftRule, CSharpCode
                 solved.Match(Succ: _ => value, Fail: error => value.Match(Succ: _ => Fin.Fail<int>(error), Fail: fault => {|TRZ1001:Fin.Fail<int>(error + fault)|}));
         }
         """,
-        """
+            """
         using LanguageExt;
 
         internal static class SiblingArm {
@@ -80,8 +83,9 @@ public sealed class ResultLiftTests : CodeFixVerifier<ResultLiftRule, CSharpCode
         """);
 
     [Fact]
-    public Task IgnoresFactoryInferringArmLambdaLocalOrBindReturnType() => VerifyAnalyzerAsync(
-        """
+    public Task IgnoresFactoryInferringArmLambdaLocalOrBindReturnType()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using System.Linq.Expressions;
         using System.Runtime.CompilerServices;
@@ -114,8 +118,9 @@ public sealed class ResultLiftTests : CodeFixVerifier<ResultLiftRule, CSharpCode
         """);
 
     [Fact]
-    public Task ImplicitConversionsMustSelectTheSameSuccessOrFailureCase() => VerifyCodeFixAsync(
-        """
+    public Task ImplicitConversionsMustSelectTheSameSuccessOrFailureCase()
+        => VerifyCodeFixAsync(
+            """
         using System;
         using System.Threading.Tasks;
         using LanguageExt;
@@ -138,7 +143,7 @@ public sealed class ResultLiftTests : CodeFixVerifier<ResultLiftRule, CSharpCode
             internal static Fin<string> Described() => Fin.Fail<string>("refused");
         }
         """,
-        """
+            """
         using System;
         using System.Threading.Tasks;
         using LanguageExt;
@@ -163,14 +168,15 @@ public sealed class ResultLiftTests : CodeFixVerifier<ResultLiftRule, CSharpCode
         """);
 
     [Fact]
-    public Task ReportsWithoutAFixAFactoryHoldingACommentOutsideItsValue() => new CSharpCodeFixTest<ResultLiftRule, CSharpCodeFix> {
-        TestCode = """
+    public Task ReportsWithoutAFixAFactoryHoldingACommentOutsideItsValue()
+        => new CSharpCodeFixTest<ResultLiftRule, CSharpCodeFix> {
+            TestCode = """
         using LanguageExt;
 
         internal static class Commented {
             internal static Fin<int> Arrow() => {|TRZ1001:Fin.Succ(/* value */ 1)|};
         }
         """,
-        FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
-    }.RunAsync(TestContext.Current.CancellationToken);
+            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
+        }.RunAsync(TestContext.Current.CancellationToken);
 }

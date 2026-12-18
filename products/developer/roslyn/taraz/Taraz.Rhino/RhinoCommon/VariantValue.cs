@@ -67,6 +67,5 @@ public sealed class VariantCastRule() : CompilationStartAnalyzer(Descriptors.Var
             _ => false,
         };
 
-    private static bool Drops(IPatternOperation pattern)
-        => pattern.DescendantsAndSelf().OfType<IPatternOperation>().All(static part => Excludes(part.NarrowedType) || !Assigned(part).Any());
+    private static bool Drops(IPatternOperation pattern) => pattern.DescendantsAndSelf().OfType<IPatternOperation>().All(static part => Excludes(part.NarrowedType) || !Assigned(part).Any());
 }

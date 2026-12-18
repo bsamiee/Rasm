@@ -6,8 +6,9 @@ namespace Taraz.Tests.CSharp.IntermediateValue;
 
 public sealed class WindowProjectionTests : CodeFixVerifier<IntermediateValueRule, CSharpCodeFix, CSharpCodeFixTest<IntermediateValueRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task AWindowConsumedImmediatelyCanBeProjectedWithoutAnIntermediateArray() => VerifyCodeFixAsync(
-        """
+    public Task AWindowConsumedImmediatelyCanBeProjectedWithoutAnIntermediateArray()
+        => VerifyCodeFixAsync(
+            """
         using System.Collections.Generic;
         using System.Collections.Immutable;
         using System.Linq;
@@ -30,7 +31,7 @@ public sealed class WindowProjectionTests : CodeFixVerifier<IntermediateValueRul
                 [.. values.{|TRZ3055:Window(2)|}.Select(static pair => pair[1] - pair[0])];
         }
         """,
-        """
+            """
         using System.Collections.Generic;
         using System.Collections.Immutable;
         using System.Linq;
@@ -55,8 +56,9 @@ public sealed class WindowProjectionTests : CodeFixVerifier<IntermediateValueRul
         """);
 
     [Fact]
-    public Task ReportsWindowsOverStrictSequencesAndNamedArguments() => VerifyAnalyzerAsync(
-        """
+    public Task ReportsWindowsOverStrictSequencesAndNamedArguments()
+        => VerifyAnalyzerAsync(
+            """
         using System.Linq;
         using SuperLinq;
         using LanguageExt;
@@ -72,8 +74,9 @@ public sealed class WindowProjectionTests : CodeFixVerifier<IntermediateValueRul
         """);
 
     [Fact]
-    public Task KeepsDeferredReadersSequenceEffectsAndIndependentWindows() => VerifyAnalyzerAsync(
-        """
+    public Task KeepsDeferredReadersSequenceEffectsAndIndependentWindows()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using System.Collections.Generic;
         using System.Linq;

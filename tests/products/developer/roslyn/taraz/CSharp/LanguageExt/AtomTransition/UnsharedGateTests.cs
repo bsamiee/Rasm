@@ -6,8 +6,9 @@ namespace Taraz.Tests.CSharp.LanguageExt.AtomTransition;
 
 public sealed class UnsharedGateTests : CodeFixVerifier<UnsharedGateRule, CSharpCodeFix, CSharpCodeFixTest<UnsharedGateRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task ReportsOnlyLocksOnAnUnsharedGate() => VerifyAnalyzerAsync(
-        """
+    public Task ReportsOnlyLocksOnAnUnsharedGate()
+        => VerifyAnalyzerAsync(
+            """
         using System.Threading;
         using LanguageExt;
 

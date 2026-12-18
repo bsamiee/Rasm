@@ -156,8 +156,9 @@ public sealed class FallbackCatchAllTests : CodeFixVerifier<CatchAllArmRule, CSh
             """);
 
     [Fact]
-    public Task AliasesLeaveOneUncoveredValueAndCapturedSourceKeepsItsFallback() => VerifyAnalyzerAsync(
-        """
+    public Task AliasesLeaveOneUncoveredValueAndCapturedSourceKeepsItsFallback()
+        => VerifyAnalyzerAsync(
+            """
         using System.Runtime.CompilerServices;
 
         internal enum ProgressStage { Start, Ready, Complete, Finished = Complete }

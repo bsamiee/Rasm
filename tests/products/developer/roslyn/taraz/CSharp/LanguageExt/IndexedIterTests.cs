@@ -5,8 +5,9 @@ namespace Taraz.Tests.CSharp.LanguageExt;
 
 public sealed class IndexedIterTests : CodeFixVerifier<TemplateRule, CSharpCodeFix, CSharpCodeFixTest<TemplateRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task MovingTheIndexToTheLastArgumentPreservesTheItemType() => VerifyCodeFixAsync(
-        """
+    public Task MovingTheIndexToTheLastArgumentPreservesTheItemType()
+        => VerifyCodeFixAsync(
+            """
         using System;
         using LanguageExt;
         using LanguageExt.Traits;
@@ -20,7 +21,7 @@ public sealed class IndexedIterTests : CodeFixVerifier<TemplateRule, CSharpCodeF
             internal static Unit Counted(Iterable<string> items, Action<string, int> log) => items.Iter(log);
         }
         """,
-        """
+            """
         using System;
         using LanguageExt;
         using LanguageExt.Traits;

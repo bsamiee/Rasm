@@ -6,8 +6,9 @@ namespace Taraz.Tests.CSharp.QueryExpression;
 
 public sealed class QueryKeywordNameTests : CodeFixVerifier<QueryKeywordNameRule, CSharpCodeFix, CSharpCodeFixTest<QueryKeywordNameRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task AKeywordReadInsideQueriesIsReportedOnceAtItsDeclaration() => VerifyAnalyzerAsync(
-        """
+    public Task AKeywordReadInsideQueriesIsReportedOnceAtItsDeclaration()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using System.Linq;
 

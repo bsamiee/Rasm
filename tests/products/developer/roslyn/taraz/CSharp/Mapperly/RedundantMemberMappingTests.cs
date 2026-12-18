@@ -8,11 +8,12 @@ namespace Taraz.Tests.CSharp.Mapperly;
 
 public sealed class RedundantMemberMappingTests : CodeFixVerifier<RedundantMemberMappingRule, CSharpCodeFix, CSharpCodeFixTest<RedundantMemberMappingRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task FixAllRemovesOnlyInferredMappingsBesideAnExplicitConversionAndARename() => new CSharpCodeFixTest<RedundantMemberMappingRule, CSharpCodeFix> {
-        Generators = [typeof(MapperGenerator)],
-        NumberOfFixAllIterations = 1,
-        TestCode =
-            """
+    public Task FixAllRemovesOnlyInferredMappingsBesideAnExplicitConversionAndARename()
+        => new CSharpCodeFixTest<RedundantMemberMappingRule, CSharpCodeFix> {
+            Generators = [typeof(MapperGenerator)],
+            NumberOfFixAllIterations = 1,
+            TestCode =
+                """
             using Riok.Mapperly.Abstractions;
 
             internal sealed record Category(int Id, string Name, string ThreadHash, int ParentId);
@@ -35,8 +36,8 @@ public sealed class RedundantMemberMappingTests : CodeFixVerifier<RedundantMembe
                 private static string Normalize(string hash) => hash.ToLowerInvariant();
             }
             """,
-        FixedCode =
-            """
+            FixedCode =
+                """
             using Riok.Mapperly.Abstractions;
 
             internal sealed record Category(int Id, string Name, string ThreadHash, int ParentId);
@@ -57,13 +58,14 @@ public sealed class RedundantMemberMappingTests : CodeFixVerifier<RedundantMembe
                 private static string Normalize(string hash) => hash.ToLowerInvariant();
             }
             """,
-    }.RunAsync(TestContext.Current.CancellationToken);
+        }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
-    public Task UsesTheEffectiveNamingStrategy() => new CSharpCodeFixTest<RedundantMemberMappingRule, CSharpCodeFix> {
-        Generators = [typeof(MapperGenerator)],
-        TestCode =
-            """
+    public Task UsesTheEffectiveNamingStrategy()
+        => new CSharpCodeFixTest<RedundantMemberMappingRule, CSharpCodeFix> {
+            Generators = [typeof(MapperGenerator)],
+            TestCode =
+                """
             using Riok.Mapperly.Abstractions;
 
             [assembly: MapperDefaults(PropertyNameMappingStrategy = PropertyNameMappingStrategy.CaseInsensitive)]
@@ -83,12 +85,13 @@ public sealed class RedundantMemberMappingTests : CodeFixVerifier<RedundantMembe
                 internal static partial CounterRow Map(Counter source);
             }
             """,
-    }.RunAsync(TestContext.Current.CancellationToken);
+        }.RunAsync(TestContext.Current.CancellationToken);
 
-    public static TheoryData<PropertyNameMappingStrategy, string, string, string> Strategies => new() {
-        { PropertyNameMappingStrategy.SnakeCase, "print_exposure", "print", "exposure" },
-        { PropertyNameMappingStrategy.UpperSnakeCase, "PRINT_EXPOSURE", "PRINT", "EXPOSURE" },
-    };
+    public static TheoryData<PropertyNameMappingStrategy, string, string, string> Strategies
+        => new() {
+            { PropertyNameMappingStrategy.SnakeCase, "print_exposure", "print", "exposure" },
+            { PropertyNameMappingStrategy.UpperSnakeCase, "PRINT_EXPOSURE", "PRINT", "EXPOSURE" },
+        };
 
     [Theory]
     [MemberData(nameof(Strategies))]

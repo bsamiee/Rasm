@@ -6,8 +6,9 @@ namespace Taraz.Tests.CSharp.LanguageExt.ErrorIdentity;
 
 public sealed class ErrorTypeTestTests : CodeFixVerifier<ErrorTypeTestRule, CSharpCodeFix, CSharpCodeFixTest<ErrorTypeTestRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task AnErrorMayContainSeveralFailuresUntilALeafHasBeenSelected() => VerifyAnalyzerAsync(
-        """
+    public Task AnErrorMayContainSeveralFailuresUntilALeafHasBeenSelected()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using LanguageExt.Common;
 
@@ -25,8 +26,9 @@ public sealed class ErrorTypeTestTests : CodeFixVerifier<ErrorTypeTestRule, CSha
         """);
 
     [Fact]
-    public Task IgnoresARuntimeTypeReadOnlyAsText() => VerifyAnalyzerAsync(
-        """
+    public Task IgnoresARuntimeTypeReadOnlyAsText()
+        => VerifyAnalyzerAsync(
+            """
         using LanguageExt.Common;
 
         internal static class Tagged {
@@ -35,8 +37,9 @@ public sealed class ErrorTypeTestTests : CodeFixVerifier<ErrorTypeTestRule, CSha
         """);
 
     [Fact]
-    public Task IgnoresATypedHeadWhenThePatternPinsCountToOne() => VerifyAnalyzerAsync(
-        """
+    public Task IgnoresATypedHeadWhenThePatternPinsCountToOne()
+        => VerifyAnalyzerAsync(
+            """
         using LanguageExt.Common;
 
         internal static class Sole {
@@ -45,8 +48,9 @@ public sealed class ErrorTypeTestTests : CodeFixVerifier<ErrorTypeTestRule, CSha
         """);
 
     [Fact]
-    public Task ReportsTypeTestsOnEntriesOfASequenceWhichCanHoldManyErrors() => VerifyAnalyzerAsync(
-        """
+    public Task ReportsTypeTestsOnEntriesOfASequenceWhichCanHoldManyErrors()
+        => VerifyAnalyzerAsync(
+            """
         using System.Linq;
         using LanguageExt.Common;
         using static LanguageExt.Prelude;
@@ -66,8 +70,9 @@ public sealed class ErrorTypeTestTests : CodeFixVerifier<ErrorTypeTestRule, CSha
         """);
 
     [Fact]
-    public Task ReportsSwitchArmsBeforeAManyErrorsArmAndIgnoresArmsAfterIt() => VerifyAnalyzerAsync(
-        """
+    public Task ReportsSwitchArmsBeforeAManyErrorsArmAndIgnoresArmsAfterIt()
+        => VerifyAnalyzerAsync(
+            """
         using LanguageExt.Common;
 
         internal static class Dispatched {

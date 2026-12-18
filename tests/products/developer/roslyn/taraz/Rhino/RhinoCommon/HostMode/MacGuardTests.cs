@@ -7,8 +7,9 @@ namespace Taraz.Tests.Rhino.RhinoCommon.HostMode;
 
 public sealed class MacGuardTests : CodeFixVerifier<MacGuardRule, RhinoCodeFix, CSharpCodeFixTest<MacGuardRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task AnImmediateNullDoesNotProveThatAnInteractiveOpenFailed() => VerifyAnalyzerAsync(
-        """
+    public Task AnImmediateNullDoesNotProveThatAnInteractiveOpenFailed()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using Rhino;
 
@@ -43,8 +44,9 @@ public sealed class MacGuardTests : CodeFixVerifier<MacGuardRule, RhinoCodeFix, 
         """);
 
     [Fact]
-    public Task OnlyDockingRequiresAPlatformExclusionEvenWhenTheValueComesFromALocal() => VerifyAnalyzerAsync(
-        """
+    public Task OnlyDockingRequiresAPlatformExclusionEvenWhenTheValueComesFromALocal()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using Rhino.Display;
 
@@ -60,8 +62,9 @@ public sealed class MacGuardTests : CodeFixVerifier<MacGuardRule, RhinoCodeFix, 
         """);
 
     [Fact]
-    public Task APlatformGuardProtectsOnlyTheRestoresItDominates() => VerifyAnalyzerAsync(
-        """
+    public Task APlatformGuardProtectsOnlyTheRestoresItDominates()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using System.Runtime.InteropServices;
         using Rhino.Display;
@@ -83,8 +86,9 @@ public sealed class MacGuardTests : CodeFixVerifier<MacGuardRule, RhinoCodeFix, 
         """);
 
     [Fact]
-    public Task RestrictingSomeMacVersionsStillExposesPluginStartupArguments() => VerifyAnalyzerAsync(
-        """
+    public Task RestrictingSomeMacVersionsStillExposesPluginStartupArguments()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using System.Runtime.Versioning;
         using Rhino.PlugIns;
@@ -115,8 +119,9 @@ public sealed class MacGuardTests : CodeFixVerifier<MacGuardRule, RhinoCodeFix, 
         """);
 
     [Fact]
-    public Task AnAssemblyExclusionReachesNestedTypes() => VerifyAnalyzerAsync(
-        """
+    public Task AnAssemblyExclusionReachesNestedTypes()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using System.Runtime.Versioning;
         using Rhino.PlugIns;
@@ -133,9 +138,10 @@ public sealed class MacGuardTests : CodeFixVerifier<MacGuardRule, RhinoCodeFix, 
         """);
 
     [Fact]
-    public Task AConsoleHostOwnsItsArgumentsButCannotDockAMacView() => new CSharpCodeFixTest<MacGuardRule, RhinoCodeFix> {
-        OutputKind = OutputKind.ConsoleApplication,
-        TestCode = """
+    public Task AConsoleHostOwnsItsArgumentsButCannotDockAMacView()
+        => new CSharpCodeFixTest<MacGuardRule, RhinoCodeFix> {
+            OutputKind = OutputKind.ConsoleApplication,
+            TestCode = """
                 using System;
                 using Rhino.Display;
 
@@ -144,5 +150,5 @@ public sealed class MacGuardTests : CodeFixVerifier<MacGuardRule, RhinoCodeFix, 
                     internal static void Dock(RhinoView view) => {|TRZ2008:view.Floating = false|};
                 }
                 """,
-    }.RunAsync(TestContext.Current.CancellationToken);
+        }.RunAsync(TestContext.Current.CancellationToken);
 }

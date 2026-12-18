@@ -180,8 +180,7 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
 
         // --- [RECORDS]
 
-        internal bool Data(INamedTypeSymbol made)
-            => _data.GetOrAdd(made, held => held.IsRecord || Containers(held.ContainingType).OfType<INamedTypeSymbol>().Any(_generated.RegularUnion));
+        internal bool Data(INamedTypeSymbol made) => _data.GetOrAdd(made, held => held.IsRecord || Containers(held.ContainingType).OfType<INamedTypeSymbol>().Any(_generated.RegularUnion));
 
         internal ISymbol? Tested(IOperation found)
             => found switch {
@@ -212,8 +211,7 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
                 _ => null,
             };
 
-        internal ImmutableArray<Reach> Behind(IOperation value, OperationAnalysisContext analysis)
-            => [.. Reached([value], held => Earlier(held, analysis)).SelectMany(Ending)];
+        internal ImmutableArray<Reach> Behind(IOperation value, OperationAnalysisContext analysis) => [.. Reached([value], held => Earlier(held, analysis)).SelectMany(Ending)];
 
         private IEnumerable<IOperation> Earlier(IOperation held, OperationAnalysisContext analysis)
             => Stripped(held) switch {
@@ -290,10 +288,11 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
 
         private readonly ConcurrentQueue<(SyntaxReference Site, ISymbol Made, int Order, ISymbol? Member, ImmutableArray<Reach> Reaches)> _values = new();
 
-        internal override ImmutableArray<OperationKind> Kinds => [
-            OperationKind.Binary, OperationKind.Invocation, OperationKind.IsPattern, OperationKind.PropertySubpattern, OperationKind.ObjectCreation, OperationKind.With,
-            OperationKind.FieldInitializer, OperationKind.PropertyInitializer, OperationKind.Return, OperationKind.SimpleAssignment,
-        ];
+        internal override ImmutableArray<OperationKind> Kinds
+            => [
+                OperationKind.Binary, OperationKind.Invocation, OperationKind.IsPattern, OperationKind.PropertySubpattern, OperationKind.ObjectCreation, OperationKind.With,
+                OperationKind.FieldInitializer, OperationKind.PropertyInitializer, OperationKind.Return, OperationKind.SimpleAssignment,
+            ];
 
         internal override void Analyze(IOperation found, OperationAnalysisContext analysis) {
             if (known.Tested(found) is { } member) _tested.TryAdd(member.OriginalDefinition, 0);
@@ -338,7 +337,7 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
                 ISimpleAssignmentOperation {
                     Target: IMemberReferenceOperation {
                         Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }, Member: var member,
-                    }, Value: var value
+                    }, Value: var value,
                 } when owner is IMethodSymbol { MethodKind: MethodKind.Constructor }
                     && Stripped(value) is IParameterReferenceOperation { Parameter: var parameter }
                     => [(member.OriginalDefinition, parameter.OriginalDefinition)],

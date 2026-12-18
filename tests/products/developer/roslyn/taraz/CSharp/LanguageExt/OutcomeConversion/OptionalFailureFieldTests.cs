@@ -6,8 +6,9 @@ namespace Taraz.Tests.CSharp.LanguageExt.OutcomeConversion;
 
 public sealed class OptionalFailureFieldTests : CodeFixVerifier<OptionalFailureFieldRule, CSharpCodeFix, CSharpCodeFixTest<OptionalFailureFieldRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task OnlyAFlagThatTracksTheSameImmutableOutcomeIsRedundant() => VerifyAnalyzerAsync(
-        """
+    public Task OnlyAFlagThatTracksTheSameImmutableOutcomeIsRedundant()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using LanguageExt;
         using LanguageExt.Common;
@@ -79,6 +80,6 @@ public sealed class OptionalFailureFieldTests : CodeFixVerifier<OptionalFailureF
             }
         }
         """,
-        Diagnostic("TRZ1020").WithLocation(0).WithArguments("Failure", "Completed", "a `Fin<T>` or a union with one case per result state"),
-        Diagnostic("TRZ1020").WithLocation(1).WithArguments("Transfer", "Paid", "a `Fin<T>` or a union with one case per result state"));
+            Diagnostic("TRZ1020").WithLocation(0).WithArguments("Failure", "Completed", "a `Fin<T>` or a union with one case per result state"),
+            Diagnostic("TRZ1020").WithLocation(1).WithArguments("Transfer", "Paid", "a `Fin<T>` or a union with one case per result state"));
 }

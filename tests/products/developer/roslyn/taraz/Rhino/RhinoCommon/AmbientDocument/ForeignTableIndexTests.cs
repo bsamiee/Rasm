@@ -6,8 +6,9 @@ namespace Taraz.Tests.Rhino.RhinoCommon.AmbientDocument;
 
 public sealed class ForeignTableIndexTests : CodeFixVerifier<ForeignTableIndexRule, RhinoCodeFix, CSharpCodeFixTest<ForeignTableIndexRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task ATableAliasDoesNotTransferAnIndexBetweenDocuments() => VerifyAnalyzerAsync(
-        """
+    public Task ATableAliasDoesNotTransferAnIndexBetweenDocuments()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using Rhino;
         using Rhino.DocObjects;
@@ -32,13 +33,14 @@ public sealed class ForeignTableIndexTests : CodeFixVerifier<ForeignTableIndexRu
             }
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("ObjectTable.AddInstanceObject", "InstanceDefinition.Index"),
-        Diagnostic().WithLocation(1).WithArguments("LayerTable.SetCurrentLayerIndex", "LayerTable.CurrentLayerIndex"),
-        Diagnostic().WithLocation(2).WithArguments("ObjectAttributes.LayerIndex", "LayerTable.FindByFullPath"));
+            Diagnostic().WithLocation(0).WithArguments("ObjectTable.AddInstanceObject", "InstanceDefinition.Index"),
+            Diagnostic().WithLocation(1).WithArguments("LayerTable.SetCurrentLayerIndex", "LayerTable.CurrentLayerIndex"),
+            Diagnostic().WithLocation(2).WithArguments("ObjectAttributes.LayerIndex", "LayerTable.FindByFullPath"));
 
     [Fact]
-    public Task EqualityOfDocumentSerialsOrLookupInTheTargetMakesAnIndexLocal() => VerifyAnalyzerAsync(
-        """
+    public Task EqualityOfDocumentSerialsOrLookupInTheTargetMakesAnIndexLocal()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using Rhino;
         using Rhino.DocObjects;

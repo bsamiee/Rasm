@@ -39,8 +39,7 @@ public sealed class UncommittedChangeRule() : CompilationStartAnalyzer(Descripto
 
         bool Listed(ITypeSymbol? type) => Same(type?.ContainingNamespace, lists);
 
-        IOperation? Shape(IOperation held)
-            => held is IPropertyReferenceOperation { Instance: { } owner } part && (Listed(part.Type) || Listed(owner.Type)) ? owner : Element(held);
+        IOperation? Shape(IOperation held) => held is IPropertyReferenceOperation { Instance: { } owner } part && (Listed(part.Type) || Listed(owner.Type)) ? owner : Element(held);
 
         bool Commits(IMethodSymbol method, CancellationToken cancellation) {
             return commits.GetOrAdd(method, held => Reached<IMethodSymbol>([held], called => Called(called).Where(IsInSource), DeclarationComparer.s_shared)

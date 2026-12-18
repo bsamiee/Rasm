@@ -6,8 +6,9 @@ namespace Taraz.Tests.CSharp.IntermediateValue;
 
 public sealed class SvdVectorsTests : CodeFixVerifier<IntermediateValueRule, CSharpCodeFix, CSharpCodeFixTest<IntermediateValueRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task SingularValuesAloneCanDisableVectorsEvenWhenReadSeveralTimes() => VerifyCodeFixAsync(
-        """
+    public Task SingularValuesAloneCanDisableVectorsEvenWhenReadSeveralTimes()
+        => VerifyCodeFixAsync(
+            """
         using MathNet.Numerics.LinearAlgebra;
         using MathNet.Numerics.LinearAlgebra.Double;
         using MathNet.Numerics.LinearAlgebra.Factorization;
@@ -22,7 +23,7 @@ public sealed class SvdVectorsTests : CodeFixVerifier<IntermediateValueRule, CSh
             }
         }
         """,
-        """
+            """
         using MathNet.Numerics.LinearAlgebra;
         using MathNet.Numerics.LinearAlgebra.Double;
         using MathNet.Numerics.LinearAlgebra.Factorization;
@@ -39,8 +40,9 @@ public sealed class SvdVectorsTests : CodeFixVerifier<IntermediateValueRule, CSh
         """);
 
     [Fact]
-    public Task ReportsTheDefaultVectorFlagWithoutAFix() => new CSharpCodeFixTest<IntermediateValueRule, CSharpCodeFix> {
-        TestCode = """
+    public Task ReportsTheDefaultVectorFlagWithoutAFix()
+        => new CSharpCodeFixTest<IntermediateValueRule, CSharpCodeFix> {
+            TestCode = """
         using MathNet.Numerics.LinearAlgebra;
         using MathNet.Numerics.LinearAlgebra.Factorization;
         using LanguageExt;
@@ -64,12 +66,13 @@ public sealed class SvdVectorsTests : CodeFixVerifier<IntermediateValueRule, CSh
             public Finite<R> Select<R>(System.Func<T, R> select) => new();
         }
         """,
-        FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
-    }.RunAsync(TestContext.Current.CancellationToken);
+            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
+        }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
-    public Task KeepsSolvesEscapesQuotedCodeAndOverrides() => VerifyAnalyzerAsync(
-        """
+    public Task KeepsSolvesEscapesQuotedCodeAndOverrides()
+        => VerifyAnalyzerAsync(
+            """
         using System;
         using System.Linq;
         using System.Linq.Expressions;

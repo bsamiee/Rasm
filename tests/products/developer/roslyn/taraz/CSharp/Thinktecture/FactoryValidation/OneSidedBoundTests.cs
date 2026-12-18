@@ -6,8 +6,9 @@ namespace Taraz.Tests.CSharp.Thinktecture.FactoryValidation;
 
 public sealed class OneSidedBoundTests : CodeFixVerifier<OneSidedBoundRule, CSharpCodeFix, CSharpCodeFixTest<OneSidedBoundRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
-    public Task ReportsAFloatingValueBoundedOnlyFromBelowOrOnlyFromAbove() => new CSharpCodeFixTest<OneSidedBoundRule, CSharpCodeFix> {
-        TestCode = """
+    public Task ReportsAFloatingValueBoundedOnlyFromBelowOrOnlyFromAbove()
+        => new CSharpCodeFixTest<OneSidedBoundRule, CSharpCodeFix> {
+            TestCode = """
         using Thinktecture;
 
         [ComplexValueObject]
@@ -20,12 +21,13 @@ public sealed class OneSidedBoundTests : CodeFixVerifier<OneSidedBoundRule, CSha
                 validationError = absolute > 0d && 1f > offset ? null : new ValidationError("outside");
         }
         """,
-        Generators = MetadataReferences.Generators,
-    }.RunAsync(TestContext.Current.CancellationToken);
+            Generators = MetadataReferences.Generators,
+        }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
-    public Task StaysSilentOnTwoSidedFiniteCheckedOrIntegralValuesAndOutsideTheHook() => new CSharpCodeFixTest<OneSidedBoundRule, CSharpCodeFix> {
-        TestCode = """
+    public Task StaysSilentOnTwoSidedFiniteCheckedOrIntegralValuesAndOutsideTheHook()
+        => new CSharpCodeFixTest<OneSidedBoundRule, CSharpCodeFix> {
+            TestCode = """
         using Thinktecture;
 
         [ComplexValueObject]
@@ -52,12 +54,13 @@ public sealed class OneSidedBoundTests : CodeFixVerifier<OneSidedBoundRule, CSha
             internal static partial bool ValidateFactoryArguments(ref int other, ref double value) => value > other;
         }
         """,
-        Generators = MetadataReferences.Generators,
-    }.RunAsync(TestContext.Current.CancellationToken);
+            Generators = MetadataReferences.Generators,
+        }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
-    public Task RequiresEveryAcceptedPathToRejectInfinities() => new CSharpCodeFixTest<OneSidedBoundRule, CSharpCodeFix> {
-        TestCode = """
+    public Task RequiresEveryAcceptedPathToRejectInfinities()
+        => new CSharpCodeFixTest<OneSidedBoundRule, CSharpCodeFix> {
+            TestCode = """
         using Thinktecture;
 
         [ValueObject<double>]
@@ -89,8 +92,8 @@ public sealed class OneSidedBoundTests : CodeFixVerifier<OneSidedBoundRule, CSha
                 validationError = value > double.PositiveInfinity ? null : new ValidationError("outside");
         }
         """,
-        Generators = MetadataReferences.Generators,
-    }.RunAsync(TestContext.Current.CancellationToken);
+            Generators = MetadataReferences.Generators,
+        }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
     public Task ExcludingNaNStillAdmitsPositiveInfinityAtAnInclusiveUpperBound()

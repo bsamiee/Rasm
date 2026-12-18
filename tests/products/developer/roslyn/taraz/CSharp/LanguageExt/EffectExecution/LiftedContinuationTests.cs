@@ -49,16 +49,17 @@ public sealed class LiftedContinuationTests : CodeFixVerifier<LiftedContinuation
     }
 
     [Fact]
-    public Task ReportsWithoutAFixAContinuationHoldingACommentOutsideItsOperands() => new CSharpCodeFixTest<LiftedContinuationRule, CSharpCodeFix> {
-        TestCode = """
+    public Task ReportsWithoutAFixAContinuationHoldingACommentOutsideItsOperands()
+        => new CSharpCodeFixTest<LiftedContinuationRule, CSharpCodeFix> {
+            TestCode = """
         using LanguageExt;
 
         internal static class Continued {
             internal static IO<int> Commented(IO<int> source) => source.{|TRZ1011:Bind(value => /* next */ IO.pure(value + 1 /* one */))|};
         }
         """,
-        FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
-    }.RunAsync(TestContext.Current.CancellationToken);
+            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
+        }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
     public Task RewritesCallFreeLaterFromClauseToLetAndKeepsFromClausesWithEffects() {
