@@ -4,7 +4,7 @@ Recorded output states what code did last time. Snapshots, characterization pins
 
 ## [01]-[SNAPSHOTS]
 
-Snapshots hold output that is the product and too large for a literal: diagnostics, formatted source, generated queries, command output, rendered interface. Literals and inline annotations replace a snapshot wherever they state its fact.
+Snapshots hold output that is itself the product: diagnostics, formatted source, generated queries, command output, rendered interface. Literals and inline annotations replace a snapshot wherever they state its fact.
 
 [KINDS]:
 
@@ -21,18 +21,18 @@ Snapshots hold output that is the product and too large for a literal: diagnosti
 
 [FORMS]:
 
-| [INDEX] | [FORM]                                                              | [SIGN_OF_FAILURE]                                           |
-| :-----: | :------------------------------------------------------------------ | :---------------------------------------------------------- |
-|  [01]   | Golden paired with a second oracle a person or machine supplies     | Snapshot diff as sole evidence of correctness               |
-|  [02]   | Input, options, and output kept in one reviewable unit              | Snapshot naming a fixture kept elsewhere                    |
-|  [03]   | Exit code and error stream recorded beside standard output          | Tool exiting 0 on an error while its test passes            |
-|  [04]   | Variation snapshotted as a delta against its base                   | Near-identical goldens changing as one                      |
-|  [05]   | Subject cut down to a small golden, new fixture over an edited one  | Diff too large to read, one fixture edit moving other tests |
-|  [06]   | Nondeterministic values replaced by named placeholders in one place | Temporary paths, versions, or foreign line numbers          |
-|  [07]   | Normalizer leaves a test's subject untouched                        | Golden unchanged when behavior breaks                       |
-|  [08]   | Update switch refuses orphans, overwritten inputs, and stale lists  | Bulk accept, baselines written by a main-branch build       |
-|  [09]   | Each accepted difference has a reason                               | Accept commit stating no cause                              |
-|  [10]   | Visual difference removed at its origin (font, animation, pointer)  | Threshold raised in an unrelated change                     |
+| [INDEX] | [FORM]                                                              | [SIGN_OF_FAILURE]                                     |
+| :-----: | :------------------------------------------------------------------ | :---------------------------------------------------- |
+|  [01]   | Golden paired with a second oracle a person or machine supplies     | Snapshot diff as sole evidence of correctness         |
+|  [02]   | Input, options, and output kept in one reviewable unit              | Snapshot naming a fixture kept elsewhere              |
+|  [03]   | Exit code and error stream recorded beside standard output          | Tool exiting 0 on an error while its test passes      |
+|  [04]   | Variation snapshotted as a delta against its base                   | Near-identical goldens changing as one                |
+|  [05]   | Golden holds one behavior, new fixture over an edited one           | One fixture edit moving goldens of other behaviors    |
+|  [06]   | Nondeterministic values replaced by named placeholders in one place | Temporary paths, versions, or foreign line numbers    |
+|  [07]   | Normalizer leaves a test's subject untouched                        | Golden unchanged when behavior breaks                 |
+|  [08]   | Update switch refuses orphans, overwritten inputs, and stale lists  | Bulk accept, baselines written by a main-branch build |
+|  [09]   | Each accepted difference has a reason                               | Accept commit stating no cause                        |
+|  [10]   | Visual difference removed at its origin (font, animation, pointer)  | Threshold raised in an unrelated change               |
 
 Row 01 second oracles are an annotation at the line under test, idempotence, semantic equivalence, and agreement across implementations.
 
@@ -108,7 +108,7 @@ Components with a model inside (prompt, skill, agent instruction, tool descripti
 |  [03]   | Judge         | Model verdict on criteria, blind to which arm produced an output           |
 
 [METHOD]:
-- Write cases from realistic requests before component text grows
+- Write cases from realistic requests before component text
 - Run arms through the host's own eval runner where it has one, each run starting with no history, memory, or instructions holding the answer
 
 [FORMS]:
@@ -123,6 +123,6 @@ Components with a model inside (prompt, skill, agent instruction, tool descripti
 |  [06]   | Judge reads output without its author's claims of correctness        | Judge shown an author's summary                         |
 |  [07]   | Grader detecting component use kept out of both scores               | Difference inflated by a use check                      |
 |  [08]   | Transcripts read for component use, results split by it              | Average over runs that never loaded a component         |
-|  [09]   | Control of equal length and unrelated content                        | Distraction and content reported as one effect          |
+|  [09]   | Control component in the same form with unrelated content            | Distraction and content reported as one effect          |
 |  [10]   | Triggering tested with near-miss negatives on a held-out split       | Description tuned on requests that score it             |
 |  [11]   | Tokens and time reported beside quality                              | Quality gain reported with no cost                      |

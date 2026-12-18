@@ -271,12 +271,12 @@ Kinds of `code:test` show in Rust by these signs, and a deleted test's partition
 
 | [INDEX] | [RUST_SIGN]                                                                                            | [KIND]          | [ACTION] |
 | :-----: | :----------------------------------------------------------------------------------------------------- | :-------------- | :------- |
-|  [01]   | Dropped `Result` of a body's one step, a poll, or `timeout`, an unjoined handle                        | Vacuous         | Delete   |
-|  [02]   | `is_some()`, `!is_empty()`, `len() == n`, or a substring as the one check of the claim a name states   | Weak            | Delete   |
-|  [03]   | `Err(_)`, `is_err()`, `#[should_panic]` with no `expected`, a wildcard over fields telling paths apart | Blind negative  | Delete   |
+|  [01]   | Dropped `Result` of a body's one step, a poll, or `timeout`, an unjoined handle                        | Vacuous         | Replace  |
+|  [02]   | `is_some()`, `!is_empty()`, `len() == n`, or a substring as the one check of the claim a name states   | Weak            | Rebuild  |
+|  [03]   | `Err(_)`, `is_err()`, `#[should_panic]` with no `expected`, a wildcard over fields telling paths apart | Blind negative  | Rebuild  |
 |  [04]   | Assertion on a constant's value, an unqualified `Debug` text, or a variant's name as text              | Change detector | Delete   |
 |  [05]   | Return type, trait bound, or variant's existence, which the compiler proves                            | Type-proven     | Delete   |
-|  [06]   | `#[ignore]` no profile or task runs with `--run-ignored`                                               | Ignored         | Delete   |
+|  [06]   | `#[ignore]` no profile or task runs with `--run-ignored`                                               | Ignored         | Rebuild  |
 |  [07]   | Item made `pub` or `#[doc(hidden)]` for a test package                                                 | Coupled         | Rebuild  |
 |  [08]   | Real-clock wait where an in-memory peer under a paused clock fits                                      | Costly          | Rebuild  |
 |  [09]   | `sleep` deciding order, a port probed free and bound again, `HashMap` order                            | Flaky           | Rebuild  |
@@ -288,6 +288,6 @@ Improving, pruning, or grading a suite runs in order, and a grade ends at step 3
 2. Tally: one mutation run over `<crate>` with `-- --no-fail-fast`, its missed mutants and the mutants each test catches kept
 3. Judge: each test by its oracle source, partition, caught mutants, and kind, each partition no test holds listed beside them
 4. Delete: tests of a Delete kind or with no partition or catch of their own, with each fixture, snapshot, override, and helper only they read
-5. Rebuild: Coupled and Costly tests at an interface callers use, Flaky tests with their uncontrolled input as a parameter or controlled double
+5. Rebuild: Weak and Blind negative tests on the exact value or variant, Ignored tests in a profile that runs them, Coupled and Costly tests at an interface callers use, Flaky tests with their uncontrolled input as a parameter or controlled double
 6. Raise: each form a `[FOUND]` column names to the form beside it, and tests differing in data alone to rows
-7. Strengthen: a test from its source for each unheld partition, then a case or a verdict for each missed mutant
+7. Strengthen: a test from its source for each Vacuous test and unheld partition, then a case or a verdict for each missed mutant

@@ -50,7 +50,7 @@ Task decides where work enters:
 6. Cases: list partitions and boundaries from the source, one case per partition
 7. Test: write one test and name the production change that turns it red, a test with none is rebuilt around observable behavior
 8. Red: run it and read its failure, which must come from the missing or broken behavior it names
-9. Green: write the least code that passes and leave the test as written
+9. Green: write only code the red test demands, and leave the test as written
 10. Next: return to step 7 with one more case, chosen from what the last cycle showed
 11. Form: once cases share a shape, raise them to a table, property, or fixture
 
@@ -82,7 +82,7 @@ Tests gather where they are easy to write (pure helpers, constants, formats), an
 3. Read: open the silent commits of top files, as each that changed behavior names a decision nothing guards, and a refactor is rightly silent
 4. Rank: order marked behaviors by the table, consequence and detection before the rest
 5. Oracle: between equal behaviors take the one with a specification, a real peer, or a closed form
-6. Next: rank again after each test, moving on once a behavior's partitions are held, as more cases inside one add cost alone
+6. Next: rank again after each test, moving on once each partition of a behavior is held
 
 ```bash
 SINCE=<date> SOURCE=<source folder> TESTS='<regex of test paths>'
@@ -127,7 +127,7 @@ Oracles decide pass or fail. Left unchosen, an oracle defaults to what code retu
 - Derive tolerances and limits from a stated precision, a representation's step, or input size, as a bound widened until green fits faults too
 - Run a peer in the test or record its answers by a script kept beside them, with a row per version where versions differ
 - Give unknown and refused answers expected values of their own, as a comparison skipping them passes code that always abstains
-- Test an algorithm's cost by counting work (comparisons, allocations, calls) against the bound it gives, at sizes that separate growth orders
+- Test an algorithm's cost by counting work (comparisons, calls) against the bound it gives, on input where a worse growth order breaks it
 - With no specified value, take a weaker independent row before recorded output
 
 ## [05]-[CASES]
@@ -142,7 +142,7 @@ Happy path is one partition. Faults sit at limits, empty inputs, and error paths
 |  [04]   | Each sub-condition decides one case's outcome alone                   | Compound condition met by all-true and all-false cases |
 |  [05]   | Negative case names its rejection: error kind, message key, or branch | Deleting its guard leaves test green                   |
 |  [06]   | New code path adds rows to its behavior's table                       | Optimization merged with no row routed through it      |
-|  [07]   | Setup asserts it reached its partition                                | Empty result equals empty expectation                  |
+|  [07]   | Setup asserts it reached its partition (change made before rollback)  | Empty result equals empty expectation                  |
 |  [08]   | Silence has a control: one changed input, and the event is seen       | Nothing happened, and nothing could have               |
 |  [09]   | Failure injected at each step in turn until a run completes untouched | One failure point picked by hand                       |
 
@@ -156,7 +156,7 @@ Each test reads as a specification of one behavior: arrange, act once, assert, w
 | :-----: | :-------------------------------------------------------- | :------------------------------------------------------------- |
 |  [01]   | Name states behavior and condition                        | Name states mechanism, a package, an issue number, a counter   |
 |  [02]   | One behavior, as many assertions as it needs              | Failure leaves open which behavior or input broke              |
-|  [03]   | Assertions and read-back through an interface callers use | Direct store query, production member only tests call          |
+|  [03]   | Read-back through a caller's interface or a second client | Production member only tests call, private field               |
 |  [04]   | Whole result compared once                                | Fields picked one by one, rest free to be wrong                |
 |  [05]   | Case name or fixture path names an outside value's source | Literal no reader can trace                                    |
 |  [06]   | Failure prints input from case data, then got and want    | Row index, hand-typed label, `expected true`                   |
@@ -164,8 +164,8 @@ Each test reads as a specification of one behavior: arrange, act once, assert, w
 |  [08]   | Clock, random source, locale, zone, order, network fixed  | Retry, raised threshold, or skip added after a flaky run       |
 |  [09]   | Unordered results compared as sets or sorted              | Assertion on iteration order no contract states                |
 |  [10]   | Fake blocks until released, test waits for idle tasks     | Sleep or poll loop deciding task order                         |
-|  [11]   | Added test raises runner's test count                     | Count unchanged, "not applicable" reported as a pass           |
-|  [12]   | Short arrangement                                         | Long arrangement from a wide scope or a missing builder        |
+|  [11]   | Runner lists the added test by name                       | Name absent from its run, "not applicable" reported as a pass  |
+|  [12]   | Setup names only what decides its result                  | Reader cannot tell which setup an outcome depends on           |
 
 Assert on internals only for a property no interface exposes, in a separate file that states why. Waiting for idle tasks lets a test assert absence exactly, which a poll with a timeout cannot.
 
@@ -178,7 +178,7 @@ State mechanics once and keep every case written out with its data visible:
 
 Files follow the code they test:
 - One suite covers one module, at that module's path in the test tree and under its name
-- Shared support modules hold construction and harness alone, with expected values staying in their tests
+- Shared support modules hold construction and harness alone, with expected values staying in their tests or a case set backends share
 
 ## [08]-[BREAKS]
 

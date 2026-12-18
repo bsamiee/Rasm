@@ -15,7 +15,7 @@ Queries, transactions, serialization, timeouts, and error mapping against a data
 |  [03]   | Recorded traffic  | Replay of real responses, real service at record time alone         |
 
 [METHOD]:
-- Drop leftovers before creating resources and delete them on success alone, a failed test leaves state to inspect
+- Drop leftovers before creating resources, and keep a failed test's state or attach it to its report before deletion
 
 [FORMS]:
 
@@ -30,7 +30,7 @@ Queries, transactions, serialization, timeouts, and error mapping against a data
 |  [07]   | Recorded traffic scrubbed of dates, request ids, and credentials       | Replay that stops matching                               |
 |  [08]   | Recorded traffic has an owner and an account per backend               | Skip flag in a harness, case committed commented out     |
 |  [09]   | Artifact that is the product (query text, bytes sent) pinned and run   | Golden text as sole assertion                            |
-|  [10]   | Start awaits the engine's own health check or reported address         | Sleep or log pattern before its first call               |
+|  [10]   | Start awaits the engine's own health check or reported address         | Sleep, or a log line read as readiness                   |
 
 ## [02]-[DOUBLES]
 
@@ -86,5 +86,6 @@ Code calling a third-party package or a remote service is tested for its own dec
 |  [01]   | Tests cover own mapping, query, retry, and error classification  | Assertion on what a package returns for its own input    |
 |  [02]   | Double comes from its owner or is held to real by shared cases   | Hand-written vendor double with tests of its own alone   |
 |  [03]   | Owner's documented limits read before its double is used         | False pass from a fake that skips validation or defaults |
-|  [04]   | Small suite runs against a live service to detect contract drift | Contract drift found in production                       |
+|  [04]   | Suite of contract cases runs against a live service              | Contract drift found in production                       |
 |  [05]   | Local patch tested through own behavior that needs it            | Assertion that a patch is applied                        |
+|  [06]   | Own implementation of a public protocol runs its published suite | Conformance decided by own cases alone                   |
