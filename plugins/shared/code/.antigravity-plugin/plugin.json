@@ -1,1 +1,1 @@
-{ "$schema": "https://antigravity.google/schemas/v1/plugin.json", "name": "code", "displayName": "Code", "version": "0.1.0", "description": "Rebuilding, reduction, and testing rules for any language", "author": { "name": "Bardia Samiee" } }
+{ "$schema": "https://antigravity.google/schemas/v1/plugin.json", "name": "code", "displayName": "Code", "version": "0.1.0", "description": "Rebuilding, reduction, testing, and benchmarking rules for any language", "author": { "name": "Bardia Samiee" } }
