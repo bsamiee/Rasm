@@ -8,6 +8,7 @@ using System.Text.Json.Serialization.Metadata;
 using NodaTime;
 using Rasm.Data;
 using Rasm.RhinoCommon.Documents.Host;
+using Rhino;
 using Rhino.Collections;
 using Rhino.DocObjects;
 using Rhino.Runtime;
@@ -158,7 +159,7 @@ internal sealed class DictionaryInterpreter(IO<Instant> now, CommonObject owner,
 
 public static class DictionaryCodec {
     public static JsonSerializerOptions Options { get; } = new(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver { Modifiers = { Cased } })) {
-        Converters = { new TypeConverterJson<Color>(), new UnicolourJson() },
+        Converters = { new TypeConverterJson<Color>(), new UnicolourJson(), new LengthUnitJson() },
     };
 
     public static JsonTypeInfo<T> Info<T>() => (JsonTypeInfo<T>)Options.GetTypeInfo(typeof(T));
@@ -325,4 +326,36 @@ file sealed class UnicolourJson : JsonConverter<Unicolour> {
 
     public override void Write(Utf8JsonWriter writer, Unicolour value, JsonSerializerOptions options)
         => JsonSerializer.Serialize(writer, new[] { value.RgbLinear.R, value.RgbLinear.G, value.RgbLinear.B, value.Alpha.A }, options);
+}
+
+file sealed class LengthUnitJson : JsonConverter<LengthUnit> {
+    private sealed record Custom(string Name, double MetersPerUnit);
+
+    public override LengthUnit Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        => reader.TokenType is JsonTokenType.StartObject
+            ? CustomUnit(JsonElement.ParseValue(ref reader), options)
+            : KnownUnit(JsonSerializer.Deserialize<UnitSystem>(ref reader, options));
+
+    public override void Write(Utf8JsonWriter writer, LengthUnit value, JsonSerializerOptions options)
+        => JsonSerializer.Serialize<object>(writer, value.ToUnitSystem(out double metersPerUnit) switch {
+            UnitSystem.CustomUnits => new Custom(value.Name, metersPerUnit),
+            var system => system,
+        }, options);
+
+    private static LengthUnit KnownUnit(UnitSystem system)
+        => system switch {
+            UnitSystem.None => default,
+            UnitSystem.Unset => LengthUnit.Unset,
+            _ when LengthUnit.IsKnownLengthUnit(system, out LengthUnit unit) => unit,
+            _ => throw new JsonException($"{system} has no length unit"),
+        };
+
+    private static LengthUnit CustomUnit(JsonElement item, JsonSerializerOptions options)
+        => item.GetPropertyCount() is 0
+            ? default
+            : item.Deserialize<Custom>(options) switch {
+                { } custom => Try.lift(() => LengthUnit.FromCustomUnitSystem(custom.Name, custom.MetersPerUnit)).Run()
+                    .Match(Succ: static unit => unit, Fail: static error => throw new JsonException("Invalid custom length unit", error.ToException())),
+                null => throw new JsonException("Missing custom length unit"),
+            };
 }

@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using CommunityToolkit.HighPerformance;
 using Darkroom.Interface;
 using Darkroom.Looks;
@@ -92,6 +93,14 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         Header header = Assert.Single(Assert.IsType<TinyEXR.Image>(loaded.Value).Parts).Header;
         HeaderAttribute pose = Assert.Single(header.Attributes, static field => string.Equals(field.Name, nameof(CameraView), StringComparison.Ordinal));
         Assert.Equal(camera, JsonSerializer.Deserialize(pose.Data, DictionaryCodec.Info<CameraView>()));
+
+        CameraView custom = camera.In(LengthUnit.FromCustomUnitSystem("Brick module", 0.25d));
+        byte[] encoded = JsonSerializer.SerializeToUtf8Bytes(custom, DictionaryCodec.Info<CameraView>());
+        Assert.Equal(custom, JsonSerializer.Deserialize(encoded, DictionaryCodec.Info<CameraView>()));
+
+        JsonObject legacy = Assert.IsType<JsonObject>(JsonNode.Parse(pose.Data));
+        legacy[nameof(CameraView.Unit)] = new JsonObject();
+        Assert.Equal(camera with { Unit = default }, legacy.Deserialize(DictionaryCodec.Info<CameraView>()));
     }
 
     [Fact]
