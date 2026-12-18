@@ -109,7 +109,7 @@ internal sealed record KeyPlanSnapshot(Option<byte[]> Lines, Seq<Vector2> Bounds
                    Camera: LengthUnit.IsNone(station.Camera.Unit) || LengthUnit.IsNone(model.Units)
                        ? station.Camera : station.Camera.In(model.Units)))
                    .Map(static station => (station.Entry, station.Camera,
-                       Footprint: station.Camera.Footprint(Plane.WorldXY, new Interval(0d, station.Camera.TargetDepth))
+                       Footprint: station.Camera.Footprint(Rhino.Geometry.Plane.WorldXY, new Rhino.Geometry.Interval(0d, station.Camera.TargetDepth))
                            .IfFail([]).Map(point => new Point3d(point.X, point.Y, station.Camera.Pose.Target.Z)))).Strict()
                let box = BoundingBox.Union(model.Bounds, new BoundingBox(marks.Bind(static mark =>
                    mark.Footprint.Add(mark.Camera.Pose.Frame.Origin).Add(mark.Camera.Pose.Target))))
@@ -404,7 +404,7 @@ internal static class ViewRows {
                .Map(static mode => (mode.Id, mode.Name, Style: Option<DisplayModeDefinition>.None))
            let current = options.Find(mode => mode.Id == active.Mode)
                .IfNone((Id: active.Mode, active.Name, Style: Option<DisplayModeDefinition>.None))
-           from chosen in Chosen(room, "Views.ViewportStyle", current, options.Cons(current),
+           from chosen in Chosen(room, "Views.ViewportStyle", current, current.Cons(options),
                static choice => new Item<(Guid Id, string Name, Option<DisplayModeDefinition> Style)>(choice.Name),
                choice => Viewports.Edit(room.Document, new ViewportSet.One(new ViewportTarget.Id(active.Viewport)),
                    viewport => from mode in choice.Style.Match(
@@ -1141,6 +1141,7 @@ internal static class ViewRows {
                     Spoken = Accessible.Derived with { Role = entry.IsSome ? AccessRole.Button : AccessRole.Image, Label = caption, Help = string.Join(". ", details) },
                 };
             }
+
             return new(s_plane.Center, interactive ? Inspectable() : mark);
         }
 
