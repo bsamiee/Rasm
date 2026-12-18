@@ -247,9 +247,9 @@ auto with_refreshes(Rows rows, std::span<const Reads> frames, std::span<const Re
         const rhino_part& group = rows.parts[rows.parts[part].group];
         return group.rank != 0U || rows.styles[rows.parts[part].style].reveal == rhino_reveal_near;
     };
-    const auto measuring = [&rows](const auto& node) {
+    const auto reads = [&rows](const auto& node, auto matches) {
         bool found = false;
-        const Scalar_walk walk{rows, [&](const rhino_scalar& scalar) { found = found || std::ranges::any_of(slice(rows.operations, scalar.program), measures_view, &rhino_operation::kind); }};
+        const Scalar_walk walk{rows, [&](const rhino_scalar& scalar) { found = found || std::ranges::any_of(slice(rows.operations, scalar.program), matches, &rhino_operation::kind); }};
         walk(node);
         return found;
     };
@@ -266,7 +266,7 @@ auto with_refreshes(Rows rows, std::span<const Reads> frames, std::span<const Re
         const std::uint32_t part = rows.owners[primitive];
         const Reads& drawn = drawings[part];
         return (!drawn.parts.empty() && (turns(part) || moving.contains(part))) || std::ranges::any_of(drawn.parts, [&moving](std::uint32_t source) { return moving.contains(source); })
-               || measuring(rows.primitives[primitive]);
+               || reads(rows.primitives[primitive], measures_view);
     };
     const auto varies = [&rows](std::uint32_t primitive) {
         std::size_t programmed = 0U;
@@ -296,7 +296,7 @@ auto with_refreshes(Rows rows, std::span<const Reads> frames, std::span<const Re
     rows.sighting = {
         .presences = every | std::views::filter([&](std::uint32_t part) { return sights(part) || (crowding && crowds(part)); }) | std::ranges::to<std::vector>(),
         .primitives = varying | std::views::filter([&](std::uint32_t primitive) {
-            return reading(rhino_operation_kind_seen, rows.primitives[primitive]) || reading(rhino_operation_kind_taken, rows.primitives[primitive]);
+            return reads(rows.primitives[primitive], [](rhino_operation_kind kind) static { return kind == rhino_operation_kind_seen || kind == rhino_operation_kind_taken; });
         }) | std::ranges::to<std::vector>()
     };
     rows.sighted = std::flat_set<std::uint32_t>{std::from_range, std::array{presences, drawings} | std::views::join | std::views::transform(&Reads::sighted) | std::views::join}.extract();
