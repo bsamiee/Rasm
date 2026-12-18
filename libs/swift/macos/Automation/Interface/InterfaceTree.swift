@@ -424,17 +424,11 @@ extension InterfaceTree {
         let truncated = Set(snapshot.truncated)
         let rows: [CGWindowID: InstanceState.Window] = snapshot.windows.keyed(by: \.number)
         let members: [AccessibilityElement.ID?: [AccessibilityElement]] = Dictionary(grouping: contents) { element in lineage[element.id]?.owner }
-        let popUpLevel: CGWindowLevel = CGWindowLevelForKey(.popUpMenuWindow)
         let assembled: [Container] = scopes.values.map { element, kind, locator, ref in
             let inner: [AccessibilityElement] = members[element.id] ?? []
             let frame: CGRect? = element.frame.flatMap { frame in frame.isEmpty ? nil : frame }
-            let enclosing: InstanceState.Window? = frame.flatMap { rect in
-                snapshot.windows.filter { row in
-                    row.onScreen && row.layer >= popUpLevel && abs(row.frame.width - rect.width) <= windowFrameTolerance && abs(row.frame.height - rect.height) <= windowFrameTolerance
-                }.min { first, second in first.frame.width * first.frame.height < second.frame.width * second.frame.height }
-            }
             let owning: CGWindowID? = owners(element.id).firstNonNil { scope in held[scope]?.window ?? snapshot.anchors[scope]?.window }
-            let window: CGWindowID? = kind == .menu ? enclosing?.number ?? owning : owning ?? enclosing?.number
+            let window = snapshot.window(of: element, within: windowFrameTolerance) ?? owning
             let row: InstanceState.Window? = window.flatMap { number in rows[number] }
             let modal: Bool = element.flag(.modal) == true || kind == .sheet
             let button = { (attribute: NSAccessibility.Attribute) -> Int? in element.values[attribute]?.element.flatMap { id in refs[id] } }

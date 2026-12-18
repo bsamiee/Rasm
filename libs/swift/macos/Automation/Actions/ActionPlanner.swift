@@ -113,7 +113,7 @@ extension ActionStep {
             case (.press, .accessibility, _) where read.actions.contains(.press) && read.opensPopup: planned(.opening(action: action))
             case (.press, .accessibility, _) where read.role == .row && !read.actions.contains(.press): try selectRow()
             case (.press, .source, _), (.press, .window, _), (.press, .focused, _): planned(try click())
-            case (_, .accessibility, _), (_, .source, _), (_, .window, _), (_, .focused, _): try perform(action)
+            case (_, .accessibility, _), (_, .source, _), (_, .window, _), (_, .focused, _): try await perform(action)
             }
         }
 
@@ -154,8 +154,8 @@ extension ActionStep {
             return try failure.map { failure throws(AutomationError) -> Planned in planned(try click(), [.accessibility(failure)]) } ?? planned(.proven(.value))
         }
 
-        func perform(_ action: NSAccessibility.Action) throws(AutomationError) -> Planned {
-            let answer = element.performAction(action)
+        func perform(_ action: NSAccessibility.Action) async throws(AutomationError) -> Planned {
+            let answer = try await session.press(element, action: action)
             let pressing: AXUIElement? =
                 try answer == .actionUnsupported && action == .press
                 ? ActionStep.nearest(along: element.parentChain.dropFirst()) { ancestor throws(AutomationError) -> AXUIElement?? in
@@ -165,13 +165,25 @@ extension ActionStep {
                     case .some, nil: nil
                     }
                 }.flatMap(\.self) : nil
-            return switch (answer, action, pressing.map { ancestor in (ancestor, ancestor.performAction(.press)) }) {
+            return switch (answer, action, pressing) {
             case (.success, _, _): planned(.proven(changed(by: action) ? .value : .accepted))
-            case (.actionUnsupported, .press, (_, .success)?): planned(.proven(.accepted), [.accessibility(.init(answer, process: element.process, call: .action))])
-            case (.actionUnsupported, .press, (let ancestor, let refused)?): throw .init(refused, process: ancestor.process, call: .action)
+            case (.actionUnsupported, .press, let ancestor?):
+                try await acknowledged(session.press(ancestor, action: .press), by: ancestor, after: [.accessibility(.init(answer, process: element.process, call: .action))])
             case (.actionUnsupported, .press, nil): planned(try click(), [.accessibility(.init(answer, process: element.process, call: .action))])
-            case (.actionUnsupported, _, _): try namedAction(after: action)
-            case (let refused, _, _): throw .init(refused, process: element.process, call: .action)
+            case (.actionUnsupported, _, _): try await namedAction(after: action)
+            case (let result, _, _): try acknowledged(result, by: element)
+            }
+        }
+
+        private func acknowledged(_ result: AXError, by target: AXUIElement, after tried: [StepOutcome.Attempt] = []) throws(AutomationError) -> Planned {
+            switch result {
+            case .success: return planned(.proven(.accepted), tried)
+            case let refused:
+                let failure = AutomationError(refused, process: target.process, call: .action)
+                return switch failure.reason {
+                case .unansweredMayHaveRun: planned(.answered(.change), tried + [.accessibility(failure)])
+                default: throw failure
+                }
             }
         }
 
@@ -183,16 +195,12 @@ extension ActionStep {
             return marked == true || valued == true
         }
 
-        private func namedAction(after requested: NSAccessibility.Action) throws(AutomationError) -> Planned {
+        private func namedAction(after requested: NSAccessibility.Action) async throws(AutomationError) -> Planned {
             let actions = element.actions().actions
             let labels = element.actionDescriptions(for: actions)
             let matching = actions.filter { action in action != requested && labels[action] == requested.rawValue }
             return switch (matching.count, matching.first) {
-            case (1, let action?):
-                switch element.performAction(action) {
-                case .success: planned(.proven(.accepted))
-                case let refused: throw .init(refused, process: element.process, call: .action)
-                }
+            case (1, let action?): try await acknowledged(session.press(element, action: action), by: element)
             case (0, _): throw .init(.unmatched(SearchError(subject: "action", reason: .missing, query: requested.rawValue, candidates: actions.map(\.rawValue))))
             case (_, _): throw .init(.unmatched(SearchError(subject: "action", reason: .ambiguous, query: requested.rawValue, candidates: matching.map(\.rawValue))))
             }
@@ -464,7 +472,8 @@ extension ActionStep {
     func plan(on element: AXUIElement, in session: ApplicationSession, presented: Bool, policy: ActionPolicy) async throws(AutomationError) -> Planned {
         let (read, handles) = try element.element()
         let window = read.values[.window]?.element.map { id in handles[id.rawValue] }
-        let named: CGWindowID? = read.window ?? element.drawingWindowID ?? window?.drawingWindowID
+        let modal = await session.modalWindow(for: action.ref)
+        let named = modal ?? read.window ?? element.drawingWindowID ?? window?.drawingWindowID
         let sample = Sample.aimed(within: read.frame, at: read.activation)
         let drawn: (number: CGWindowID, host: pid_t?)? =
             switch (named, element.process, sample) {

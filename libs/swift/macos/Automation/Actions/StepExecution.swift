@@ -651,6 +651,11 @@ extension ActionStep {
     ) async throws(AutomationError) -> ReadyStep {
         let policy = environment.policy
         let process = session.instance.process.pid
+        let requested = windows.filter(shown)
+        switch (windows.isEmpty, requested.isEmpty) {
+        case (false, true): throw .init(.notOpen(nearest: nil))
+        case (true, _), (_, false): ()
+        }
         let shown = { (number: CGWindowID) -> Bool in InstanceState.Window.described(number, in: session.connection)?.onScreen == true }
         let front = try ProcessSerial.frontPID
         switch (contact, (from ?? .accessibility) == .accessibility, modifiers.contains(.command), path.isEmpty && edges == Self.everyEdge && schedule.count == 1 && hold == .zero && front != process)
@@ -661,7 +666,7 @@ extension ActionStep {
             case let menuRef?:
                 let ready = try await ActionStep(action: .press(ref: menuRef, action: .press), from: from).targeting(menuRef, on: session, environment: environment)
                 return ready.with { step in
-                    step.planned.window = windows.first(where: shown) ?? ready.planned.window ?? windowRecords.first { row in row.isDocumentWindow(of: process) && shown(row.id) }?.id
+                    step.planned.window = requested.first ?? ready.planned.window ?? windowRecords.first { row in row.isDocumentWindow(of: process) && shown(row.id) }?.id
                 }
             case nil: ()
             }
@@ -682,7 +687,7 @@ extension ActionStep {
             }
         ).map { reached throws(AutomationError) in try reached.get() }
         let samples = reached.map(\.sample)
-        let numbers = (windows + reached.compactMap(\.window)).filter(shown)
+        let numbers = windows.isEmpty ? reached.compactMap(\.window).filter(shown) : requested
         let landing = try samples.first.flatMap { start throws(AutomationError) in
             try Self.window(holding: start, of: process, among: numbers, windowRecords: windowRecords, connection: session.connection, policy: policy)
         }
@@ -708,7 +713,7 @@ extension ActionStep {
             try keyed && held == nil
             ? application.elements(.mainWindow).lazy.compactMap(\.drawingWindowID).first(where: shown) ?? windowRecords.first { row in row.isDocumentWindow(of: process) && shown(row.id) }?.id : nil
         let focus: (window: CGWindowID, drawing: CGWindowID)? =
-            switch (keyed, windows.first(where: shown) ?? focusedWindow ?? resting, holder, held?.drawingWindow(using: windowRecords)) {
+            switch (keyed, requested.first ?? focusedWindow ?? resting, holder, held?.drawingWindow(using: windowRecords)) {
             case (false, _, _, _): nil
             case (true, let target?, let holder?, let drawing?) where holder == target: (target, drawing)
             case (true, let target?, nil, nil): (target, target)
@@ -717,7 +722,9 @@ extension ActionStep {
         let window = focus?.window ?? scrolled.window ?? landing?.number ?? numbers.first
         let route = (focus?.drawing ?? window).map(InputRoute.window(number:))
         switch contact {
-        case .button, .wheel: try await session.requireReachable(control: aimed, window: window)
+        case .button, .wheel:
+            try await session.requireReachable(
+                control: aimed, window: window, point: path.first?[case: \.point].map { sample in CGPoint(x: sample.at.x, y: sample.at.y) })
         case .hover, .key, .text, .modifiers: ()
         }
         let hosted = landing.map { landing in landing.owner != process && front != process } == true

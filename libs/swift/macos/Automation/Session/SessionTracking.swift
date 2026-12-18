@@ -126,14 +126,17 @@ extension ApplicationSession {
         }
     }
 
-    func requireReachable(control: Int?, window: CGWindowID?) throws(AutomationError) {
-        let containers = open
-        let holder: Container? = control.flatMap { ref in handleStore.controls[ref]?.container ?? handleStore.optionOwners[ref]?.container }.flatMap { ref in containers[ref] }
-        let lineage: Set<Int> = holder.map { start in Set(Swift.sequence(first: start.ref) { ref in containers[ref]?.parent.flatMap { parent in parent == ref ? nil : parent } }) } ?? []
-        let aimed: CGWindowID? = window ?? holder?.window
-        let blocking: Container? = containers.values.first { held in
-            holder?.kind != .menu && held.modal && !held.closed && !lineage.contains(held.ref) && held.window != aimed
-                && (held.parent.flatMap { parent in containers[parent]?.window }.map { owner in owner == aimed } ?? true)
+    func requireReachable(control: Int?, window: CGWindowID?, point: CGPoint? = nil) throws(AutomationError) {
+        let owner = container(of: control) ?? control.flatMap(holder)
+        let container = owner.flatMap { ref in open[ref] }
+        let lineage = Set(owner.map(enclosing) ?? [])
+        let aimed = window ?? container?.window
+        let blocking = open.values.reversed().first { held in
+            let host = held.parent.flatMap { ref in enclosing(ref).lazy.compactMap { ancestor in self.open[ancestor]?.window }.first }
+            let separate = held.window.map { number in number == aimed && number != host } == true
+            let within = held.window == aimed && point.map { point in held.frame?.contains(point) == true } == true
+            return container?.kind != .menu && held.modal && !held.closed && !lineage.contains(held.ref) && !separate && !within
+                && (host.map { number in number == aimed } ?? true)
         }
         switch blocking {
         case let modal?: throw .init(.covered(by: modal.title ?? modal.kind.rawValue))
@@ -151,6 +154,12 @@ extension ApplicationSession {
         let find: () -> Int? = {
             let matches = self.handleStore.controls.values.filter { held in
                 switch (held.control.role, held.control.shortcut.map { shortcut in (Set(shortcut.modifiers) == chord.modifiers, shortcut.key) }) {
+    func modalWindow(for control: Int?) -> CGWindowID? {
+        (container(of: control) ?? control.flatMap(holder)).flatMap { ref in
+            enclosing(ref).lazy.compactMap { ancestor in self.open[ancestor].flatMap { candidate in candidate.modal && !candidate.closed ? candidate.window : nil } }.first
+        }
+    }
+
                 case (.menuItem, (true, let shown)?):
                     switch (shown, chord.key) {
                     case (.character(let shown), .character(let typed)): shown.lowercased() == typed.lowercased()
