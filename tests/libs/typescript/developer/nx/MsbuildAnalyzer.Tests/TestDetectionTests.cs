@@ -9,7 +9,7 @@ public sealed class TestDetectionWorkspace() : Analyzed(
         ("cases/PlatformApplication/PlatformApplication.csproj", TempWorkspace.Project("<PropertyGroup><IsTestingPlatformApplication>True</IsTestingPlatformApplication></PropertyGroup>")),
         ("cases/TestSdk/TestSdk.csproj", TempWorkspace.Project(Package("microsoft.net.test.sdk"))),
         ("cases/TestingPackage/TestingPackage.csproj", TempWorkspace.Project(Package("Microsoft.Testing.Platform"))),
-        ("cases/TestingPrefix/TestingPrefix.csproj", TempWorkspace.Project(Package("Microsoft.TestingHelpers"))),
+        ("cases/TestingPrefix/TestingPrefix.csproj", TempWorkspace.Project(Package("Microsoft.Testing.Extensions.TrxReport"))),
         ("cases/DeclinedWithTestSdk/DeclinedWithTestSdk.csproj", TempWorkspace.Project("<PropertyGroup><IsTestProject>false</IsTestProject></PropertyGroup>", Package("Microsoft.NET.Test.Sdk"))),
         ("cases/NoPlatformWithTestSdk/NoPlatformWithTestSdk.csproj", TempWorkspace.Project("<PropertyGroup><IsTestingPlatformApplication>false</IsTestingPlatformApplication></PropertyGroup>", Package("Microsoft.NET.Test.Sdk"))),
         ("cases/OneFramework/OneFramework.csproj", """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>net10.0;net9.0</TargetFrameworks></PropertyGroup><PropertyGroup Condition="'$(TargetFramework)' == 'net9.0'"><IsTestProject>true</IsTestProject></PropertyGroup></Project>"""),

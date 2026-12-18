@@ -84,7 +84,7 @@ Sources of each tool and variable:
 |  [07]   | Flake slice `dotnet` on macOS      | `Rhino <major>.app` `bin` on `PATH`, major read from Forge's Rhino C++ SDK release          |
 |  [08]   | Forge Home Manager                 | `DOTNET_CLI_HOME`, NuGet HTTP, plugin, and scratch caches, `TESTINGPLATFORM_PIPE_DIRECTORY` |
 |  [09]   | Forge system environment           | `DOTNET_ROOT` and `install_location` naming one SDK to editors and apps outside a shell     |
-|  [10]   | `legacyPackages.windows-toolchain` | Node, pnpm, .NET, LLVM, ClangSharp, and icon tool releases the Windows actions install      |
+|  [10]   | `legacyPackages.windows-toolchain` | Versions of the Windows SDK tools      |
 
 Shells and workloads:
 - Shell `default` composes every slice above, and shells `ci-derang` and `ci-release` compose `dotnet`
@@ -240,8 +240,8 @@ Facts the files cannot show:
 | [INDEX] | [TARGET]             | [PROJECTS]                                 | [RUNS]                                                       |
 | :-----: | :------------------- | :----------------------------------------- | :----------------------------------------------------------- |
 |  [01]   | `build`              | Every project                              | Batched `dotnet build`, or `dotnet publish` if publishable   |
-|  [02]   | `check`              | Every project                              | `dotnet format style`, then each `NxCheckTarget`             |
-|  [03]   | `fix`                | Every project                              | `dotnet format` runs `style`, `analyzers`, then `whitespace` |
+|  [02]   | `check`              | Every project                              | Build, C# and VB IDE diagnostics, declared check targets    |
+|  [03]   | `fix`                | C# and Visual Basic projects               | `dotnet format` applies formatting, style, and analyzer fixes |
 |  [04]   | `test`               | `IsTestProject` without `TestHost`         | `dotnet test`, cached                                        |
 |  [05]   | `test-host`          | `IsTestProject` with `TestHost`            | `dotnet test`, uncached and serial                           |
 |  [06]   | `bench`              | Exe referencing BenchmarkDotNet            | BenchmarkDotNet through `@rasm/nx` benchmark gate            |
@@ -268,7 +268,7 @@ Inference rules:
 - Projects foreign to this OS keep `build` and lose `test` and `bench`
 - `clean` of a project removes `<ArtifactsPath>/*/<ArtifactsProjectName>`, every output type of that project, and its `test-host` results
 - `nx clean rasm -c cache` stops build servers and empties the NuGet package folder
-- `upgrade` empties the NuGet package folder before its restore
+- `upgrade` restores updated versions and rewrites their lock files
 
 `upgrade` candidates per catalog row:
 - Prereleases count when published no earlier than the current pin, and labels holding a commit hash never count
@@ -279,8 +279,8 @@ Commands:
 - `nx build <project>` / `nx build <project> -c xcode-asan` -> builds, the second with Address Sanitizer native libraries
 - `nx test <project>` / `nx test-host <project> -c headless` -> runs a suite, the second in windowless Rhino
 - `hk check` checks C# whitespace, and `dotnet build <file.cs>` compiles a file-based app
-- `nx check <project>` -> builds the project and its dependencies, then runs `dotnet format style` for IDE rules builds omit (`IDE0001`)
-- `nx run <project>:fix -- --verify-no-changes --include <file.cs>` -> checks one saved file without editing it, stopping at the first failing step
+- `nx check <project>` -> builds the project and its dependencies, then checks C# and VB style with `dotnet format style`
+- `nx run <project>:fix -- --verify-no-changes --include <file.cs>` -> reports fixes for one saved file without editing it
 - `nx fix <project>` prepares referenced projects, then applies the available fixes even when the project itself fails analysis
 - `nx bench <project>` / `nx bench <project> -c proxy` -> runs gated benchmarks, or a short diagnostic run
 - `nx check rasm` -> restores every project, rewriting stale locks outside CI and failing on them in CI
@@ -384,7 +384,7 @@ Change a setting:
 Upgrade:
 1. Run `nx upgrade rasm`, which moves every catalog version and range property, then rewrites every lock file
 2. Move the SDK through a Forge input update in `flake.lock`, then restore `Workspace.slnx` for SDK-implicit packages
-3. Set the lower bound of `RhinoSdkLine` to the version of Forge's `rhino-sdk-dotnet` packages, a build Windows CI also installs as its Rhino
+3. Set the lower bound of `RhinoSdkLine` to the version of Forge's `rhino-sdk-dotnet` packages
 4. Move [Instances.cs](../plugins/shared/rhino/skills/host/scripts/Instances.cs) pins to the newest pair on nuget.org, as it also runs outside Rasm
 5. Restore `Workspace.slnx` and build `Instances.cs` to rewrite their locks
 

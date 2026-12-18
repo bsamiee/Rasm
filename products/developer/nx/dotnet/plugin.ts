@@ -53,14 +53,23 @@ const plugin = Plugin({
                     };
                 });
                 const benchProfiles: (host?: string) => readonly string[] = yield* nodes.some(({ benchmarks }) => benchmarks.length > 0)
-                    ? Effect.promise(() => import('#/executors/bench/executor')).pipe(Effect.map(({ bench }) => (host?: string): readonly string[] => bench.runnable(host).profiles))
+                    ? Effect.promise(() => import('#/executors/bench/executor')).pipe(
+                          Effect.map(
+                              ({ bench }) =>
+                                  (host?: string): readonly string[] =>
+                                      bench.runnable(host).profiles,
+                          ),
+                      )
                     : Effect.succeed(() => Array.empty<string>());
                 const roots = Record.fromIterableWith(nodes, (node) => [node.root, node] as const);
                 const names = Record.fromIterableWith(nodes, (node) => [node.name, node.root] as const);
                 const configByName = new Map(context.configFiles.filter(isProject).map((file) => [posix.parse(file).name, posix.dirname(file)] as const));
                 const edges = nodes.flatMap((node) => Array.flatMapNullishOr(node.references, ({ root }) => roots[root]).map((target) => [node, target] as const));
                 const references = Reach(nodes, edges);
-                const unreleased = Reach(nodes, edges.filter(([, target]) => !target.released));
+                const unreleased = Reach(
+                    nodes,
+                    edges.filter(([, target]) => !target.released),
+                );
                 const missedSet = new Set(missed);
                 const solutionRoots = new Set(Record.keys(report.solutions).map((file) => posix.dirname(file)));
                 const workloadOwner = UndefinedOr.map(options.workloads, (at) => NxWorkspace.ancestorsOrSelf(posix.dirname(at)).find((folder) => solutionRoots.has(folder)));
@@ -95,9 +104,9 @@ const plugin = Plugin({
                                             },
                                         },
                                         context.upgrade({
-                                            options: { cwd: root, commands: [upgradeSolution(root, solution, rolled), { apply: ['dotnet', 'build-server', 'shutdown'] }, { apply: clear.command }, { apply: ['dotnet', 'restore', solution, '--force-evaluate'] }] },
+                                            options: { cwd: root, commands: [upgradeSolution(root, solution, rolled), { apply: ['dotnet', 'restore', solution, '--force-evaluate'] }] },
                                             inputs: Array.dedupe([...declared, ...[...upgrade, ...Array.fromNullishOr(rolled)].map((at) => NxWorkspace.fileset(at))]),
-                                            description: `Moves central package versions of ${solution} to the newest releases their ranges and consuming frameworks allow${rolled === undefined ? '' : ` and the workload manifests ${rolled} pins to the newest releases of their feature bands`}, then restores the moved versions into an emptied package folder and updates lock files`,
+                                            description: `Moves central package versions of ${solution} to the newest releases their ranges and consuming frameworks allow${rolled === undefined ? '' : ` and the workload manifests ${rolled} pins to the newest releases of their feature bands`}, then restores the moved versions and updates lock files`,
                                         }),
                                     ],
                                 },
@@ -125,7 +134,10 @@ const plugin = Plugin({
                                         .map((at) => `!${posix.join('{projectRoot}', escapeGlob(at), '**')}`),
                                     { runtime: 'dotnet --version' },
                                     ...Array.dedupe(node.environment).map((name) => ({ env: name })),
-                                    ...Array.dedupe(node.runtime).values().filter((runtime) => runtime !== 'dotnet --version').map((runtime) => ({ runtime })),
+                                    ...Array.dedupe(node.runtime)
+                                        .values()
+                                        .filter((runtime) => runtime !== 'dotnet --version')
+                                        .map((runtime) => ({ runtime })),
                                 ];
                                 const readInputs = (files: readonly string[], ...rows: NonNullable<TargetConfiguration['inputs']>): NonNullable<TargetConfiguration['inputs']> => [...rows, ...baseInputs, ...Array.dedupe(files).map((input) => NxWorkspace.fileset(input))];
                                 const configure = (settings: (mode: (typeof node)['evaluated']) => object) => ({ options: settings(node.evaluated), configurations: Record.fromIterableWith(node.declared, (mode) => [mode.configuration.toLowerCase(), settings(mode)] as const) });
@@ -136,7 +148,11 @@ const plugin = Plugin({
                                     inputs: readInputs([...inputs, ...Array.fromNullishOr(node.releases).flatMap(({ shipped, unshipped }) => [shipped, unshipped])], ...owned, '^default', context.platformInput),
                                 });
                                 const referenced = closure.filter((other) => other !== node).map(Struct.get('name'));
-                                const selections = node.frameworks.length > 1 ? node.frameworks.map((framework) => ['--framework', framework] as const) : [[] as const];
+                                const selections = posix.extname(node.file).toLowerCase() === '.fsproj'
+                                    ? []
+                                    : node.frameworks.length > 1
+                                      ? node.frameworks.map((framework) => ['--framework', framework] as const)
+                                      : [[] as const];
                                 const cleanPatterns = Array.dedupe([...(String.isNonEmpty(node.artifactsName) ? [posix.join(escapeGlob(node.artifacts), '*', escapeGlob(node.artifactsName))] : node.bases), ...(node.test && String.isNonEmpty(node.testResults) ? [node.testResults] : [])]);
                                 const ownImports = Array.dedupe(closure.flatMap(Struct.get('imports')));
                                 const known = new Set([...ownImports, ...node.locks]);
@@ -157,7 +173,11 @@ const plugin = Plugin({
                                                     target: {
                                                         ...compile(['default'], ({ configuration, outputs, published, documents }) => {
                                                             const modes = closure.map((each) => ({ file: each.file, platform: each.platform, configuration: (each.declared.find((mode) => mode.configuration.toLowerCase() === configuration.toLowerCase()) ?? each.evaluated).configuration }));
-                                                            return { command: [build, '--configuration', configuration], outputs: [...outputs.map(escapeGlob), ...published.map(escapeGlob), ...documents], solution: modes.every((mode) => mode.configuration === configuration) ? {} : Record.fromIterableWith(modes, (mode) => [mode.file, `${mode.configuration}|${mode.platform}`] as const) };
+                                                            return {
+                                                                command: [build, '--configuration', configuration],
+                                                                outputs: [...outputs.map(escapeGlob), ...published.map(escapeGlob), ...documents],
+                                                                solution: modes.every((mode) => mode.configuration === configuration) ? {} : Record.fromIterableWith(modes, (mode) => [mode.file, `${mode.configuration}|${mode.platform}`] as const),
+                                                            };
                                                         }),
                                                         dependsOn: buildDependencies,
                                                         metadata: { description: `Runs dotnet ${build} on ${node.name}` },
@@ -178,21 +198,27 @@ const plugin = Plugin({
                                                             ],
                                                             ...formatDirectory,
                                                         })),
-                                                        metadata: { description: `Reports IDE diagnostics of ${node.name} that builds omit through dotnet format style${Array.match(node.checks, { onEmpty: () => '', onNonEmpty: (checks) => `, then runs ${checks.join(', ')}` })}` },
+                                                        metadata: {
+                                                            description: `Reports ${node.name} build diagnostics${selections.length > 0 ? ', checks IDE style' : ''}${node.checks.length > 0 ? `, runs ${node.checks.join(', ')}` : ''}`,
+                                                        },
                                                     },
                                                 },
-                                                {
-                                                    verb: 'fix',
-                                                    merge: true,
-                                                    target: {
-                                                        executor: context.nxExecutor('run'),
-                                                        options: { commands: [['style'], ['analyzers', '--no-restore'], ['whitespace', '--no-restore']].flatMap((stated) => selections.map((selection): Array.NonEmptyReadonlyArray<string> => ['dotnet', 'format', ...stated, node.file, ...selection])), ...formatDirectory },
-                                                        parallelism: false,
-                                                        dependsOn: buildDependencies,
-                                                        inputs: formatInputs,
-                                                        metadata: { description: `Applies style and analyzer fixes to ${node.name}, then formats whitespace` },
-                                                    },
-                                                },
+                                                ...(selections.length > 0
+                                                    ? [
+                                                          {
+                                                              verb: 'fix',
+                                                              merge: true,
+                                                              target: {
+                                                                  executor: context.nxExecutor('run'),
+                                                                  options: { commands: selections.map((selection): Array.NonEmptyReadonlyArray<string> => ['dotnet', 'format', node.file, ...selection]), ...formatDirectory },
+                                                                  parallelism: false,
+                                                                  dependsOn: buildDependencies,
+                                                                  inputs: formatInputs,
+                                                                  metadata: { description: `Applies formatting, style, and analyzer fixes to ${node.name}` },
+                                                              },
+                                                          },
+                                                      ]
+                                                    : []),
                                                 ...(node.test
                                                     ? [
                                                           {
@@ -230,7 +256,10 @@ const plugin = Plugin({
                                                             },
                                                             configurations: {
                                                                 paired: { paired: true },
-                                                                ...Record.fromIterableWith(benchProfiles(node.benchHost ?? undefined).filter((profile) => profile !== 'default'), (profile) => [profile, { profile }] as const),
+                                                                ...Record.fromIterableWith(
+                                                                    benchProfiles(node.benchHost ?? undefined).filter((profile) => profile !== 'default'),
+                                                                    (profile) => [profile, { profile }] as const,
+                                                                ),
                                                                 ...Record.fromIterableWith(benchmarks, (benchmark) => [benchmark.configuration.toLowerCase(), configured(benchmark)] as const),
                                                             },
                                                             description: `Runs BenchmarkDotNet benchmarks of ${node.name} gated by @rasm/benchmark`,

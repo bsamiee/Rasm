@@ -292,7 +292,9 @@ internal static partial class Workspace {
         Seq<ProjectInstance> instances = (Seq(outer) + evaluated + declared.Bind(static mode => mode.Instances)).Distinct();
         static bool IsTest(ProjectInstance instance)
             => Flag(instance, "IsTestProject") || Flag(instance, "IsTestingPlatformApplication") || (instance.GetPropertyValue("IsTestProject").Length is 0
-            && toSeq(instance.GetItems("PackageReference")).Exists(static item => item.EvaluatedInclude.Equals("Microsoft.NET.Test.Sdk", StringComparison.OrdinalIgnoreCase) || item.EvaluatedInclude.StartsWith("Microsoft.Testing.", StringComparison.OrdinalIgnoreCase)));
+                && toSeq(instance.GetItems("PackageReference")).Exists(static item => item.EvaluatedInclude.Equals("Microsoft.NET.Test.Sdk", StringComparison.OrdinalIgnoreCase)
+                    || item.EvaluatedInclude.Equals("Microsoft.Testing.Platform", StringComparison.OrdinalIgnoreCase)
+                    || item.EvaluatedInclude.Equals("Microsoft.Testing.Platform.MSBuild", StringComparison.OrdinalIgnoreCase)));
         string Placed(string output) => Relative(root, Path.GetFullPath(Path.Combine(folder, output)));
         Mode Described(string configuration, Seq<ProjectInstance> held)
             => new(

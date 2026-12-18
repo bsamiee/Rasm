@@ -38,7 +38,10 @@ const DotnetVersionActions: versionActions['Class'] = versionActions({ options: 
                 );
                 const body = rules.join('\n').trim();
                 return String.isNonEmpty(body)
-                    ? [{ file: shipped, text: [released.trimEnd(), `## Release ${SemVer.format(version)}\n\n${body}\n`].filter(String.isNonEmpty).join('\n\n') }, { file: unshipped, text: comments.map((comment) => `${comment}\n`).join('') }]
+                    ? [
+                          { file: shipped, text: [released.trimEnd(), `## Release ${SemVer.format(version)}\n\n${body}\n`].filter(String.isNonEmpty).join('\n\n') },
+                          { file: unshipped, text: comments.map((comment) => `${comment}\n`).join('') },
+                      ]
                     : [];
             }),
         );
