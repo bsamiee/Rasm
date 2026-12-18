@@ -20,15 +20,32 @@ from rasm.testing.arrays import uniform_rgba
 # --- [LOOKS]
 
 
-def test_looks_film_views_produce_monotonic_bounded_ocio_transforms_with_stock_character(darkroom: SimpleNamespace) -> None:
-    """`Film`, `Film Nostalgia`, and `Film Silver` build valid monotonic OCIO transforms in `[0, 1]`, with Nostalgia warmer and Silver cooler/denser than default Film."""
-    install = darkroom.looks.rows[0].section.rows[2].rows[0].target.run.__self__
-    views = {view.name: view for view in install.views}
-    assert set(views) == {"Film", "Film Nostalgia", "Film Silver"}
+def test_looks_film_views_produce_monotonic_bounded_ocio_transforms_with_stock_character(
+    darkroom: SimpleNamespace, call_op: CallOp, ocio_config: PyOpenColorIO.Config, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Installed film views preserve the gray ramp and each stock's color character after OCIO reload."""
+    install = darkroom.render.ConfigInstall()
+    monkeypatch.setenv("BLENDER_USER_DATAFILES", str(tmp_path))
+    folder = install.folder.resolve()
+    assert folder.parent == tmp_path.resolve(), folder
+    assert settled(call_op(darkroom.identity, install.installing.key)) == {"FINISHED"}
 
-    config = PyOpenColorIO.Config.CreateRaw()
+    config = PyOpenColorIO.Config.CreateFromFile(str(folder / "config.ocio"))
+    names = ("Film", "Film Nostalgia", "Film Silver")
+    assert set(config.getViewTransformNames()) - set(ocio_config.getViewTransformNames()) == set(names)
+
+    space = darkroom.module("rasm.imaging.color.film").Film.space
+    to_scene = PyOpenColorIO.ColorSpaceTransform(src=space, dst=PyOpenColorIO.ROLE_INTERCHANGE_SCENE)
+    from_display = PyOpenColorIO.ColorSpaceTransform(src=space, dst=PyOpenColorIO.ROLE_INTERCHANGE_DISPLAY, direction=PyOpenColorIO.TRANSFORM_DIR_INVERSE)
     ramp = numpy.repeat(numpy.array([0.0, 0.02, 0.18, 1.0, 4.0, 16.0], dtype=numpy.float32)[:, None], 3, axis=-1)
-    evaluated: dict[str, NDArray[numpy.float32]] = {name: settled(darkroom.processors.converted(config, settled(view.transform()), ramp)) for name, view in views.items()}
+    evaluated: dict[str, NDArray[numpy.float32]] = {
+        name: settled(
+            darkroom.processors.converted(
+                config, PyOpenColorIO.GroupTransform([to_scene, config.getViewTransform(name).getTransform(PyOpenColorIO.VIEWTRANSFORM_DIR_FROM_REFERENCE), from_display]), ramp
+            )
+        )
+        for name in names
+    }
     samples = numpy.stack(tuple(evaluated.values()))
     assert numpy.isfinite(samples).all()
     assert samples.min() >= -1e-4
