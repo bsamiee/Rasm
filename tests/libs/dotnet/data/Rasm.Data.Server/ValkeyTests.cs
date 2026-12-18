@@ -15,7 +15,7 @@ public sealed class ValkeyTests(ValkeyServers server) : IClassFixture<ValkeyServ
     [Fact]
     public async Task AConcurrentChangeToAReadKeyAbortsTheWholeTransactionWithoutReplayingTheCallback() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        ValkeyAddress address = server.Durable;
+        ValkeyAddress address = server.Durable();
         await using Store reader = await address.Open(s_now).RunAsync(token);
         await using Store writer = await address.Open(s_now).RunAsync(token);
         _ = await reader.Run(KeyValue.Set("orders", "total", 10, s_number)).RunAsync(token);
@@ -45,7 +45,7 @@ public sealed class ValkeyTests(ValkeyServers server) : IClassFixture<ValkeyServ
     [Fact]
     public async Task LexicalPagesFillPastExpiredIndexMembersAndPruneThemWithoutTouchingNeighbors() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        ValkeyAddress address = server.Durable;
+        ValkeyAddress address = server.Durable();
         await using Store store = await address.Open(s_now).RunAsync(token);
         await using ConnectionMultiplexer connection = await ConnectionMultiplexer.ConnectAsync(address.Configuration);
         IDatabase raw = connection.GetDatabase();
@@ -78,7 +78,7 @@ public sealed class ValkeyTests(ValkeyServers server) : IClassFixture<ValkeyServ
     [MemberData(nameof(Bounds))]
     public async Task DocumentPagesIntersectTheExclusiveCursorWithThePrefixAfterAHashDisappears(string after, string[] expected) {
         CancellationToken token = TestContext.Current.CancellationToken;
-        ValkeyAddress address = server.Durable;
+        ValkeyAddress address = server.Durable();
         await using Store store = await address.Open(s_now).RunAsync(token);
         Seq<string> keys = ["a", "b", "ba", "bm", "bz", "c"];
         _ = await store.Run(keys.Traverse(static key => Document.Put("files", key, 1, s_number)).As().In(new Scope.Batch())).RunAsync(token);
@@ -92,7 +92,7 @@ public sealed class ValkeyTests(ValkeyServers server) : IClassFixture<ValkeyServ
     [Fact]
     public async Task AKeyAfterTheCursorInUtf8OrderIsListedEvenWhenItsUtf16FormSortsFirst() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        await using Store store = await server.Durable.Open(s_now).RunAsync(token);
+        await using Store store = await server.Durable().Open(s_now).RunAsync(token);
         string space = $"runes:{{{Guid.NewGuid():N}}}";
         _ = await store.Run(KeyValue.Set(space, "\uE000", 1, s_number)).RunAsync(token);
         _ = await store.Run(KeyValue.Set(space, "\U00010000", 2, s_number)).RunAsync(token);
@@ -103,10 +103,10 @@ public sealed class ValkeyTests(ValkeyServers server) : IClassFixture<ValkeyServ
     [Fact(Timeout = 30_000)]
     public async Task OnlySuccessfulBatchedWritesPublishAndNoOtherKeyPrefixLeaksThroughTheSubscription() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        ValkeyAddress address = server.Durable;
+        ValkeyAddress address = server.Durable();
         await using Store reader = await address.Open(s_now).RunAsync(token);
         await using Store writer = await address.Open(s_now).RunAsync(token);
-        await using Store neighbor = await server.Durable.Open(s_now).RunAsync(token);
+        await using Store neighbor = await server.Durable().Open(s_now).RunAsync(token);
         _ = await writer.Run(KeyValue.Set("orders", "taken", 1, s_number)).RunAsync(token);
         Source<ChangeNotice> watch = await reader.Run(ChangeNotice.Watch("orders")).RunAsync(token);
         IO<Unit> publish = IO.liftAsync(async env => {
@@ -129,7 +129,7 @@ public sealed class ValkeyTests(ValkeyServers server) : IClassFixture<ValkeyServ
     [Fact(Timeout = 30_000)]
     public async Task IndependentClientsShareOneFillAndTagEvictionSurvivesReopeningBothConnections() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        ValkeyAddress address = server.Evicting;
+        ValkeyAddress address = server.Evicting();
         Atom<int> calls = Atom(0);
         TaskCompletionSource<int> entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource<Unit> release = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -159,7 +159,8 @@ public sealed class ValkeyTests(ValkeyServers server) : IClassFixture<ValkeyServ
     [Fact]
     public async Task CachePrefixesThatDifferOnlyWhereARegionBeginsKeepSeparateValues() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        ValkeyAddress shorter = server.Evicting with { KeyPrefix = $"{server.Evicting.KeyPrefix}a" };
+        ValkeyAddress isolated = server.Evicting();
+        ValkeyAddress shorter = isolated with { KeyPrefix = $"{isolated.KeyPrefix}a" };
         ValkeyAddress longer = shorter with { KeyPrefix = $"{shorter.KeyPrefix}b" };
         await using Store first = await shorter.Open(s_now).RunAsync(token);
         await using Store second = await longer.Open(s_now).RunAsync(token);
@@ -170,8 +171,8 @@ public sealed class ValkeyTests(ValkeyServers server) : IClassFixture<ValkeyServ
     [Fact]
     public async Task EvictingADefaultTagCannotResurrectAValueOrInvalidateAnotherPrefix() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        ValkeyAddress address = server.Evicting with { Mode = new ValkeyMode.Cache(new CacheEntryPolicy(Tags: ["default"])) };
-        ValkeyAddress other = address with { KeyPrefix = server.Evicting.KeyPrefix };
+        ValkeyAddress address = server.Evicting() with { Mode = new ValkeyMode.Cache(new CacheEntryPolicy(Tags: ["default"])) };
+        ValkeyAddress other = address with { KeyPrefix = server.Evicting().KeyPrefix };
         Atom<int> loads = Atom(0);
         Operation<int> read = Cache.GetOrAdd("part:one", "cost", () => loads.SwapIO(static n => n + 1), s_number, new CacheEntryPolicy(Tags: ["manual"]));
         await using (Store first = await address.Open(s_now).RunAsync(token))

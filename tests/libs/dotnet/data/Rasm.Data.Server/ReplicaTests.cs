@@ -47,15 +47,10 @@ public sealed class ReplicaTests(PostgresCluster cluster) {
         await using Store store = await (address with {
             Limits = new PostgresLimits { Statement = NodaTime.Duration.FromMilliseconds(500) },
         }).Open(PostgresCluster.Now).RunAsync(token);
-        await using NpgsqlCommand pause = standby.CreateCommand("SELECT pg_wal_replay_pause()");
-        await using NpgsqlCommand resume = standby.CreateCommand("SELECT pg_wal_replay_resume()");
-        _ = await pause.ExecuteNonQueryAsync(token);
-        try {
+        _ = await PostgresCluster.WithPausedReplayAsync(standby, async () => {
             _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
-            _ = await Expect.FailReasonAsync(store.Run(Tables.Select<Balance>()), DataReason.Unavailable);
-        } finally {
-            _ = await resume.ExecuteNonQueryAsync(CancellationToken.None);
-        }
+            return await Expect.FailReasonAsync(store.Run(Tables.Select<Balance>()), DataReason.Unavailable);
+        }, token);
 
         _ = await store.Run(Tables.Write(WriteMode.Insert, Seq(new Balance(1, 25)))).RunAsync(token);
         Assert.True(Assert.Single(await store.Run(s_onStandby).RunAsync(token)));
@@ -71,23 +66,29 @@ public sealed class ReplicaTests(PostgresCluster cluster) {
         await using NpgsqlDataSource primary = NpgsqlDataSource.Create(direct);
         await using NpgsqlDataSource standby = NpgsqlDataSource.Create(cluster.Standby);
         await using NpgsqlCommand position = primary.CreateCommand("SELECT pg_current_wal_insert_lsn()");
-        await using Store store = await address.Open(PostgresCluster.Now).RunAsync(token);
-        await using NpgsqlCommand pause = standby.CreateCommand("SELECT pg_wal_replay_pause()");
-        await using NpgsqlCommand resume = standby.CreateCommand("SELECT pg_wal_replay_resume()");
+        string read = new NpgsqlConnectionStringBuilder(cluster.Standby) {
+            Database = new NpgsqlConnectionStringBuilder(direct).Database,
+            CommandTimeout = 1,
+        }.ConnectionString;
+        await using Store store = await (address with {
+            Connections = address.Connections with { Read = Some<PostgresSource>(read) },
+        }).Open(PostgresCluster.Now).RunAsync(token);
         await using NpgsqlCommand write = primary.CreateCommand("CREATE TABLE barrier (id integer)");
-        _ = await pause.ExecuteNonQueryAsync(token);
-        NpgsqlLogSequenceNumber fence;
-        try {
+        NpgsqlLogSequenceNumber fence = await PostgresCluster.WithPausedReplayAsync(standby, async () => {
             _ = await write.ExecuteNonQueryAsync(token);
             NpgsqlLogSequenceNumber lower = Assert.IsType<NpgsqlLogSequenceNumber>(await position.ExecuteScalarAsync(token));
-            fence = await store.Run(PostgresAddress.CurrentLsn()).RunAsync(token);
+            NpgsqlLogSequenceNumber held = await store.Run(PostgresAddress.CurrentLsn()).RunAsync(token);
             NpgsqlLogSequenceNumber upper = Assert.IsType<NpgsqlLogSequenceNumber>(await position.ExecuteScalarAsync(token));
-            Assert.InRange(fence, lower, upper, Comparer<NpgsqlLogSequenceNumber>.Default);
-            _ = Expect.FailedReason(store.Check(PostgresAddress.WaitForLsn(fence, NodaTime.Duration.FromTicks(9_999))), DataReason.Invalid);
-            _ = await Expect.FailReasonAsync(store.Run(PostgresAddress.WaitForLsn(fence, NodaTime.Duration.FromMilliseconds(1))), DataReason.Unavailable);
-        } finally {
-            _ = await resume.ExecuteNonQueryAsync(CancellationToken.None);
-        }
+            Assert.InRange(held, lower, upper, Comparer<NpgsqlLogSequenceNumber>.Default);
+            _ = Expect.FailedReason(store.Check(PostgresAddress.WaitForLsn(held, NodaTime.Duration.FromTicks(9_999))), DataReason.Invalid);
+            _ = Expect.FailedReason(store.Check(PostgresAddress.WaitForLsn(held, NodaTime.Duration.FromMilliseconds(int.MaxValue + 1L))), DataReason.Invalid);
+            Fault<DataReason> failure = await Expect.FailReasonAsync(
+                store.Run(PostgresAddress.WaitForLsn(held, NodaTime.Duration.FromSeconds(2))), DataReason.Unavailable);
+            (NpgsqlLogSequenceNumber target, object? status) = Assert.IsType<(NpgsqlLogSequenceNumber, object?)>(failure.Subject);
+            Assert.Equal(held, target);
+            Assert.Equal("timeout", Assert.IsType<string>(status));
+            return held;
+        }, token);
 
         _ = await store.Run(PostgresAddress.WaitForLsn(fence, NodaTime.Duration.FromSeconds(10))).RunAsync(token);
         await using NpgsqlCommand replayed = standby.CreateCommand("SELECT pg_last_wal_replay_lsn()");

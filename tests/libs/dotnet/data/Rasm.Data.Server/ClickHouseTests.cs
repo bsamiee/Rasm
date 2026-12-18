@@ -13,7 +13,7 @@ using Xunit.Sdk;
 namespace Rasm.Data.Server.Tests;
 
 public sealed class Analytics(IMessageSink sink) : ContainerFixture<ClickHouseBuilder, ClickHouseContainer>(sink) {
-    protected override ClickHouseBuilder Configure() => new("clickhouse/clickhouse-server:26.11.21.36");
+    protected override ClickHouseBuilder Configure() => new("clickhouse/clickhouse-server:26.11.23.9@sha256:2a9c32a8ec9f899200b2a7def69829d895274f26bf2651e6c1a6e8970fcda3e7");
 
     public async Task<string> DatabaseAsync(CancellationToken token) {
         string name = $"test_{Guid.NewGuid():N}";
