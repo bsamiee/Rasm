@@ -123,8 +123,15 @@ struct Action : std::variant<Turn, Scale, Slide> {
     using variant::variant;
 };
 
+struct Hovered {
+    GUMBALL_MODE mode;
+    unsigned int viewport;
+
+    auto operator==(const Hovered&) const -> bool = default;
+};
+
 struct Resting {
-    GUMBALL_MODE hovered{gb_mode_nothing};
+    std::optional<Hovered> hovered{};
     bool relocates{};
 };
 
@@ -146,9 +153,13 @@ struct Drag_state : std::variant<Resting, Pressed, Moving> {
         return visit([](const auto& held) static { return held.relocates; });
     }
 
-    auto hovered() const -> std::optional<GUMBALL_MODE> {
-        return visit<std::optional<GUMBALL_MODE>>(
-            values::Overloaded{[](const Resting& resting) static { return resting.hovered; }, [](const values::One_of<Pressed, Moving> auto&) static { return std::nullopt; }});
+    auto hovered(unsigned int viewport) const -> std::optional<GUMBALL_MODE> {
+        return visit<std::optional<GUMBALL_MODE>>(values::Overloaded{
+            [viewport](const Resting& resting) {
+                return resting.hovered.and_then([viewport](const Hovered& held) { return held.viewport == viewport ? std::optional{held.mode} : std::nullopt; });
+            },
+            [](const values::One_of<Pressed, Moving> auto&) static { return std::nullopt; }
+        });
     }
 
     auto action() const -> std::optional<const Action&> {
@@ -236,7 +247,8 @@ public:
 
     auto ExecConduit(CRhinoDisplayPipeline& pipeline, UINT channel, bool& terminate) -> bool override {
         return values::contain(true, [&] {
-            const auto hovered = channel == CSupportChannels::SC_DRAWOVERLAY ? state_.hovered() : std::nullopt;
+            const auto viewport = channel == CSupportChannels::SC_DRAWOVERLAY && GumballDrawIsEnabled() ? values::borrowed(pipeline.GetRhinoVP()) : std::nullopt;
+            const auto hovered = viewport.and_then([this](const CRhinoViewport& view) { return state_.hovered(view.RuntimeSerialNumber()); });
             const auto highlighted = [&](GUMBALL_MODE mode) {
                 BaseGumball().DrawStaticGumball(pipeline, mode);
                 return true;
@@ -404,16 +416,23 @@ private:
                                                    })
                                                    .value_or(CRhinoGumballPickResult{});
         const bool turned = picked.m_uvn_extraordinary_index != BaseGumball().m_frame.ActiveUvnExtraordinaryDirection();
-        const bool changed = resting.hovered != picked.m_gumball_mode || turned;
-        state_ = Resting{.hovered = picked.m_gumball_mode, .relocates = resting.relocates};
-        const auto outdated = [&] { return changed ? std::optional{BaseGumball()} : std::nullopt; };
-        std::ranges::for_each(outdated(), [&](CRhinoGumball shown) {
+        const auto serial = viewport.RuntimeSerialNumber();
+        const auto hovered = picked.m_gumball_mode == gb_mode_nothing ? std::nullopt : std::optional{Hovered{.mode = picked.m_gumball_mode, .viewport = serial}};
+        const bool changed = resting.hovered != hovered || turned;
+        const auto previous = resting.hovered;
+        state_ = Resting{.hovered = hovered, .relocates = resting.relocates};
+        std::ranges::for_each(turned ? std::optional{BaseGumball()} : std::nullopt, [&](CRhinoGumball shown) {
             shown.m_frame.SetActiveUvnExtraordinaryDirection(picked.m_uvn_extraordinary_index);
             const CRhinoGumballDragSettings settings = m_drag_settings;
             SetBaseGumball(shown);
             m_drag_settings = settings;
-            std::ranges::for_each(values::borrowed(viewport.ParentView()), [](CRhinoView& view) { view.Redraw(); });
         });
+        const auto former = previous.and_then([serial](const Hovered& held) {
+            return held.viewport == serial ? std::nullopt : values::borrowed(CRhinoViewport::FromRuntimeSerialNumber(held.viewport));
+        });
+        const auto redraw = [](const CRhinoViewport& view) static { std::ranges::for_each(values::borrowed(view.ParentView()), [](CRhinoView& parent) static { parent.Redraw(); }); };
+        std::ranges::for_each(former, redraw);
+        std::ranges::for_each(changed ? std::optional<const CRhinoViewport&>{viewport} : std::nullopt, redraw);
     }
 
     // --- [STATE]
