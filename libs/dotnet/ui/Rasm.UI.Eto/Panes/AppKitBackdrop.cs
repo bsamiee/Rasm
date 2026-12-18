@@ -19,7 +19,7 @@ internal sealed class AppKitBackdrop : IDisposable {
         => shapes switch {
             [{ Backdrop: Backdrop.Glass { Filters.IsEmpty: true, Refraction.IsNone: true } glass } shape]
                 when shape.Frame == SKRect.Create(size) && shape.Corners.Uniform.ToNullable() is float radius
-                    && (radius == 0f || shape.Curve == CornerCurve.Continuous) => Some(prior.IfNone(() => new AppKitBackdrop(content))).Map(held => {
+                    && (radius is 0f || shape.Curve == CornerCurve.Continuous) => Some(prior.IfNone(() => new AppKitBackdrop(content))).Map(held => {
                         held.View.Style = glass.Style.Map(regular: NSGlassEffectViewStyle.Regular, clear: NSGlassEffectViewStyle.Clear);
                         held.View.CornerRadius = radius;
                         held.Spacing = shape.Spacing;

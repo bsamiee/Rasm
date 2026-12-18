@@ -131,7 +131,7 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
     private bool Selectable => _role == AccessRole.Radio || _role == AccessRole.Tab || _role == AccessRole.ListItem
         || _role == AccessRole.TreeItem || _role == AccessRole.GridCell || _role == AccessRole.MenuItem;
 
-    private bool Offers(Act act) => AccessibilityEnabled && _actions.Contains(act);
+    private bool Offers(Act act) => AccessibilityEnabled && _actions.Exists(action => action == act);
 
     private bool Sent(Act act) => Offers(act) && _performed(act);
 
