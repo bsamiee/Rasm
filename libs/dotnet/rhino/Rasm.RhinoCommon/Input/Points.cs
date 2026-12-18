@@ -176,7 +176,7 @@ public sealed record PointRequest : Request<PointPick> {
         RhinoDoc doc, Asked<T> asked, Func<TGetter> create, Func<TGetter, bool, IO<GetResult>> get, Func<TGetter, Atom<Option<PointMove>>, Route<T>> answered)
         where TGetter : GetPoint
         => (from hovered in atomIO(Option<PointMove>.None)
-            from previewed in Preview.Traverse(preview => Previewed(doc, preview)).As()
+            from previewed in Preview.Traverse(preview => Previewed(doc, hovered, preview)).As()
             let handlers = (Handlers + previewed.ToSeq().Flatten()).Strict()
             let listening = Faces.IsSome || handlers.Exists(static handler => handler.Hovers)
                 ? handlers.Add(Hovering(doc, handlers.Choose(static handler => handler.Follows)))
@@ -220,12 +220,12 @@ public sealed record PointRequest : Request<PointPick> {
            from move in PointMove.Of(args, snap, face.Flatten())
            select move with { Frame = Guide.Constraint.Bind(held => held.Frame(move.At)) };
 
-    private IO<Seq<PointHandler>> Previewed(RhinoDoc doc, Func<PointMove, Widget> preview)
-        => from source in IO.lift(static () => StateSource.Held(Option<PointMove>.None))
-           from shown in new WidgetDefinition<Option<PointMove>>(state => state.Value.Map(preview).IfNone(Widget.Empty))
-               .Show(new WidgetSource<Option<PointMove>>.State(source, new WidgetHost.Drawn(doc)))
+    private static IO<Seq<PointHandler>> Previewed(RhinoDoc doc, Atom<Option<PointMove>> hovered, Func<PointMove, Widget> preview)
+        => from source in IO.lift(() => StateSource.Held(hovered))
+           from shown in new WidgetDefinition<Atom<Option<PointMove>>>(state => state.Value.Value.Filter(static move => move.At.IsValid).Map(preview).IfNone(Widget.Empty))
+               .Show(new WidgetSource<Atom<Option<PointMove>>>.State(source, new WidgetHost.Drawn(doc)))
            select Seq(
-               PointHandler.MouseMove(move => source.Write(new Commit<Option<PointMove>>(nameof(Preview), _ => Some(move)))),
+               PointHandler.MouseMove(_ => shown.Refreshed),
                PointHandler.DynamicDraw(args => shown.Draw(args.Display)));
 }
 
@@ -251,7 +251,7 @@ public sealed record TransformRequest(Func<RhinoViewport, PointPick, Transform> 
     public PointRequest Point { get; init; } = new();
 
     internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<TransformPick, IO<T>> answered)
-        => IO.env.Bind(scope => Objects.Filled.Bind(listed => Point.Asked(doc, asked, () => new TransformGetter(doc, Transform),
+        => IO.env.Bind(scope => Objects.Filled.Bind(listed => Point.Asked(doc, asked, () => new TransformGetter(doc, Point.Guide, Transform),
                 (getter, _) => IO.lift(() => getter.AddTransformObjects(listed)).Map(_ => getter.GetXform()),
                 (getter, hovered) => new Route<T>(GetResult.Point, Point.Picked(getter, doc, hovered, scope)
                     .Bind(pick => answered(new TransformPick(pick, Conversions.Present(getter.HaveTransform, getter.Transform)))))))
@@ -310,9 +310,12 @@ public sealed record PointHandler {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class TransformGetter(RhinoDoc document, Func<RhinoViewport, PointPick, Transform> transform) : GetTransform {
+internal sealed class TransformGetter(RhinoDoc document, Guide guide, Func<RhinoViewport, PointPick, Transform> transform) : GetTransform {
     public override Transform CalculateTransform(RhinoViewport viewport, Point3d point)
-        => transform(viewport, new PointPick(point, Viewports.Units(document, Some(viewport)), Some(ViewFrame.Of(viewport))));
+        => transform(viewport, new PointPick(point, Viewports.Units(document, Some(viewport)), Some(ViewFrame.Of(viewport))) {
+            Base = Conversions.Present(TryGetBasePoint(out Point3d start), start),
+            Frame = guide.Constraint.Bind(held => held.Frame(point)),
+        });
 }
 
 internal sealed class MouseHook(Action<MouseEvent> deliver) : MouseCallback {

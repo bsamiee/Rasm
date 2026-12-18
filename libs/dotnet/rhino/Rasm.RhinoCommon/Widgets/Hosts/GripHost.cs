@@ -60,7 +60,7 @@ internal sealed class GripHost<TState> : CustomObjectGrips where TState : notnul
         => IO.lift(() => (Dragging(), document.Objects.FindId(owner), document.RuntimeData.TryGetValue<Func<RhinoObject, bool>>((typeof(WidgetHost.Grips), owner))) switch {
             (false, { } held, { } attach) => ignore(attach(held)),
             _ => unit,
-        }).OnMainThread;
+        }).Bind(_ => IO.lift(document.Views.Redraw)).OnMainThread;
 
     // --- [GRIPS]
 

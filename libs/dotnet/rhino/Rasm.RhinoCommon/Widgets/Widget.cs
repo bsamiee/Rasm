@@ -155,6 +155,7 @@ public sealed record ShownWidget(IO<BoundingBox> Bounds, WidgetNeeds Unserved) {
     internal Func<DisplayPipeline, IO<Unit>> Painted { get; init; } = static _ => unitIO;
     internal Func<RhinoDoc, RhinoViewport, System.Drawing.Point, IO<Unit>> Pressed { get; init; } = static (_, _, _) => unitIO;
     internal IO<Widget> Defined { get; init; } = IO.pure(Widget.Empty);
+    internal IO<Unit> Refreshed { get; init; } = unitIO;
     internal Func<IO<Unit>, IO<Unit>> Together { get; init; } = static edits => edits;
 
     // --- [DRAWING]
@@ -282,7 +283,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                    : unitIO))
                : unitIO
            from pressed in Answered(document, source.Source, store)
-           select hosted.Shown with { Pictures = sampled, Defined = defined.Map(static held => held.Widget), Together = store.Together };
+           select hosted.Shown with { Pictures = sampled, Defined = defined.Map(static held => held.Widget), Refreshed = hosted.Refreshed, Together = store.Together };
 
     private IO<(Widget Widget, WidgetState<TState> State)> Defined(
         WidgetSource<TState>.State source,

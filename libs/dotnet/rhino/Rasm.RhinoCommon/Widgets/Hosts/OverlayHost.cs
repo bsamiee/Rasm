@@ -117,10 +117,11 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             from palette in Paletted
             let next = (held.Widget, palette, Resting())
             from installed in _current.SwapIO(_ => next)
-            from placed in _pressed.Value.IsSome
-                ? IO.lift(() => _grips.Value.Iter(row => row.Grip.GripLocation = row.Part.Anchor(Scope)))
-                : Removed.Bind(_ => Added)
-            from redrawn in IO.lift(_document.Views.Redraw)
+            from placed in _source.Host switch {
+                WidgetHost.Drawn => unitIO,
+                _ => (_pressed.Value.IsSome ? IO.lift(() => _grips.Value.Iter(row => row.Grip.GripLocation = row.Part.Anchor(Scope)))
+                    : Removed.Bind(_ => Added)) >> IO.lift(_document.Views.Redraw),
+            }
             select unit).OnMainThread;
 
     // --- [GRIPS]
