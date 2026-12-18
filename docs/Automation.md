@@ -76,10 +76,9 @@ Swift also pushes a stream the Node server keeps current: installed applications
 - `Automation/Session/SessionLifecycle.swift` quits instances
 - `Automation/Session/SessionRegistry.swift` holds every session, watches crash and hang report folders, and builds pushed running-app state
 - `Automation/Actions/ActionStep.swift`, `ActionPlanner.swift`, and `ActionRunner.swift` decode, plan, run, and verify steps
-- `Automation/Actions/StepExecution.swift` delivers each step once on one route, refuses a press where the window server would start its own drag or resize, and waits for proof by receipt, then `inputTiming.settle`
-- `Automation/Input/InputRoute.swift` posts input to one window, the one a step aims at or the one its focused element is drawn in, bounded by `from` and `through`, and leaves the pointer where it is
-- `Automation/Input/InputRoute.swift` refuses every press while a hardware pointer button is held, as a posted press would join that drag
-- `Automation/Session/Standing.swift` compares pointer, front and key-focus process, and window order around each step, raises a front-application window the step covered, and lists the rest in `disturbed`
+- `Automation/Actions/StepExecution.swift` delivers each step once on one route, and its `PressSurface` judges where a press would start a window drag or resize
+- `Automation/Input/InputRoute.swift` posts input to one window, the one a step aims at or the one its focused element is drawn in, bounded by `from` and `through`
+- `Automation/Session/Standing.swift` reads pointer, front and key-focus process, and window order around each step, and repairs or names what the step disturbed
 - `Automation/Session/ForegroundGrant.swift` brings an application in front only on a `ForegroundConsent`, which `activate` and a step observing `foreground` state
 - `Automation/Interface/InterfaceTree.swift` builds interface tree records from batched concurrent Accessibility reads
 - `Automation/Session/MenuNavigation.swift` reaches menu items and leaves opened panels, popovers, and dialogs shown
@@ -181,7 +180,38 @@ What each kind of application reports:
 
 Dialogs in an attached application other than the target name `applications open <application>` as their answer, as `act` reaches only the target. Applications no call has ever named reach no agent, so an agent working in an application launched elsewhere (a script, a test, another MCP server) names it once through `applications`.
 
-## [08]-[EVENTS]
+## [08]-[STEPS]
+
+`act` delivers each step once, to the target where it stands behind other applications:
+- Pointer and key input posts to the target's process on one route, leaving the pointer and the front application as the person has them
+- Steps without proof answer `noChangeSeen` or `unansweredMayHaveRun` and are never delivered again, as missing proof leaves delivery unknown
+- Proof waits for the target's receipt of the posted events, then `inputTiming.settle` for an interface change
+- Targets come in front only for `applications open` with `activate` and for an `act` observing `foreground`, which puts the earlier front application back
+
+Three reasons refuse input before it is posted, and each names its next call:
+
+| [INDEX] | [REASON]             | [REFUSES]                                                                        | [NEXT_CALL]                                          |
+| :-----: | :------------------- | :------------------------------------------------------------------------------- | :--------------------------------------------------- |
+|  [01]   | `startsWindowDrag`   | Press on a title bar, toolbar background, or window edge that no control answers | `press` with `to` a frame, or a control by reference |
+|  [02]   | `hardwareButtonHeld` | Press while the person holds a pointer button, whose drag it would join          | Same step again                                      |
+|  [03]   | `foregroundRequired` | Menu bar of an application behind, which opens for the front application alone   | `act` observing `foreground`                         |
+
+`ActionRunner` reads a `Standing` before and after each step, and `disturbed` in its outcome lists each invariant the step broke:
+
+| [INDEX] | [INVARIANT]   | [BROKEN_WHEN]                                                                        |
+| :-----: | :------------ | :----------------------------------------------------------------------------------- |
+|  [01]   | `pointer`     | Pointer moved while the hardware reported no motion                                  |
+|  [02]   | `front`       | Target became the front application without consent                                  |
+|  [03]   | `keyFocus`    | Target took key focus without consent                                                |
+|  [04]   | `windowOrder` | Target window rose without consent above a window of another application it overlaps |
+|  [05]   | `windowFrame` | Window that took posted input moved at the same size                                 |
+|  [06]   | `keyWindow`   | Repair changed the key window of the front application                               |
+
+- Consent is an `act` observing `foreground`
+- `windowOrder` is repaired by raising the covered windows of the front application through Accessibility, rearmost first
+- `repaired` is true where a reading after the repair shows the invariant restored
+
+## [09]-[EVENTS]
 
 Events travel four steps:
 1. `ApplicationSession` turns Accessibility, window server, process, and report folder changes into an `InstanceEvent`
@@ -189,7 +219,7 @@ Events travel four steps:
 3. `handle/notices.ts` decides for each handle whether the event becomes a notice
 4. `server.ts` stores the notice on the handle for its next result
 
-## [09]-[CHANGES]
+## [10]-[CHANGES]
 
 Each kind of change has one place:
 - Behavior both products need -> `libs/`, never a product folder
@@ -197,4 +227,5 @@ Each kind of change has one place:
 - Tool behavior or text -> `libs/typescript/ai/automation-tools`
 - Which events become notices -> `handle/notices.ts`, and when notices reach an agent -> `libs/typescript/ai/mcp/server.ts`
 - New request field -> Swift request in `AutomationServer.swift`, TypeScript request in `client.node.ts`, and the tool, in one commit
+- New failure reason -> case and suggestion in `AutomationError.swift`, `ACTIONABLE` row in `errors.ts`, and its next call in `tools.ts`, in one commit
 - Adobe-only behavior -> `products/apps/adobe/atelier/server`
