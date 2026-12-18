@@ -161,7 +161,7 @@ public static class Picks {
         => Within(viewport, new PickRequest(new PickRegion.At(client)) { PickGroupsEnabled = false, SubObjectSelectionEnabled = true }, Faces);
 
     private static IO<Option<FaceHit>> Faces(PickContext context)
-        => from doc in IO.lift(() => context.View.Document)
+        => from doc in Calls.Of(() => context.View?.Document)
            from references in Scopes.Acquired(Calls.Many(() => doc.Objects.PickObjects(context), minimum: 0))
            select Nearest(context.PickLine, references).Bind(nearest => FaceHit.Of(nearest.Reference, nearest.At, doc.ModelAbsoluteTolerance));
 
