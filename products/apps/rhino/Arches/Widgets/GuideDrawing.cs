@@ -34,6 +34,11 @@ internal static class GuideDrawing {
     private static readonly WidgetStyle s_ink = new() { Stroke = Some<WidgetPaint>(Ink), Ink = Some<WidgetPaint>(Ink), HaloWidth = 0d, Reveal = WidgetReveal.Always };
     private static readonly WidgetStyle s_struck = s_ink with { Stroke = Some<WidgetPaint>(Mint), Width = Some<Scalar>(1.55d) };
     private static readonly WidgetStyle s_enclosing = s_ink with { Width = Some<Scalar>(1d), Dash = Mark.Drawn, Opacity = Some<Scalar>(0.64d) };
+    private static readonly Seq<ColorBinding> s_compass = [
+        Mint,
+        new ColorBinding.Pair(Rgb(139, 65, 14), Rgb(240, 168, 108)),
+        new ColorBinding.Pair(Rgb(77, 97, 20), Rgb(186, 206, 116)),
+    ];
 
     private static WidgetPart Trace(Primitive primitive, WidgetStyle style) => new(primitive) { Role = WidgetRole.Trace, Style = style };
 
@@ -49,10 +54,14 @@ internal static class GuideDrawing {
     public static Widget SettingOutOf(Arch arch) {
         (Seq<(CircularArc Arc, bool Enclosing, Seq<Complex> FrontEnds, Seq<Complex> BackEnds)> arcs,
             Option<(Complex From, Complex To)> crown, bool traced) = SettingOut.Compass(arch);
+        Seq<Complex> centers = toSeq(arcs.Filter(static row => !row.Enclosing).Map(static row => row.Arc.Center).Distinct()).Strict();
+        HashMap<Complex, ColorBinding> paints = toHashMap(centers.Map((center, index) => (center, s_compass[index % s_compass.Count])));
         Widget marks = Monoid.combine(SettingOut.Marks(arch).Map(mark => Monoid.combine((mark.Whole ? Seq(1d) : Seq(1d, -1d)).Map(side => Sided(arch, mark, side)))));
         Widget struck = traced
             ? TracedProfile(arch, s_struck)
-            : Monoid.combine(arcs.Map(row => Arced(arch, row.Arc, row.Enclosing ? s_enclosing : s_struck, row.FrontEnds, row.BackEnds)));
+            : Monoid.combine(arcs.Map(row => Arced(arch, row.Arc,
+                row.Enclosing ? s_enclosing : s_struck with { Stroke = Some<WidgetPaint>(paints.Find(row.Arc.Center).IfNone(Mint)) },
+                row.FrontEnds, row.BackEnds)));
         Widget bridge = crown.Map(segment =>
             (Widget)Trace(new Primitive.Path(arch.At(segment.From), arch.At(segment.To)), s_struck)).IfNone(Widget.Empty);
         return marks + struck + bridge;
@@ -131,23 +140,24 @@ internal static class GuideDrawing {
             Rhino.Geometry.Plane plane = arch.Facing with { Origin = arch.At(pole) };
             double from = SettingOut.Reflect(arc.Start - circle.Center, row.Side).Phase;
             double to = from + row.Side * arc.Sweep;
-            Widget curve = Trace(new Primitive.Sector(plane, circle.Radius * arch.Length, double.Min(from, to), double.Max(from, to)), style);
+            WidgetStyle half = row.Side > 0d ? style : style with { Opacity = Some(0.5d * style.Opacity.IfNone(1d)) };
+            Widget curve = Trace(new Primitive.Sector(plane, circle.Radius * arch.Length, double.Min(from, to), double.Max(from, to)), half);
             Widget continuation = circle.Radius <= 8d && (row.Side > 0d || !SettingOut.Axis(pole))
                 ? Trace(new Primitive.Sector(plane, circle.Radius * arch.Length, start, double.Pi - start),
                     s_ink with { Width = Some<Scalar>(1d), Stroke = Wash(Ink, 0.36d, 0.32d) })
                 : Widget.Empty;
-            return continuation + curve + (SettingOut.Near(circle.Radius) ? Radii(arch, circle, row.Side, row.Ends) : Widget.Empty);
+            return continuation + curve + (SettingOut.Near(circle.Radius) ? Radii(arch, circle, half, row.Side, row.Ends) : Widget.Empty);
         }));
     }
 
-    private static Widget Radii(Arch arch, PlanarCircle circle, double side, Seq<Complex> ends) {
+    private static Widget Radii(Arch arch, PlanarCircle circle, WidgetStyle style, double side, Seq<Complex> ends) {
         ScalarPoint At(Complex at) => arch.At(SettingOut.Reflect(at, side));
         ScalarPoint center = At(circle.Center);
         return Monoid.combine(ends.Map(end => (Widget)Trace(new Primitive.Path(center, At(end)),
-                   s_struck with { Width = Some<Scalar>(1d), Dash = (2d, 3d), Opacity = Some<Scalar>(0.54d) })))
+                   style with { Width = Some<Scalar>(1d), Dash = (2d, 3d), Opacity = Some(0.64d * style.Opacity.IfNone(1d)) })))
              + (side > 0d && ends is [var first, ..] ? Label(Readout.Of($"R {Readout.Length(circle.Radius * arch.Length)}"),
                  center.Toward(At(first), 0.5d), LabelPlace.Beside) : Widget.Empty)
-             + (side > 0d || !SettingOut.Axis(circle.Center) ? Crossed(center, s_ink with { Opacity = Some<Scalar>(side > 0d ? 1d : 0.6d) }) : Widget.Empty);
+             + (side > 0d || !SettingOut.Axis(circle.Center) ? Crossed(center, style) : Widget.Empty);
     }
 
     // --- [JOINTS_AND_PLAN]

@@ -210,8 +210,8 @@ public sealed record Handle(WidgetPart Grip) {
                 Primitives = Grip.Primitives.Map(Colored).Strict(),
                 Style = new WidgetStyle {
                     States = HashMap((WidgetStyleState.Pressed, tracks.Last.Map(Loud).Map(static loud => loud with { Fill = loud.Stroke }).IfNone(WidgetStyle.Empty))),
-                }.Combine(Grip.Style)
-                    .Combine(Appearance is HandlePaint.Directed { Axis.IsNone: true } ? WidgetStyle.Empty : Painted(Grip.Style.Reveal | Some(WidgetReveal.Always))),
+                }.Combine(Appearance is HandlePaint.Directed { Axis.IsNone: true } ? WidgetStyle.Empty : Painted(Some(WidgetReveal.Always)))
+                    .Combine(Grip.Style),
                 Readout = Grip.Readout.Map(readout => {
                     Readout next = Follows.Runs.IsEmpty ? Follows : "\n" + Follows;
                     return tracks.Last.Map(track => track.Reading(readout, next)).IfNone(readout + next);

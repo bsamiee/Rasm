@@ -68,10 +68,12 @@ internal static class Construction {
         };
         Option<Property<ArchState, double>> spanEdit = ArchGuides.Feet.Rev().Find(end => state.Holds(end.Span) || state.Holds(end.Heading)).Map(static end => end.Span);
         Widget grid = Field(state, state.Of(spanEdit.IfNone(ArchGuides.Span)), rise, factor);
-        Widget datums = new WidgetPart(new Primitive.Path(face.PointAt(-0.75d * span, 0d), face.PointAt(0.75d * span, 0d)),
-                new Primitive.Label(Readout.Length(span), face.Origin) {
-                    Places = [new LabelPlace(new Vector2d(0d, 19d)), new LabelPlace(new Vector2d(0d, -19d)) { Cost = 3d }], Priority = 21, Most = 56d,
-                }) { Style = s_line with { Opacity = Some<Scalar>(0.68d) } }
+        Widget datums = new WidgetPart(new Primitive.Path(face.PointAt(-0.75d * span, 0d), face.PointAt(0.75d * span, 0d))) {
+            Style = s_line with { Opacity = Some<Scalar>(0.53d) },
+        }
+            + new WidgetPart(new Primitive.Label(Readout.Length(span), face.Origin) {
+                Places = [new LabelPlace(new Vector2d(0d, 19d)), new LabelPlace(new Vector2d(0d, -19d)) { Cost = 3d }], Priority = 21, Most = 56d,
+            }) { Role = WidgetRole.Measure, Style = new WidgetStyle { Reveal = WidgetReveal.Always } }
             + new WidgetPart(new Primitive.Path(face.PointAt(-0.72d * span, height), face.PointAt(0.72d * span, height))) {
                 Style = s_line with {
                     Stroke = Some<WidgetPaint>(new WidgetPaint.Ramp(caught, [new GradientStop(0d, Ink), new GradientStop(1d, Caught)])),
@@ -79,7 +81,7 @@ internal static class Construction {
                 },
             }
             + new WidgetPart(new Primitive.Path(face.PointAt(0d, -0.16d * span), face.PointAt(0d, height + 0.23d * span))) {
-                Style = s_line with { Width = Some<Scalar>(1.15d), Opacity = Some<Scalar>(0.8d) },
+                Style = s_line with { Opacity = Some<Scalar>(0.56d) },
             }
             + new WidgetPart(new Primitive.Path(new Point3d(10d, 0d, 0d), new Point3d(10d, 10d, 0d), new Point3d(0d, 10d, 0d))) {
                 Frame = new PartFrame.Sized(face), Style = s_line with { Opacity = Some<Scalar>(0.72d) }, Shown = Some(height > 20d * unit),
@@ -160,7 +162,7 @@ internal static class Construction {
             PickboxRadius = 8d,
             FontSize = Some<Scalar>(12d),
             Opacity = Some<Scalar>(other.IsSome ? 0.9d : 0.83d),
-            Fill = Wash(new ColorBinding.Inherit(new ThemeKey.Ground(), []), 0.7d, 0.68d),
+            Fill = Wash(new ColorBinding.Inherit(new ThemeKey.Ground(), []), 0.54d, 0.48d),
             Inset = new Vector2d(5d, 2.5d),
             States = HashMap(
                 (WidgetStyleState.Hover, new WidgetStyle { Ink = Some<WidgetPaint>(Mint), Opacity = Some<Scalar>(1d), Weight = Font.FontWeight.Medium }),
@@ -193,13 +195,13 @@ internal static class Construction {
             Point3d from = neighbor.Top;
             Point3d toe = from.DistanceTo(left) < from.DistanceTo(right) ? left : right;
             WidgetStyle reached = s_line with {
-                Stroke = Some<WidgetPaint>(new WidgetPaint.Ramp(hot + 2d * caught, [new GradientStop(0d, Ink), new GradientStop(1d, Mint), new GradientStop(2d, Caught)])),
+                Stroke = Some<WidgetPaint>(new WidgetPaint.Ramp(hot.Max(2d * caught), [new GradientStop(0d, Ink), new GradientStop(1d, Mint), new GradientStop(2d, Caught)])),
                 Opacity = Some(0.72d + 0.28d * hot.Max(caught)),
                 Width = Some<Scalar>(1.25d),
             };
             return new WidgetPart(new Primitive.Path(from, ((ScalarPoint)toe).Toward(apex, caught))) { Style = reached with { Dash = (7d, 3d) } }
                 + new WidgetPart(new Primitive.Path(from)) {
-                    Role = WidgetRole.Handle, Style = reached with { Extent = Some<Scalar>(6.4d) },
+                    Role = WidgetRole.Handle, Style = reached with { Extent = Some<Scalar>(6.4d), Width = Some<Scalar>(1.2d) },
                 };
         }).IfNone(Widget.Empty);
         WidgetStyle trial = s_line with { Stroke = Some<WidgetPaint>(Mint), Width = Some<Scalar>(1.55d) };

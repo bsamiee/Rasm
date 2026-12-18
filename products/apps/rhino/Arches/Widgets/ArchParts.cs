@@ -60,11 +60,20 @@ internal static class ArchParts {
 
     // --- [OUTLINE]
 
+    private static readonly WidgetStyle s_primary = new() {
+        Extent = Some<Scalar>(7.3d), Width = Some<Scalar>(1.45d), Opacity = Some<Scalar>(0.68d),
+        States = HashMap(
+            (WidgetStyleState.Hover, new WidgetStyle { Opacity = Some<Scalar>(1d) }),
+            (WidgetStyleState.Focused, new WidgetStyle { Opacity = Some<Scalar>(1d) }),
+            (WidgetStyleState.Pressed, new WidgetStyle { Opacity = Some<Scalar>(1d) }),
+            (WidgetStyleState.Faulted, new WidgetStyle { Opacity = Some<Scalar>(1d) })),
+    };
+
     private static readonly Handle<ArchState> s_crown = Part(ArchGuides.Rise, static (rise, arch, state) => {
         (Ray3d ray, double factor) = ArchGuides.CrownRay(arch);
         Handle crown = (Handles.Along(rise, ray, factor) with { Appearance = new HandlePaint.Paint(GuideDrawing.Mint) }).Gripped(grip => grip with {
             Rank = 0,
-            Style = grip.Style with { PickboxRadius = 12d },
+            Style = s_primary.Combine(grip.Style) with { PickboxRadius = 12d },
             Click = Some(ArchMenu.Toggle(state)),
             Scroll = state.Value.Type.Lobes.IsSome ? Some<Bound>(state.Of(ArchGuides.Lobes)) : Some<Bound>(state.Of(ArchGuides.Type)),
         });
@@ -87,7 +96,7 @@ internal static class ArchParts {
             : Handles.Reach(state.Of(span), state.Of(heading), plan, share);
         return (placed with { Appearance = new HandlePaint.Directed(Axes.X) }).Gripped(grip => grip with {
             Rank = 0,
-            Style = grip.Style with { PickboxRadius = 14d },
+            Style = s_primary.Combine(grip.Style) with { PickboxRadius = 14d },
             Scroll = state.Value.Draft.IsSome && state.Value.Type.Lobes.IsSome ? Some<Bound>(state.Of(ArchGuides.Lobes)) : None,
         });
     }
