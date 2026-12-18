@@ -1,7 +1,7 @@
 import { mount } from '@rasm/claude-harness/mount';
 import type { Element } from '@rasm/claude-harness/session/element';
 import type { On, PluginOptions } from 'claude-code';
-import { Array, Effect, Layer, Option, Stream, Struct } from 'effect';
+import { Array, Effect, HashMap, Layer, Option, Predicate, Stream, Struct } from 'effect';
 import { dreamPass } from '#/hooks/dream/pass';
 import { indexGuard } from '#/hooks/index-guard';
 import { memoryFork } from '#/hooks/memory-fork';
@@ -12,6 +12,11 @@ import { Memories } from '#/hooks/state/memories';
 import { RecallIndex } from '#/hooks/state/recall-index';
 import { Settings } from '#/hooks/state/settings';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const runs = (line: Parameters<typeof Activity.plain>[0], tone: Omit<Extract<Element, { readonly _tag: 'Text' }>, '_tag' | 'children'>): readonly Element[] =>
+    line.map((run): Element => (Predicate.isString(run) ? { _tag: 'Text', ...tone, children: run } : { _tag: 'Text', color: run.color, children: run.text }));
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 function register(on: On, options?: PluginOptions) {
@@ -19,15 +24,20 @@ function register(on: On, options?: PluginOptions) {
         on,
         {
             options,
-            layer: Layer.mergeAll(Layer.effect(Memories, Memories.make), Layer.effect(Activity, Activity.make), Layer.effect(Settings, Settings.make), Layer.effect(RecallIndex, RecallIndex.make)),
+            layer: Layer.mergeAll(Layer.effect(Memories, Memories.make).pipe(Layer.provideMerge(Layer.effect(Activity, Activity.make))), Layer.effect(Settings, Settings.make), Layer.effect(RecallIndex, RecallIndex.make)),
             tools: { ...indexGuard.tools, ...promotion.tools },
             commands: dreamPass.commands,
             render: {
                 state: Activity.pipe(Effect.map(Struct.get('stream')), Stream.unwrap),
-                SessionMode: (_e, marks, next) =>
+                SessionMode: (_e, { marks }, next) =>
                     Array.match(marks, {
                         onEmpty: () => next(),
-                        onNonEmpty: (held) => Effect.map(next(), (modes): Element => ({ _tag: 'Box', gap: 1, children: [modes, ...held.map(({ text, color }): Element => ({ _tag: 'Text', color, children: text }))] })),
+                        onNonEmpty: (held) => Effect.map(next(), (modes): Element => ({ _tag: 'Box', gap: 1, children: [modes, ...held.map(({ line, color }): Element => ({ _tag: 'Text', children: runs(line, { color }) }))] })),
+                    }),
+                Placed: (e, { notices }, next) =>
+                    Option.match(HashMap.get(notices, e.props.id), {
+                        onNone: () => next(),
+                        onSome: (line) => Effect.succeed<Element>({ _tag: 'Text', italic: true, children: runs([`${e.props.plugin}: `, ...line], { dimColor: true }) }),
                     }),
             },
             hooks: {

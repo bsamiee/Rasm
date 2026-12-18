@@ -41,8 +41,8 @@ const consolidate = Effect.fnUntraced(function* (folder: string) {
         const repoRoot = Option.map(repo, Struct.get('root'));
         const probe = yield* DreamProbes.analyze(folder, { repoRoot, recallStats });
         return yield* Match.value({ isBackgroundEnabled, files: probe.fileCount }).pipe(
-            Match.when({ files: 0 }, () => Effect.succeed({ text: 'dream: no topic memory files to consolidate', isNotable: false })),
-            Match.when({ isBackgroundEnabled: false }, () => Effect.succeed({ text: 'dream: background agents are disabled', isNotable: true })),
+            Match.when({ files: 0 }, () => Effect.succeed({ line: ['dream: no topic memory files to consolidate'], isNotable: false })),
+            Match.when({ isBackgroundEnabled: false }, () => Effect.succeed({ line: ['dream: background agents are disabled'], isNotable: true })),
             Match.orElse(
                 Effect.fnUntraced(function* () {
                     const since = yield* memories.head(folder);
@@ -80,8 +80,8 @@ const consolidate = Effect.fnUntraced(function* (folder: string) {
                     const changes = Memories.describe(indexed);
                     const failures = [...(reason === 'answer' ? [] : [`agent stopped on ${reason}`]), ...(indexed.failed ? Option.toArray(Memories.report(indexed)).map((report) => `index failed: ${report}`) : [])];
                     const summary = reason === 'answer' ? answer.replaceAll(/\s+/gv, ' ').trim() : '';
-                    const notes = [...Option.toArray(changes), ...(summary === '' ? [] : [summary]), ...failures];
-                    return { text: `dream: ${Array.isReadonlyArrayNonEmpty(notes) ? notes.join(' — ') : 'corpus clean, no changes'}`, isNotable: Option.isSome(changes) || Array.isReadonlyArrayNonEmpty(failures) };
+                    const notes = [...Option.toArray(changes), ...[...(summary === '' ? [] : [summary]), ...failures].map(Array.of)];
+                    return { line: ['dream: ', ...Option.getOrElse(Activity.join(notes, ' — '), () => ['corpus clean, no changes'])], isNotable: Option.isSome(changes) || Array.isReadonlyArrayNonEmpty(failures) };
                 }),
             ),
         );
@@ -108,12 +108,12 @@ const consolidate = Effect.fnUntraced(function* (folder: string) {
                 }),
             ),
         ),
-        Effect.map(Option.getOrElse(() => ({ text: 'dream: consolidation already locked by another session', isNotable: false }))),
+        Effect.map(Option.getOrElse(() => ({ line: ['dream: consolidation already locked by another session'], isNotable: false }))),
         Effect.scoped,
         (effect) => activity.track('dreaming', effect),
         (effect) => memories.withSingleFlight('dream', effect),
     );
-    return Option.getOrElse(ran, () => ({ text: 'dream: consolidation already running', isNotable: false }));
+    return Option.getOrElse(ran, () => ({ line: ['dream: consolidation already running'], isNotable: false }));
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -144,7 +144,7 @@ const dreamPass = {
         Engine.use((engine) =>
             engine.detach(
                 'dream',
-                Effect.flatMap(consolidate(folder), ({ text, isNotable }) => (isNotable ? engine.deliver(Engine.Delivery.Transcript({ text })) : Effect.void)),
+                Effect.flatMap(consolidate(folder), ({ line, isNotable }) => (isNotable ? Activity.use((activity) => activity.notice(line)) : Effect.void)),
             ),
         ),
     commands: {
@@ -177,10 +177,10 @@ const dreamPass = {
                             Match.when('where', () => Effect.succeed(dir)),
                             Match.when('undo', () =>
                                 Memories.use((m) => m.undoDream(dir)).pipe(
-                                    Effect.map((outcome) => Option.match(Memories.reverted(outcome), { onNone: () => Option.getOrElse(Memories.report(outcome), () => ''), onSome: (commit) => [`dream undo: reverted ${commit}`, ...Option.toArray(Memories.describe(outcome))].join(' — ') })),
+                                    Effect.map((outcome) => Option.match(Memories.reverted(outcome), { onNone: () => Option.getOrElse(Memories.report(outcome), () => ''), onSome: (commit) => [`dream undo: reverted ${commit}`, ...Option.toArray(Option.map(Memories.describe(outcome), Activity.plain))].join(' — ') })),
                                 ),
                             ),
-                            Match.when('now', () => Effect.map(consolidate(dir), Struct.get('text'))),
+                            Match.when('now', () => Effect.map(consolidate(dir), ({ line }) => Activity.plain(line))),
                             Match.orElse(() => Effect.succeed('usage: /dream [now|undo|where|status]')),
                         ),
                 });

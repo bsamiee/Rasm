@@ -1,12 +1,15 @@
+import { Engine } from '@rasm/claude-harness/session/engine';
+import { Ui } from '@rasm/claude-harness/session/ui';
 import type { ThemeKey } from 'claude-code';
-import { Array, Context, Data, Effect, Equivalence, HashMap, Number, Option, Stream, SubscriptionRef } from 'effect';
+import { Array, Cause, Clock, Context, Data, Effect, HashMap, Number, Option, Predicate, Stream, Struct, SubscriptionRef } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Label = (typeof LABELS)[number];
-type Mark = { readonly text: string; readonly color: ThemeKey };
+type Line = readonly (string | { readonly text: string; readonly color: ThemeKey })[];
+type Mark = { readonly line: Line; readonly color: ThemeKey };
 type Outcome = Data.TaggedEnum<{
-    Captured: { readonly changes: string };
+    Captured: { readonly changes: Line };
     Promoted: { readonly file: string };
     Recalled: { readonly count: number };
     Skipped: object;
@@ -16,24 +19,28 @@ type Outcome = Data.TaggedEnum<{
 
 const LABELS = ['updating memory', 'dreaming'] as const;
 const RUNNING: ThemeKey = 'remember';
-const SAME_MARKS = Array.makeEquivalence<Mark>(Equivalence.Struct({ text: Equivalence.strictEqual<string>(), color: Equivalence.strictEqual<ThemeKey>() }));
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Outcome = Data.taggedEnum<Outcome>();
 const markOf = Outcome.$match({
-    Captured: ({ changes }): Mark => ({ text: `memory ${changes}`, color: 'success' }),
-    Promoted: ({ file }): Mark => ({ text: `rule promoted to ${file}`, color: 'merged' }),
-    Recalled: ({ count }): Mark => ({ text: `memory cued ${count}`, color: 'suggestion' }),
-    Skipped: (): Mark => ({ text: 'memory unchanged', color: 'inactive' }),
+    Captured: ({ changes }): Mark => ({ line: ['memory ', ...changes], color: 'success' }),
+    Promoted: ({ file }): Mark => ({ line: [`rule promoted to ${file}`], color: 'merged' }),
+    Recalled: ({ count }): Mark => ({ line: [`memory cued ${count}`], color: 'suggestion' }),
+    Skipped: (): Mark => ({ line: ['memory unchanged'], color: 'inactive' }),
 });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const plain = (line: Line): string => line.map((run) => (Predicate.isString(run) ? run : run.text)).join('');
+const join = (lines: readonly Line[], separator: string): Option.Option<Line> => Array.match(lines, { onEmpty: Option.none<Line>, onNonEmpty: (held) => Option.some(Array.intersperse(held, [separator]).flat()) });
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Activity extends Context.Service<Activity>()('@rasm/dreamweave/hooks/state/activity', {
-    make: SubscriptionRef.make({ running: HashMap.empty<Label, number>(), last: Option.none<Outcome>() }).pipe(
+    make: Effect.all([Engine, Ui, SubscriptionRef.make({ running: HashMap.empty<Label, number>(), last: Option.none<Outcome>(), notices: HashMap.empty<string, Line>() })]).pipe(
         Effect.map(
-            (state) =>
+            ([engine, ui, state]) =>
                 ({
                     track: <A, E, R>(label: Label, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
                         Effect.uninterruptibleMask((restore) =>
@@ -56,15 +63,31 @@ class Activity extends Context.Service<Activity>()('@rasm/dreamweave/hooks/state
                             ),
                         ),
                     report: (last: Option.Option<Outcome>) => SubscriptionRef.update(state, (held) => ({ ...held, last })),
+                    notice: (line: Line) =>
+                        Clock.currentTimeMillis.pipe(
+                            Effect.flatMap((now) =>
+                                SubscriptionRef.modify(state, (held) => {
+                                    const id = `${now}-${HashMap.size(held.notices)}`;
+                                    return [id, { ...held, notices: HashMap.set(held.notices, id, line) }] as const;
+                                }),
+                            ),
+                            Effect.flatMap(ui.placed.place),
+                            Effect.map(Struct.get('isPlaced')),
+                            Effect.tapError((error) => Effect.logWarning('notice not placed', Cause.fail(error))),
+                            Effect.orElseSucceed(() => false),
+                            Effect.flatMap((isPlaced) => (isPlaced ? Effect.void : engine.deliver(Engine.Delivery.Transcript({ text: plain(line) })))),
+                        ),
                     stream: SubscriptionRef.changes(state).pipe(
-                        Stream.map(({ running, last }): readonly Mark[] => [...LABELS.filter((label) => HashMap.has(running, label)).map((text) => ({ text, color: RUNNING })), ...Option.toArray(Option.map(last, markOf))]),
-                        Stream.changesWith(SAME_MARKS),
+                        Stream.map(({ running, last, notices }) => ({ marks: [...LABELS.filter((label) => HashMap.has(running, label)).map((text): Mark => ({ line: [text], color: RUNNING })), ...Option.toArray(Option.map(last, markOf))], notices })),
+                        Stream.changes,
                     ),
                 }) as const,
         ),
     ),
 }) {
     static readonly Outcome = Outcome;
+    static readonly plain = plain;
+    static readonly join = join;
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

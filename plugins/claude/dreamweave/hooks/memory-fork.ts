@@ -85,9 +85,9 @@ const runCaptureFlow = Effect.fnUntraced(function* (folder: string, prompt: stri
                         .pipe(Effect.ensuring(memories.unregisterRole('fork')));
                     const indexed = yield* memories.reindex(folder, { source: 'fork', since: Option.getOrUndefined(since) });
                     const changes = Memories.describe(indexed);
-                    const notes = [...Option.toArray(changes), ...(reason === 'answer' ? [] : [`writer stopped on ${reason}`]), ...(indexed.failed ? Option.toArray(Memories.report(indexed)).map((report) => `index failed: ${report}`) : [])];
+                    const notes = [...Option.toArray(changes), ...[...(reason === 'answer' ? [] : [`writer stopped on ${reason}`]), ...(indexed.failed ? Option.toArray(Memories.report(indexed)).map((report) => `index failed: ${report}`) : [])].map(Array.of)];
                     yield* activity.report(Option.some(Option.match(changes, { onNone: () => Activity.Outcome.Skipped(), onSome: (held) => Activity.Outcome.Captured({ changes: held }) })));
-                    yield* Array.match(notes, { onEmpty: () => Effect.void, onNonEmpty: (held) => engine.deliver(Engine.Delivery.Transcript({ text: `memory capture: ${held.join(' — ')}` })) });
+                    yield* Option.match(Activity.join(notes, ' — '), { onNone: () => Effect.void, onSome: (line) => activity.notice(['memory capture: ', ...line]) });
                 }).pipe(Effect.scoped, (effect) => activity.track('updating memory', effect));
             const judged = yield* model.forkJson({ prompt: JUDGE_PROMPT, ...(config.fork_effort !== 'session' && { effort: config.fork_effort }), schema: JudgeVerdict });
             const verdict = yield* Model.ForkParsed.$match(judged, {
@@ -104,7 +104,7 @@ const runCaptureFlow = Effect.fnUntraced(function* (folder: string, prompt: stri
                     Capture: write,
                     Promote: ({ quote, ...rule }) =>
                         (flat(prompt).includes(flat(quote)) ? promotion.apply(rule) : Effect.fail(HarnessError.of({ _tag: 'Refused', event: 'model.fork', detail: 'the quoted words are not in the prompt of the owner' }, 'judge'))).pipe(
-                            Effect.map(({ at, isNew }) => engine.deliver(Engine.Delivery.Transcript({ text: `memory promoted: ${rule.line} — ${isNew ? 'added at' : 'already stands at'} ${at}` }))),
+                            Effect.map(({ at, isNew }) => activity.notice([`memory promoted: ${rule.line} — ${isNew ? 'added at' : 'already stands at'} ${at}`])),
                             Effect.catchReason('HarnessError', 'Refused', ({ detail }) =>
                                 Effect.succeed(write(CaptureVerdict.make({ epistemicTier: 'owner_utterance', facts: [CandidateFact.make({ claim: rule.line, evidence: `owner: ${quote}`, expiry: `once promoted into the ${rule.target} file (refused now: ${detail ?? 'no reason given'})` })], candidateStems: [] }))),
                             ),

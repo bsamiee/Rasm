@@ -5,6 +5,7 @@ import { run } from '@rasm/process/child/run';
 import type { FsStat } from 'claude-code';
 import { Array, ByteSize, Cause, Config, Context, Duration, Effect, Equivalence, FileSystem, Function, HashMap, HashSet, Option, Path, Record, Ref, Result, Schema, Semaphore, String, Struct } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
+import { Activity } from '#/hooks/state/activity';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -13,6 +14,7 @@ type IndexOutcome = { readonly failed: boolean; readonly rows: readonly (typeof 
 type Fingerprint = { readonly size: number; readonly mtimeMs: number };
 type TopicFile = Fingerprint & { readonly name: string; readonly stem: string; readonly fullPath: string };
 type RecallCue = { readonly file: TopicFile; readonly score: number };
+type Line = Parameters<typeof Activity.plain>[0];
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -26,10 +28,11 @@ const ENCODER = new TextEncoder();
 const SAME_SNAPSHOT = Record.makeEquivalence(Equivalence.strictEqual<string>());
 const CUE_REELIGIBLE = { turns: 6, scoreRatio: 1.5 } as const;
 const EMPTY_SURFACED = { turn: 0, loaded: HashMap.empty<string, Fingerprint>(), cued: HashMap.empty<string, Fingerprint & { readonly turn: number; readonly score: number }>() };
+const COUNTS = { insertions: { sign: '+', color: 'diffAdded' }, deletions: { sign: '-', color: 'diffRemoved' } } as const;
 const CHANGE_FORMS = {
-    added: { verb: 'new', detail: ({ bytes }: { readonly bytes: number }) => ByteSize.format(ByteSize.bytes(bytes)) },
-    modified: { verb: 'edited', detail: ({ insertions, deletions }: { readonly insertions: number; readonly deletions: number }) => `+${insertions} -${deletions}` },
-    deleted: { verb: 'removed', detail: ({ bytes }: { readonly bytes: number }) => ByteSize.format(ByteSize.bytes(bytes)) },
+    added: { verb: 'new', detail: ({ bytes }: { readonly bytes: number }): Line => [ByteSize.format(ByteSize.bytes(bytes))] },
+    modified: { verb: 'edited', detail: (counts: Record.ReadonlyRecord<keyof typeof COUNTS, number>): Line => Array.intersperse(Struct.keys(COUNTS).map((key) => ({ text: `${COUNTS[key].sign}${counts[key]}`, color: COUNTS[key].color })), ' ') },
+    deleted: { verb: 'removed', detail: ({ bytes }: { readonly bytes: number }): Line => [ByteSize.format(ByteSize.bytes(bytes))] },
 } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -64,12 +67,13 @@ const changesOf = ({ rows }: IndexOutcome) =>
     rows.filter(IndexRow.guards.Change).map((change) => {
         const reasons = rows.filter(IndexRow.guards.Finding).flatMap(({ severity, path, message }) => (severity === 'error' && path === change.path ? [message] : []));
         const blocked = change.held ? [['not committed', ...Option.toArray(joined(reasons, '; '))].join(': ')] : [];
-        return { held: change.held, text: `${CHANGE_FORMS[change.status].verb} ${change.stem} (${[CHANGE_FORMS[change.status].detail(change), ...blocked].join(', ')})` };
+        const line: Line = [`${CHANGE_FORMS[change.status].verb} ${change.stem} (`, ...Array.intersperse([CHANGE_FORMS[change.status].detail(change), ...blocked.map(Array.of)], [', ']).flat(), ')'];
+        return { held: change.held, line, text: Activity.plain(line) };
     });
-const describe = (outcome: IndexOutcome): Option.Option<string> => joined(changesOf(outcome).map(Struct.get('text')), ', ');
+const describe = (outcome: IndexOutcome): Option.Option<Line> => Activity.join(changesOf(outcome).map(Struct.get('line')), ', ');
 
 const make = Effect.gen(function* () {
-    const [engine, store, fs, path, spawner] = yield* Effect.all([Engine, Store, FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner]);
+    const [engine, store, activity, fs, path, spawner] = yield* Effect.all([Engine, Store, Activity, FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner]);
     const [lock, rootRef, snapshotRef, activeAgents, inFlight, touchedRef, changedRef, ownerPromptRef, announcedRef, surfacedRef] = yield* Effect.all([
         Semaphore.make(1),
         Ref.make(Option.none<string>()),
@@ -194,8 +198,8 @@ const make = Effect.gen(function* () {
     const announce = (outcome: IndexOutcome) =>
         Ref.modify(announcedRef, (seen) => {
             const fresh = changesOf(outcome).filter(({ held, text }) => !(held && HashSet.has(seen, text)));
-            return [joined(fresh.map(Struct.get('text')), ', '), HashSet.union(seen, HashSet.fromIterable(fresh.flatMap(({ held, text }) => (held ? [text] : []))))] as const;
-        }).pipe(Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: (text) => engine.deliver(Engine.Delivery.Transcript({ text: `memory: ${text}` })) })));
+            return [Activity.join(fresh.map(Struct.get('line')), ', '), HashSet.union(seen, HashSet.fromIterable(fresh.flatMap(({ held, text }) => (held ? [text] : []))))] as const;
+        }).pipe(Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: (line) => activity.notice(['memory: ', ...line]) })));
     const reindex = (folder: string, { source, since }: { readonly source: 'manual' | AgentRole; readonly since?: string | undefined }) =>
         runAndRefresh(folder, ['--source', source, ...Array.fromNullishOr(since).flatMap((commit) => ['--since', commit]), folder]).pipe(
             Effect.tap((outcome) => (source !== 'dream' && changesOf(outcome).some(({ held }) => !held) ? Ref.set(changedRef, true) : Effect.void)),
