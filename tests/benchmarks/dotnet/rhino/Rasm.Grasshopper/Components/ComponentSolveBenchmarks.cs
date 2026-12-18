@@ -1,3 +1,4 @@
+using System.Globalization;
 using BenchmarkDotNet.Attributes;
 using Grasshopper2.Components;
 using Grasshopper2.Data;
@@ -46,7 +47,6 @@ internal sealed class WholeTreeBay : IDefined<ObjectDefinition> {
 
 [BenchmarkCategory("Components")]
 public class ComponentSolveBenchmarks {
-    private const int Branches = 16;
     private const double AlternateLoadFactor = 1.5d;
 
     private EnvIO? _scope;
@@ -55,12 +55,16 @@ public class ComponentSolveBenchmarks {
     private IParameter? _loadInput;
     private Tree<double>? _primaryLoads;
     private Tree<double>? _alternateLoads;
+    private SolutionReport? _report;
     private ulong _primaryDigest;
     private ulong _alternateDigest;
     private bool _useAlternate;
 
-    [Params(8, 32, 128, 512)]
-    public int ItemsPerBranch { get; init; }
+    [Params(128, 512, 2_048, 8_192)]
+    public int Items { get; init; }
+
+    [Params(1, 16)]
+    public int Branches { get; init; }
 
     [ParamsAllValues]
     public SolveDispatch Dispatch { get; init; }
@@ -68,17 +72,16 @@ public class ComponentSolveBenchmarks {
     [GlobalSetup]
     public void Prepare() {
         _ = Grasshopper2BenchPlugIn.EnsureLoaded();
-        int total = Branches * ItemsPerBranch;
-        ImmutableArray<StructuralBay> primaryBays = new DeterministicLcg(419u).Generate(total, static (rng, _) => {
+        ImmutableArray<StructuralBay> primaryBays = new DeterministicLcg(419u).Generate(Items, static (rng, _) => {
             (double span, DeterministicLcg next) = rng.NextRange(3d, 12d);
             (double depth, DeterministicLcg afterDepth) = next.NextRange(0.3d, 1.2d);
             (double load, DeterministicLcg after) = afterDepth.NextRange(5d, 40d);
             return (new StructuralBay(span, depth, load), after);
         }).Items;
-        Tree<double> spans = TreeOf(primaryBays, ItemsPerBranch, static bay => bay.Span);
-        Tree<double> depths = TreeOf(primaryBays, ItemsPerBranch, static bay => bay.Depth);
-        _primaryLoads = TreeOf(primaryBays, ItemsPerBranch, static bay => bay.Load);
-        _alternateLoads = TreeOf(primaryBays, ItemsPerBranch, static bay => bay.Load * AlternateLoadFactor);
+        Tree<double> spans = TreeOf(primaryBays, static bay => bay.Span);
+        Tree<double> depths = TreeOf(primaryBays, static bay => bay.Depth);
+        _primaryLoads = TreeOf(primaryBays, static bay => bay.Load);
+        _alternateLoads = TreeOf(primaryBays, static bay => bay.Load * AlternateLoadFactor);
         _primaryDigest = ExpectedDigest([.. primaryBays.Select(BayForces.Of)]);
         _alternateDigest = ExpectedDigest([.. primaryBays.Select(static bay => BayForces.Of(bay with { Load = bay.Load * AlternateLoadFactor }))]);
         DigestValidator.Require(nameof(Solve), _primaryDigest != _alternateDigest);
@@ -100,8 +103,8 @@ public class ComponentSolveBenchmarks {
             }).OnMainThread));
         try {
             _useAlternate = false;
-            ValidateRun(Solve());
-            ValidateRun(Solve());
+            _ = ValidateRun(Solve());
+            _ = ValidateRun(Solve());
         } catch {
             _ = Optional(Interlocked.Exchange(ref _scope, value: null)).Map(static scope => RhinoBenchHost.OnMainThread(scope.Dispose));
             throw;
@@ -115,7 +118,7 @@ public class ComponentSolveBenchmarks {
         IParameter loadInput = DigestValidator.Required(_loadInput);
         Tree<double> loads = _useAlternate ? DigestValidator.Required(_alternateLoads) : DigestValidator.Required(_primaryLoads);
         _useAlternate = !_useAlternate;
-        return RhinoBenchHost.Run(
+        return _report = RhinoBenchHost.Run(
             IO.lift(() => {
                 loadInput.PersistentDataWeak = loads;
                 loadInput.Expire();
@@ -127,32 +130,33 @@ public class ComponentSolveBenchmarks {
     [GlobalCleanup]
     public void Verify() {
         try {
-            ValidateCurrent();
-            ValidateRun(Solve());
+            SolutionReport report = DigestValidator.Required(_report);
+            double component = ValidateRun(report).TotalMilliseconds;
+            double elapsed = report.Age.TotalMilliseconds;
+            Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                $"Grasshopper last solve ({Dispatch}, {Items} items, {Branches} branches): {component:F3} ms component, {elapsed - component:F3} ms remaining"));
         } finally {
             _ = Optional(Interlocked.Exchange(ref _scope, value: null)).Map(static scope => RhinoBenchHost.OnMainThread(scope.Dispose));
         }
     }
 
-    private void ValidateRun(SolutionReport report) {
+    private TimeSpan ValidateRun(SolutionReport report) {
         _ = report.Valid.ThrowIfFail();
-        ValidateCurrent();
-    }
-
-    private void ValidateCurrent() {
         ModularComponent component = DigestValidator.Required(_component);
         CancellationToken token = DigestValidator.Required(_scope).Token;
-        Tree<double>[] outputs = RhinoBenchHost.OnMainThread(() => Enumerable.Range(0, component.Parameters.OutputCount)
-            .Select(index => GrasshopperHost.Output<double>(component.Parameters.Output(index), token).ThrowIfFail()).ToArray());
-        DigestValidator.Require(nameof(Solve), outputs.All(tree => tree.PathCount == Branches && tree.AllTwigs.All(twig => twig.LeafCount == ItemsPerBranch)));
+        (SolutionData data, Tree<double>[] outputs) = RhinoBenchHost.OnMainThread(() => (
+            DigestValidator.Required(component.State.Data),
+            Enumerable.Range(0, component.Parameters.OutputCount)
+                .Select(index => GrasshopperHost.Output<double>(component.Parameters.Output(index), token).ThrowIfFail()).ToArray()));
+        DigestValidator.Require(nameof(Solve), data.Id == report.Id);
+        DigestValidator.Require(nameof(Solve), outputs.All(tree => tree.PathCount == Branches && tree.AllTwigs.All(twig => twig.LeafCount == Items / Branches)));
         DigestValidator.RequireEqual(nameof(Solve), _useAlternate ? _primaryDigest : _alternateDigest,
             DigestValidator.HashSpan([.. outputs.SelectMany(static tree => tree.AllItems)]));
+        return data.Duration;
     }
 
-    private static Tree<double> TreeOf(ImmutableArray<StructuralBay> bays, int itemsPerBranch, Func<StructuralBay, double> select)
-        => Garden.TreeFromArrays(Enumerable.Range(0, Branches)
-            .Select(branch => Enumerable.Range(0, itemsPerBranch).Select(item => select(bays[branch * itemsPerBranch + item])).ToArray())
-            .ToArray());
+    private Tree<double> TreeOf(ImmutableArray<StructuralBay> bays, Func<StructuralBay, double> select)
+        => Garden.TreeFromArrays(bays.Select(select).Chunk(bays.Length / Branches).ToArray());
 
     private static ulong ExpectedDigest(ImmutableArray<BayForces> values)
         => DigestValidator.RequireNonZeroDigest(nameof(Solve), DigestValidator.HashSpan([
