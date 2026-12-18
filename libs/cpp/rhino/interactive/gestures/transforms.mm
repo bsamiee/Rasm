@@ -557,7 +557,7 @@ auto port_of(const CRhinoViewport& viewport, ON_2iPoint window) -> ON_2dPoint {
     return ON_2dPoint{static_cast<double>(window.x), static_cast<double>(window.y)};
 }
 
-auto modifiers_of(NSEvent* event) -> std::uint32_t { return static_cast<std::uint32_t>(event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask); }
+auto modifiers_of(NSEventModifierFlags flags) -> std::uint32_t { return static_cast<std::uint32_t>(flags & NSEventModifierFlagDeviceIndependentFlagsMask); }
 
 auto pointer_from(ON_2dPoint screen, const ON_3dPoint& point, const ON_Line& ray, std::optional<const CRhinoGetPoint&> getter, NSEvent* event, scene::Clock::time_point now) -> Pointer {
     double number = ON_UNSET_VALUE;
@@ -572,7 +572,7 @@ auto pointer_from(ON_2dPoint screen, const ON_3dPoint& point, const ON_Line& ray
         .typed = getter && getter->NumberPreview(&number) ? std::optional{number} : std::nullopt,
         .pressure = event.type == NSEventTypeLeftMouseDragged ? std::optional{static_cast<double>(event.pressure)} : std::nullopt,
         .at = now,
-        .modifiers = modifiers_of(event)
+        .modifiers = event == nil ? modifiers() : modifiers_of(event.modifierFlags)
     };
 }
 
@@ -588,7 +588,7 @@ auto pointer_through(const CRhinoViewport& viewport, ON_2dPoint screen, std::opt
 
 }
 
-auto modifiers() -> std::uint32_t { return modifiers_of(NSApp.currentEvent); }
+auto modifiers() -> std::uint32_t { return modifiers_of(NSEvent.modifierFlags); }
 
 auto pointer_of(const CRhinoMouseEventArgs& mouse, const ON_3dPoint& point, scene::Clock::time_point now, std::optional<const CRhinoGetPoint&> getter) -> Pointer {
     return pointer_from(ON_2dPoint{mouse.MousePositionDP()}, point, mouse.MouseFrustumLine(), getter, NSApp.currentEvent, now);
