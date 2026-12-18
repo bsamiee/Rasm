@@ -28,6 +28,7 @@ internal import Testing
         case .focusBorder:
             try fragment.expectBuffer(FocusBorderUniforms.self, at: 0)
             try fragment.expectBuffer(FocusBorderInstance.self, at: 1)
+            try fragment.expectBuffer(SIMD4<Float>.self, at: 2)
         case .windowProxy:
             try fragment.expectBuffer(WindowProxyUniforms.self, at: 0)
             try fragment.expectBuffer(WindowProxyInstance.self, at: 1)

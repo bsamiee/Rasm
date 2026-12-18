@@ -14,6 +14,22 @@ internal import os
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
+    public struct DashPattern: Codable, Equatable, Sendable {
+        public var periodInStrokeWidths: Float
+        public var duty: Float
+
+        public init(periodInStrokeWidths: Float = 6, duty: Float = 0.6) {
+            self.periodInStrokeWidths = periodInStrokeWidths
+            self.duty = duty
+        }
+
+        var resolved: SIMD2<Float> {
+            let defaults = Self()
+            let period = periodInStrokeWidths.isFinite && periodInStrokeWidths > 0 ? periodInStrokeWidths : defaults.periodInStrokeWidths
+            return SIMD2(period, duty.isFinite ? min(1, max(0, duty)) : defaults.duty)
+        }
+    }
+
     // --- [STROKE]
 
     public var style: FocusBorderStyle
@@ -27,6 +43,10 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
     public var hdrBoost: Float = 0.15
     public var sheenWidth: Float = 0.2
     public var animationSpeed: Float = 1
+    public var cyclesPerSecond: Float?
+    public var phaseInTurns: Float?
+    public var colorRamp: ColorGradient?
+    public var dashPattern: DashPattern?
     public var haloThicknessMultiplier: CGFloat = 3
     public var haloExtentMultiplier: CGFloat = 3
     public var softRimThicknessMultiplier: CGFloat = 0.5
@@ -51,6 +71,25 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
     fileprivate var rimRadius: CGFloat { softRim ? thickness * softRimThicknessMultiplier : 0 }
 
     var margin: CGFloat { outset + max(halo, rimRadius) * haloExtentMultiplier }
+
+    var cycleRate: Float {
+        let standard = style.defaultCyclesPerSecond
+        return standard > 0 ? clampedHUDMetric(cyclesPerSecond ?? standard) : 0
+    }
+
+    var rampSamples: [SIMD4<Float>] {
+        switch colorRamp {
+        case let ramp? where !ramp.stops.isEmpty && style.defaultCyclesPerSecond > 0:
+            let intervals = ramp.stops.count == 1 ? 0 : 64
+            return (0...intervals).compactMap { index in
+                ramp.color(at: Double(index) / Double(max(1, intervals))).map { color in
+                    let rgba = color.linearDisplayP3SIMD4
+                    return SIMD4(rgba.x * rgba.w, rgba.y * rgba.w, rgba.z * rgba.w, rgba.w)
+                }
+            }
+        default: return []
+        }
+    }
 
     // --- [RAILS]
 
@@ -352,8 +391,9 @@ struct FocusBorderShaderView: View {
     let tint: PerceptualColor?
 
     var body: some View {
-        let moves = motionPolicy.permitsAmbientMotion && configuration.animationSpeed > 0
-        HUDMetalCanvas(cadence: moves ? configuration.style.cadence : .demand, accent: tint.map(AdaptiveColor.init(uniform:))) { _, context, budget in
+        let moves = motionPolicy.permitsAmbientMotion && configuration.animationSpeed > 0 && configuration.cycleRate > 0
+        let ramp = configuration.rampSamples
+        HUDMetalCanvas(cadence: moves ? .display : .demand, accent: tint.map(AdaptiveColor.init(uniform:))) { _, context, budget in
             let primary = tint?.linearDisplayP3SIMD4 ?? context.theme.accent
             let motion: BorderFlags = motionPolicy.permitsAmbientMotion && !budget.isPaused ? [] : .reduceMotion
             let transparency: BorderFlags = context.reduceTransparency ? .reduceTransparency : []
@@ -370,7 +410,7 @@ struct FocusBorderShaderView: View {
                         glowRadius: Float(configuration.rimRadius), progress: border.progress, animationSpeed: border.animationSpeed, railOffset: 0, railSpan: 0, alignment: border.alignment,
                         flags: motion)
                 ] : []
-            return [.focusBorders(FocusBorderPassInput(instances: rim + [border], time: Float(context.time), configuration: configuration))]
+            return [.focusBorders(FocusBorderPassInput(instances: rim + [border], time: Float(context.time), configuration: configuration, ramp: ramp))]
         }
     }
 }

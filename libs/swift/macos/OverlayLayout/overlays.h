@@ -185,6 +185,9 @@ typedef struct overlay_focus_border_uniforms {
     float sheen_width;
     overlay_border_style style;
     overlay_border_flags flags;
+    float phase;
+    uint32_t ramp_count;
+    simd_float2 dash;
 } overlay_focus_border_uniforms;
 
 typedef struct overlay_focus_border_instance {
@@ -322,7 +325,7 @@ static_assert(__builtin_offsetof(overlay_tiling_guide_instance, progress) == 68U
 static_assert(__builtin_offsetof(overlay_tiling_guide_instance, kind) == 72U, "overlay_tiling_guide_instance.kind offset");
 static_assert(__builtin_offsetof(overlay_tiling_guide_instance, active_sector) == 76U, "overlay_tiling_guide_instance.active_sector offset");
 
-static_assert(sizeof(overlay_focus_border_uniforms) == 40U, "overlay_focus_border_uniforms size");
+static_assert(sizeof(overlay_focus_border_uniforms) == 56U, "overlay_focus_border_uniforms size");
 static_assert(alignof(overlay_focus_border_uniforms) == 8U, "overlay_focus_border_uniforms alignment");
 static_assert(__builtin_offsetof(overlay_focus_border_uniforms, viewport) == 0U, "overlay_focus_border_uniforms.viewport offset");
 static_assert(__builtin_offsetof(overlay_focus_border_uniforms, time) == 16U, "overlay_focus_border_uniforms.time offset");
@@ -331,6 +334,9 @@ static_assert(__builtin_offsetof(overlay_focus_border_uniforms, rail_width) == 2
 static_assert(__builtin_offsetof(overlay_focus_border_uniforms, sheen_width) == 28U, "overlay_focus_border_uniforms.sheen_width offset");
 static_assert(__builtin_offsetof(overlay_focus_border_uniforms, style) == 32U, "overlay_focus_border_uniforms.style offset");
 static_assert(__builtin_offsetof(overlay_focus_border_uniforms, flags) == 36U, "overlay_focus_border_uniforms.flags offset");
+static_assert(__builtin_offsetof(overlay_focus_border_uniforms, phase) == 40U, "overlay_focus_border_uniforms.phase offset");
+static_assert(__builtin_offsetof(overlay_focus_border_uniforms, ramp_count) == 44U, "overlay_focus_border_uniforms.ramp_count offset");
+static_assert(__builtin_offsetof(overlay_focus_border_uniforms, dash) == 48U, "overlay_focus_border_uniforms.dash offset");
 
 static_assert(sizeof(overlay_focus_border_instance) == 112U, "overlay_focus_border_instance size");
 static_assert(alignof(overlay_focus_border_instance) == 16U, "overlay_focus_border_instance alignment");

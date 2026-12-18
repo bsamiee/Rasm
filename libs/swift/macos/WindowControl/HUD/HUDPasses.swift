@@ -41,10 +41,13 @@ public enum FocusBorderStyle: String, CaseIterable, Codable, Sendable {
     case chromaticRim
     case magneticSnap
 
-    var cadence: EffectPass.Cadence {
+    var defaultCyclesPerSecond: Float {
         switch self {
-        case .rotatingGradient, .aurora, .sheen, .breathingGlow, .neonPulse, .liquidShimmer, .magneticSnap: .display
-        case .solid, .ring, .glow, .dashed, .cornerBrackets, .chromaticRim: .demand
+        case .rotatingGradient, .neonPulse, .magneticSnap: 1
+        case .aurora: 0.25
+        case .sheen, .breathingGlow: 0.5
+        case .liquidShimmer: 0.4
+        case .solid, .ring, .glow, .dashed, .cornerBrackets, .chromaticRim: 0
         }
     }
 
@@ -206,11 +209,21 @@ struct FocusBorderPassInput {
     var time: Float = 0
     var configuration = FocusBorderConfiguration()
     var flags: BorderFlags = []
+    var ramp: [SIMD4<Float>] = []
 
     func abi(in viewport: HUDOverlayViewport) -> FocusBorderUniforms {
-        FocusBorderUniforms(
-            viewport: viewport.abi, time: time, hdrBoost: configuration.hdrBoost, railWidth: configuration.railWidth, sheenWidth: configuration.sheenWidth, style: configuration.style.shaderValue,
-            flags: flags)
+        let phase = configuration.phaseInTurns ?? 0
+        return FocusBorderUniforms(
+            viewport: viewport.abi, time: time * configuration.cycleRate, hdrBoost: configuration.hdrBoost, railWidth: configuration.railWidth, sheenWidth: configuration.sheenWidth,
+            style: configuration.style.shaderValue, flags: flags, phase: phase.isFinite ? phase.truncatingRemainder(dividingBy: 1) : 0, rampCount: UInt32(ramp.count),
+            dash: (configuration.dashPattern ?? .init()).resolved)
+    }
+
+    fileprivate func bindings(in viewport: HUDOverlayViewport, scratch: inout ScratchArena) throws(RenderingError) -> [BufferBinding] {
+        let buffers = try scratch.bind(abi(in: viewport), instances)
+        let colors = ramp.isEmpty ? [SIMD4<Float>.zero] : ramp
+        let samples = try scratch.allocate(colors.span)
+        return buffers + [samples.binding]
     }
 }
 
@@ -277,7 +290,7 @@ enum HUDPass {
         case .zoneField(let input): (shader, try scratch.bind(input.abi(in: viewport), input.instances), nil, 4, 1)
         case .tilingGuides(let guides) where guides.isEmpty: nil
         case .tilingGuides(let guides): (shader, try scratch.bind(ZonePassInput(glowColor: .zero, shadowColor: .zero, instances: []).abi(in: viewport), guides), nil, 4, guides.count)
-        case .focusBorders(let input): (shader, try scratch.bind(input.abi(in: viewport), input.instances), nil, 10, input.instances.count)
+        case .focusBorders(let input): (shader, try input.bindings(in: viewport, scratch: &scratch), nil, 10, input.instances.count)
         case .windowProxies(let input, nil) where input.mode == .edgePeek: (shader, try scratch.bind(input.abi(in: viewport), input.instances.map(\.abi)), nil, 4, input.instances.count)
         case .windowProxies(let input, let texture?)
         where texture.device === device && texture.textureType == .type2D && !texture.isFramebufferOnly && (texture.usage.isEmpty || texture.usage.contains(.shaderRead)):

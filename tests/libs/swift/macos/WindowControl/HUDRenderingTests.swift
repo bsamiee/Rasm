@@ -111,7 +111,7 @@ internal import Testing
         #expect(try image.texel(32, 16).y > image.texel(32, 19).y)
     }
 
-    @Test(arguments: [FocusBorderStyle.solid, .glow, .rotatingGradient]) func focusBorderPreservesTheCutoutAndGlowExtent(style: FocusBorderStyle) async throws {
+    @Test(arguments: [FocusBorderStyle.solid, .glow, .rotatingGradient, .dashed]) func focusBorderPreservesTheCutoutAndGlowExtent(style: FocusBorderStyle) async throws {
         let instance = FocusBorderInstance(
             bounds: SIMD4(12, 12, 40, 40), cornerRadii: SIMD4(repeating: 4), primaryColor: SIMD4(1, 0, 0, 1), secondaryColor: SIMD4(0, 0, 1, 1), glowColor: SIMD4(0, 1, 0, 1), thickness: 2,
             glowRadius: style == .glow ? 3 : 0, progress: 1, animationSpeed: 1, railOffset: 0, railSpan: 0, alignment: style == .rotatingGradient ? .outside : .center, flags: [])
@@ -122,7 +122,28 @@ internal import Testing
         let halo = try image.texel(32, 8)
         switch style {
         case .glow: #expect(halo.y > 0 && halo.w > 0)
-        case .rotatingGradient: #expect(try image.texel(32, 10).w > 0)
+        case .rotatingGradient:
+            #expect(try image.texel(32, 10).w > 0)
+            configuration.cyclesPerSecond = 2
+            configuration.phaseInTurns = 0.25
+            configuration.colorRamp = .init(
+                stops: [.init(color: .init(gamut: .displayP3, linear: SIMD3(1, 0, 0)), location: 0), .init(color: .init(gamut: .displayP3, linear: SIMD3(0, 1, 0)), location: 1)],
+                interpolation: .displayP3Linear)
+            var input = FocusBorderPassInput(instances: [instance], configuration: configuration, ramp: configuration.rampSamples)
+            let opening = try await render(.focusBorders(input)).texel(32, 10)
+            input.time = 0.25
+            let later = try await render(.focusBorders(input)).texel(32, 10)
+            input.flags = .reduceMotion
+            let reduced = try await render(.focusBorders(input)).texel(32, 10)
+            #expect(opening.y > opening.x && later.x > later.y)
+            expectNoDifference(reduced, opening)
+        case .dashed:
+            configuration.dashPattern = .init(periodInStrokeWidths: 8, duty: 0)
+            let empty = try await render(.focusBorders(FocusBorderPassInput(instances: [instance], configuration: configuration)))
+            configuration.dashPattern?.duty = 1
+            let full = try await render(.focusBorders(FocusBorderPassInput(instances: [instance], configuration: configuration)))
+            #expect(try empty.texel(32, 12).w == 0)
+            #expect(try full.texel(32, 12).w >= 245)
         default:
             expectNoDifference(halo.w, 0)
             let horizontal = try image.texel(32, 12)

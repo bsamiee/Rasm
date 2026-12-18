@@ -147,6 +147,8 @@ Tags:
     SwiftName: railWidth
   - Name: sheen_width
     SwiftName: sheenWidth
+  - Name: ramp_count
+    SwiftName: rampCount
 - Name: overlay_focus_border_instance
   SwiftName: FocusBorderInstance
   Fields:
