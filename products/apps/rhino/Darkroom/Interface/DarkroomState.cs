@@ -59,6 +59,7 @@ internal sealed record LookDraft(string Name, LookPlace Place) {
 internal sealed record DarkroomView {
     public Seq<Guid> Open { get; init; }
     public bool ViewsStrip { get; init; }
+    public bool ShowViewport { get; init; }
     public Option<PictureTool> Tool { get; init; }
     public UnitPoint Spot { get; init; } = UnitPoint.Center;
     public Option<PicturePreview> Preview { get; init; }

@@ -446,6 +446,8 @@
     "Views.Remove": "Remove",
     "Views.RenderAgain": "Render again",
     "Views.Viewport": "Viewport",
+    "Views.ViewportStyle": "Viewport style",
+    "Views.ShowPicture": "Show picture",
     "Views.Apply": "Apply",
     "Views.DocumentLook": "Document look",
     "Views.AddRegion": "Add region",

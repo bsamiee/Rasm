@@ -35,7 +35,8 @@ internal static class DarkroomModel {
         => room.Session.Filter(session => !room.Value.View.PlacingCamera && (room.Value.View.CornerHeld || (session.Panel != PanelState.Closed &&
                 (session.Hidden || (session.Tool != DarkroomInterface.Files && !room.Value.Walled)))))
             .Map(session => {
-                Widget active = room.Value.Picture.Frame.Map(frame => Picture(room, session, frame)).IfNone(Widget.Empty);
+                Widget active = room.Value.Picture.Frame.Filter(_ => session.Tool != DarkroomInterface.Views || !room.Value.View.ShowViewport || room.Value.View.CornerHeld)
+                    .Map(frame => Picture(room, session, frame)).IfNone(Widget.Empty);
                 return session.Hidden || room.Value.View.CornerHeld
                     ? active
                     : active + SunPath(room) + (session.Tool == DarkroomInterface.Views ? Assets(room.Value) : Widget.Empty);

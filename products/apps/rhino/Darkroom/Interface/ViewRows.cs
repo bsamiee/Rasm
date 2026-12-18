@@ -6,6 +6,8 @@ using Darkroom.Queue;
 using NodaTime;
 using Rasm.Data.Records;
 using Rasm.Hosting;
+using Rasm.RhinoCommon.Display.Modes;
+using Rasm.RhinoCommon.Display.Styles;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -204,7 +206,7 @@ internal static class ViewRows {
                     static _ => DarkroomWords.Write(LocalText.Culture, "Views.Overscan"))),
                 Row.Run<QueuedRender>(DarkroomWords.Write(LocalText.Culture, "Views.Series"), held => SeriesFor(room, held)),
                 Row.Run<QueuedRender>(DarkroomWords.Write(LocalText.Culture, "Views.Look"), held =>
-                    Chosen(room, DarkroomWords.Write(LocalText.Culture, "Views.Look"), held.Look,
+                    Chosen(room, "Views.Look", held.Look,
                            [None, .. room.Looks.Stacks.Map(static look => Some(look.Id))],
                            id => new Item<Option<Guid>>(id.Bind(room.Looks.Find).Map(static look => look.Name)
                                .IfNone(DarkroomWords.Write(LocalText.Culture, "Views.DocumentLook"))),
@@ -288,7 +290,7 @@ internal static class ViewRows {
                    | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), static _ => IO.pure(Option<AnimationSequence>.None)))
                .Map<ViewAddition>(sequence => new ViewAddition.Animated(row.Kind, sequence)))
            let current = new ViewAddition.ThisCamera()
-           from added in Chosen(room, DarkroomWords.Write(LocalText.Culture, "AddView.Open"), current,
+           from added in Chosen(room, "AddView.Open", current,
                [current, new ViewAddition.Placed(), .. room.Queue.Offered.Filter(static view => view is not RenderView.Active)
                .Map<ViewAddition>(static view => new ViewAddition.Existing(view)), .. animations], Addition, view => Added(room, view))
            select added;
@@ -368,13 +370,39 @@ internal static class ViewRows {
         => Enumerable.InfiniteSequence(2, 1).Select(index => string.Create(LocalText.Culture, $"{basis} {index}")).Prepend(basis)
             .First(name => !named.Exists(entry => NamedViews.Table.Comparer.Equals(entry.Name, name)));
 
-    private static IO<Unit> Chosen<T>(DarkroomState room, string caption, T initial, Seq<T> options, Func<T, Item<T>> face, Func<T, IO<Unit>> accepted)
-        where T : notnull
-        => DarkroomPanel.Asked(room.Document, new Question<T>(caption, initial, new Group<T>(
-            new Field<T, T>(new Property<T, T>(new Key.Named(nameof(Chosen)), caption, Some) {
+    private static IO<Unit> Chosen<T>(DarkroomState room, string message, T initial, Seq<T> options, Func<T, Item<T>> face, Func<T, IO<Unit>> accepted)
+        where T : notnull {
+        string caption = DarkroomWords.Write(LocalText.Culture, message);
+        return DarkroomPanel.Asked(room.Document, new Question<T>(caption, initial, new Group<T>(
+            new Field<T, T>(new Property<T, T>(new Key.Named(message), caption, Some) {
                 Write = Some<Func<T, T, Fin<T>>>(static (_, value) => value), Domain = _ => new Domain<T>.Offered(options.Distinct()),
             }) { Face = (_, item) => face(item), Control = ControlForm.Menu })) { Accept = Some(DarkroomWords.Write(LocalText.Culture, "Views.Apply")) },
             accepted);
+    }
+
+    private static IO<Unit> ChooseViewportStyle(DarkroomState room)
+        => from owner in IO.lift(static () => Conversions.Identified(typeof(DarkroomPlugIn).Assembly))
+           from active in Viewports.With(room.Document, new ViewportTarget.Active(), static row =>
+               use(Calls.Of(() => row.Viewport.DisplayMode))
+                   .Map(mode => (Viewport: row.Viewport.Id, Mode: mode.Id, Name: mode.LocalName)).Bracket()).OnMainThread
+           from installed in DisplayModes.Available
+           let styles = ViewportStyles.Architectural.Map(style => (Id: DisplayModes.Id(owner, style), style.Name, Style: Some(style))).Strict()
+           let options = styles + installed.Filter(mode => !styles.Exists(style => style.Id == mode.Id))
+               .Map(static mode => (mode.Id, mode.Name, Style: Option<DisplayModeDefinition>.None))
+           let current = options.Find(mode => mode.Id == active.Mode)
+               .IfNone((Id: active.Mode, active.Name, Style: Option<DisplayModeDefinition>.None))
+           from chosen in Chosen(room, "Views.ViewportStyle", current, options.Cons(current),
+               static choice => new Item<(Guid Id, string Name, Option<DisplayModeDefinition> Style)>(choice.Name),
+               choice => Viewports.Edit(room.Document, new ViewportSet.One(new ViewportTarget.Id(active.Viewport)),
+                   viewport => from mode in choice.Style.Match(
+                                   Some: style => DisplayModes.Ensure(owner, style with { InMenu = false }),
+                                   None: () => IO.pure(choice.Id))
+                               from closed in DarkroomState.Write(room.Document, static view =>
+                                   view.DisplayMode.IsSome ? view with { Tool = None, Preview = None } : view)
+                               from applied in DisplayModes.Select(viewport, mode)
+                               from shown in DarkroomState.Write(room.Document, static view => view with { ShowViewport = true })
+                               select unit, new Redraw.AllViews()).Map(unit))
+           select chosen;
 
     internal static IO<Unit> Stand(DarkroomState room, QueuedRender entry)
         => IO.lift(() => ignore(Session.StartAsync(
@@ -542,6 +570,12 @@ internal static class ViewRows {
             new View.Fitted(
                 new View.Flex(PhysicalAxis.Horizontal, camera, time) { Gap = Gap.Inner, Align = UnitPoint.Top },
                 new View.Flex(PhysicalAxis.Vertical, camera, time) { Gap = Gap.Inner }),
+            new View.Flex(PhysicalAxis.Horizontal, [
+                Button(DarkroomWords.Write(LocalText.Culture, "Views.ViewportStyle"), Some(ChooseViewportStyle(room))).Stretched(PhysicalAxis.Horizontal),
+                .. Conversions.Present(room.View.ShowViewport && room.Picture.Frame.IsSome,
+                    Button(DarkroomWords.Write(LocalText.Culture, "Views.ShowPicture"), Some(DarkroomState.Write(room.Document,
+                        static view => view with { ShowViewport = false }))).Stretched(PhysicalAxis.Horizontal)).ToSeq(),
+            ]) { Gap = Gap.Inner }.Stretched(PhysicalAxis.Horizontal),
             Rule) {
             Gap = Gap.Inner,
             BoxSizing = new BoxSizing(wide ? DarkroomInterface.Fixed(205f) : Sizing.Fill, Sizing.Content),
