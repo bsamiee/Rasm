@@ -196,15 +196,20 @@ public sealed unsafe record RenderJob {
             from ends in RenderingEvent.Events.Of<RenderingEvent.Finished>().Within(watch.Finished)
             from clones in RenderingEvent.Events.Of<RenderingEvent.Cloned>().Within(watch.Cloned)
             let document = doc.RuntimeSerialNumber
-            from value in Started(doc, started =>
+            from value in Started<T>(doc, started =>
                 (from tracked in s_running.SwapIO(jobs => jobs.AddOrUpdate(document, (this, started, watch)))
-                 from ended in IO.env.Bind(scope => (watch.Follow(started).Scoped(Some(scope))
-                     | @catch(static error => error.Is(Errors.Cancelled), _ => Stopped(watch, started))).Uninterrupted)
-                 from session in watch.Read(ended).Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Missing, ended))))
+                 from session in Finished(watch, started)
                  from result in Completed(session, window, finished).Ensuring(when(Closes, session.Close).As())
                  select result).Ensuring(s_running.SwapIO(jobs => jobs.Find(document).Exists(held => held.Session == started)
                      ? jobs.Remove(document) : jobs).Map(unit)))
             select value).Bracket();
+
+    private IO<RenderSession> Finished(RenderObservations watch, Guid started)
+        => from ended in IO.env.Bind(scope => (watch.Follow(started).Scoped(Some(scope))
+               | @catch(static error => error.Is(Errors.Cancelled), _ => Stopped(watch, started))).Uninterrupted)
+           from held in watch.Read(ended)
+           from session in IO.lift(held.ToFin(Fault.Of(RhinoReason.Missing, ended)))
+           select session;
 
     private static IO<T> Completed<T>(RenderSession session, Option<Rectangle> window, Func<RenderSession, IO<T>> finished)
         => from state in session.State
