@@ -45,7 +45,7 @@ internal closed record ViewAddition {
     internal sealed record Animated(Rhino.DocObjects.AnimationProperties.CaptureTypes Kind, Option<AnimationSequence> Sequence) : ViewAddition;
 }
 
-internal sealed record KeyPlanCamera(Guid Entry, SKPoint Position, float Bearing, float HalfFov);
+internal sealed record KeyPlanCamera(Option<Guid> Entry, Vector2 Position, Vector2 Sight, Seq<Vector2> Coverage);
 
 internal sealed record KeyPlanSnapshot(Option<byte[]> Lines, Seq<KeyPlanCamera> Cameras) {
 
@@ -55,24 +55,36 @@ internal sealed record KeyPlanSnapshot(Option<byte[]> Lines, Seq<KeyPlanCamera> 
 
     internal static Size Points { get; } = new(264, 196);
     internal static Size Pixels { get; } = new(Points.Width * 2, Points.Height * 2);
+    internal static Factor Aspect { get; } = Factor.Clamped((float)Points.Width / Points.Height);
+
+    private static Option<CameraView> Current(DarkroomState room)
+        => room.Picture.Frame.Map(static frame => frame.Camera) || room.Picture.LiveCamera;
+
+    internal static object KeyOf(DarkroomState room)
+        => (room.Document.RuntimeSerialNumber, room.Picture.Changes, Current(room), room.Queue.Entries);
 
     public static IO<KeyPlanSnapshot> Read(DarkroomState room) {
         Atom<Option<(object Key, KeyPlanSnapshot Plan)>> cache = Cache(room.Document);
-        Seq<(Guid Id, RenderView View)> views = room.Queue.Entries.Map(static entry => (entry.Id, entry.View)).Strict();
-        object key = (room.Picture.Changes, room.Picture.LiveCamera, views);
+        object key = KeyOf(room);
         return cache.ValueIO.Bind(prior => prior.Filter(held => Equals(held.Key, key)).Map(static held => IO.pure(held.Plan))
-            .IfNone(() => Capture(room.Document, views).Bind(plan => cache.SwapIO(_ => Some<(object, KeyPlanSnapshot)>((key, plan))).Map(_ => plan))));
+            .IfNone(() => Capture(room.Document, room.Queue.Entries, Current(room))
+                .Bind(plan => cache.SwapIO(_ => Some<(object, KeyPlanSnapshot)>((key, plan))).Map(_ => plan))));
     }
 
-    internal static Option<KeyPlanSnapshot> Held(RhinoDoc doc) => Cache(doc).Value.Map(static held => held.Plan);
+    internal static Option<KeyPlanSnapshot> Held(DarkroomState room)
+        => Cache(room.Document).Value.Filter(held => Equals(held.Key, KeyOf(room))).Map(static held => held.Plan);
 
     private static Atom<Option<(object Key, KeyPlanSnapshot Plan)>> Cache(RhinoDoc doc) => s_plans.GetValue(doc, static _ => Atom(Option<(object Key, KeyPlanSnapshot Plan)>.None));
 
-    private static IO<KeyPlanSnapshot> Capture(RhinoDoc doc, Seq<(Guid Id, RenderView View)> views)
-        => from cameras in views.Map(static row => row.View).Distinct().MapM(view => (new CameraSource.Rendered(Some(view)).Read(doc).Map(Some)
+    private static IO<KeyPlanSnapshot> Capture(RhinoDoc doc, Seq<QueuedRender> views, Option<CameraView> current)
+        => from cameras in views.Map(static entry => entry.View).Distinct().MapM(view => (new CameraSource.Rendered(Some(view)).Read(doc).Map(Some)
                    | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), static _ => IO.pure(Option<CameraView>.None)))
                .Map(found => found.Map(camera => (view, camera)))).Map(static rows => toHashMap(rows.Somes()))
-           from box in IO.lift(() => BoundingBox.Union(doc.Objects.BoundingBoxVisible, new BoundingBox(cameras.Values.Select(static camera => camera.Pose.Frame.Origin))))
+           let stations = views.Choose(entry => cameras.Find(entry.View).Map(camera => (Entry: Some(entry.Id), Camera: Framed(entry, camera))))
+           let located = (stations.IsEmpty ? current.Map(static camera => (Entry: Option<Guid>.None, Camera: camera)).ToSeq() : stations)
+               .Map(static station => (station.Entry, station.Camera, Coverage: CoverageOf(station.Camera))).Strict()
+           from box in IO.lift(() => BoundingBox.Union(doc.Objects.BoundingBoxVisible,
+                   new BoundingBox(located.Bind(static station => station.Camera.Pose.Frame.Origin.Cons(station.Coverage)))))
                .OnMainThread
            from plan in box.IsValid ? Fitted(doc, box).Map(Some) : IO.pure(Option<CameraView>.None)
            from drawn in plan.Traverse(camera => (FrameOverlay.Draw(doc, camera, DisplayModeDescription.WireframeId,
@@ -83,9 +95,14 @@ internal sealed record KeyPlanSnapshot(Option<byte[]> Lines, Seq<KeyPlanCamera> 
                        })
                    | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled),
                        static error => IO.lift(() => Session.Failed(error)).Map(static _ => Option<byte[]>.None)))
-               .Map(lines => new KeyPlanSnapshot(lines, views.Choose(row => cameras.Find(row.View).Map(view => Placed(camera, row.Id, view))).Strict())))
+               .Map(lines => new KeyPlanSnapshot(lines, located.Map(row => Placed(camera, row.Entry, row.Camera, row.Coverage)).Strict())))
                .As()
            select drawn.IfNone(static () => new KeyPlanSnapshot(None, []));
+
+    private static CameraView Framed(QueuedRender entry, CameraView camera)
+        => entry.Size is RenderSize.Fixed { Pixels: var pixels } && pixels != camera.Pixels
+            ? camera.Sized(pixels).IfFail(camera)
+            : camera;
 
     private static IO<CameraView> Fitted(RhinoDoc doc, BoundingBox model)
         => (from view in use(static () => Rhino.DocObjects.ViewportInfo.DefaultTop)
@@ -100,18 +117,26 @@ internal sealed record KeyPlanSnapshot(Option<byte[]> Lines, Seq<KeyPlanCamera> 
             from camera in new CameraSource.Projected(view, Pixels).Read(doc)
             select camera).Bracket().OnMainThread;
 
-    private static KeyPlanCamera Placed(CameraView plan, Guid entry, CameraView camera) {
+    private static Seq<Point3d> CoverageOf(CameraView camera) {
+        Rectangle3d sheet = camera.Sheet;
+        Seq<Point3d> edge = toSeq(Enumerable.Range(0, 4)).Map(sheet.Corner);
         Point3d origin = camera.Pose.Frame.Origin;
-        Vector3d direction = -camera.Pose.Frame.ZAxis;
+        return camera.Pose.Lens is CameraLens.Parallel
+            ? edge + edge.Map(point => point + (origin - sheet.Plane.Origin))
+            : origin.Cons(edge);
+    }
+
+    private static KeyPlanCamera Placed(CameraView plan, Option<Guid> entry, CameraView camera, Seq<Point3d> footprint) {
         Rectangle3d sheet = plan.Sheet;
-        Point3d local = sheet.Plane.ClosestPoint(origin);
-        float x = (float)(Vector3d.Multiply(local - sheet.Corner(0), sheet.Plane.XAxis) / sheet.Width) * Points.Width;
-        float y = (1f - (float)(Vector3d.Multiply(local - sheet.Corner(0), sheet.Plane.YAxis) / sheet.Height)) * Points.Height;
-        double halfFov = camera.Pose.Lens switch {
-            CameraLens.Parallel => 0d,
-            CameraLens.Perspective or CameraLens.TwoPoint => double.Atan2((camera.Window.Right - camera.Window.Left) / 2d, camera.Window.Near),
-        };
-        return new(entry, new SKPoint(x, y), (float)double.Atan2(-direction.Y, direction.X), (float)halfFov);
+        Point3d corner = sheet.Corner(0);
+        Point2d At(Point3d point)
+            => new(Vector3d.Multiply(point - corner, sheet.Plane.XAxis) / sheet.Width * Points.Width,
+                (1d - Vector3d.Multiply(point - corner, sheet.Plane.YAxis) / sheet.Height) * Points.Height);
+        static Vector2 OnPlan(Point2d point) => new((float)point.X, (float)point.Y);
+        Point2d[] coverage = [.. footprint.Map(At)];
+        using PolylineCurve? hull = PolylineCurve.CreateConvexHull2d(coverage, out int[] indices);
+        Seq<Vector2> outline = hull is null ? [] : toSeq(indices.SkipLast(1)).Map(index => OnPlan(coverage[index])).Strict();
+        return new(entry, OnPlan(At(camera.Pose.Frame.Origin)), OnPlan(At(camera.Sheet.Center)), outline);
     }
 }
 
@@ -478,11 +503,12 @@ internal static class ViewRows {
             || room.View.Entry;
         View time = Timeline(room, form.State, spans, linked, estimate, start, end);
         bool wide = layout.Axis == PhysicalAxis.Horizontal;
-        bool shortPanel = layout.Height < 730f;
         View overview = new View.Flex(PhysicalAxis.Vertical, Rule,
-            new View.Flex(wide ? PhysicalAxis.Vertical : PhysicalAxis.Horizontal,
-                new Plan(room) { Linked = linked, BoxSizing = new BoxSizing(DarkroomInterface.Fixed(105f), DarkroomInterface.Fixed(shortPanel ? 65f : 78f)) },
-                time) { Align = UnitPoint.Center, Style = Spacing(14f) }.Stretched(PhysicalAxis.Horizontal), Rule) {
+            new Plan(room) {
+                Linked = linked,
+                BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content) { Aspect = Some(KeyPlanSnapshot.Aspect) },
+            },
+            time, Rule) {
             Gap = Gap.Float,
             BoxSizing = new BoxSizing(wide ? DarkroomInterface.Fixed(205f) : Sizing.Fill, Sizing.Content),
         };
@@ -941,62 +967,79 @@ internal static class ViewRows {
         private static readonly PlotPlane s_plane = new PlotPlane.Cartesian(
             new Axis.Linear(AxisRange.Validated(0f, KeyPlanSnapshot.Points.Width).ThrowIfFail()),
             new Axis.Linear(AxisRange.Validated(KeyPlanSnapshot.Points.Height, 0f).ThrowIfFail()));
-        private static readonly PlotPlane.Polar s_turn = PlotPlane.Polar.Unit with { Angle = PlotPlane.Cartesian.Unit.X };
         private static readonly StyleRole s_station = new();
+        private static readonly StyleRole s_coverage = new();
 
         public override View Drawn(Context context) {
             Size points = KeyPlanSnapshot.Points;
-            return new LivePicture(new ItemPicture.Live((Room.Document.RuntimeSerialNumber, Room.Queue.Entries, Room.Picture.LiveCamera, Room.Picture.Changes,
-                context.Theme.Dark), size => KeyPlanSnapshot.Read(Room).Bind(snapshot => IO.lift(() => Painted(size, snapshot, context.Theme))))) {
+            return new LivePicture(new ItemPicture.Live((KeyPlanSnapshot.KeyOf(Room), context.Theme.Dark),
+                size => KeyPlanSnapshot.Read(Room).Bind(snapshot => IO.lift(() => Painted(size, snapshot, context.Theme))))) {
                 Presentation = Some<Func<Content<ImageSource>, View>>(content => content.Drawn(image =>
-                    KeyPlanSnapshot.Held(Room.Document).Filter(_ => Behavior.Part.IsNone).Map(snapshot => Drawn(image, snapshot)).IfNone(() => new Image(image).Grown()))),
+                    KeyPlanSnapshot.Held(Room).Map(snapshot => Drawn(image, snapshot, context.Theme)).IfNone(() => new Image(image).Grown()))),
                 BoxSizing = BoxSizing == BoxSizing.Content
-                    ? new BoxSizing(new Sizing.Fixed(new Metric.Points(points.Width)), new Sizing.Fixed(new Metric.Points(points.Height)))
-                    : new BoxSizing(Sizing.Fill, Sizing.Fill),
+                    ? new BoxSizing(DarkroomInterface.Fixed(points.Width), DarkroomInterface.Fixed(points.Height))
+                    : new BoxSizing(Sizing.Fill, Sizing.Fill) { Aspect = BoxSizing.Aspect },
             };
         }
 
-        private View Drawn(ImageSource image, KeyPlanSnapshot snapshot) {
+        private bool Chosen(KeyPlanCamera camera) => camera.Entry.IsNone || (Linked || Room.Queue.Entries.Head.Map(static entry => entry.Id)) == camera.Entry;
+
+        private View Drawn(ImageSource image, KeyPlanSnapshot snapshot, SolvedTheme theme) {
             HashMap<Guid, QueuedRender> entries = toHashMap(Room.Queue.Entries.Map(static entry => (entry.Id, entry)));
-            bool compact = snapshot.Cameras.Count > CompactAfter;
-            return new Layers(new Image(image).Grown(), new Plotted(s_plane, toSeq(snapshot.Cameras.OrderBy(camera => Linked == Some(camera.Entry)))
-                .Choose(camera => entries.Find(camera.Entry).Map(entry => Station(entry, camera, compact)))) {
+            bool interactive = Behavior.Part.IsNone;
+            bool compact = !interactive || snapshot.Cameras.Count > CompactAfter;
+            var cameras = toSeq(snapshot.Cameras.OrderBy(Chosen)).Map(camera =>
+                (Camera: camera, Entry: camera.Entry.Bind(entries.Find), Linked: Chosen(camera), Ink: InkFor(camera))).Strict();
+            return new Layers(new Image(image).Grown(), new Plotted(s_plane,
+                cameras.Filter(camera => !compact || camera.Linked).Bind(camera => Lines(camera.Camera, camera.Linked, camera.Ink))
+                + cameras.Map(camera => Station(camera.Camera, camera.Entry, camera.Ink, camera.Linked, interactive, theme))) {
                 BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Fill),
             }).Grown();
         }
 
-        private Pinned Station(QueuedRender entry, KeyPlanCamera camera, bool compact) {
-            bool chosen = Linked == Some(entry.Id);
-            ColorValue ink = (Room.Run.Refusals.ContainsKey(entry.Id), chosen) switch {
+        private ColorValue InkFor(KeyPlanCamera camera)
+            => (camera.Entry.Exists(Room.Run.Refusals.ContainsKey), Chosen(camera)) switch {
                 (true, _) => new ColorValue.Hue(PaletteHue.Failed),
                 (false, true) => new ColorValue.Hue(PaletteHue.Accent),
                 (false, false) => new ColorValue.Ink(Ink.Strong),
             };
-            float wedge = (chosen, compact) switch { (true, true) => 30f, (true, false) => 42f, (false, true) => 0f, (false, false) => 26f };
-            float dot = (chosen, compact) switch { (true, true) => 3.5f, (false, true) => 1.8f, (_, false) => 3f };
-            float reach = float.Max(wedge, compact ? 5f : 13f);
-            Seq<View> sector = AxisRange.Validated((-camera.Bearing - camera.HalfFov) / float.Tau, (camera.HalfFov - camera.Bearing) / float.Tau).ToOption()
-                .Filter(_ => wedge > 0f && camera.HalfFov > 0f)
-                .Map(turns => (View)new Plotted(s_turn, new Pinned(s_turn.Center, new Mark(new Figure.Region { First = turns, Second = AxisRange.Unit }) {
-                    Style = new(StyleRole.Span) { Series = new DataSeries(0) { Color = Some(ink with { Alpha = Fraction.Create(chosen ? 0.34f : 0.10f) }) } },
-                })) { BoxSizing = new BoxSizing(DarkroomInterface.Fixed(2f * wedge), DarkroomInterface.Fixed(2f * wedge)) }).ToSeq();
-            View marker = new Layers {
-                BoxSizing = new BoxSizing(DarkroomInterface.Fixed(2f * dot), DarkroomInterface.Fixed(2f * dot)),
-                Style = new(s_station) {
-                    Rules = new([(s_station, entry.Active
-                        ? new ViewStyle { Shape = new Shape.Capsule(), Fills = Seq<Material>(new Material.Solid(ink)) }
-                        : new ViewStyle { Shape = new Shape.Capsule(), Strokes = Seq(new Stroke(ink)), Lengths = [(StyleLength.Stroke, new Metric.Points(1f))] })]),
-                },
+
+        private static Seq<Pinned> Lines(KeyPlanCamera camera, bool chosen, ColorValue ink) {
+            ViewStyle trace = ViewStyle.Unpainted with {
+                Strokes = Seq(new Stroke(ink with { Alpha = Fraction.Create(chosen ? 0.58f : 0.21f) })),
+                Lengths = [(StyleLength.Stroke, new Metric.Points(1f))],
             };
-            return new(new Vector2(camera.Position.X, camera.Position.Y), new Layers(sector.Add(marker)) {
-                Key = DarkroomInterface.KeyOf(entry.Id),
+            ViewStyle field = trace with {
+                Fills = Seq<Material>(new Material.Solid(ink with { Alpha = Fraction.Create(chosen ? 0.14f : 0.045f) })),
+            };
+            return [
+                .. Conversions.Present(!camera.Coverage.IsEmpty, new Pinned(s_plane.Center,
+                    new Mark(new Figure.Path(camera.Coverage) { Closed = true }) { Style = new(s_coverage) { Rules = new([(s_coverage, field)]) } })).ToSeq(),
+                .. Conversions.Present(chosen && camera.Position != camera.Sight, new Pinned(s_plane.Center,
+                    new Mark(new Figure.Path([camera.Position, camera.Sight])) { Style = new(s_coverage) { Rules = new([(s_coverage, trace)]) } })).ToSeq(),
+            ];
+        }
+
+        private Pinned Station(KeyPlanCamera camera, Option<QueuedRender> entry, ColorValue ink, bool chosen, bool interactive, SolvedTheme theme) {
+            float diameter = theme.Control * (chosen ? 0.22f : 0.16f);
+            float target = theme.Control * 0.65f;
+            ViewStyle dot = ViewStyle.Unpainted with {
+                Shape = new Shape.Capsule(),
+                Fills = entry.ForAll(static queued => queued.Active) ? Seq<Material>(new Material.Solid(ink)) : [],
+                Strokes = Seq(new Stroke(ink)),
+                Lengths = [(StyleLength.Stroke, new Metric.Points(1f))],
+            };
+            View marker = new Layers {
+                BoxSizing = new BoxSizing(DarkroomInterface.Fixed(diameter), DarkroomInterface.Fixed(diameter)),
+                Style = new(s_station) { Rules = new([(s_station, dot)]) },
+            };
+            return new(camera.Position, entry.Filter(_ => interactive).Map<View>(queued => new Layers(marker) {
+                BoxSizing = new BoxSizing(DarkroomInterface.Fixed(target), DarkroomInterface.Fixed(target)),
+                Key = DarkroomInterface.KeyOf(queued.Id),
                 Align = UnitPoint.Center,
-                Behavior = Behavior.None with {
-                    Part = new Part.Press(_ => Stand(Room, entry)),
-                    Help = Some<View>(new Text(entry.Label)),
-                },
-                Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = entry.Label },
-            }) { Align = UnitPoint.Center, Span = new Vector2(2f * reach) };
+                Behavior = Behavior.None with { Part = new Part.Press(_ => Stand(Room, queued)), Help = Some<View>(new Text(queued.Label)) },
+                Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = queued.Label },
+            }).IfNone(marker)) { Align = UnitPoint.Center };
         }
 
         private static Fin<ImageSource> Painted(SKSizeI size, KeyPlanSnapshot snapshot, SolvedTheme theme) {
