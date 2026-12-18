@@ -124,6 +124,7 @@ Servers have a latency at each load and a load that fits inside a latency limit,
 Engine internals belong to their vendor, and cases measure own schema, query, index, and access pattern:
 - Data holds production row counts, skew, and correlation between columns, with statistics gathered after loading, as a planner picks by them
 - Plan is part of the check: a case for an index asserts its use in the plan, beside row count and a digest of rows
+- Joins with no equality condition compare every pair of rows, so a nested loop over full scans in the plan is rewritten before a timing
 - Results are fetched whole, as an engine can return its first row before doing most work, and `count(*)` around a query lets it skip columns
 - Process start, connection, first run, and repeated run are separate cases, as each warms a different cache
 - Prepared statements can switch to a generic plan after repeated runs, so a series covers both sides of the switch

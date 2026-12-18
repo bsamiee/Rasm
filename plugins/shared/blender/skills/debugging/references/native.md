@@ -42,6 +42,7 @@ GPU faults take the switch of their kind:
 - Metal API and shader validation take the launch variables `cpp:metal` states, each reporting defects the other misses
 - `--debug-gpu-shader-source <name>` writes one shader's source into `Shaders/` of the working folder
 - `--profile-gpu` writes `profile.json`, a Trace Event Format file of GPU debug groups, into the working folder
+- Viewport draws are timed by `bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP", iterations=<n>)`, as `bpy` and `gpu` have no GPU timer query
 
 Captures run the [capture template](../templates/gpu_capture.py) in a Blender launched with `MTL_CAPTURE_ENABLED=1`:
 1. `<absolute file>` names the `.gputrace` file

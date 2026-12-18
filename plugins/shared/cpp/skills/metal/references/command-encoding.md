@@ -76,6 +76,7 @@ auto present(id<MTL4CommandQueue> queue, id<MTL4CommandBuffer> commands, id<CAMe
 - `MTL4CommandAllocator` serves one command buffer between `beginCommandBufferWithAllocator:` and `endCommandBuffer`
 - `CAMetalDisplayLink` supplies a drawable and `targetPresentationTimestamp` to `metalDisplayLink:needsUpdate:` for frame pacing
 - `addFeedbackHandler:` of `MTL4CommitOptions` receives the `error`, `GPUStartTime`, and `GPUEndTime` of a commit
+- Consecutive commits overlap on the GPU unless a queue barrier orders them, so one commit's interval includes time another commit ran
 - Encoders snapshot argument table bindings at dispatch or draw
 - Bind per-submission constant storage with `setAddress:atIndex:` and keep it intact until GPU completion
 
@@ -131,8 +132,21 @@ inline auto make_timestamp_heap(MTL::Device* device, NS::UInteger count, NS::Err
 
 - Write compute timestamps with `writeTimestampWithGranularity:intoHeap:atIndex:`
 - Write render timestamps with `writeTimestampWithGranularity:afterStage:intoHeap:atIndex:`
+- Write command buffer timestamps with `writeTimestampIntoHeap:atIndex:`, which ends the open encoder
 - Resolve with `resolveCounterRange:` on the CPU or `resolveCounterHeap:withRange:intoBuffer:waitFence:updateFence:` on the GPU
 - Pool counter slots, and before a CPU resolve or `invalidateCounterRange:` wait on an `MTLSharedEvent` signalled after the writing commit
 - Metal limits performance counter heaps to 32 per process
-- Request precise granularity when measuring intervals within a pass. Relaxed timestamps may be grouped at pass boundaries
+- Request precise granularity for intervals within a pass, which splits the encoder at each dispatch and lengthens its GPU time
+- Relaxed timestamps keep the encoder whole and may be grouped at pass boundaries, later entries resolving to 0
 - Bracket each timed dispatch in one encoder. Writes with no dispatch between them share one tick, four at most per encoder, and blits count as none
+- `kernelStartTime` and `kernelEndTime` of an `MTLCommandBuffer` time driver scheduling on the CPU, never kernel execution
+
+`counterSets` lists `timestamp` alone on `Apple9` GPUs, so occupancy, limiter, and cache counters come from a trace:
+
+```bash
+xcrun xctrace record --template 'Metal System Trace' --instrument 'Metal GPU Counters' --output "$trace" --launch -- "$program"
+```
+
+- `gpu-performance-state-intervals` rows show clock changes, which alter timings with no change of code
+- `graphics-compiler-activity-intervals` rows inside a measured window mark a pipeline compiled too late
+- `graphics-compiler-spill-events` rows name kernels whose registers spilled to memory

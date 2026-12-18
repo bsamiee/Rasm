@@ -6,7 +6,7 @@ description: "Use when writing, reviewing, or debugging Metal shaders and host c
 # [METAL]
 
 [REFERENCES]:
-- [01]-[COMMAND_ENCODING](references/command-encoding.md): Argument tables, residency, barriers, and submission
+- [01]-[COMMAND_ENCODING](references/command-encoding.md): Argument tables, residency, barriers, submission, and GPU timing
 - [02]-[PIPELINES](references/pipelines.md): Pipeline states, archives, reflection, and forward progress
 - [03]-[TENSORS](references/tensors.md): Tensor kernels and machine learning passes
 - [04]-[FRAMEWORKS](references/frameworks.md): MPS, MPSGraph, MetalFX, Core Image, and SwiftUI shaders

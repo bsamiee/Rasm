@@ -304,7 +304,9 @@ Each new postscript writing a file is one `headless.ReportScript` at the bundle 
 - Name packages to avoid Ghidra jars (`decompiler`, `generic`, `util`, `db`, `help`). Bundle imports resolve overlapping names to the framework copy
 - Build: Ghidra recompiles only files newer than their classes, a changed signature in a shared file takes `touch` on each caller
 - Build: Bundles compile without `--enable-preview`, so a preview language feature or API fails the file and every file referencing it
-- Profiles: JFR method timing aborts on a bundle class, as the OSGi loader resolves no `jdk.jfr.tracing`, and JFR sampling reaches it
+- Profiles: `GHIDRA_HEADLESS_JAVA_OPTIONS='-XX:StartFlightRecording:method-profiling=max,filename=<logs>/<name>.jfr'` before `<run>` samples a script
+- Profiles: `jfr print --events jdk.ExecutionSample --stack-depth 128 <logs>/<name>.jfr` prints samples, each owned by its innermost bundle frame
+- Profiles: `method-timing=<class>::<method>` takes Ghidra classes alone, as the OSGi loader resolves no `jdk.jfr.tracing` for a bundle class
 - Source: `lib/<module>-src.zip` beside each module jar under `$GHIDRA_INSTALL_DIR/Ghidra` holds the installed API's source
 - Script: `headless.Script` is the base of a postscript without a file, `body` returning its log line
 - Script: `value` throws `Result.Refusal` holding every fault and the usage, which `Result.attempt` turns back into faults

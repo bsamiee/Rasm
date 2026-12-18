@@ -1,6 +1,6 @@
 ---
 name: debugging
-description: "Use when Python or native code inside Blender gives a wrong value, raises, hangs, crashes, or never stops at a breakpoint, covering debug endpoints, stops by code kind, extension reloads, stack dumps, crash reports, native frames, and GPU captures"
+description: "Use when Python or native code inside Blender gives a wrong value, raises, hangs, crashes, runs slow, or never stops at a breakpoint, covering debug endpoints, stops by code kind, extension reloads, stack dumps, crash reports, native frames, and GPU captures"
 ---
 
 # [BLENDER_DEBUGGING]
@@ -19,14 +19,17 @@ Covers code Blender runs on macOS, in a GUI or a background run. Use `tool:debug
 
 Each question takes one route:
 
-| [INDEX] | [QUESTION]                                    | [ROUTE]                                  |
-| :-----: | :-------------------------------------------- | :--------------------------------------- |
-|  [01]   | Wrong value or raise in a running Blender     | Signal endpoint ([02]), session ([03])   |
-|  [02]   | Extension import or `register()` fails        | Launch hold ([02]), session ([03])       |
-|  [03]   | Script or command in a background run         | Launch hold ([02]), session ([03])       |
-|  [04]   | Hang                                          | Signal endpoint ([02]), `resume` `pause` |
-|  [05]   | Hang answering no pause, or a dead process    | [CRASH](references/crash.md)             |
-|  [06]   | Evaluation order, driver value, native or GPU | [NATIVE](references/native.md)           |
+| [INDEX] | [QUESTION]                                    | [ROUTE]                                       |
+| :-----: | :-------------------------------------------- | :-------------------------------------------- |
+|  [01]   | Wrong value or raise in a running Blender     | Signal endpoint ([02]), session ([03])        |
+|  [02]   | Extension import or `register()` fails        | Launch hold ([02]), session ([03])            |
+|  [03]   | Script or command in a background run         | Launch hold ([02]), session ([03])            |
+|  [04]   | Hang                                          | Signal endpoint ([02]), `resume` `pause`      |
+|  [05]   | Hang answering no pause, or a dead process    | [CRASH](references/crash.md)                  |
+|  [06]   | Evaluation order, driver value, native or GPU | [NATIVE](references/native.md)                |
+|  [07]   | Slow Python in a running Blender              | `sudo -n py-spy record --pid <pid> -o <file>` |
+
+- `py-spy` takes no `--native` on macOS, and stands in for `profiling.sampling`, which Blender's Python lacks before 3.15
 
 ## [02]-[ENDPOINT]
 
