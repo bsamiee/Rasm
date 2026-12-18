@@ -44,7 +44,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
             Scale = Some((Graduation.Linear(widget.Units, double.Min(19d, radius / 4d) / scale), scale)),
             Avoid = State.Beside.Add(State.Arch).Bind(static arch => arch.Stood).Bind(static bay => bay.Contour),
             KeepClear = widget.PointerIn(Viewport.Id).ToSeq(),
-            Sites = Seq(60d, 101d, 142d).Bind(gap => Seq(0d, -1d, 1d).Map(side => new Vector2d(side * radius, radius + gap))),
+            PreferredDirection = new Vector2d(0d, 1d),
             Paper = s_paper,
             Model = model,
         }.In(Viewport, theme).ThrowIfFail()).IfNone(Widget.Empty);

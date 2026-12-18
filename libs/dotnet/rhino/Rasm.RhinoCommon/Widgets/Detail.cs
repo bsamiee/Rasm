@@ -103,6 +103,7 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
     public Option<(Graduation Division, double PointsPerUnit)> Scale { get; init; }
     public Seq<Point3d> Avoid { get; init; }
     public Seq<Vector2d> Sites { get; init; } = [Vector2d.Zero];
+    public Option<Vector2d> PreferredDirection { get; init; }
     public ColorBinding Paper { get; init; } = WidgetStyleSheet.Ground;
     public TextFace Face { get; init; } = TextFace.Empty;
     public double CaptionGap { get; init; } = 16d;
@@ -117,63 +118,108 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
     public Fin<Widget> In(RhinoViewport viewport, SolvedTheme theme)
         => from view in Optional(viewport.ParentView).ToFin(Fault.Of(RhinoReason.Missing, viewport.Id))
            let dpi = view.DisplayPipeline.DpiScale
-           from valid in Fault.Unless(Radius is > 0d and < double.PositiveInfinity && !Sites.IsEmpty, RhinoReason.OutOfRange, (Radius, Sites.Count))
-           from widget in Sited(viewport, dpi, theme.Typed(TypeRole.Note).Size).Traverse(site => Drawn(viewport, view, theme, dpi, site)).As()
+           from valid in Fault.Unless(Radius is > 0d and < double.PositiveInfinity && CaptionGap is >= 0d and < double.PositiveInfinity
+               && (!Sites.IsEmpty || PreferredDirection.Exists(static direction => direction.IsValid && direction.Length > 0d)),
+               RhinoReason.OutOfRange, (Radius, CaptionGap, Sites.Count))
+           let format = RhinoQuantities.Of(view.Document, Viewports.SpaceIn(viewport), coordinates: true)
+           let written = (Readout readout) => readout.Written(format, ScalarScope.Still)
+           let caption = Captioned(theme, written)
+           from widget in Sited(viewport, dpi, caption, theme.Points(Gap.Row))
+               .Traverse(site => Drawn(viewport, theme, dpi, site, caption, written)).As()
            select widget.IfNone(Widget.Empty);
 
-    private Fin<Widget> Drawn(RhinoViewport viewport, RhinoView view, SolvedTheme theme, double dpi, Vector2d site)
+    private Fin<Widget> Drawn(RhinoViewport viewport, SolvedTheme theme, double dpi, Vector2d site, Caption caption, Func<Readout, string> written)
         => from palette in RhinoTheme.HostPalette.RunSafe()
-           let format = RhinoQuantities.Of(view.Document, Viewports.SpaceIn(viewport), coordinates: true)
            let read = (Func<ThemeKey, Fin<Unicolour>>)(key => palette.Find(key).ToFin(Fault.Of(RhinoReason.Missing, key)))
            from ground in read(RhinoTheme.ViewportBackground)
-           let sheet = new Sheet(Radius, theme, Face, binding => RhinoTheme.Resolved(binding, read, ground, 0d), readout => readout.Written(format, ScalarScope.Still))
+           let sheet = new Sheet(Radius, theme, Face, binding => RhinoTheme.Resolved(binding, read, ground, 0d), written)
            from drawn in sheet.Drawn(Paper, Marks.Bind(mark => mark.Drafted(Radius)), Model.IsNone)
            from pixels in ModelStyles.Picture(theme, theme.Host.Shaping, drawn, new SKSize((float)(2d * Radius), (float)(2d * Radius)), Some((float)dpi), Clip).RunSafe()
-           select Framed(pixels, site, viewport, dpi).In(viewport);
+           select (new Widget(Framed(pixels, site, viewport, dpi)) + caption.At(site)).In(viewport);
 
-    private Widget Framed(Display.Conduits.DisplayImage.Pixels pixels, Vector2d shift, RhinoViewport viewport, double dpi) {
-        PartFrame facing = new PartFrame.Facing(Source);
-        double below = shift.Y - Radius - CaptionGap;
-        double end = shift.X + 0.6d * Radius;
-        WidgetStyle letters = new() { Reveal = WidgetReveal.Always, Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0d) };
-        WidgetStyle glass = letters with { HaloWidth = 1d, OccludedOpacity = 1d };
-        WidgetPart lens = Model.Match(
+    private WidgetPart Framed(Display.Conduits.DisplayImage.Pixels pixels, Vector2d shift, RhinoViewport viewport, double dpi) {
+        WidgetStyle glass = new() { Reveal = WidgetReveal.Always, HaloWidth = 1d, OccludedOpacity = 1d };
+        return Model.Match(
             Some: model => {
                 Vector2d delta = viewport.WorldToClient(Source) - viewport.WorldToClient(model.Center.Value(ScalarScope.Still));
                 Vector2d offset = shift + new Vector2d(delta.X / dpi, -delta.Y / dpi);
                 return new WidgetPart(model with { Places = [new LabelPlace(offset)], Annotations = Some(pixels) }) { Style = glass };
             },
             None: () => Clip.IsSome
-                ? new WidgetPart(new Primitive.Image(pixels, new Point3d(shift.X, shift.Y, 0d), 2d * Radius, 2d * Radius)) { Style = letters, Frame = facing }
+                ? new WidgetPart(new Primitive.Image(pixels, new Point3d(shift.X, shift.Y, 0d), 2d * Radius, 2d * Radius)) { Style = glass, Frame = new PartFrame.Facing(Source) }
                 : new WidgetPart(new Primitive.Inset.Pixels(Source, 1d, Radius, pixels, UnitPoint.Center) { Places = [new LabelPlace(shift)] }) { Style = glass });
-        return new Widget(lens, new WidgetPart(new Primitive.Label(Title, new Point3d(shift.X - 0.7d * Radius, below, 0d))) { Role = WidgetRole.Measure, Style = letters, Frame = facing })
-            + Scale.Map(scale => {
-                double start = end - scale.Division.Step * scale.PointsPerUnit;
-                Readout caption = new(new ReadoutRun.Value(scale.Division.Step, scale.Division.Format));
-                return new Widget(
-                    new WidgetPart(new Primitive.Label(caption, new Point3d(shift.X + 0.8d * Radius, below, 0d))) { Role = WidgetRole.Measure, Style = letters, Frame = facing },
-                    new WidgetPart(new Primitive.Path(new Point3d(start, below + 4d, 0d), new Point3d(start, below, 0d),
-                        new Point3d(end, below, 0d), new Point3d(end, below + 4d, 0d))) { Role = WidgetRole.Line, Style = letters, Frame = facing });
-            }).IfNone(Widget.Empty);
     }
 
-    private Option<Vector2d> Sited(RhinoViewport viewport, double dpi, double caption) {
+    private sealed record Caption(double HalfWidth, double Depth, Func<Vector2d, Widget> At);
+
+    private Caption Captioned(SolvedTheme theme, Func<Readout, string> written) {
+        SolvedType type = theme.Typed(TypeRole.Note);
+        TextFace face = type.Face.Combine(Face);
+        float size = face.Size.IfNone(type.Size);
+        float gap = theme.Points(Gap.Row);
+        double Width(Readout readout) => theme.Host.Shaping.Width(written(readout), face, size, theme.Host.Format.Culture);
+        double title = Width(Title);
+        Option<(Readout Text, double Width, double Length)> ruler = Scale
+            .Filter(scale => scale.Division.Step * scale.PointsPerUnit is > 0d and < double.PositiveInfinity)
+            .Map(scale => {
+                Readout text = Readout.Of(scale.Division.Step, scale.Division.Format);
+                return (text, Width(text), scale.Division.Step * scale.PointsPerUnit);
+            });
+        double width = title + ruler.Map(scale => 2d * gap + scale.Width + scale.Length).IfNone(0d);
+        double half = width / 2d;
+        double depth = Radius + CaptionGap + size + gap;
+        PartFrame facing = new PartFrame.Facing(Source);
+        WidgetStyle letters = new() {
+            Reveal = WidgetReveal.Always, Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0d),
+            Face = face.Family, FontSize = Some<Scalar>(size), Gap = 0d, Inset = Vector2d.Zero,
+        };
+        return new Caption(double.Max(half, Radius), depth, shift => {
+            double y = shift.Y - depth + size / 2d + gap;
+            WidgetPart Label(Readout text, double x)
+                => new(new Primitive.Label(text, new Point3d(shift.X + x, y, 0d))) { Role = WidgetRole.Measure, Style = letters, Frame = facing };
+            return new Widget(Label(Title, title / 2d - half)) + ruler.Map(scale => {
+                double end = shift.X + half - scale.Width - gap;
+                double start = end - scale.Length;
+                double tick = double.Min(gap, size / 2d);
+                return new Widget(Label(scale.Text, half - scale.Width / 2d),
+                    new WidgetPart(new Primitive.Path(new Point3d(start, y + tick / 2d, 0d), new Point3d(start, y - tick / 2d, 0d),
+                        new Point3d(end, y - tick / 2d, 0d), new Point3d(end, y + tick / 2d, 0d))) {
+                        Role = WidgetRole.Trace, Style = letters, Frame = facing,
+                    });
+            }).IfNone(Widget.Empty);
+        });
+    }
+
+    private Option<Vector2d> Sited(RhinoViewport viewport, double dpi, Caption caption, double gap) {
         Point2d origin = viewport.WorldToClient(Source);
-        Point2d Offset(Point2d at) => new((at.X - origin.X) / dpi, (origin.Y - at.Y) / dpi);
-        (double left, double right) = (Radius - origin.X / dpi, (viewport.Size.Width - origin.X) / dpi - Radius);
-        double clearance = Radius + CaptionGap + caption;
-        (double bottom, double top) = ((origin.Y - viewport.Size.Height) / dpi + clearance, origin.Y / dpi - clearance);
+        Vector2d Offset(Point2d at) => new((at.X - origin.X) / dpi, (origin.Y - at.Y) / dpi);
+        double half = caption.HalfWidth + gap;
+        (double left, double right) = (half - origin.X / dpi, (viewport.Size.Width - origin.X) / dpi - half);
+        (double bottom, double top) = ((origin.Y - viewport.Size.Height) / dpi + caption.Depth + gap, origin.Y / dpi - Radius - gap);
         return origin.IsValid && left <= right && bottom <= top ? Some(Clearest()) : None;
 
         Vector2d Clearest() {
-            Seq<Point2d> avoided = Avoid.Map(point => Offset(viewport.WorldToClient(point))).Strict();
-            Seq<Point2d> clear = KeepClear.Map(Offset).Strict();
-            return Sites.Map(site => new Vector2d(double.Clamp(site.X, left, right), double.Clamp(site.Y, bottom, top)))
-                .MinBy(shift => {
-                    Point2d center = Point2d.Origin + shift;
-                    return (clear.Exists(point => point.DistanceTo(center) < Radius),
-                        avoided.Map(point => double.Max(0d, Radius - point.DistanceTo(center))).Max(0d), shift.Length);
+            Seq<Vector2d> avoided = Avoid.Map(viewport.WorldToClient).Filter(static point => point.IsValid).Map(Offset).Strict();
+            Option<Vector2d> preferred = PreferredDirection.Filter(static direction => direction.IsValid && direction.Length > 0d)
+                .Map(static direction => direction / direction.Length);
+            Seq<Vector2d> clear = KeepClear.Map(Offset).Strict() + preferred.Map(static _ => Vector2d.Zero).ToSeq();
+            double Reach(Vector2d axis) => double.Abs(axis.X) * half + double.Abs(axis.Y) * (axis.Y > 0d ? Radius : caption.Depth);
+            Seq<Vector2d> sites = preferred.Map(axis => {
+                Vector2d cross = new(-axis.Y, axis.X);
+                return Seq(axis, cross, -cross, -axis).Bind(direction => {
+                    Vector2d normal = new(-direction.Y, direction.X);
+                    double from = Reach(-direction) + gap;
+                    double past = avoided.Filter(point => point * normal >= -Reach(-normal) && point * normal <= Reach(normal))
+                        .Map(point => double.Max(0d, point * direction)).Max(0d);
+                    return Seq(direction * from, direction * (from + past));
                 });
+            }).IfNone(Sites);
+            double Overlap(Vector2d point)
+                => double.Max(Radius - point.Length, double.Min(half - double.Abs(point.X), double.Min(point.Y + caption.Depth, -Radius - point.Y)));
+            return sites.Map(site => new Vector2d(double.Clamp(site.X, left, right), double.Clamp(site.Y, bottom, top)))
+                .MinBy(shift => (clear.Exists(point => Overlap(point - shift) > 0d),
+                    avoided.Map(point => double.Max(0d, Overlap(point - shift))).Max(0d),
+                    preferred.Map(axis => shift.Length > 0d ? 1d - (axis * shift) / shift.Length : 1d).IfNone(0d), shift.Length));
         }
     }
 
