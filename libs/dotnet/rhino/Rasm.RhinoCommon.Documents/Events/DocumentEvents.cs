@@ -480,7 +480,7 @@ public static unsafe class DocumentEvents {
     // --- [FOLLOWING]
 
     public static IO<Unit> Each(Func<RhinoDoc, IO<Unit>> follow, HeadlessSources headless = HeadlessSources.Application)
-        => Scopes.Attached(
+        => when(IO.lift(() => headless.HasFlag(HeadlessSources.Application) || !RhinoApp.IsRunningHeadless), Scopes.Attached(
             from scope in IO.env
             from follows in IO.lift(static () => Ref(HashMap<uint, Owned<Unit>>()))
             let followed = fun((uint serial) => Scopes.Replace(follows, serial,
@@ -492,7 +492,7 @@ public static unsafe class DocumentEvents {
             from closed in Closing.WithHeadless(headless).Marks().Within(serial => post(serial, Scopes.Clear(follows, serial).Scoped(scope)))
             from present in IO.lift(() => Conversions.Rows(RhinoDoc.OpenDocuments(includeHeadless: headless.HasFlag(HeadlessSources.Documents))))
             from started in Calls.Each(present.Map(doc => followed(doc.RuntimeSerialNumber)))
-            select unit).OnMainThread;
+            select unit)).As().OnMainThread;
 
     // --- [SOURCES]
 

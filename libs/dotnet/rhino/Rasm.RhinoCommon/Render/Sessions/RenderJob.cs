@@ -171,10 +171,9 @@ public sealed unsafe record RenderJob {
                 Renderer.Current => Launched(doc, Guid.Empty),
                 Renderer.Installed { PlugIn: var plugIn } => Launched(doc, plugIn),
             }
-            from ended in (from listed in s_running.SwapIO(jobs => jobs.AddOrUpdate(document, (this, started, watch)))
-                           from ended in IO.env.Bind(scope => (watch.Follow(started).Scoped(Some(scope))
-                               | @catch(static error => error.Is(Errors.Cancelled), _ => Stopped(watch, started))).Uninterrupted)
-                           select ended)
+            from ended in s_running.SwapIO(jobs => jobs.AddOrUpdate(document, (this, started, watch)))
+                .Bind(_ => IO.env.Bind(scope => (watch.Follow(started).Scoped(Some(scope))
+                    | @catch(static error => error.Is(Errors.Cancelled), _ => Stopped(watch, started))).Uninterrupted))
                 .Ensuring(s_running.SwapIO(jobs => jobs.Find(document).Exists(held => held.Session == started)
                     ? jobs.Remove(document) : jobs).Map(unit))
             from session in RenderSession.Find(ended).Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Missing, ended))))
@@ -199,9 +198,9 @@ public sealed unsafe record RenderJob {
 
         internal IO<Guid> Follow(Guid session)
             => _changes.ValueIO.Map(held => {
-                    Guid found = Traced(held.Moved, session);
-                    return Conversions.Present(held.Ended.Contains(found), found);
-                })
+                Guid found = Traced(held.Moved, session);
+                return Conversions.Present(held.Ended.Contains(found), found);
+            })
                 .Bind(found => found.IsSome ? IO.pure(found) : Session.Waited(token => _turns.WaitAsync(token).ToUnit()).Map(_ => found))
                 .RepeatUntil(static found => found.IsSome)
                 .Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Missing, session))));

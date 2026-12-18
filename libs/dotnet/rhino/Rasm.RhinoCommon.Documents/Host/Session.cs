@@ -20,7 +20,7 @@ public static class Session {
 
     // --- [STATE]
 
-    private sealed record Bound(Either<Skin, PlugIn> Host, Assembly Assembly, ActivitySource Activities, ILogger Logger,
+    private sealed record Bound(Option<Either<Skin, PlugIn>> Host, Assembly Assembly, ActivitySource Activities, ILogger Logger,
         EnvIO Scope, JoinableTaskCollection Pending, Fin<Guid> Product, Fin<NativeSession> Native) {
         public JoinableTaskFactory Starting { get; } = Pending.Context.CreateFactory(Pending);
     }
@@ -47,7 +47,8 @@ public static class Session {
     private static Fin<Bound> Current => Active.ToFin(Fault.Of(RhinoReason.Unavailable, typeof(Session)));
 
     public static Fin<PlugIn> PlugIn
-        => Current.Bind(static bound => bound.Host.Match<Fin<PlugIn>>(Left: static skin => Fault.Of(RhinoReason.Mismatched, skin.GetType()), Right: static plugIn => plugIn));
+        => Current.Bind(static bound => bound.Host.ToFin(Fault.Of(RhinoReason.Unavailable, typeof(PlugIn)))
+            .Bind(static host => host.Match<Fin<PlugIn>>(Left: static skin => Fault.Of(RhinoReason.Mismatched, skin.GetType()), Right: static plugIn => plugIn)));
 
     public static Fin<Assembly> Assembly => Current.Map(static bound => bound.Assembly);
 
@@ -58,22 +59,32 @@ public static class Session {
     public static Fin<ILogger> Logger => Current.Map(static bound => bound.Logger);
 
     internal static Fin<PersistentSettings> Settings
-        => Current.Bind(static bound => bound.Host.Match(
-            Left: static skin => Conversions.Required(skin.Settings),
-            Right: static plugIn => Conversions.Required(plugIn.Settings)));
+        => Current.Bind(static bound => bound.Host.ToFin(Fault.Of(RhinoReason.Unavailable, typeof(PersistentSettings)))
+            .Bind(static host => host.Match(
+                Left: static skin => Conversions.Required(skin.Settings),
+                Right: static plugIn => Conversions.Required(plugIn.Settings))));
 
     internal static Fin<NativeSession> Native => Current.Bind(static bound => bound.Native);
 
     // --- [LIFECYCLE]
 
     public static IO<Unit> Bind(Either<Skin, PlugIn> host, Assembly assembly, ILogger log)
+        => Bind(Some(host), Conversions.Identified(host.Match(Left: static skin => skin.GetType(), Right: static plugIn => plugIn.GetType()).Assembly), assembly, log);
+
+    /// <summary>Runs work within an already initialized RhinoCore. The caller owns the core, its message loop, and the logger.</summary>
+    public static IO<T> Use<T>(Guid product, Assembly assembly, ILogger log, IO<T> work)
+        => (from identity in IO.lift(Fault.Unless(product != Guid.Empty, RhinoReason.Invalid, product).Map(_ => product))
+            from bound in Scopes.Acquired(Bind(None, identity, assembly, log), static _ => Close)
+            from result in work
+            select result).Bracket();
+
+    private static IO<Unit> Bind(Option<Either<Skin, PlugIn>> host, Fin<Guid> product, Assembly assembly, ILogger log)
         => Threading.Bind(threading => IO.lift(() => {
             AssemblyName identity = assembly.GetName();
             lock (s_gate)
                 return s_state.Value is not State.Idle
                     ? Fault.Of(RhinoReason.Taken, assembly)
                     : Conversions.Required(identity.Name).Map(name => {
-                        Fin<Guid> product = Conversions.Identified(host.Match(Left: static skin => skin.GetType(), Right: static plugIn => plugIn.GetType()).Assembly);
                         Bound created = new(host, assembly, new ActivitySource(name, identity.Version?.ToString()), log,
                             EnvIO.New(token: CancellationToken.None), threading.CreateCollection(), product, product.Bind(NativeSession.Open));
                         return ignore(s_state.Swap(_ => new State.Live(created)));
@@ -104,7 +115,7 @@ public static class Session {
                 IO.lift(bound.Scope.DisposeNonResources),
                 IO.lift(bound.Activities.Dispose))).Map(unit)
             | @catch(error => IO.lift(() => bound.Logger.Failed(error, nameof(Close))) >> IO.fail<Unit>(error)))
-        .Ensuring(IO.lift(() => Optional(bound.Logger as IDisposable).Iter(static held => held.Dispose())))
+        .Ensuring(when(bound.Host.IsSome, IO.lift(() => Optional(bound.Logger as IDisposable).Iter(static held => held.Dispose()))).As())
         .Uninterrupted;
 
     // --- [EXECUTION]
