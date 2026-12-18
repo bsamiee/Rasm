@@ -1,17 +1,13 @@
 import { AxeBuilder } from '@axe-core/playwright';
 import { expect, type Page } from '@playwright/test';
 import { Accessibility } from '@rasm/testing/web/accessibility';
-import { portfolio } from '#/fixtures';
-import { Rendering } from '#/rendering';
-import { Published } from '#/served';
+import { portfolio } from '#/portfolio';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const EDITING = '/?edit=true';
 const UNREVISED = { 'if-match': '"0"' } as const;
-const [PLACED] = Rendering.content.files;
-const SPARE = { asset: { ...PLACED.asset, id: 'c3d4e5f6-a7b8-4c9d-8e0f-2a3b4c5d6e7f', name: 'spare-section.png' }, bytes: PLACED.bytes } as const;
-const OWNED = { ...Published.OWNER, ...Published.SAME_ORIGIN } as const;
+const SPARE = { id: 'c3d4e5f6-a7b8-4c9d-8e0f-2a3b4c5d6e7f', name: 'spare-section.png' } as const;
 const TWO = {
     files: [],
     portfolio: {
@@ -36,8 +32,8 @@ const offered = async (shown: Page) => [await shown.getByRole('link', { name: 'O
 
 const blank = portfolio.extend<{ readonly blank: void }>({ blank: [({ site: { reset } }, use) => reset().then(use), { auto: true }] });
 
-blank('offers a visitor the owner sign-in, a signed-in guest only sign-out, and the owner the editor', async ({ page, owner, browser, baseURL }) => {
-    await using signed = await browser.newContext({ extraHTTPHeaders: Published.GUEST, ...(baseURL !== undefined && { baseURL }) });
+blank('offers a visitor the owner sign-in, a signed-in guest only sign-out, and the owner the editor', async ({ page, owner, browser, baseURL, site }) => {
+    await using signed = await browser.newContext({ extraHTTPHeaders: site.headers.guest, ...(baseURL !== undefined && { baseURL }) });
     const guest = await signed.newPage();
     await page.goto('/');
     await guest.goto('/');
@@ -51,10 +47,10 @@ blank('opens the editor for the owner who follows the sign-in link a visitor is 
     await expect(editing(owner)).toBeVisible();
 });
 
-blank('answers the draft only to the owner, and refuses the owner a write another site sends', async ({ request }) => {
+blank('answers the draft only to the owner, and refuses the owner a write another site sends', async ({ request, site: { headers } }) => {
     const read = (identity: Record<string, string>) => request.get('/api/draft', { headers: identity }).then((response) => response.status());
-    const written = (fetchSite: Record<string, string>) => request.put('/api/draft', { headers: { ...Published.OWNER, ...UNREVISED, ...fetchSite }, data: {} }).then((response) => response.status());
-    expect({ visitor: await read({}), guest: await read(Published.GUEST), owner: await read(Published.OWNER), crossSite: await written({ 'sec-fetch-site': 'cross-site' }), sameOrigin: await written(Published.SAME_ORIGIN) }).toStrictEqual({ visitor: 401, guest: 403, owner: 200, crossSite: 403, sameOrigin: 204 });
+    const written = (fetchSite: Record<string, string>) => request.put('/api/draft', { headers: { ...headers.owner, ...UNREVISED, ...fetchSite }, data: {} }).then((response) => response.status());
+    expect({ visitor: await read({}), guest: await read(headers.guest), owner: await read(headers.owner), crossSite: await written({ 'sec-fetch-site': 'cross-site' }), sameOrigin: await written(headers.sameOrigin) }).toStrictEqual({ visitor: 401, guest: 403, owner: 200, crossSite: 403, sameOrigin: 204 });
 });
 
 blank('keeps a saved draft with the owner across a reload while visitors see no work', async ({ page, owner }) => {
@@ -111,7 +107,7 @@ blank('publishes a draft to the page of the owner at once and of a visitor on th
 });
 
 blank('serves the published site with its landmarks and no WCAG A or AA violation', async ({ page, site }) => {
-    await site.publish(Rendering.content);
+    await site.publish(site.content);
     await page.goto('/');
     await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toBeVisible();
     await expect(page.getByRole('heading', { level: 2, name: 'Projects and studies' })).toBeVisible();
@@ -132,35 +128,37 @@ blank('removes an entry from the published page once its removal is published', 
     await expect(chapters(page)).toHaveText(['Harbour Library']);
 });
 
-blank('keeps edits when another tab saved a newer draft, and saves them over it on request', async ({ owner, request }) => {
+blank('keeps edits when another tab saved a newer draft, and saves them over it on request', async ({ owner, request, site: { headers } }) => {
     await owner.goto(EDITING);
     await editing(owner).getByRole('button', { name: 'New project' }).click();
     await editing(owner).getByRole('textbox', { name: 'Title' }).fill('Harbour Library');
-    expect(await request.put('/api/draft', { headers: { ...OWNED, ...UNREVISED }, data: { name: 'Second tab' } }).then((response) => response.status())).toBe(204);
+    expect(await request.put('/api/draft', { headers: { ...headers.owner, ...headers.sameOrigin, ...UNREVISED }, data: { name: 'Second tab' } }).then((response) => response.status())).toBe(204);
     await editing(owner).getByRole('button', { name: 'Save draft' }).click();
     await expect(editing(owner).getByRole('alert')).toContainText('Draft revision 1 saved in another tab');
     await expect(editing(owner).getByRole('textbox', { name: 'Title' })).toHaveValue('Harbour Library');
     await editing(owner).getByRole('button', { name: 'Replace newer draft' }).click();
     await owner.getByRole('alertdialog').getByRole('button', { name: 'Replace newer draft' }).click();
     await expect(editing(owner).getByText('Draft saved. Published work unchanged')).toBeVisible();
-    const stored: unknown = await request.get('/api/draft', { headers: Published.OWNER }).then((response) => response.json());
+    const stored: unknown = await request.get('/api/draft', { headers: headers.owner }).then((response) => response.json());
     expect(stored).toMatchObject({ portfolio: { entries: [{ title: 'Harbour Library' }] } });
     expect(stored).not.toHaveProperty('portfolio.name');
 });
 
 blank('deletes a library file no work places, and refuses to delete a file the published page places', async ({ site, request }) => {
-    await site.publish({ files: [...Rendering.content.files, SPARE], portfolio: Rendering.content.portfolio });
-    const deleted = (id: string) => request.delete(`/api/assets/${id}`, { headers: OWNED }).then((response) => response.status());
-    const read = (id: string) => request.get(`/api/assets/${id}`, { headers: Published.OWNER }).then((response) => response.status());
-    expect({ placed: await deleted(PLACED.asset.id), spare: await deleted(SPARE.asset.id), kept: await read(PLACED.asset.id), gone: await read(SPARE.asset.id) }).toStrictEqual({ placed: 409, spare: 204, kept: 200, gone: 404 });
+    const [placed] = site.content.files;
+    await site.publish({ files: [...site.content.files, { asset: { ...placed.asset, ...SPARE }, bytes: placed.bytes }], portfolio: site.content.portfolio });
+    const deleted = (id: string) => request.delete(`/api/assets/${id}`, { headers: { ...site.headers.owner, ...site.headers.sameOrigin } }).then((response) => response.status());
+    const read = (id: string) => request.get(`/api/assets/${id}`, { headers: site.headers.owner }).then((response) => response.status());
+    expect({ placed: await deleted(placed.asset.id), spare: await deleted(SPARE.id), kept: await read(placed.asset.id), gone: await read(SPARE.id) }).toStrictEqual({ placed: 409, spare: 204, kept: 200, gone: 404 });
 });
 
-blank('lists an upload that never finished for recovery, and removes it once discarded', async ({ request }) => {
-    const listed = (): Promise<unknown> => request.get('/api/assets/recovery', { headers: Published.OWNER }).then((response) => response.json());
-    const discarded = () => request.post(`/api/assets/${SPARE.asset.id}/discard`, { headers: OWNED }).then((response) => response.status());
-    expect({ begun: await request.post('/api/assets', { headers: OWNED, data: SPARE.asset }).then((response) => response.status()), before: await listed(), discarded: await discarded(), after: await listed(), again: await discarded() }).toStrictEqual({
+blank('lists an upload that never finished for recovery, and removes it once discarded', async ({ request, site }) => {
+    const owned = { ...site.headers.owner, ...site.headers.sameOrigin };
+    const listed = (): Promise<unknown> => request.get('/api/assets/recovery', { headers: site.headers.owner }).then((response) => response.json());
+    const discarded = () => request.post(`/api/assets/${SPARE.id}/discard`, { headers: owned }).then((response) => response.status());
+    expect({ begun: await request.post('/api/assets', { headers: owned, data: { ...site.content.files[0].asset, ...SPARE } }).then((response) => response.status()), before: await listed(), discarded: await discarded(), after: await listed(), again: await discarded() }).toStrictEqual({
         begun: 200,
-        before: [{ id: SPARE.asset.id, name: 'spare-section.png', status: 'incomplete' }],
+        before: [{ ...SPARE, status: 'incomplete' }],
         discarded: 204,
         after: [],
         again: 404,
