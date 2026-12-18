@@ -179,7 +179,7 @@ public sealed class SkinBody {
     // --- [SPLASH]
 
     public void ShowSplash()
-        => ignore(Run(IO.lift(() => _splash.Value.IsNone && (_definition.ReplaceBootSplash || !_members.HasBootSplash()))
+        => ignore(Run(IO.lift(() => Application.Instance is not null && _splash.Value.IsNone && (_definition.ReplaceBootSplash || !_members.HasBootSplash()))
             .Bind(needed => when(needed,
                 Scopes.Replace(_splash, Splashed).Scoped().Bind(_ => IO.lift(_members.DismissBootSplash))).As()).OnMainThread));
 

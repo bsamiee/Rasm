@@ -93,7 +93,7 @@ def _looking(identity: Identity) -> Generator[Mapping[str, Callbacks[FormationLo
             .map(lambda wrote: Some(f"Look {look}") if wrote else NOTHING)
         )
 
-    with identity.reports.deferred(write) as deferred:
+    with identity.scheduler.deferred(write) as deferred:
 
         def pick(owner: Struct, value: int) -> None:
             seq.iter(lambda scene: deferred(Handle.of(scene), _looks(PyOpenColorIO.GetCurrentConfig())[value]))(id_data(bpy.types.Scene, owner).to_list())

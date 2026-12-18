@@ -38,8 +38,10 @@ internal sealed partial class ArchSpan {
     [IgnoreMember]
     public Plane Frame => field.IsValid ? field : field = Framed(Start, End, Normal);
 
+    private static Vector3d Level(Vector3d along) => Vector3d.CrossProduct(Vector3d.ZAxis, along);
+
     public Option<Plane> Turning
-        => Vector3d.CrossProduct(Vector3d.ZAxis, Frame.XAxis) switch {
+        => Level(Frame.XAxis) switch {
             var level when !level.IsTiny() => Some(new Plane(Frame.Origin, level, Vector3d.CrossProduct(Frame.XAxis, level))),
             _ => None,
         };
@@ -54,7 +56,7 @@ internal sealed partial class ArchSpan {
 
     public Point3d At(double share) => new Line(Start, End).PointAt(share);
 
-    public Plane Plan(double still) => new(At(still), double.Abs(Frame.XAxis.Z) < RhinoMath.SqrtEpsilon ? Vector3d.ZAxis : Normal);
+    public Plane Plan(double still) => new(At(still), Level(Frame.XAxis).IsTiny() ? Normal : Vector3d.ZAxis);
 
     public double Heading => double.Atan2(Frame.XAxis * Plan(0d).YAxis, Frame.XAxis * Plan(0d).XAxis);
 
@@ -68,6 +70,14 @@ internal sealed partial class ArchSpan {
     }
 
     public ArchSpan Reversed => Create(End, Start, -Normal);
+
+    internal Fin<ArchSpan> Along(Line bay) {
+        Vector3d direction = bay.UnitTangent;
+        Vector3d level = Level(direction);
+        Vector3d transported = Transform.Rotation(Frame.XAxis, direction, Point3d.Origin) * Normal;
+        return Validated(bay.From, bay.To, transported).Bind(span =>
+            Tilt.Filter(_ => !level.IsTiny()).Match(span.Tilted, () => span));
+    }
 
     public static Fin<ArchSpan> Validated(Point3d start, Point3d end, Vector3d normal) => TryCreate(start, end, normal, out ArchSpan? span, out Fault<ArchReason>? fault) ? span : fault;
 
@@ -150,8 +160,10 @@ internal sealed partial class ArchRail {
                    from bays in _count is 1
                        ? Fault.Unless(double.Abs(span - _ends.Length) <= span * RhinoMath.SqrtEpsilon, ArchReason.CurveShort, span).Map(_ => Seq(_ends))
                        : _circle.Match(
-                           Some: circle => Distributed(Angle(span, circle), Angle(_pier, circle), circle.Angle,
-                               at => circle.PointAt(circle.AngleDomain.T0 + at)),
+                           Some: circle => from width in Angle(span, circle)
+                                           from gap in Angle(_pier, circle)
+                                           from row in Distributed(width, gap, circle.Angle, at => circle.PointAt(circle.AngleDomain.T0 + at))
+                                           select row,
                            None: () => _straight
                                ? Distributed(span, _pier, _ends.Length, distance => _ends.PointAt(distance / _ends.Length))
                                : _rail.Read(Walk))
@@ -165,7 +177,11 @@ internal sealed partial class ArchRail {
                     return new Line(point(start), point(double.Min(reach, start + width)));
                 }));
 
-        private static double Angle(double chord, Arc circle) => 2d * double.Asin(chord / (2d * circle.Radius));
+        private static Fin<double> Angle(double chord, Arc circle) {
+            double ratio = chord / (2d * circle.Radius);
+            return Fault.Unless(ratio is >= 0d and <= 1d + RhinoMath.ZeroTolerance, ArchReason.CurveShort, chord)
+                .Map(_ => 2d * double.Asin(double.Min(1d, ratio)));
+        }
 
         public Fin<double> Span() {
             Fin<double> Positive(double width) => Fault.Unless(width is > RhinoMath.ZeroTolerance and < double.PositiveInfinity,
@@ -174,11 +190,12 @@ internal sealed partial class ArchRail {
             return (_count, _straight) switch {
                 (1, _) => Positive(_ends.Length),
                 (_, true) => Positive((_ends.Length - (_count - 1d) * _pier) / _count),
-                _ => _circle.Match(Some: circle => {
-                    double opening = (circle.Angle - (_count - 1d) * Angle(_pier, circle)) / _count;
-                    return Positive(opening > 0d ? 2d * circle.Radius * double.Sin(opening / 2d) : 0d);
-                }, None: () => _rail.Read(curve => Positive((curve.GetLength() - (_count - 1d) * _pier) / _count)
-                    .Bind(widest => Fitted(curve, widest)))),
+                _ => _circle.Match(Some: circle => from gap in Angle(_pier, circle)
+                                                  let opening = (circle.Angle - (_count - 1d) * gap) / _count
+                                                  from width in Positive(2d * circle.Radius * double.Sin(opening / 2d))
+                                                  select width,
+                    None: () => _rail.Read(curve => Positive((curve.GetLength() - (_count - 1d) * _pier) / _count)
+                        .Bind(widest => Fitted(curve, widest)))),
             };
         }
 
@@ -210,8 +227,7 @@ internal sealed record ArchRow(int Bays = 1) {
            from pier in Fault.Unless(arch.Pier is >= 0d and < double.PositiveInfinity, ArchReason.Degenerate, arch.Pier)
            from frames in Rail.Match<Fin<Seq<Plane>>>(
                Some: rail => ArchRail.Division.On(rail, arch.Pier, Bays).Bind(row => row.Bays(arch.Length))
-                   .Bind(bays => bays.Traverse(bay => ArchSpan.Validated(bay.From, bay.To, Vector3d.CrossProduct(bay.Direction, arch.Span.Frame.YAxis))
-                       .Map(static span => span.Frame)).As()),
+                   .Bind(bays => bays.Traverse(bay => arch.Span.Along(bay).Map(static span => span.Frame)).As()),
                None: () => toSeq(Enumerable.Range(0, Bays)).Map(bay => arch.Span.Frame with {
                    Origin = arch.Span.Frame.PointAt(bay * (arch.Length + arch.Pier), 0d),
                }).Traverse(frame => Fault.Unless(frame.IsValid, ArchReason.Degenerate, frame).Map(_ => frame)).As())
@@ -282,15 +298,11 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
     [JsonIgnore]
     public bool Plumb => Up.IsParallelTo(Vector3d.ZAxis) is not 0;
 
-    private static readonly ConditionalWeakTable<Arch, Lazy<Fin<Seq<Plane>>>> s_frames = [];
-
-    internal Fin<Seq<Plane>> Frames => s_frames.GetValue(this, static arch => new(() => arch.Row.Frames(arch))).Value;
-
     private static readonly ConditionalWeakTable<Arch, Lazy<Fin<Seq<Arch>>>> s_stood = [];
 
     internal Fin<Seq<Arch>> Bays
         => Row is { Bays: 1, Rail.IsNone: true } ? Seq(this)
-            : s_stood.GetValue(this, static arch => new(() => arch.Frames.Bind(frames => frames.Map((frame, index) =>
+            : s_stood.GetValue(this, static arch => new(() => arch.Row.Frames(arch).Bind(frames => frames.Map((frame, index) =>
                 ArchSpan.Validated(frame.PointAt(-arch.Length / 2d, 0d), frame.PointAt(arch.Length / 2d, 0d), frame.ZAxis)
                     .Map(span => arch with { Span = span, Row = new(), Wall = arch.Wall.Bind(wall => wall.AtBay(index)) }))
                 .Traverse(identity).As()))).Value;
@@ -311,8 +323,6 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
                 return key.Floor < 0d ? (Strokes.Foot + floor).Cons(line).Add(floor - Strokes.Foot) : line;
             })))).Value;
 
-    public PolylineCurve Drawn(Seq<System.Numerics.Complex> through) => new(At(through));
-
     public Point3d At(System.Numerics.Complex at) => Facing.PointAt(at.Real * Length, at.Imaginary * Length);
 
     public Seq<Point3d> At(Seq<System.Numerics.Complex> points) {
@@ -322,16 +332,16 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
 
     public double Widened(double depth) => 1d + Ring.Map(ring => ring.Splay(depth)).IfNone(0d) / Length;
 
-    public Transform Deep(double depth)
-        => Transform.Translation(Inward * depth + Span.Frame.XAxis * Ring.Map(ring => ring.Skew(depth)).IfNone(0d)) * Transform.Scale(Facing, Widened(depth), Widened(depth), 1d);
+    public Transform Deep(double depth, bool belowSpringing = false) {
+        double widening = Widened(depth);
+        Vector3d shift = Inward * depth + Span.Frame.XAxis * Ring.Map(ring => ring.Skew(depth)).IfNone(0d);
+        return Transform.Translation(shift) * Transform.Scale(Facing, widening, belowSpringing ? 1d : widening, 1d);
+    }
 
     public Func<Point3d, Point3d> AtDepth(double depth) {
-        (Plane frame, Vector3d up, double splay) = (Facing, Up, Widened(depth) - 1d);
-        Vector3d shift = Inward * depth + frame.XAxis * Ring.Map(ring => ring.Skew(depth)).IfNone(0d);
-        return point => {
-            Vector3d offset = point - frame.Origin;
-            return point + shift + (frame.XAxis * (offset * frame.XAxis) + up * double.Max(0d, offset * up)) * splay;
-        };
+        Plane frame = Facing;
+        (Transform crown, Transform jamb) = (Deep(depth), Deep(depth, belowSpringing: true));
+        return point => ((point - frame.Origin) * frame.YAxis < 0d ? jamb : crown) * point;
     }
 
     [JsonIgnore]
@@ -381,8 +391,10 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
 
     public Fin<Arch> Deepened(double depth)
         => from valid in Fault.Unless(double.IsFinite(depth) && double.Abs(depth) > RhinoMath.ZeroTolerance, ArchReason.DepthClosed, depth)
-           from shifted in depth < 0d ? Moved(Transform.Translation(Inward * depth)) : Fin.Succ(this)
-           from accepted in (shifted with { Ring = shifted.Ring.Map(ring => ring with { Depth = double.Abs(depth) }) }).Accepted()
+           from accepted in (this with {
+               OutwardDepth = OutwardDepth != (depth < 0d),
+               Ring = Ring.Map(ring => ring with { Depth = double.Abs(depth) }),
+           }).Accepted()
            select accepted;
 
     public Fin<Arch> Rowed(ArchRow row) {
@@ -391,8 +403,7 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
             .Bind(_ => Fault.Unless(row.Bays <= next.RowCapacity, ArchReason.TooManyBays, row.Bays)).Bind(valid => row.Rail.Match(
             Some: rail => from division in ArchRail.Division.On(rail, next.Pier, row.Bays)
                           from bays in division.Span().Bind(division.Bays)
-                          let first = bays[0]
-                          from placed in ArchSpan.Validated(first.From, first.To, Vector3d.CrossProduct(first.Direction, Span.Frame.YAxis))
+                          from placed in Span.Along(bays[0])
                           select next with { Span = placed, Wall = placed.Frame.Equals(Span.Frame) ? Wall : None },
             None: () => Fin.Succ(next))).Bind(static held => held.Accepted());
     }
@@ -523,7 +534,7 @@ internal sealed record ArchState(Arch Arch, Seq<Arch> Beside, double Metres, Arc
 
     public Fin<ArchState> Fitted(Arch arch)
         => (arch.Row.Rail.IsSome && (arch.Length, arch.Pier) != (Span, Pier) ? arch.Rowed(arch.Row) : Fin.Succ(arch))
-            .Bind(held => (Draft.IsNone && (!held.Span.Frame.Equals(Arch.Span.Frame) || held.Up != Arch.Up)
+            .Bind(held => (Draft.IsNone && (!held.Span.Frame.Equals(Arch.Span.Frame) || held.Up != Arch.Up || held.Inward != Arch.Inward)
                 ? held with { Wall = None } : held).Accepted()).Map(With);
 
     public Fin<ArchState> Shaped(ArchShape shape) => Fitted(Arch with { Shape = shape });
@@ -601,15 +612,13 @@ internal sealed record ArchState(Arch Arch, Seq<Arch> Beside, double Metres, Arc
 
     internal static IO<Unit> Follow(RhinoDoc doc) {
         Atom<Option<HashMap<Guid, Arch>>> index = Index(doc);
-        HostEvent<Guid> added = (DocumentEvents.ObjectAdded.In(doc) + DocumentEvents.ObjectUndeleted.In(doc))
-            .Choose(static args => Optional(args.TheObject).Filter(Arch.Definition.HasState).Map(static owner => owner.Id));
-        HostEvent<Guid> deleted = DocumentEvents.ObjectDeleted.In(doc).Choose(args =>
-            Optional(args.TheObject).Map(static owner => owner.Id).Filter(id => index.Value.Exists(rows => rows.ContainsKey(id))));
-        HostEvent<Guid> changed = DocumentEvents.ObjectReplaced.In(doc).Choose(replaced =>
-            Conversions.Present(index.Value.Exists(rows => rows.ContainsKey(replaced.Deleted.Id)), replaced.Deleted.Id));
-        return from observations in (added + deleted + changed).Within(id =>
+        HostEvent<Guid> objects = (DocumentEvents.ObjectAdded.In(doc) + DocumentEvents.ObjectUndeleted.In(doc) + DocumentEvents.ObjectDeleted.In(doc))
+            .Choose(static args => Some(args.ObjectId));
+        HostEvent<Guid> edits = DocumentEvents.ObjectReplaced.In(doc).Choose(static replaced => Some(replaced.Deleted.Id))
+            + DocumentEvents.UserDataTransformed.In(doc).Choose(static transformed => Some(transformed.Owner.Id));
+        return from observations in (objects + edits).Within(id =>
                    from owner in IO.lift(() => Optional(doc.Objects.FindId(id)).Filter(static found => !found.IsDeleted))
-                   let state = owner.Bind(static found => Arch.Definition.State(found).ToOption())
+                   let state = owner.Filter(Arch.Definition.HasState).Bind(static found => Arch.Definition.State(found).ToOption())
                    from updated in index.SwapMaybeIO(prior =>
                        from rows in prior
                        let next = state.Match(arch => rows.AddOrUpdate(id, arch), () => rows.Remove(id))
@@ -625,7 +634,7 @@ internal sealed record ArchState(Arch Arch, Seq<Arch> Beside, double Metres, Arc
         => (from view in IO.lift(() => Optional(doc.Views.ActiveView))
            from all in Index(doc).Value.Match(
                Some: rows => IO.lift(() => toSeq(rows.AsIterable()).Choose(row => Optional(doc.Objects.FindId(row.Key))
-                   .Filter(static found => !found.IsDeleted).Map(found => (Object: found, Arch: row.Value))).Strict()),
+                   .Filter(static found => !found.IsDeleted && !Arch.Definition.IsDetached(found)).Map(found => (Object: found, Arch: row.Value))).Strict()),
                None: () => Arch.Found(doc))
            let viewport = view.Map(static active => active.ActiveViewport)
            let selected = all.Filter(static row => row.Object.IsSelected(checkSubObjects: false) is not 0)

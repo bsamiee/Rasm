@@ -65,8 +65,8 @@
     <PropertyGroup Label="Configurations" Condition="'$(RhinoInProcess)' == 'true'">
         <Configurations>Interface;Headless;Debug</Configurations>
         <Configurations Condition="$([MSBuild]::IsOSPlatform(`OSX`))">$(Configurations);guard-malloc</Configurations>
-        <Configuration Condition="'$(Configuration)' == '' and '$(IsTestApplication)' == 'true'">Interface</Configuration>
-        <Configuration Condition="'$(Configuration)' == ''">Headless</Configuration>
+        <Configuration>Headless</Configuration>
+        <Configuration Condition="'$(IsTestApplication)' == 'true'">Interface</Configuration>
         <RhinoMode>Interface</RhinoMode>
         <RhinoMode Condition="'$(Configuration)' == 'Headless'">Headless</RhinoMode>
         <Optimize Condition="'$(Configuration)' == '$(RhinoMode)'">true</Optimize>

@@ -138,10 +138,7 @@ struct metal_denoiser {
     id<MTLDevice> metal_device;
     oidn::DeviceRef device;
     std::mutex mutex{};
-    Lane beauty{};
-    Lane lightmap{};
-    Lane albedo{};
-    Lane normal{};
+    std::array<Lane, std::variant_size_v<decltype(Settings::mode)>> filters{};
     bool pending{};
 };
 
@@ -200,7 +197,7 @@ constexpr auto quality_of(metal_denoise_quality quality) noexcept -> std::option
 auto settings_of(const metal_denoise_request& request) -> std::expected<Settings, Failure> {
     const auto quality = quality_of(request.quality);
     const auto decode_mode = [&](oidn::Quality decoded_quality) -> std::expected<Settings, Failure> {
-        const auto build = [&](std::variant<Beauty_mode, Lightmap_mode, Albedo_mode, Normal_mode> mode) -> std::expected<Settings, Failure> {
+        const auto build = [&](auto mode) -> std::expected<Settings, Failure> {
             return Settings{
                 .input_scale = request.input_scale > 0.0F ? std::optional{request.input_scale} : std::nullopt,
                 .memory_budget_mib = request.memory_budget_mib > 0U ? std::optional{static_cast<int>(request.memory_budget_mib)} : std::nullopt,
@@ -211,7 +208,7 @@ auto settings_of(const metal_denoise_request& request) -> std::expected<Settings
         const bool has_albedo = request.albedo.buffer != nullptr;
         const bool has_normal = request.normal.buffer != nullptr;
         const auto flags = std::uint32_t{request.flags};
-        const auto auxiliary = [&](std::variant<Beauty_mode, Lightmap_mode, Albedo_mode, Normal_mode> mode) -> std::expected<Settings, Failure> {
+        const auto auxiliary = [&](auto mode) -> std::expected<Settings, Failure> {
             return flags != 0U                   ? invalid("unsupported flags for filter")
                    : has_albedo || has_normal    ? invalid("only beauty accepts guides")
                    : request.input_scale != 0.0F ? invalid("auxiliary filters do not take an input scale")
@@ -299,21 +296,12 @@ auto request_of(const metal_denoise_request& request, id<MTLDevice> device) -> s
     });
 }
 
-constexpr auto spec_of(const std::variant<Beauty_mode, Lightmap_mode, Albedo_mode, Normal_mode>& mode) noexcept -> Filter_spec {
-    return mode.visit(Overloaded{
+constexpr auto spec_of(const Settings& settings) noexcept -> Filter_spec {
+    return settings.mode.visit(Overloaded{
         [](const Beauty_mode&) static noexcept { return Filter_spec{.name = "RT", .primary = "color", .slots = 4U}; },
         [](const Lightmap_mode&) static noexcept { return Filter_spec{.name = "RTLightmap", .primary = "color", .slots = 2U}; },
         [](const Albedo_mode&) static noexcept { return Filter_spec{.name = "RT", .primary = "albedo", .slots = 2U}; },
         [](const Normal_mode&) static noexcept { return Filter_spec{.name = "RT", .primary = "normal", .slots = 2U}; }
-    });
-}
-
-auto lane_of(metal_denoiser& denoiser [[clang::lifetimebound]], const std::variant<Beauty_mode, Lightmap_mode, Albedo_mode, Normal_mode>& mode) noexcept -> Lane& {
-    return mode.visit(Overloaded{
-        [&denoiser](const Beauty_mode&) noexcept -> Lane& { return denoiser.beauty; },
-        [&denoiser](const Lightmap_mode&) noexcept -> Lane& { return denoiser.lightmap; },
-        [&denoiser](const Albedo_mode&) noexcept -> Lane& { return denoiser.albedo; },
-        [&denoiser](const Normal_mode&) noexcept -> Lane& { return denoiser.normal; }
     });
 }
 
@@ -354,8 +342,8 @@ auto synchronize(metal_denoiser& denoiser) -> std::expected<void, Failure> {
 }
 
 auto execute(metal_denoiser& denoiser, const Request& request) -> std::expected<void, Failure> {
-    const Filter_spec spec = spec_of(request.settings.mode);
-    Lane& lane = lane_of(denoiser, request.settings.mode);
+    const Filter_spec spec = spec_of(request.settings);
+    Lane& lane = denoiser.filters[request.settings.mode.index()];
     const auto open_filter = [&] -> std::expected<void, Failure> {
         lane.filter = denoiser.device.newFilter(spec.name);
         return checked(denoiser.device).and_then([&] -> std::expected<void, Failure> {
@@ -425,7 +413,7 @@ auto execute(metal_denoiser& denoiser, const Request& request) -> std::expected<
     };
     const bool unchanged = lane.configured && lane.configured->extent == request.extent && lane.configured->settings == request.settings
                            && std::ranges::equal(request.planes, lane.configured->images, matches_plane);
-    return (lane.filter ? std::expected<void, Failure>{} : open_filter()).and_then([&] { return unchanged ? commit() : bind(); }).and_then([&] {
+    return (lane.filter ? std::expected<void, Failure>{} : open_filter()).and_then([&] { return unchanged ? std::expected<void, Failure>{} : bind(); }).and_then([&] {
         denoiser.pending = true;
         lane.filter.executeAsync();
         return checked(denoiser.device).or_else([&](Failure failure) -> std::expected<void, Failure> {

@@ -43,12 +43,12 @@ auto adopt(const ON_Geometry& source, std::type_identity<std::variant<std::share
 }
 
 auto adopt(const ON_Geometry& source) -> std::expected<Geometry, values::Rhino_error> {
-    const ON_Extrusion* beam = ON_Extrusion::Cast(&source);
+    const auto beam = values::borrowed(ON_Extrusion::Cast(&source));
     const auto converted = [&](const ON_Extrusion& extrusion) -> std::expected<Geometry, values::Rhino_error> {
         const std::shared_ptr<const ON_Brep> form{extrusion.BrepForm()};
         return form ? std::expected<Geometry, values::Rhino_error>{form} : std::unexpected{values::Rhino_error::declined};
     };
-    return beam != nullptr ? converted(*beam) : adopt(source, std::type_identity<Geometry::variant>{});
+    return beam ? converted(*beam) : adopt(source, std::type_identity<Geometry::variant>{});
 }
 
 }

@@ -38,6 +38,11 @@ inline auto aces_forward_applied(const float3 color, const Aces_parameters param
 
 inline auto aces_inverse_applied(const float3 color, const Aces_parameters parameters) -> float3 { return aces_output<true>(parameters.rendering, parameters.tables, color); }
 
+inline auto aces_applied(const float3 color, const Aces_parameters parameters) -> float3 {
+    const bool inverted = is_function_constant_defined(aces_inverted) ? aces_inverted : parameters.inverted != 0U;
+    return inverted ? aces_inverse_applied(color, parameters) : aces_forward_applied(color, parameters);
+}
+
 inline auto film_nonzero_applied(const float3 color, const Film_parameters parameters) -> float3 { return metal::all(color == 0.0F) ? color : film_applied(color, parameters); }
 
 template <bool Premultiply>
@@ -95,12 +100,7 @@ INSTANTIATE_STITCHABLE("aces_forward", rgb_step, aces_forward_applied);
 INSTANTIATE_STITCHABLE("aces_inverse", rgb_step, aces_inverse_applied);
 
 [[stitchable]] auto aces(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
-    const auto [tables, rendering, inverted] = parameters_of<Aces_parameters>(step);
-    const auto mapped = [&] {
-        return is_function_constant_defined(aces_inverted) ? (aces_inverted ? aces_output<true>(rendering, tables, color.rgb) : aces_output<false>(rendering, tables, color.rgb))
-                                                           : (inverted != 0U ? aces_output<true>(rendering, tables, color.rgb) : aces_output<false>(rendering, tables, color.rgb));
-    };
-    return float4(mapped(), color.a);
+    return stepped(color, step, aces_applied);
 }
 
 INSTANTIATE_VISIBLE("color_step_unpremultiply", alpha_visible, false);
@@ -187,10 +187,7 @@ INSTANTIATE_VISIBLE("color_step_aces_inverse", rgb_visible, aces_inverse_applied
     const uint2 within [[thread_position_in_grid]]) {
     const uint2 position = grid_position(within, origin);
     const float4 color = input.read(position);
-    const float3 mapped = is_function_constant_defined(aces_inverted)
-                              ? (aces_inverted ? aces_output<true>(parameters.rendering, parameters.tables, color.rgb) : aces_output<false>(parameters.rendering, parameters.tables, color.rgb))
-                              : (parameters.inverted != 0U ? aces_output<true>(parameters.rendering, parameters.tables, color.rgb) : aces_output<false>(parameters.rendering, parameters.tables, color.rgb));
-    output.write(float4(mapped, color.a), position);
+    output.write(float4(aces_applied(color.rgb, parameters), color.a), position);
 }
 
 [[kernel]] void signal_color(metal::texture2d<float, metal::access::write> output [[texture(0)]],

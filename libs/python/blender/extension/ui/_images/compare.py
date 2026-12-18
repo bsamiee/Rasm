@@ -17,14 +17,14 @@ import numpy
 from rasm.records import combined, Outcome
 
 from ...commands.operators import Answer, Call, Done, Empty, Operator
-from ...data._lifecycle.identity import Identity, Key
-from ...data._lifecycle.registration import Acquisitions, Declaration
-from ...data._rna.conditions import Setting
-from ...data._rna.descriptors import Value, written
-from ...data._rna.paths import RnaPath, root_in, rooted
-from ...data._rna.properties import enum_choices
-from ...data._rna.snapshots import assigned
-from ...settings._attachments import Attached, Attachment
+from ...data.lifecycle.identity import Identity, Key
+from ...data.lifecycle.registration import Acquisitions, Declaration
+from ...data.rna.conditions import Setting
+from ...data.rna.descriptors import Value, written
+from ...data.rna.paths import RnaPath, root_in, rooted
+from ...data.rna.properties import enum_choices
+from ...data.rna.snapshots import assigned
+from ...settings.attachments import Attached, Attachment
 from .._drawing.canvas import Align, Canvas, configured, DECODED, draw_batch, DrawType, FontStyle, programs, QUAD, Rect, Shadow, UNCLIPPED
 from .._drawing.handlers import Refresh
 from .._elements.gizmos import Gizmo, GizmoGroup, TargetHandler

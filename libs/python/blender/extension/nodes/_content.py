@@ -2,7 +2,6 @@
 
 from collections.abc import Callable, Mapping
 from functools import partial
-import os
 from pathlib import Path
 from typing import override, Self
 
@@ -17,13 +16,13 @@ import PyOpenColorIO
 from rasm.imaging.color.processors import called
 from rasm.records import content_hash, ContentHash, Fault, Outcome, Owner, paired, Reason, Tree, Unit
 
-from ..data._ids.images import filled, loaded, Tag
-from ..data._ids.ownership import kept_block, Mark, Ownership
-from ..data._lifecycle.identity import Identity
-from ..data._lifecycle.reports import Refusal
-from ..data._rna.descriptors import differing, Value, written
-from ..data._rna.paths import rna_definition, RnaPath, struct_at
-from ..data._rna.snapshots import assigned, Snapshot
+from ..data.ids.images import filled, loaded, Tag
+from ..data.ids.ownership import kept_block, Mark, Ownership
+from ..data.lifecycle.identity import Identity
+from ..data.rna.descriptors import differing, Value, written
+from ..data.rna.paths import rna_definition, RnaPath, struct_at
+from ..data.rna.snapshots import assigned, Snapshot
+from ..errors import HostReason
 from ._desired import Content
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -216,11 +215,7 @@ class Loaded(Content, frozen=True, kw_only=True):
     @override
     def holds(self, live: bpy.types.Node, identity: Identity, /) -> Outcome[bool]:
         def shown(image: bpy.types.Image) -> Outcome[bool]:
-            return self.tag.members().map(
-                lambda members: (
-                    Path(os.path.normpath(bpy.path.abspath(image.filepath, library=image.library))) == Path(os.path.normpath(bpy.path.abspath(str(self.path)))) and not differing(image, members)
-                )
-            )
+            return Ok(Path(bpy.path.abspath(image.filepath, library=image.library)).resolve() == Path(bpy.path.abspath(str(self.path))).resolve() and not differing(image, self.tag.members()))
 
         return paired(
             self.frames.map(lambda want: _framed(live).map(lambda user: not differing(user, want.members))).default_value(Ok(True)),
@@ -255,7 +250,7 @@ class Generated(Content, frozen=True, kw_only=True, eq=False):
         Returns:
             Owned image, refusal fault of any host call.
         """
-        return self._context().bind(lambda context: self._made(identity, *context, of))
+        return self._context().bind(lambda content: self._made(identity, content, of))
 
     @property
     @override
@@ -268,38 +263,35 @@ class Generated(Content, frozen=True, kw_only=True, eq=False):
         return self._context().map(
             lambda context: (
                 struct_at(live, ("image",), bpy.types.Image)
-                .map(lambda image: Mark.read(identity, image) == Some(Mark(key=self.ownership.key, content=Some(context[1]))))
-                .default_with(lambda: Mark.read(identity, live).map(lambda mark: mark.content == Some(context[1])).default_value(value=False))
+                .map(lambda image: Mark.read(identity, image) == Some(Mark(key=self.ownership.key, content=Some(context))))
+                .default_with(lambda: Mark.read(identity, live).map(lambda mark: mark.content == Some(context)).default_value(value=False))
             )
         )
 
     @override
     def write(self, live: bpy.types.Node, identity: Identity, /) -> Outcome[None]:
         return self._context().bind(
-            lambda context: self._made(identity, *context, NOTHING).bind(
-                lambda image: written(live, ("image",), image.to_optional()).bind(lambda _: _stamped(identity, live, Some(context[1]) if image.is_none() else NOTHING))
+            lambda context: self._made(identity, context, NOTHING).bind(
+                lambda image: written(live, ("image",), image.to_optional()).bind(lambda _: _stamped(identity, live, Some(context) if image.is_none() else NOTHING))
             )
         )
 
-    def _context(self) -> Outcome[tuple[PyOpenColorIO.Config, ContentHash]]:
+    def _context(self) -> Outcome[ContentHash]:
         """Captures the native configuration and hashes its identity with requested content and reading."""
-        return called(PyOpenColorIO.GetCurrentConfig, self.name).bind(
-            lambda config: called(config.getCacheID, self.name).map(lambda cache: (config, content_hash(type(self), self.digest_form, cache)))
-        )
+        return called(PyOpenColorIO.GetCurrentConfig, self.name).bind(lambda config: called(config.getCacheID, self.name).map(lambda cache: content_hash(type(self), self.digest_form, cache)))
 
-    def _made(self, identity: Identity, config: PyOpenColorIO.Config, content: ContentHash, of: Option[bpy.types.ID]) -> Outcome[Option[bpy.types.Image]]:
+    def _made(self, identity: Identity, content: ContentHash, of: Option[bpy.types.ID]) -> Outcome[Option[bpy.types.Image]]:
         """Reuses or packs pixels under one captured configuration and content identity."""
 
         def built(values: NDArray[numpy.float32]) -> Outcome[bpy.types.Image]:
             height, width, channels = values.shape
             return kept_block(
-                catch(bpy.data.images.new, exception=RuntimeError)(self.name, width, height, alpha=channels == 4, float_buffer=True).map_error(partial(Fault.of, Refusal.REFUSED, self.name)),
+                catch(bpy.data.images.new, exception=RuntimeError)(self.name, width, height, alpha=channels == 4, float_buffer=True).map_error(partial(Fault.of, HostReason.REFUSED, self.name)),
                 lambda image: (
                     self.tag
-                    .members(Some(config))
-                    .bind(partial(assigned, image))
+                    .applied(image)
                     .bind(lambda _: filled(image, values))
-                    .bind(lambda _: catch(image.pack, exception=RuntimeError)().map_error(partial(Fault.of, Refusal.REFUSED, image)))
+                    .bind(lambda _: catch(image.pack, exception=RuntimeError)().map_error(partial(Fault.of, HostReason.REFUSED, image)))
                     .map(lambda _: image)
                 ),
             )

@@ -17,13 +17,13 @@ from rasm.rendering.batch.supervision import spawned
 
 from ...commands.invocations import Popup
 from ...commands.operators import Answer, Call, Done, Empty, Operator, Placement
-from ...data._ids.evaluation import evaluated_depsgraph
-from ...data._ids.store import embedded_tree
-from ...data._lifecycle.identity import Identity
-from ...data._lifecycle.registration import Acquisitions
-from ...data._rna import conditions
-from ...data._rna.descriptors import Descriptor
-from ...data._rna.paths import rna_definition, rooted, Struct
+from ...data.ids.evaluation import evaluated_depsgraph
+from ...data.ids.ids import embedded_tree
+from ...data.lifecycle.identity import Identity
+from ...data.lifecycle.registration import Acquisitions
+from ...data.rna import conditions
+from ...data.rna.descriptors import Descriptor
+from ...data.rna.paths import rna_definition, rooted, Struct
 from ...nodes._trees import nested
 from ...ui._layout.rows import OperatorButton
 from ...ui._layout.sections import Section

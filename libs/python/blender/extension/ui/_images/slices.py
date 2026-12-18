@@ -17,11 +17,11 @@ from numpy.typing import NDArray
 
 from rasm.records import accumulated, Fault, Outcome, Reason
 
-from ...commands._modal import Modal, Travel
+from ...commands.modal import Modal, Travel
 from ...commands.operators import Answer, Body, Call, Done, Empty, Operator, Unchanged
-from ...data._lifecycle.identity import Identity, Key
-from ...data._lifecycle.registration import Acquisitions, Tier
-from ...data._lifecycle.reports import Refusal
+from ...data.lifecycle.identity import Identity, Key
+from ...data.lifecycle.registration import Acquisitions, Tier
+from ...errors import HostReason
 from .._drawing.canvas import Align, Canvas, FontStyle, Rect
 from .._drawing.handlers import Drawing, DrawingPart, Overlay, Refresh, refreshing
 from .._resources.previews import uploaded
@@ -344,7 +344,7 @@ class SliceView[K: Hashable](msgspec.Struct, frozen=True, kw_only=True, dict=Tru
                     case None, _:
                         return Error(Fault.of(Reason.ABSENT, "Comparison", member="window and area"))
                     case _, _Session():
-                        return Error(Fault.of(Refusal.TAKEN, "Comparison", member="Image Editor region"))
+                        return Error(Fault.of(HostReason.TAKEN, "Comparison", member="Image Editor region"))
                     case target, None:
                         session = _Session[K](at, context, target)
                         match self.read(identity, context).bind(session.loaded):

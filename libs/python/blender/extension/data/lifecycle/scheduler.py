@@ -5,9 +5,9 @@ from contextlib import AbstractContextManager, contextmanager, ExitStack
 from dataclasses import dataclass, field
 import functools
 from threading import Event, RLock
-from time import monotonic
+from time import monotonic, sleep
 from types import MappingProxyType
-from typing import Final, override, Protocol, Self, TYPE_CHECKING
+from typing import Final, override, Protocol, Self
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, Some
@@ -17,9 +17,6 @@ from rasm.records import Fault, Faults, Outcome
 
 from ...errors import HostReason
 from ..rna.paths import root_in
-
-if TYPE_CHECKING:
-    from bpy.stub_internal import rna_enums
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -35,9 +32,6 @@ class WorkStep(Protocol):
 
 _DEFAULT_MIN_INTERVAL: Final = 1.0 / 60.0
 _DEFAULT_BACKOFF: Final = 0.05
-_DEFAULT_BACKGROUND_STEPS: Final = 256
-_DEFAULT_BACKGROUND_SECONDS: Final = 30.0
-_BLOCKING_JOBS: Final[tuple["rna_enums.WmJobTypeItems", ...]] = ("RENDER", "RENDER_PREVIEW")
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -91,8 +85,8 @@ class Scheduler(AbstractContextManager["Scheduler"]):
         *,
         min_interval: float = _DEFAULT_MIN_INTERVAL,
         backoff: float = _DEFAULT_BACKOFF,
-        max_background_steps: int = _DEFAULT_BACKGROUND_STEPS,
-        max_background_seconds: float = _DEFAULT_BACKGROUND_SECONDS,
+        max_background_steps: int = 256,
+        max_background_seconds: float = 30.0,
     ) -> None:
         """Initializes an empty request queue with configurable pacing and background bounds."""
         self._on_fault = on_fault
@@ -160,27 +154,26 @@ class Scheduler(AbstractContextManager["Scheduler"]):
     def _drained(self, request: WorkStep, /) -> Outcome[None]:
         """Drains a request synchronously in background mode, refusing with `HostReason.LOCKED` if blocked past step or wall-time bounds."""
         deadline = monotonic() + self._max_background_seconds
-        current: Option[WorkStep] = Some(request)
-        steps = 0
-        while True:
-            match current:
-                case Some(work):
-                    if steps >= self._max_background_steps or monotonic() >= deadline:
-                        fault = Fault.of(HostReason.LOCKED, work, f"background queue exceeded {steps} steps")
-                        self._on_fault(fault)
-                        return Error(fault)
-                    if _host_blocked():
-                        steps += 1
-                        continue
-                    steps += 1
+        def advanced(state: tuple[WorkStep, int]) -> Option[tuple[Outcome[None], Option[tuple[WorkStep, int]]]]:
+            work, steps = state
+            remaining = deadline - monotonic()
+            match (remaining <= 0.0 or steps >= self._max_background_steps, _host_blocked()):
+                case (True, _):
+                    return stopped(Fault.of(HostReason.LOCKED, work, f"background queue exceeded {steps} steps"))
+                case (False, True):
+                    sleep(min(self._backoff, remaining))
+                    return Some((Ok(None), Some((work, steps))))
+                case (False, False):
                     match work.advanced():
-                        case Ok(later):
-                            current = later
+                        case Ok(next_step):
+                            return Some((Ok(None), next_step.map(lambda held: (held, steps + 1))))
                         case Error(faults):
-                            self._on_fault(faults)
-                            return Error(faults)
-                case _:
-                    return Ok(None)
+                            return stopped(faults)
+
+        def stopped(faults: Faults) -> Option[tuple[Outcome[None], Option[tuple[WorkStep, int]]]]:
+            return Some((Error(faults), NOTHING))
+
+        return next((outcome for outcome in seq.unfold(lambda state: state.bind(advanced))(Some((request, 0))) if outcome.is_error()), Ok(None))
 
     @contextmanager
     def deferred[**P](self, write: Callable[P, Outcome[Option[str]]], /) -> Generator[Callable[P, None]]:
@@ -191,7 +184,12 @@ class Scheduler(AbstractContextManager["Scheduler"]):
         def called(*args: P.args, **kwargs: P.kwargs) -> None:
             """Queues the write while the scope is open."""
             if scope.is_set():
-                _ = self.waiting(_Write(applied=functools.partial(write, *args, **kwargs), scope=scope, call=(write, args, MappingProxyType(kwargs))))
+                result = self.waiting(_Write(applied=functools.partial(write, *args, **kwargs), scope=scope, call=(write, args, MappingProxyType(kwargs))))
+                match result:
+                    case Error(faults):
+                        self._on_fault(faults)
+                    case Ok():
+                        return
 
         with ExitStack() as stack:
             stack.callback(scope.clear)
@@ -204,7 +202,7 @@ class Scheduler(AbstractContextManager["Scheduler"]):
 def _host_blocked() -> bool:
     """Whether the window manager interface is locked or a blocking host job is active."""
     locked = root_in(bpy.types.WindowManager, bpy.context).map(lambda manager: manager.is_interface_locked).default_value(value=False)
-    return locked or any(bpy.app.is_job_running(job) for job in _BLOCKING_JOBS)
+    return locked or bpy.app.is_job_running("RENDER") or bpy.app.is_job_running("RENDER_PREVIEW")
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

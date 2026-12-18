@@ -15,8 +15,8 @@ import PyOpenColorIO
 
 from rasm.records import accumulated, Outcome
 
-from ...data._lifecycle.identity import Key
-from ...data._rna.descriptors import Descriptor
+from ...data.lifecycle.identity import Key
+from ...data.rna.descriptors import Descriptor
 from ...nodes import functions
 from ...nodes._desired import item_key, MenuItem, MenuItems
 from ...nodes._graphs import Expr, group_input, math, menu, mixed, Scalar, switched, Term, typed_mix, vector, xyz

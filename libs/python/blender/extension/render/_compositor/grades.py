@@ -19,10 +19,10 @@ from rasm.imaging.color.processors import converted, GRAY, processor
 from rasm.imaging.files.buffers import applied
 from rasm.records import content_hash, Fault, Outcome, Reason
 
-from ...data._ids.images import Tag
-from ...data._ids.ownership import Ownership, Saved
-from ...data._lifecycle.identity import Key
-from ...data._rna.descriptors import Value
+from ...data.ids.images import Tag
+from ...data.ids.ownership import Ownership, Saved
+from ...data.lifecycle.identity import Key
+from ...data.rna.descriptors import Value
 from ...nodes._content import Generated, Points
 from ...nodes._graphs import Expr, math, matrix, rgba, Scalar, switched, transformed, vector, where, xyz
 from ...nodes._interfaces import Socket
@@ -388,7 +388,7 @@ def tabled(key: Key, name: str, lattice: Lattice, plane: NDArray[numpy.float32],
     Returns:
         Tetrahedral table output, or the data role fault.
     """
-    match lattice.spacing:
+    match lattice.shaper:
         case Uniform(low=low, high=high):
             scale = max(abs(low), abs(high))
             encoded = vector("DIVIDE", vector("SUBTRACT", vector("DIVIDE", source, (scale,) * 3), (low / scale,) * 3), (high / scale - low / scale,) * 3)

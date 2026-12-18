@@ -6,7 +6,7 @@ import PyOpenColorIO
 from rasm.imaging.color.processors import DisplayView
 from rasm.records import combined, Outcome
 
-from ...data._rna.paths import rooted
+from ...data.rna.paths import rooted
 from .spaces import viewed
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

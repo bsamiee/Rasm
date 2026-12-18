@@ -21,7 +21,7 @@ from rasm.imaging.files.multilayer import Multilayer
 from rasm.records import accumulated, content_hash, Fault, Outcome, Reason
 from rasm.rendering.batch.queue import Job
 
-from ...data._lifecycle.identity import Identity
+from ...data.lifecycle.identity import Identity
 from ...scene.cameras import render_views
 from .._outputs.framing import Framing
 from .._view_layers.passes import used
@@ -104,7 +104,7 @@ class RawStore(msgspec.Struct, frozen=True, kw_only=True):
             folder = self.folder(scene)
 
             def reported(tiles: Mapping[str, tuple[Tile, ...]]) -> Mapping[str, tuple[Tile, ...]]:
-                self.identity.reports.logger.info("Temporal source captured", scene=scene.name, frame=frame, engine=scene.render.engine, seconds=perf_counter() - started)
+                self.identity.telemetry.logger.info("Temporal source captured", scene=scene.name, frame=frame, engine=scene.render.engine, seconds=perf_counter() - started)
                 return tiles
 
             def rendered(_: None) -> Outcome[Mapping[str, tuple[Tile, ...]]]:

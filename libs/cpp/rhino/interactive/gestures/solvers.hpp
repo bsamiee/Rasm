@@ -17,6 +17,7 @@
 #include <ranges>
 #include <span>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "rhino/interactive/gestures/constraints.hpp"
@@ -145,7 +146,11 @@ struct Planar_grid {
     double spacing;
 };
 
-using Snap_grid = std::variant<ON_Line, Planar_grid>;
+struct Snap_grid : std::variant<ON_Line, Planar_grid> {
+    using variant::variant;
+
+    auto snapped(const ON_3dPoint& point) const -> ON_3dPoint;
+};
 
 struct Drag {
     Settings settings;

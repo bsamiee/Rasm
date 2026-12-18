@@ -23,11 +23,12 @@ namespace rhino::events {
 
 class Close_registration {
 public:
-    explicit Close_registration(std::function<void(CRhinoDoc&)> callback) noexcept
-        : callback_{std::move(callback)} {}
+    Close_registration(std::function<void(CRhinoDoc&)> callback, std::optional<std::uint32_t> document) noexcept
+        : callback_{std::move(callback)}, document_{document} {}
 
     auto notify(CRhinoDoc& doc) const noexcept -> void {
-        const auto callback = active_.load(std::memory_order_acquire) ? std::optional{std::cref(callback_)} : std::nullopt;
+        const bool accepts = active_.load(std::memory_order_acquire) && (!document_ || *document_ == doc.RuntimeSerialNumber());
+        const auto callback = accepts ? std::optional{std::cref(callback_)} : std::nullopt;
         std::ranges::for_each(callback, [&doc](const auto& held) { values::contain(std::bind_front(held, std::ref(doc))); });
     }
 
@@ -35,6 +36,7 @@ public:
 
 private:
     std::function<void(CRhinoDoc&)> callback_;
+    std::optional<std::uint32_t> document_;
     std::atomic<bool> active_{true};
 };
 
@@ -117,9 +119,9 @@ public:
 
     auto OnCloseDocument(CRhinoDoc& doc) -> void override;
 
-    auto add_close(std::function<void(CRhinoDoc&)> callback) -> std::expected<std::shared_ptr<Close_registration>, values::Rhino_error> {
+    auto add_close(std::function<void(CRhinoDoc&)> callback, std::optional<std::uint32_t> document) -> std::expected<std::shared_ptr<Close_registration>, values::Rhino_error> {
         return ensure_attached().transform([&] {
-            auto registration = std::make_shared<Close_registration>(std::move(callback));
+            auto registration = std::make_shared<Close_registration>(std::move(callback), document);
             close_gate_.run([&] { close_entries_.push_back(registration); });
             values::contain([this] { Enable(true); });
             return registration;
@@ -155,7 +157,7 @@ auto Application_watcher::OnCloseDocument(CRhinoDoc& doc) -> void {
 namespace {
 
 auto application_singleton() -> std::shared_ptr<Application_watcher> {
-    [[clang::no_destroy]] static constinit values::Unfair_lock gate{};
+    [[clang::no_destroy]] static constinit const values::Unfair_lock gate{};
     [[clang::no_destroy]] static constinit std::weak_ptr<Application_watcher> current{};
     return gate.run([] {
         auto held = current.lock();
@@ -195,10 +197,10 @@ auto Close_listener::reset() noexcept -> void {
         const auto prune_now = [&app] noexcept { app.prune_watcher(); };
         const auto prune_later = [&held] noexcept {
             values::contain([kept = held] {
-                values::post([kept] mutable {
+                values::post([kept] {
                     const values::Protected_region retiring;
                     kept->prune_watcher();
-                    values::Protected_region::end(std::move(kept));
+                    values::Protected_region::end(kept);
                 });
             });
         };
@@ -211,10 +213,10 @@ auto Close_listener::reset() noexcept -> void {
 
 auto Watchers::application() -> std::shared_ptr<Sdk_watcher<CRhinoEventWatcher>> { return application_singleton(); }
 
-auto on_close_document(std::function<void(CRhinoDoc&)> callback) -> std::expected<Close_listener, values::Rhino_error> {
+auto on_close_document(std::function<void(CRhinoDoc&)> callback, std::optional<std::uint32_t> document) -> std::expected<Close_listener, values::Rhino_error> {
     return values::all(values::require_main_thread(), values::require(static_cast<bool>(callback), values::Rhino_error::invalid)).and_then([&] -> std::expected<Close_listener, values::Rhino_error> {
         auto watcher = application_singleton();
-        return watcher->add_close(std::move(callback)).transform([&](auto registration) { return Close_listener{std::move(watcher), std::move(registration)}; });
+        return watcher->add_close(std::move(callback), document).transform([&](auto registration) { return Close_listener{std::move(watcher), std::move(registration)}; });
     });
 }
 

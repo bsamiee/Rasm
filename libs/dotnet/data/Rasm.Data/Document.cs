@@ -136,6 +136,9 @@ public static class Document {
         Option<int> maxSchemaVersion = default, Option<int> minSchemaVersion = default)
         => ValidRange(minSchemaVersion, maxSchemaVersion).Map(_ => InterpretValid(stored, codec, maxSchemaVersion, minSchemaVersion));
 
+    public static Operation<Option<Stored<EncodedBytes>>> Get(string collection, string key)
+        => new(Replay.Idempotent, (target, _, _) => target.GetDocument(collection, key));
+
     public static Operation<Envelope<Stored<T>, Stored<EncodedBytes>>> Get<T>(string collection, string key, StoreCodec<T> codec,
         Option<int> maxSchemaVersion = default, Option<int> minSchemaVersion = default)
         => ValidRange(minSchemaVersion, maxSchemaVersion)
@@ -165,11 +168,13 @@ public static class Document {
 
     public static Operation<Seq<Stored<Unit>>> List(string collection, Option<Page> page = default) => Page.Listed(page, (target, stated) => target.ListDocuments(collection, stated));
 
+    public static Operation<Seq<Stored<EncodedBytes>>> ListValues(string collection, Option<Page> page = default)
+        => Page.Listed(page, (target, stated) => target.ListDocumentValues(collection, stated));
+
     public static Operation<Seq<DocumentEntry<T>>> ListValues<T>(string collection, StoreCodec<T> codec, Option<Page> page = default,
         Option<int> maxSchemaVersion = default, Option<int> minSchemaVersion = default)
-        => (Fault.Unless(page.Bind(static held => held.Limit).ForAll(static limit => limit >= 1), DataReason.Invalid, page),
-                ValidRange(minSchemaVersion, maxSchemaVersion))
-            .Apply((_, _) => page.IfNone(static () => new Page()))
+        => (page.IfNone(static () => new Page()).Validated(), ValidRange(minSchemaVersion, maxSchemaVersion))
+            .Apply(static (valid, _) => valid)
             .As()
             .Reading((target, stated) => target.ListDocumentValues(collection, stated)
                 .Then(rows => IO.pure(rows.Map(stored => InterpretValid(stored, codec, maxSchemaVersion, minSchemaVersion)).Strict())));
@@ -405,15 +410,21 @@ public static class Document {
 }
 
 public static class KeyValue {
+    public static Operation<Option<(EncodedBytes Value, Revision Revision)>> Get(string keyspace, string key)
+        => new(Replay.Idempotent, (target, _, _) => target.GetValue(keyspace, key));
+
     public static Operation<Option<(T Value, Revision Revision)>> Get<T>(string keyspace, string key, StoreCodec<T> codec)
-        => new(Replay.Idempotent, (target, _, _) => target.GetValue(keyspace, key).Then(found => IO.lift(found
+        => Get(keyspace, key).MapFin(found => found
             .Traverse(held => codec.Decode(held.Value).Map(value => (Value: value, held.Revision)))
-            .As())));
+            .As());
 
     public static Operation<Revision> Set<T>(string keyspace, string key, T value, StoreCodec<T> codec, Option<Precondition> when = default,
         Option<NodaTime.Duration> expiry = default) => Set(keyspace, key, () => codec.Encode(value), when, expiry);
 
-    internal static Operation<Revision> Set(string keyspace, string key, Func<Fin<EncodedBytes>> encode, Option<Precondition> when, Option<NodaTime.Duration> expiry)
+    public static Operation<Revision> Set(string keyspace, string key, EncodedBytes value, Option<Precondition> when = default, Option<NodaTime.Duration> expiry = default)
+        => Set(keyspace, key, () => value, when, expiry);
+
+    private static Operation<Revision> Set(string keyspace, string key, Func<Fin<EncodedBytes>> encode, Option<Precondition> when, Option<NodaTime.Duration> expiry)
         => Precondition.Change(
             when,
             () => Fault.Unless(expiry.ForAll(static span => span > NodaTime.Duration.Zero), DataReason.Invalid, (Key: key, Expiry: expiry)).Bind(_ => encode()),

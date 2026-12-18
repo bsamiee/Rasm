@@ -117,7 +117,10 @@ public sealed class ProcessEntryTests(Fixtures fixtures) {
         Func<ProcessContext, IO<int>> body = _ => invoked.SwapIO(static _ => true).Map(static _ => 0);
 
         Assert.Equal(1, ProcessEntry.Run(TimeProvider.System, body, new ProcessOptions { Name = Some("   "), CancelOnSignals = false }));
-        Assert.Equal(1, ProcessEntry.Run(TimeProvider.System, body, new ProcessOptions { CrashFlushBudget = -new ProcessOptions().CrashFlushBudget, CancelOnSignals = false }));
+        Assert.Equal(1, ProcessEntry.Run(TimeProvider.System, body, new ProcessOptions {
+            Telemetry = new() { CrashFlushBudget = -new TelemetryOptions().CrashFlushBudget },
+            CancelOnSignals = false,
+        }));
         Assert.False(invoked.Value);
     }
 

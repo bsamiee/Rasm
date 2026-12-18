@@ -18,11 +18,11 @@ import msgspec
 from rasm.records import accumulated, combined, Fault, Outcome, Reason
 
 from ...commands.operators import Command, idname, Operation, Placement, PopupKind, PopupTarget
-from ...data._lifecycle.identity import Identity, Key
-from ...data._lifecycle.registration import acquired_rows, Acquisitions, Classes, Tier
-from ...data._rna.conditions import Condition, polled, satisfied
-from ...data._rna.paths import rna_definition, Struct, subclass
-from ...data._rna.snapshots import Snapshot
+from ...data.lifecycle.identity import Identity, Key
+from ...data.lifecycle.registration import acquired_rows, Acquisitions, Classes, Tier
+from ...data.rna.conditions import Condition, polled, satisfied
+from ...data.rna.paths import rna_definition, Struct, subclass
+from ...data.rna.snapshots import Snapshot
 from .._layout.members import Member
 from .._layout.rows import ConditionalRow, Layout, layout_method, LayoutOwner, Opens, OperatorButton, Property, realized, RowContent, RowDraw
 from .._layout.values import Captured, Listing, Store
@@ -279,7 +279,7 @@ def _headed(heading: Option[RowDraw], draw: RowDraw, layout: bpy.types.UILayout,
 
 def _collapsed(identity: Identity, menu: str, layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
     """Draw the host's collapsible header menu."""
-    identity.reports.faulted(subclass(bpy.types.Menu, menu).map(lambda kind: kind.draw_collapsible(context, layout)))
+    identity.telemetry.faulted(subclass(bpy.types.Menu, menu).map(lambda kind: kind.draw_collapsible(context, layout)))
 
 
 def _radial_drawing(identity: Identity, slots: tuple[Option[_Slot], ...]) -> Outcome[RowDraw]:

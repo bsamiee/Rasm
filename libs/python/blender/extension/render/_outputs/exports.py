@@ -25,14 +25,14 @@ from rasm.records import Case, Fault, joined, Outcome, Reason
 
 from ...commands.invocations import Save
 from ...commands.operators import Call, Done, Operator
-from ...data._ids.images import read
-from ...data._lifecycle.identity import Identity, Key
-from ...data._lifecycle.registration import Acquisitions
-from ...data._lifecycle.reports import Refusal
-from ...data._rna.conditions import Job
-from ...data._rna.descriptors import converted_value, Descriptor, Value, written
-from ...data._rna.paths import rooted
-from ...data._rna.properties import case_choices, choices
+from ...data.ids.color import read
+from ...data.lifecycle.identity import Identity, Key
+from ...data.lifecycle.registration import Acquisitions
+from ...data.rna.conditions import Job
+from ...data.rna.descriptors import converted_value, Descriptor, Value, written
+from ...data.rna.paths import rooted
+from ...data.rna.properties import case_choices, choices
+from ...errors import HostReason
 from .._color.spaces import viewed
 from .results import CompletedRender, RENDER_ORIGINS, ResultKind
 
@@ -190,7 +190,7 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                             target, file.pixels[..., :3], interchange
                         ),
                         source.source(view=call.properties.selected_view).bind(
-                            lambda file: source.source_encoding.filter_with(option.is_some, lambda _: Fault.of(Refusal.REQUIRED, "color encoding for Linear Raw DNG")).bind(
+                            lambda file: source.source_encoding.filter_with(option.is_some, lambda _: Fault.of(HostReason.REQUIRED, "color encoding for Linear Raw DNG")).bind(
                                 lambda program: converted_image(source.config, PyOpenColorIO.ROLE_INTERCHANGE_SCENE, file, source=program)
                             )
                         ),
@@ -315,7 +315,7 @@ def proxied(image: bpy.types.Image, identity: Identity, downscale: Scaled | Long
         return (
             linear(file, width, height)
             .bind(lambda values: ImageFile(pixels=values, colorspace=file.colorspace, header=file.header).written(target, Storage(depth=depth), {}, config))
-            .bind(lambda _: catch(image.__setitem__, exception=TypeError)(key, str(source)).map_error(partial(Fault.of, Refusal.REFUSED, image)))
+            .bind(lambda _: catch(image.__setitem__, exception=TypeError)(key, str(source)).map_error(partial(Fault.of, HostReason.REFUSED, image)))
             .bind(lambda _: written(image, ("filepath",), str(target)).map(lambda _: str(target)))
         )
 
@@ -332,7 +332,7 @@ def restored(image: bpy.types.Image, identity: Identity) -> Outcome[None]:
     return (
         option
         .of_optional(try_downcast(str, image.get(key)))
-        .map(lambda source: written(image, ("filepath",), source).bind(lambda _: catch(image.pop, exception=KeyError)(key).map_error(partial(Fault.of, Refusal.REFUSED, image))).map(lambda _: None))
+        .map(lambda source: written(image, ("filepath",), source).bind(lambda _: catch(image.pop, exception=KeyError)(key).map_error(partial(Fault.of, HostReason.REFUSED, image))).map(lambda _: None))
         .default_value(Ok(None))
     )
 

@@ -177,7 +177,12 @@ internal sealed unsafe class WidgetPeer<TState>(
            from widget in Paintings.Mounted(shown, held.State.Theme, source.Session.Value)
            from shadows in StyleEnvironment.Rasters(widget.Styles(presence.StyleSheet), environment)
            let images = toHashSet(widget.Parts.Bind(static part => part.Primitives)
-               .Choose(static primitive => Optional((primitive as Primitive.Image)?.Of ?? (primitive as Primitive.Inset.Pixels)?.Picture))
+               .Choose(static primitive => primitive switch {
+                   Primitive.Image { Of: var raster } => Some(raster),
+                   Primitive.Inset.Pixels { Picture: var raster } => Some<DisplayImage>(raster),
+                   Primitive.Inset.Model { Annotations: var annotations } => annotations.Map<DisplayImage>(static raster => raster),
+                   _ => None,
+               })
                + shadows.Map(static shadow => shadow.Image))
            from handles in toSeq(images).Traverse(image => _images.Value.Find(image)
                    .Match(Some: static owned => IO.pure(owned.Value), None: () => Scopes.Replace(_images, image, image.Added).Scoped(Some(scope)))

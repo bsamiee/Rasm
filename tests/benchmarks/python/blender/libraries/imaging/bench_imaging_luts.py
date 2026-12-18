@@ -10,7 +10,7 @@ import PyOpenColorIO
 import pytest
 
 from rasm.imaging.color import processors
-from rasm.imaging.color.luts import cube_split, Lattice, LutFormat, LutOutput, Uniform
+from rasm.imaging.color.luts import cube_split, Lattice, LutFormat, LutOutput
 from rasm.imaging.color.processors import converted
 from rasm.testing import settled
 from rasm.testing.arrays import digest_array
@@ -36,7 +36,7 @@ def probes() -> NDArray[numpy.float32]:
 def test_lut_output_written(benchmark: BenchmarkFixture, tmp_path: Path, probes: NDArray[numpy.float32], edge: int) -> None:
     """Measures one graded transform baked into a cube file of each edge and committed atomically, the file applying the grade within interpolation error."""
     graded = PyOpenColorIO.GroupTransform([processors.matrix(numpy.diag([0.92, 1.04, 0.88])), PyOpenColorIO.ExponentTransform(value=[1.15, 1.15, 1.15, 1.0])])
-    output = LutOutput(format=next(row for row in LutFormat.bakeable() if row.extension == "cube"), lattice=Some(Lattice(size=edge, spacing=Uniform())))
+    output = LutOutput(format=next(row for row in LutFormat.bakeable() if row.extension == "cube"), lattice=Some(Lattice(size=edge)))
     path = tmp_path / "graded.cube"
     run: Callable[[], tuple[Path, ...]] = lambda: settled(output.written({path: graded}))
     assert benchmark(run) == (path,)
@@ -48,7 +48,7 @@ def test_lut_output_written(benchmark: BenchmarkFixture, tmp_path: Path, probes:
 @pytest.mark.parametrize("edge", _EDGES)
 def test_cube_split(benchmark: BenchmarkFixture, ocio_config: PyOpenColorIO.Config, probes: NDArray[numpy.float32], edge: int) -> None:
     """Measures a matrix-cube-matrix pipeline split into its prefix and a cube resampled with the suffix, which together apply the pipeline."""
-    lattice = Lattice(size=edge, spacing=Uniform())
+    lattice = Lattice(size=edge)
     full = PyOpenColorIO.GroupTransform([
         processors.matrix(numpy.diag([0.92, 1.04, 0.88])),
         lattice.transform(numpy.power(numpy.clip(settled(lattice.samples()), 0.0, 1.0), 1.15).astype(numpy.float32)),

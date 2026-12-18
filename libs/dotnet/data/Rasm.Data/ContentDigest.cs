@@ -111,117 +111,91 @@ public sealed class DigestStream(
     Option<long> expectedLength = default) : Stream {
     private readonly (Action<ReadOnlySpan<byte>> Append, Func<byte[]> Current, IDisposable Release) _hash = kind.Start();
 
+    private Phase _phase = Phase.Idle.Instance;
     private long _passed;
     private int _disposed;
-    private bool _readStarted;
-    private bool _writeStarted;
-    private bool _eof;
-    private bool _faulted;
-    private Option<ContentDigest> _completed;
 
-    public bool IsCompleted => _completed.IsSome;
-
-    public Option<ContentDigest> VerifiedDigest => _completed;
+    public Option<ContentDigest> VerifiedDigest => _phase is Phase.Verified { Digest: var verified } ? Some(verified) : None;
 
     public ContentDigest Digest
-        => _completed.Match(
-            Some: static verified => verified,
-            None: () => _faulted || Volatile.Read(ref _disposed) is not 0
-                ? throw Fault.Of(DataReason.Corrupt, (Kind: kind, Passed: _passed, Completed: false)).ToErrorException()
-                : ContentDigest.Hashed(kind, _hash.Current()));
+        => (_phase, Volatile.Read(ref _disposed)) switch {
+            (Phase.Verified { Digest: var verified }, _) => verified,
+            (Phase.Faulted { Cause: var cause }, _) => throw new InvalidOperationException("Digest verification failed", cause.ToException()),
+            (Phase.Idle or Phase.Reading or Phase.Drained or Phase.Writing, 0) => Current,
+            (Phase.Idle or Phase.Reading or Phase.Drained or Phase.Writing, not 0) => throw new ObjectDisposedException(nameof(DigestStream)),
+        };
 
-    public override bool CanRead => inner.CanRead;
+    public override bool CanRead => Volatile.Read(ref _disposed) is 0 && inner.CanRead;
 
     public override bool CanSeek => false;
 
-    public override bool CanWrite => inner.CanWrite;
+    public override bool CanWrite => Volatile.Read(ref _disposed) is 0 && _phase is not (Phase.Verified or Phase.Faulted) && inner.CanWrite;
 
     public override long Length => throw new NotSupportedException();
 
     public override long Position { get => _passed; set => throw new NotSupportedException(); }
 
+    private ContentDigest Current => ContentDigest.Hashed(kind, _hash.Current());
+
+    private Fault<DataReason> Incomplete
+        => Fault.Of(DataReason.Corrupt, (Kind: kind, Passed: _passed, Completed: false), inner: _phase is Phase.Faulted { Cause: var cause } ? cause : None);
+
     public Fin<ContentDigest> Complete() {
-        if (_completed.Case is ContentDigest verified)
-            return verified;
+        (Fin<ContentDigest> verdict, Phase next) = (_phase, Volatile.Read(ref _disposed)) switch {
+            (Phase.Verified verified, _) => (verified.Digest, verified),
+            (Phase.Faulted fault, _) => (Incomplete, fault),
+            (Phase.Idle or Phase.Reading or Phase.Drained or Phase.Writing, 0) => Verify(),
+            (Phase.Idle or Phase.Reading or Phase.Drained or Phase.Writing, not 0) => (Incomplete, _phase),
+        };
+        _phase = next;
+        return verdict;
 
-        if (_faulted || Volatile.Read(ref _disposed) is not 0)
-            return Fault.Of(DataReason.Corrupt, (Kind: kind, Passed: _passed, Completed: false));
-
-        if (limit.Exists(held => held < 0 || _passed > held)) {
-            _faulted = true;
-            return Fault.Of(DataReason.Invalid, (Limit: limit, Passed: _passed));
-        }
-
-        if (expectedLength.Exists(held => held < 0 || _passed != held)) {
-            _faulted = true;
-            return Fault.Of(DataReason.Corrupt, (ExpectedLength: expectedLength, Passed: _passed));
-        }
-
-        bool unverifiedRead = !_writeStarted && (!CanWrite || _readStarted) && !_eof && !limit.Exists(held => _passed == held);
-        if (unverifiedRead) {
-            _faulted = true;
-            return Fault.Of(DataReason.Corrupt, (Kind: kind, Passed: _passed, VerifiedEof: false));
-        }
-
-        ContentDigest actual = ContentDigest.Hashed(kind, _hash.Current());
-        if (expected.Exists(target => target != actual)) {
-            _faulted = true;
-            return Fault.Of(DataReason.Corrupt, (Expected: expected, Actual: actual));
-        }
-
-        _completed = Some(actual);
-        return actual;
+        (Fin<ContentDigest>, Phase) Verify()
+            => (from size in Fault.Unless(!limit.Exists(held => held < 0 || _passed > held), DataReason.Invalid, (Limit: limit, Passed: _passed))
+                from length in Fault.Unless(!expectedLength.Exists(held => held < 0 || _passed != held), DataReason.Corrupt, (ExpectedLength: expectedLength, Passed: _passed))
+                from ended in Fault.Unless(!_phase.Unverified(CanWrite) || limit.Exists(held => _passed == held), DataReason.Corrupt,
+                    (Kind: kind, Passed: _passed, VerifiedEof: false))
+                let actual = Current
+                from matched in Fault.Unless(!expected.Exists(target => target != actual), DataReason.Corrupt, (Expected: expected, Actual: actual))
+                select actual)
+            .Match<(Fin<ContentDigest>, Phase)>(Succ: static digest => (digest, new Phase.Verified(digest)), Fail: static error => (error, new Phase.Faulted(error)));
     }
 
     public IO<ContentDigest> Finish()
-        => (CanWrite && !_readStarted
-                ? IO.liftAsync(env => FlushAsync(env.Token).ToUnit())
-                : unitIO)
+        => IO.lift(() => _phase.Flushes(CanWrite))
+            .Bind(flushes => flushes ? IO.liftAsync(env => FlushAsync(env.Token).ToUnit()) : unitIO)
             .Bind(_ => IO.lift(Complete()));
 
     public override int Read(Span<byte> buffer) {
-        _readStarted = true;
-        int allowed = Window(buffer.Length);
-        if (allowed <= 0)
-            return Passed(0, buffer);
-
-        try {
-            return Passed(inner.Read(buffer[..allowed]), buffer);
-        } catch {
-            _faulted = true;
-            throw;
-        }
+        Opened();
+        _phase = _phase.Read;
+        return Passed(Window(buffer.Length) switch {
+            <= 0 => 0,
+            var allowed => Watched(static (stream, slice) => stream.Read(slice), buffer[..allowed]),
+        }, buffer);
     }
 
     public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
 
     public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) {
-        _readStarted = true;
-        int allowed = Window(buffer.Length);
-        if (allowed <= 0)
-            return Passed(0, buffer.Span);
-
-        try {
-            int count = await inner.ReadAsync(buffer[..allowed], cancellationToken).ConfigureAwait(false);
-            return Passed(count, buffer.Span);
-        } catch {
-            _faulted = true;
-            throw;
-        }
+        Opened();
+        cancellationToken.ThrowIfCancellationRequested();
+        _phase = _phase.Read;
+        return Passed(Window(buffer.Length) switch {
+            <= 0 => 0,
+            var allowed => await WatchedAsync(static (stream, slice, token) => stream.ReadAsync(slice, token), buffer[..allowed], cancellationToken).ConfigureAwait(false),
+        }, buffer.Span);
     }
 
     public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
 
     public override void Write(ReadOnlySpan<byte> buffer) {
         Admitted(buffer.Length);
-        _writeStarted = true;
-        try {
-            inner.Write(buffer);
-        } catch {
-            _faulted = true;
-            throw;
-        }
-
+        _phase = _phase.Wrote;
+        _ = Watched(static (stream, chunk) => {
+            stream.Write(chunk);
+            return unit;
+        }, buffer);
         _ = Appended(buffer);
     }
 
@@ -229,35 +203,30 @@ public sealed class DigestStream(
 
     public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default) {
         Admitted(buffer.Length);
-        _writeStarted = true;
-        try {
-            await inner.WriteAsync(buffer, cancellationToken).ConfigureAwait(false);
-        } catch {
-            _faulted = true;
-            throw;
-        }
-
+        _phase = _phase.Wrote;
+        _ = await WatchedAsync(static async (stream, chunk, token) => {
+            await stream.WriteAsync(chunk, token).ConfigureAwait(false);
+            return unit;
+        }, buffer, cancellationToken).ConfigureAwait(false);
         _ = Appended(buffer.Span);
     }
 
     public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) => WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
 
     public override void Flush() {
-        try {
-            inner.Flush();
-        } catch {
-            _faulted = true;
-            throw;
-        }
+        Opened();
+        _ = Watched(static (stream, _) => {
+            stream.Flush();
+            return unit;
+        }, unit);
     }
 
-    public override async Task FlushAsync(CancellationToken cancellationToken) {
-        try {
-            await inner.FlushAsync(cancellationToken).ConfigureAwait(false);
-        } catch {
-            _faulted = true;
-            throw;
-        }
+    public override Task FlushAsync(CancellationToken cancellationToken) {
+        Opened();
+        return WatchedAsync(static async (stream, _, token) => {
+            await stream.FlushAsync(token).ConfigureAwait(false);
+            return unit;
+        }, unit, cancellationToken).AsTask();
     }
 
     public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
@@ -276,20 +245,33 @@ public sealed class DigestStream(
         base.Dispose(disposing);
     }
 
-    private int Window(int requested) => limit.Map(held => held <= _passed ? 0 : (int)Math.Min(held - _passed, requested)).IfNone(requested);
-
-    private void Admitted(int count) {
-        if (limit.Exists(held => held < _passed || held - _passed < count))
-            throw Fault.Of(DataReason.Invalid, (Limit: limit, Passed: _passed, Count: count)).ToErrorException();
+    private void Opened() {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) is not 0, this);
+        _ = _phase is Phase.Faulted ? Incomplete.Throw<LanguageExt.Unit>() : unit;
     }
 
-    private int Passed(int count, ReadOnlySpan<byte> buffer) {
-        int read = count > 0 ? Appended(buffer[..count]) : count;
-        if (!buffer.IsEmpty && (read is 0 || limit.Exists(held => _passed == held))) {
-            _eof = true;
-            _ = Complete().ThrowIfFail();
-        }
+    private int Window(int requested)
+        => _phase is Phase.Verified ? 0 : limit.Map(held => held <= _passed ? 0 : (int)long.Min(held - _passed, requested)).IfNone(requested);
 
+    private void Admitted(int count) {
+        Opened();
+        _ = (_phase, limit.Exists(held => held < _passed || held - _passed < count)) switch {
+            (Phase.Verified, _) => throw new InvalidOperationException("Digest has already been verified"),
+            (Phase.Idle or Phase.Reading or Phase.Drained or Phase.Writing or Phase.Faulted, true)
+                => Fault.Of(DataReason.Invalid, (Limit: limit, Passed: _passed, Count: count)).Throw<LanguageExt.Unit>(),
+            (Phase.Idle or Phase.Reading or Phase.Drained or Phase.Writing or Phase.Faulted, false) => unit,
+        };
+    }
+
+    private int Passed(int count, ReadOnlySpan<byte> buffer)
+        => (count is 0 ? 0 : Appended(buffer[..count]), buffer.IsEmpty) switch {
+            (var read, false) when read is 0 || limit.Exists(held => _passed == held) => Ended(read),
+            (var read, _) => read,
+        };
+
+    private int Ended(int read) {
+        _phase = _phase.Ended;
+        _ = Complete().ThrowIfFail();
         return read;
     }
 
@@ -297,6 +279,78 @@ public sealed class DigestStream(
         _hash.Append(data);
         _passed += data.Length;
         return data.Length;
+    }
+
+    private TResult Watched<TBuffer, TResult>(Func<Stream, TBuffer, TResult> operation, TBuffer buffer) where TBuffer : allows ref struct {
+        try {
+            return operation(inner, buffer);
+        } catch (Exception cause) {
+            _phase = new Phase.Faulted(Error.New(cause));
+            throw;
+        }
+    }
+
+    private async ValueTask<TResult> WatchedAsync<TBuffer, TResult>(Func<Stream, TBuffer, CancellationToken, ValueTask<TResult>> operation, TBuffer buffer, CancellationToken token) {
+        try {
+            return await operation(inner, buffer, token).ConfigureAwait(false);
+        } catch (Exception cause) {
+            _phase = new Phase.Faulted(Error.New(cause));
+            throw;
+        }
+    }
+
+    private closed record Phase {
+        internal sealed record Idle : Phase {
+            internal static Idle Instance { get; } = new();
+        }
+
+        internal sealed record Reading : Phase {
+            internal static Reading Instance { get; } = new();
+        }
+
+        internal sealed record Drained : Phase {
+            internal static Drained Instance { get; } = new();
+        }
+
+        internal sealed record Writing : Phase {
+            internal static Writing Instance { get; } = new();
+        }
+
+        internal sealed record Verified(ContentDigest Digest) : Phase;
+
+        internal sealed record Faulted(Error Cause) : Phase;
+
+        internal Phase Read
+            => this switch {
+                Idle => Reading.Instance,
+                Reading or Drained or Writing or Verified or Faulted => this,
+            };
+
+        internal Phase Wrote
+            => this switch {
+                Idle or Reading => Writing.Instance,
+                Drained or Writing or Verified or Faulted => this,
+            };
+
+        internal Phase Ended
+            => this switch {
+                Idle or Reading => Drained.Instance,
+                Drained or Writing or Verified or Faulted => this,
+            };
+
+        internal bool Unverified(bool writable)
+            => this switch {
+                Reading => true,
+                Idle => !writable,
+                Drained or Writing or Verified or Faulted => false,
+            };
+
+        internal bool Flushes(bool writable)
+            => this switch {
+                Writing => true,
+                Idle => writable,
+                Reading or Drained or Verified or Faulted => false,
+            };
     }
 }
 

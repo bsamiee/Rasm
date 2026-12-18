@@ -16,21 +16,21 @@ import msgspec
 import numpy
 import PyOpenColorIO
 
-from rasm.imaging.color.luts import Lattice, LATTICE_SIZES, LutFormat, LutOutput, Spacing
+from rasm.imaging.color.luts import Lattice, LATTICE_SIZES, LutFormat, LutOutput, Shaper
 from rasm.imaging.color.processors import converted
 from rasm.imaging.files.images import ImageFile, read_file, Storage
 from rasm.records import accumulated, Fault, Outcome, paired, Reason
 
 from ...commands.invocations import Save
 from ...commands.operators import Call, called, Done, Operator
-from ...data._ids.ownership import Ownership, Saved
-from ...data._lifecycle.identity import Identity
-from ...data._lifecycle.registration import Acquisitions, Resource
-from ...data._rna.conditions import Count, Job
-from ...data._rna.descriptors import Descriptor, Value
-from ...data._rna.paths import rna, RnaPath
-from ...data._rna.properties import case_choices, choices
-from ...data._rna.snapshots import assigned, Snapshot
+from ...data.ids.ownership import Ownership, Saved
+from ...data.lifecycle.identity import Identity
+from ...data.lifecycle.registration import Acquisitions, Resource
+from ...data.rna.conditions import Count, Job
+from ...data.rna.descriptors import Descriptor, Value
+from ...data.rna.paths import rna, RnaPath
+from ...data.rna.properties import case_choices, choices
+from ...data.rna.snapshots import assigned, Snapshot
 from ...nodes._desired import member_paths
 from .._outputs.formats import OutputFormat
 from .._outputs.results import intermediate, INTERMEDIATES
@@ -46,7 +46,7 @@ class LatticeFields(bpy.types.PropertyGroup):
     """Lattice size and node spacing of bake and view install forms."""
 
     size: Annotated[int, bpy.props.IntProperty(name="Size", description="Nodes along each axis", min=LATTICE_SIZES.start, max=LATTICE_SIZES[-1], default=Lattice().size)]
-    spacing: Annotated[str, bpy.props.EnumProperty(name="Spacing", description="Encoding before table", items=case_choices(Spacing), default=type(Lattice().spacing).__name__)]
+    spacing: Annotated[str, bpy.props.EnumProperty(name="Shaper", description="Encoding before table", items=case_choices(Shaper), default=type(Lattice().shaper).__name__)]
 
 
 class Baking(LatticeFields):
@@ -166,7 +166,7 @@ _STAMPS: Final = Resource[dict[str, tuple[int, int]]](made=lambda _identity: nul
 
 def lattice_of(fields: LatticeFields) -> Lattice:
     """Returns the lattice the fields choose, each spacing at its defaults."""
-    return Lattice(size=fields.size, spacing=msgspec.convert({"kind": fields.spacing}, Spacing.__value__))
+    return Lattice(size=fields.size, shaper=msgspec.convert({"kind": fields.spacing}, Shaper.__value__))
 
 
 def output(properties: Baking) -> LutOutput:

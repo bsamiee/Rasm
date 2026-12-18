@@ -22,21 +22,21 @@ from rasm.records import accumulated, combined, Fault, Outcome, paired, Reason, 
 from rasm.rendering.lighting.solar import Daylight, Polar, Site, SolarDay, Study, SunPaths, SunPosition
 
 from ...commands.operators import Answer, Call, Done, Empty, Operator, Unchanged
-from ...data._ids.ownership import Mark, Ownership, released, retained, Saved
-from ...data._ids.store import Handle
-from ...data._lifecycle.identity import Identity
-from ...data._lifecycle.registration import Acquisitions, entered, Subscription, Tier
-from ...data._rna.animation import Animation, Keys
-from ...data._rna.descriptors import Descriptor, Value, written
-from ...data._rna.paths import id_path, Native, RnaPath, root_in, rooted
-from ...data._rna.properties import annotated, choices, nested, reconciling
-from ...data._rna.snapshots import Snapshot
-from ...settings._attachments import Attached, Attachment
+from ...data.ids.ids import Handle
+from ...data.ids.ownership import Mark, Ownership, released, retained, Saved
+from ...data.lifecycle.identity import Identity
+from ...data.lifecycle.registration import Acquisitions, entered, Subscription, Tier
+from ...data.rna.animation import Animation, Keys
+from ...data.rna.descriptors import Descriptor, Value, written
+from ...data.rna.paths import id_path, Native, RnaPath, root_in, rooted
+from ...data.rna.properties import annotated, choices, nested, reconciling
+from ...data.rna.snapshots import Snapshot
+from ...settings.attachments import Attached, Attachment
 from ...ui._layout.rows import ConditionalRow, OperatorButton, RowDraw
 from ...ui._layout.sections import Section
 from ...ui._layout.values import Store
-from .._objects import owned_object, shaped, VERTEX
 from .._worlds import followers, WorldEnvironment
+from ..objects import owned_object, shaped, VERTEX
 from .groups import Lobe
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -118,7 +118,7 @@ class _SolarCaption(ConditionalRow, frozen=True, kw_only=True):
             )
 
         def shown(attached: Attached[SunSetup], layout: bpy.types.UILayout, _holder: Native, context: bpy.types.Context) -> None:
-            seq.iter(lambda text: layout.label(text=text))(root_in(bpy.types.Scene, context).bind(identity.reports.reported(lambda scene: lines(attached.struct(scene)))).default_value(()))
+            seq.iter(lambda text: layout.label(text=text))(root_in(bpy.types.Scene, context).bind(identity.telemetry.reported(lambda scene: lines(attached.struct(scene)))).default_value(()))
 
         return _SceneSun.attachment.bound(identity).map(lambda attached: self.conditioned(partial(shown, attached)))
 
@@ -159,7 +159,7 @@ class _SceneSun(msgspec.Struct, frozen=True, kw_only=True):
         Yields:
             Declarations held until extension unregisters.
         """
-        with identity.reports.deferred(_SceneSun.resited) as resite:
+        with identity.scheduler.deferred(_SceneSun.resited) as resite:
 
             def stored() -> Outcome[None]:
                 def deferred(attached: Attached[SunSetup]) -> None:

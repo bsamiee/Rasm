@@ -1,10 +1,8 @@
 """Darkroom render queue from dispatch to written frames: the dispatch job preparing a ramped plane's queue, then the supervisor rendering every frame and delivering its temporal denoise companion, each round already a set of fresh Blender processes."""
 
-from collections import deque
 from contextlib import ExitStack
 from functools import partial
 from importlib import import_module
-from itertools import starmap
 import os
 from pathlib import Path
 import shutil
@@ -14,6 +12,7 @@ from types import ModuleType, SimpleNamespace
 
 import bpy
 from expression import NOTHING, Some
+from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -98,7 +97,7 @@ def test_queue_pipeline(
         color.default_value = (value, value, value, 1.0)
         assert color.keyframe_insert(data_path="default_value", frame=frame)
 
-    deque(starmap(keyframed, enumerate(ramp, start=1)), maxlen=0)
+    seq.iter(lambda frame: keyframed(*frame))(enumerate(ramp, start=1))
     darkroom.place(camera_scene, darkroom.catalog.exposure, values={darkroom.catalog.STOPS.key: _EXPOSURE})
     settings = settled(darkroom.temporal.temporal_denoise.settings.bound(darkroom.identity)).struct(camera_scene)
     settings.enabled, settings.value = True, 1.0
@@ -114,7 +113,7 @@ def test_queue_pipeline(
     supervision, jobs, records = (load(path) for path in (".rasm.rendering.batch.supervision", ".rasm.rendering.batch.queue", ".rasm.records"))
     domain, operator = darkroom.identity.name(bpy.types.Operator, queue.dispatching.key).split(".", 1)
     dispatch = getattr(getattr(bpy.ops, domain), operator)
-    render_log = darkroom.identity.reports.logs / f"{host.commands[supervision.RunCommand.RENDER]}.log"
+    render_log = darkroom.identity.telemetry.logs / f"{host.commands[supervision.RunCommand.RENDER]}.log"
     logged = catch(lambda: render_log.stat().st_size, exception=OSError)().default_value(0)
     expected = tuple(range(1, frames + 1))
     levels = numpy.asarray(ramp[1:-1], dtype=numpy.float32) * 2**_EXPOSURE

@@ -501,20 +501,29 @@ internal sealed record LookLibrary {
     private static IO<bool> WriteDocument(RhinoDoc doc, uint serial, string name, Option<Look.Stack> kept, Seq<LookChange> changes, Seq<TierLooks> files)
         => (from open in OpenDocument(doc)
             let local = changes.Filter(static change => At(change.Before, LookPlace.Document).IsSome || At(change.After, LookPlace.Document).IsSome).Strict()
-            from planned in local.IsEmpty ? IO.pure(Option<Seq<StoredLook>>.None) : Documented(doc).Bind(current => IO.lift(UpdatedDocument(current, local))).Map(Some)
-            from active in kept.Traverse(look => DarkroomSnapshot.Read(doc)
-                .Map(snapshot => look.Matches(snapshot.Stack) && snapshot.ActiveLook != Some(look.Id) ? Some(look.Id) : None)).As()
-            let selected = active.Bind(identity)
             from moved in IO.lift(local.Traverse(change => MoveToDocument(change, files)).As())
-            let records = planned.IsSome || selected.IsSome
-            from committed in records
-                ? Commits.Commit(doc, name, RenderSettingsSource.Edit(doc, Step.Write<RenderSettings>(settings =>
-                    SaveDocumentSettings(DictionaryOwner.Of(IO.pure(settings)), planned, selected))), redraw: Some<Redraw>(new Redraw.Silent()))
+            from save in local.IsEmpty ? Selection(doc, kept).Map(static selected => selected.IsSome) : IO.pure(true)
+            from committed in save
+                ? Commits.Commit(doc, name, RenderSettingsSource.Edit(doc, Step.Write<RenderSettings>(settings => {
+                    RenderSettingsSource source = new RenderSettingsSource.Detached(settings);
+                    DictionaryOwner dictionary = RenderSettingsSource.Dictionary(source);
+                    return from planned in Conversions.Present(!local.IsEmpty, source).Traverse(current =>
+                               Documented(current).Bind(prior => IO.lift(UpdatedDocument(prior, local)))).As()
+                           from selected in Selection(source, kept)
+                           from stored in planned.Traverse(rows => dictionary.Save(s_document, rows)).As()
+                           from active in selected.Traverse(id => dictionary.Save(DarkroomSnapshot.Active, Some(id))).As()
+                           select unit;
+                })), redraw: Some<Redraw>(new Redraw.Silent()))
                     .Map(static receipt => receipt.Recording is Recording.Own)
                 : IO.pure(!changes.IsEmpty)
             from tracked in when(!local.IsEmpty, s_moving.SwapIO(held => local.Zip(moved).Fold(held, (moves, pair) =>
                 Tracked(moves, serial, pair.First, pair.Second))).Map(unit)).As()
             select committed).OnMainThread;
+
+    private static IO<Option<Guid>> Selection(RenderSettingsSource source, Option<Look.Stack> kept)
+        => kept.Traverse(look => DarkroomSnapshot.Read(source)
+            .Map(snapshot => Conversions.Present(snapshot.ActiveLook != Some(look.Id) && look.Matches(snapshot.Stack), look.Id))).As()
+            .Map(static selected => selected.Flatten());
 
     private static Fin<Seq<StoredLook>> UpdatedDocument(Seq<Look> current, Seq<LookChange> changes)
         => from applicable in changes.Traverse(change => Fault.Unless(
@@ -529,10 +538,6 @@ internal sealed record LookLibrary {
     private static bool Equivalent(Option<Look> left, Option<Look> right)
         => left == right || left.Exists(first => right.Exists(second => StoredLook.From(first).ToOption()
             .Exists(held => StoredLook.From(second).ToOption().Exists(held.Matches))));
-
-    private static IO<Unit> SaveDocumentSettings(DictionaryOwner owner, Option<Seq<StoredLook>> looks, Option<Guid> selected)
-        => looks.Traverse(rows => owner.Save(s_document, rows)).As()
-            >> selected.Traverse(id => owner.Save(DarkroomSnapshot.Active, Some(id))).As().Map(unit);
 
     private static Fin<Option<PendingMove>> MoveToDocument(LookChange change, Seq<TierLooks> files)
         => (from target in At(change.After, LookPlace.Document)
@@ -661,8 +666,8 @@ internal sealed record LookLibrary {
         => notices.Iter(notice => RhinoApp.WriteLine(DarkroomWords.Write(culture, notice.Message, ("name", notice.Name), ("place", location))));
 
     private static IO<T> Serialized<T>(IO<T> work)
-        => IO.env.Bind(scope => (IO.liftVAsync(() => s_gate.Writer.WriteAsync(unit, scope.Token).ToUnit())
-            >> work.Bracket().Scoped(Some(scope)).Ensuring(IO.lift(static () => ignore(s_gate.Reader.TryRead(out _))))).Uninterrupted);
+        => IO.liftVAsync(static scope => s_gate.Writer.WriteAsync(unit, scope.Token).ToUnit())
+            .Using(_ => work, static _ => IO.lift(static () => ignore(s_gate.Reader.TryRead(out _))));
 
     // --- [WIRE_FORMAT]
 

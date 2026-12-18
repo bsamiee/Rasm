@@ -54,9 +54,9 @@ internal static class ArchGeometry {
     private static IO<Shapes<T>> Bays<T>(Conditions conditions, Arch arch, IO<Seq<T>> pieces) where T : GeometryBase
         => arch.Row is { Bays: 1, Rail.IsNone: true }
             ? pieces.Map(static stones => new Shapes<T>(stones))
-            : (from frames in IO.lift(arch.Frames)
+            : (from bays in IO.lift(arch.Bays)
                from stones in Scopes.Acquired(pieces)
-               from copies in new Arrayed(new FrameArray.Through(frames), arch.Span.Frame).Run(conditions, stones)
+               from copies in new Arrayed(new FrameArray.Through(bays.Map(static bay => bay.Span.Frame)), arch.Span.Frame).Run(conditions, stones)
                select copies).Bracket();
 
     private static IO<Seq<Curve>> Course(Conditions conditions, Arch arch, RingSection section, Curve intrados, double raised, Seq<int> stones) {
@@ -85,46 +85,42 @@ internal static class ArchGeometry {
     public static Seq<Seq<Complex>> Faces(Arch arch, RingSection section) => section.Faces + Legs(arch, section);
 
     private static Seq<Seq<Complex>> Legs(Arch arch, RingSection section) {
-        if (!(arch.Stilt > 0d))
-            return [];
+        return arch.Stilt > 0d ? Courses(-arch.Stilt / arch.Length) : [];
 
-        (double floor, Complex haunch) = (-arch.Stilt / arch.Length, section.Haunch);
-        double reach = double.Max(section.Ring.Foot, section.EdgeLengths(0).Outer);
-        int rows = int.CreateSaturating(double.Clamp(double.Round(-floor / reach, MidpointRounding.ToEven), 1d, ArchRing.MaximumStones));
-        double outerTop = double.Max(floor, haunch.Imaginary);
-        double outerX = section.JambAt(floor).Real;
-        double gap = double.Min(section.Ring.Joint / 2d, double.Min(-floor, outerTop - floor) / (3d * rows));
-        return from row in toSeq(Range(0, rows))
-                let from = row / (double)rows
-                let to = (row + 1d) / rows
-                let bottom = row is 0 ? 0d : gap
-                let innerFrom = double.Lerp(floor, 0d, from) + bottom
-                let outerFrom = double.Lerp(floor, outerTop, from) + bottom
-                let innerTo = double.Lerp(floor, 0d, to) - gap
-                let outerTo = double.Lerp(floor, outerTop, to) - gap
-                from side in Seq(1d, -1d)
-                let inner = Seq<Complex>(new(side * Strokes.Foot.Real, innerFrom), new(side * Strokes.Foot.Real, innerTo))
-                let outer = outerTo > outerFrom
-                    ? Seq<Complex>(new(side * outerX, outerTo), new(side * outerX, outerFrom))
-                    : Seq<Complex>(new(side * outerX, outerFrom))
-                let corners = inner + outer
-                select corners.Add(corners[0]);
+        Seq<Seq<Complex>> Courses(double floor) {
+            double reach = double.Max(section.Ring.Foot, section.EdgeLengths(0).Outer);
+            int rows = int.CreateSaturating(double.Clamp(double.Round(-floor / reach, MidpointRounding.ToEven), 1d, ArchRing.MaximumStones));
+            double toe = section.JambAt(floor).Real;
+            double outerTop = double.Max(floor, section.Haunch.Imaginary);
+            double gap = double.Min(section.Ring.Joint / 2d, double.Min(-floor, outerTop - floor) / (3d * rows));
+            return from row in toSeq(Range(0, rows))
+                   let from = row / (double)rows
+                   let to = (row + 1d) / rows
+                   let bottom = row is 0 ? 0d : gap
+                   let innerFrom = double.Lerp(floor, 0d, from) + bottom
+                   let outerFrom = double.Lerp(floor, outerTop, from) + bottom
+                   let innerTo = double.Lerp(floor, 0d, to) - gap
+                   let outerTo = double.Lerp(floor, outerTop, to) - gap
+                   from side in Seq(1d, -1d)
+                   let start = new Complex(side * Strokes.Foot.Real, innerFrom)
+                   let peak = Conversions.Present(outerTo > outerFrom, new Complex(side * toe, outerTo))
+                   select Seq(start, new Complex(side * Strokes.Foot.Real, innerTo)) + peak.ToSeq() + Seq(new Complex(side * toe, outerFrom), start);
+        }
     }
 
     // --- [EDGES]
 
     private static IO<Shapes<Curve>> Extrados(Conditions conditions, Arch arch, RingSection section, double raised, Option<(double From, double To)> span = default) {
         (Option<ArcChain> arcs, Func<double, Complex> at, double end, Seq<double> breaks) = section.Rim(raised);
+        (double start, double stop) = span.Map(range => (section.RimStation(range.From, raised), section.RimStation(range.To, raised))).IfNone((0d, end));
         return section.Aim.IsSome
-            ? new CurveFit.Polygonal().Run(conditions, [arch.At(at(0d)), arch.At(at(end))])
+            ? new CurveFit.Polygonal().Run(conditions, [arch.At(at(start)), arch.At(at(stop))])
             : arcs.Match(
-                Some: chain => new CurveForm.Arcs(chain) { Scale = arch.Length }.Run(conditions, arch.Facing),
-                None: () => {
-                    (double start, double stop) = span.Map(range => (section.RimStation(range.From, raised), section.RimStation(range.To, raised))).IfNone((0d, end));
-                    return new CurveForm.Function(along => arch.At(at(along)), new Interval(start, stop)) {
-                        Breaks = breaks.Filter(station => station > start && station < stop).Strict(),
-                    }.Run(conditions, Rhino.Geometry.Plane.WorldXY);
-                });
+                Some: chain => IO.lift(start is 0d && stop == end ? Fin.Succ(chain) : chain.SubChain(start / end, stop / end))
+                    .Bind(trimmed => new CurveForm.Arcs(trimmed) { Scale = arch.Length }.Run(conditions, arch.Facing)),
+                None: () => new CurveForm.Function(along => arch.At(at(along)), new Interval(start, stop)) {
+                    Breaks = breaks.Filter(station => station > start && station < stop).Strict(),
+                }.Run(conditions, Rhino.Geometry.Plane.WorldXY));
     }
 
     private static IO<Curve> Joined(Conditions conditions, IO<Shapes<Curve>> edge, Func<Curve, Seq<Line>> sides)
@@ -181,28 +177,15 @@ internal static class ArchGeometry {
         });
 
     private static IO<Shapes<Curve>> Roof(Conditions conditions, Arch arch, RingSection section)
-        => section.Middle.Filter(stone => section.Raised(stone) > 0d).Match(
-            Some: stone => (from plain in Scopes.Acquired(Extrados(conditions, arch, section, 0d)).Bind(static made => made.Only)
-                            let span = section.Stones[stone]
-                            let height = section.Raised(stone)
-                            from raised in Scopes.Acquired(Extrados(conditions, arch, section, height, Some(span))).Bind(static made => made.Only)
-                            from stations in IO.lift(() => (
-                                Parameter(conditions, plain, arch.At(section.Outer(span.From)), 0),
-                                Parameter(conditions, raised, arch.At(section.Outer(span.From, height)), 1),
-                                Parameter(conditions, raised, arch.At(section.Outer(span.To, height)), 2),
-                                Parameter(conditions, plain, arch.At(section.Outer(span.To)), 3))
-                                .Apply(static (first, second, third, fourth) => (first, second, third, fourth)).As())
-                            let pieces = Seq(
-                                (Curve: plain, From: plain.Domain.T0, To: stations.first),
-                                (Curve: raised, From: stations.second, To: stations.third),
-                                (Curve: plain, From: stations.fourth, To: plain.Domain.T1))
-                            from trimmed in Scopes.Acquired(Scopes.Transfer(pieces.Filter(static part => part.From < part.To)
-                                .Map(part => Calls.Of(() => part.Curve.Trim(part.From, part.To)))))
-                            from steps in Scopes.Acquired(Calls.Many<Curve>(() => trimmed.Zip(trimmed.Tail)
-                                .Map(pair => new Line(pair.First.PointAtEnd, pair.Second.PointAtStart))
-                                .Filter(line => line.Length > conditions.Tolerances.Absolute)
-                                .Map(static line => new LineCurve(line)), minimum: 0))
-                            from roof in new CurveCombination.Joined { PreserveDirection = true }.Run(conditions, trimmed + steps)
-                            select roof).Bracket(),
-            None: () => Extrados(conditions, arch, section, 0d));
+        => section.RoofParts switch {
+            [_] => Extrados(conditions, arch, section, 0d),
+            var parts => (from profiles in Scopes.Acquired(Scopes.Transfer(parts.Map(part =>
+                              Extrados(conditions, arch, section, part.Raised, Some((part.From, part.To))).Bind(static made => made.Only))))
+                          from steps in Scopes.Acquired(Calls.Many<Curve>(() => profiles.Zip(profiles.Tail)
+                              .Map(static pair => new Line(pair.First.PointAtEnd, pair.Second.PointAtStart))
+                              .Filter(line => line.Length > conditions.Tolerances.Absolute)
+                              .Map(static line => new LineCurve(line)), minimum: 0))
+                          from joined in new CurveCombination.Joined { PreserveDirection = true }.Run(conditions, profiles + steps)
+                          select joined).Bracket(),
+        };
 }

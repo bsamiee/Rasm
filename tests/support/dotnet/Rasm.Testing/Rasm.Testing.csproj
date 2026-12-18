@@ -17,7 +17,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Container Images">
-        <EmbeddedResource Include="../../typescript/testing/package.json" LogicalName="%(Filename)%(Extension)" />
+        <EmbeddedResource Include="../../typescript/testing/package.json" LogicalName="%(Filename)%(Extension)" WithCulture="false" />
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects">

@@ -105,24 +105,30 @@ public static class SqlTables {
     internal static IO<long> Insert<TSource, TRow>(DataConnection db, Func<IDataContext, IQueryable<TSource>> source, Expression<Func<TSource, TRow>> project) where TRow : class
         => Statement(typeof(TRow), token => source(db).TagQuery(nameof(Insert)).InsertAsync(db.GetTable<TRow>(), project, token)).Map(static count => (long)count);
 
-    public static Fin<Func<DataConnection, IO<long>>> Update<TRow>(MappingSchema mapping, Filter<TRow> where, Seq<FieldUpdate<TRow>> updates) where TRow : class
+    public static Fin<Func<DataConnection, IO<long>>> Update<TRow>(MappingSchema mapping, Filter<TRow> where, Seq<FieldUpdate<TRow>> updates,
+        Func<IQueryable<TRow>, IO<long>, IO<long>>? count = null) where TRow : class
         => (where.Predicate(mapping), updates.Traverse(update => update.Assignment(mapping)).As())
-            .Apply(static (predicate, assignments) => (Func<DataConnection, IO<long>>)(db => assignments.IsEmpty
+            .Apply((predicate, assignments) => (Func<DataConnection, IO<long>>)(db => assignments.IsEmpty
                 ? IO.pure(0L)
-                : Statement(
-                    typeof(TRow),
-                    token => assignments.Fold(db.GetTable<TRow>().TagQuery(nameof(Update)).Where(predicate).AsUpdatable(), static (updatable, assign) => assign(updatable))
-                        .UpdateAsync(token))
-                    .Map(static count => (long)count)))
+                : Run(db.GetTable<TRow>().TagQuery(nameof(Update)).Where(predicate),
+                    rows => Statement(
+                        typeof(TRow),
+                        token => assignments.Fold(rows.AsUpdatable(), static (updatable, assign) => assign(updatable)).UpdateAsync(token))
+                        .Map(static changed => (long)changed),
+                    count)))
             .As();
 
-    public static Fin<Func<DataConnection, IO<long>>> Delete<TRow>(MappingSchema mapping, Filter<TRow> where) where TRow : class
+    public static Fin<Func<DataConnection, IO<long>>> Delete<TRow>(MappingSchema mapping, Filter<TRow> where,
+        Func<IQueryable<TRow>, IO<long>, IO<long>>? count = null) where TRow : class
         => where
             .Predicate(mapping)
-            .Map(static predicate => (Func<DataConnection, IO<long>>)(db => Statement(
-                typeof(TRow),
-                token => db.GetTable<TRow>().TagQuery(nameof(Delete)).Where(predicate).DeleteAsync(token))
-                .Map(static count => (long)count)));
+            .Map(predicate => (Func<DataConnection, IO<long>>)(db => Delete(db.GetTable<TRow>().TagQuery(nameof(Delete)).Where(predicate), count)));
+
+    public static IO<long> Delete<TRow>(IQueryable<TRow> rows, Func<IQueryable<TRow>, IO<long>, IO<long>>? count = null) where TRow : class
+        => Run(rows, selected => Statement(typeof(TRow), token => selected.DeleteAsync(token)).Map(static changed => (long)changed), count);
+
+    private static IO<long> Run<TRow>(IQueryable<TRow> rows, Func<IQueryable<TRow>, IO<long>> change, Func<IQueryable<TRow>, IO<long>, IO<long>>? count)
+        => count is { } counted ? counted(rows, change(rows)) : change(rows);
 
     internal static Fin<Func<DataConnection, IO<long>>> Write<TRow>(MappingSchema mapping, WriteMode mode, Seq<TRow> rows, SqlProviderFlags provider) where TRow : class {
         Seq<ColumnDescriptor> keys = mapping.GetEntityDescriptor(typeof(TRow)).PrimaryKey;
@@ -176,17 +182,18 @@ public static class SqlTables {
     internal static Seq<TRow> Keyed<TRow>(Seq<ColumnDescriptor> keys, Seq<TRow> rows) where TRow : class
         => toSeq(rows
             .Rev()
-            .DistinctBy(row => keys
-                .Map(key => key.GetProviderValue(row) switch {
-                    byte[] bytes => toSeq(bytes),
-                    ImmutableArray<byte> bytes => bytes.IsDefault ? Seq<byte>() : toSeq(bytes),
-                    ReadOnlyMemory<byte> memory => toSeq(memory.ToArray()),
-                    Memory<byte> memory => toSeq(memory.ToArray()),
-                    var value => value,
-                })
-                .Strict())
+            .DistinctBy(row => Key(keys, row))
             .Reverse())
             .Strict();
+
+    public static Seq<object?> Key<TRow>(Seq<ColumnDescriptor> keys, TRow row) where TRow : class
+        => keys.Map(key => key.GetProviderValue(row) switch {
+            byte[] bytes => toSeq(bytes),
+            ImmutableArray<byte> bytes => bytes.IsDefault ? Seq<byte>() : toSeq(bytes),
+            ReadOnlyMemory<byte> memory => toSeq(memory.ToArray()),
+            Memory<byte> memory => toSeq(memory.ToArray()),
+            var value => value,
+        }).Strict();
 
     private static bool HasDbException(Exception thrown) => thrown is DbException || (thrown.InnerException is { } inner && HasDbException(inner));
 }

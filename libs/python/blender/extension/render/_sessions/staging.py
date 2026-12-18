@@ -27,13 +27,13 @@ from rasm.imaging.sampling.integration import Estimate, Precision
 from rasm.records import accumulated, content_hash, Fault, joined, Outcome, paired, reached, Reason, removed
 
 from ...commands.operators import called
-from ...data._ids.images import loaded, Tag
-from ...data._ids.ownership import Saved
-from ...data._ids.store import IdName
-from ...data._lifecycle.identity import Identity, Key
-from ...data._lifecycle.registration import Acquisitions, Declaration, Handler
-from ...data._rna.descriptors import Descriptor, Value, written
-from ...data._rna.snapshots import assigned, Snapshot
+from ...data.ids.ids import IdName
+from ...data.ids.images import loaded, Tag
+from ...data.ids.ownership import Saved
+from ...data.lifecycle.identity import Identity, Key
+from ...data.lifecycle.registration import Acquisitions, Declaration, SceneHandler
+from ...data.rna.descriptors import Descriptor, Value, written
+from ...data.rna.snapshots import assigned, Snapshot
 from ...nodes import functions
 from ...nodes._addressing import InterfaceKeys, owned, OwnedNodes
 from ...nodes._desired import INPUTS, member_paths
@@ -140,7 +140,7 @@ class _Job:
         seq.iter(rerouted)((live, child) for tree in copies.values() for live in tree.nodes if isinstance(live, bpy.types.CompositorNodeGroup) and (child := live.node_tree) is not None)
 
         def swapped(authored: _Authored, group: bpy.types.CompositorNodeTree) -> Outcome[None]:
-            scope.callback(self.identity.reports.reported(self.restored), (authored,))
+            scope.callback(self.identity.telemetry.reported(self.restored), (authored,))
             return msgspec.structs.replace(authored, group=group).assigned()
 
         return accumulated(_Authored.of(entry).bind(lambda authored: swapped(authored, copies[tree])) for entry, tree in entries).map(lambda _: copies)
@@ -413,7 +413,7 @@ class _Job:
                 case OpenImageIO.ImageBuf() as image:
                     return image, rasters, {}
                 case Estimate(value=OpenImageIO.ImageBuf() as image, standard_error=error):
-                    self.identity.reports.logger.debug("Staged estimate", entry=entry.name, view=name, standard_error=float(numpy.max(error, initial=0.0)))
+                    self.identity.telemetry.logger.debug("Staged estimate", entry=entry.name, view=name, standard_error=float(numpy.max(error, initial=0.0)))
                     return image, rasters, {}
                 case (Raster() as data, Raster() as camera):
                     return None, (data, camera), {}
@@ -634,10 +634,10 @@ class _Job:
                 scene.frame_set(frames[0], subframe=sample)
                 return native(self.identity, scene, call)
 
-            return self.scope.enter_context(Handler(handlers=bpy.app.handlers.frame_change_pre, body=self.selected).held(self.identity)).bind(framed)
+            return self.scope.enter_context(SceneHandler(handlers=bpy.app.handlers.frame_change_pre, body=self.selected).held(self.identity)).bind(framed)
 
         def prepared(authored: tuple[_Authored, ...]) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
-            self.scope.callback(self.identity.reports.reported(self.restored), authored)
+            self.scope.callback(self.identity.telemetry.reported(self.restored), authored)
             with Engine.replayed(self.identity, "staged_render", lambda source, layer: self.replay.get((scene.frame_current, source.session_uid, layer.name), ())) as engine:
                 return engine.bind(
                     lambda name: reduce(lambda done, frame: done.bind(lambda _: self.frame(frame, sample, name, authored, staged, call)), frames, Ok(None)).bind(
@@ -648,7 +648,7 @@ class _Job:
         with self.scope:
             seq.iter(partial(_executing, self.scope, self.identity))(self.sources)
             self.scope.callback(restore_frame, scene, at, subframe, camera)
-            self.scope.callback(self.identity.reports.reported(self.removed))
+            self.scope.callback(self.identity.telemetry.reported(self.removed))
             return original.bind(prepared)
 
 

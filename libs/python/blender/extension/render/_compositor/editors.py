@@ -20,15 +20,15 @@ from rasm.records import accumulated, amended, Fault, Outcome, Reason
 
 from ...commands.invocations import Open, Popup
 from ...commands.operators import Answer, Call, Command, Done, Operator, Placement, Unchanged
-from ...data._lifecycle.identity import Identity, Key
-from ...data._lifecycle.registration import Acquisitions, Declaration
-from ...data._rna.descriptors import Descriptor, Value
-from ...data._rna.paths import root_in, rooted, Struct
-from ...data._rna.properties import Callbacks, choices, EnumItem, rebound
+from ...data.lifecycle.identity import Identity, Key
+from ...data.lifecycle.registration import Acquisitions, Declaration
+from ...data.rna.descriptors import Descriptor, Value
+from ...data.rna.paths import root_in, rooted, Struct
+from ...data.rna.properties import Callbacks, choices, EnumItem, rebound
 from ...nodes._addressing import owned
 from ...nodes._desired import Content, item_key, MenuItem
 from ...nodes._interfaces import Interface, InterfacePanel
-from ...settings._attachments import Attachment
+from ...settings.attachments import Attachment
 from ...ui._elements.panels import Beside, Panel
 from ...ui._layout.members import Member
 from ...ui._layout.rows import even, FUNCTIONS, gridded, Keywords, Label, Layout, operator_button, Property, realized, RowContent, RowDraw
@@ -306,7 +306,7 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         Flag draws as a checkbox under its name in the value cell, any other field under its name in the label cell, labelled by its current value: a choice's or case's label, a number, a file's name, or the text.
         """
         held = option.of_optional(try_downcast(bpy.types.SceneCompositorEffect, holder)).filter(lambda _: bool(msgspec.structs.fields(row.record)))
-        edits = tuple((entry, edit) for entry in held.to_list() for found in identity.reports.settled(row.read(identity, entry)).to_list() for edit in self.edited(row.interface, found.record))
+        edits = tuple((entry, edit) for entry in held.to_list() for found in identity.telemetry.settled(row.read(identity, entry)).to_list() for edit in self.edited(row.interface, found.record))
 
         def drawn(edit: tuple[tuple[bpy.types.SceneCompositorEffect, tuple[Key, tuple[str, ...], Operator[FieldEdit], Keywords, Mapping[str, float | str]]], tuple[str, ...]]) -> None:
             (entry, (key, names, command, keywords, seeded)), prior = edit
@@ -319,7 +319,7 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             values = gridded("" if toggled else bpy.path.display_name(names[-1]), layout)
             values.alignment = "LEFT" if toggled else "EXPAND"
             placement = Placement(command, {"name": entry.name, "kind": row.kind, "field": key, **seeded})
-            identity.reports.faulted(operator_button(values, identity, placement, {**keywords, "translate": False}))
+            identity.telemetry.faulted(operator_button(values, identity, placement, {**keywords, "translate": False}))
 
         previous = chain(((),), (edit[1][:-1] for _, edit in edits))
         seq.iter(drawn)(zip(edits, previous))
@@ -337,7 +337,7 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def commanded(self, identity: Identity, layout: bpy.types.UILayout, holder: Struct, _context: bpy.types.Context) -> None:
         """Draws the owned entry's header commands."""
-        identity.reports.faulted(
+        identity.telemetry.faulted(
             accumulated(
                 operator_button(layout, identity, Placement(command, {"name": entry.name}), keywords)
                 for entry in option.of_optional(try_downcast(bpy.types.SceneCompositorEffect, holder)).to_list()
@@ -355,7 +355,7 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                         parts[offered.kind](layout, entry, context)
                         node_editors(layout, owned(group, identity).values())
                     case _:
-                        identity.reports.faulted(accumulated(pinned.checked(context, entry) for pinned in self.rows.pinned if pinned.ownership.marked(identity, group).is_some()))
+                        identity.telemetry.faulted(accumulated(pinned.checked(context, entry) for pinned in self.rows.pinned if pinned.ownership.marked(identity, group).is_some()))
             case _:
                 pass
 

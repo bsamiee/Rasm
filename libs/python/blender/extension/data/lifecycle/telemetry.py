@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import subprocess
 from threading import RLock
-from typing import Final, override, Protocol, Self
+from typing import override, Protocol, Self
 
 import bpy
 from expression import NOTHING, Ok, Option, Some
@@ -19,6 +19,7 @@ from opentelemetry.exporter.otlp.proto.http import Compression, trace_exporter
 from opentelemetry.sdk.environment_variables import OTEL_SDK_DISABLED
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.semconv._incubating.attributes.process_attributes import PROCESS_EXIT_CODE
 from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
 from opentelemetry.trace import Status, StatusCode
 
@@ -56,10 +57,6 @@ class SpanCollector(Protocol):
 
 
 type _ConfigDigest = tuple[str, int, object, int, bool, Option[tuple[str | None, tuple[tuple[str, str], ...] | None, float | None, Compression | None]]]
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-_PROCESS_EXIT_CODE: Final = "process.exit.code"
 
 # --- [SERVICES] -------------------------------------------------------------------------
 
@@ -230,11 +227,7 @@ class Telemetry(AbstractContextManager["Telemetry"]):
         def log(fault: Fault, /) -> None:
             cause = fault.cause
             detail = (
-                {_PROCESS_EXIT_CODE: cause.returncode, "output": cause.output}
-                if isinstance(cause, subprocess.CalledProcessError)
-                else {"exc_info": cause}
-                if isinstance(cause, BaseException)
-                else {}
+                {PROCESS_EXIT_CODE: cause.returncode, "output": cause.output} if isinstance(cause, subprocess.CalledProcessError) else {"exc_info": cause} if isinstance(cause, BaseException) else {}
             )
             self.logger.error("Callback failed", report=report_level(fault), message=fault.message, **detail)
 
@@ -266,9 +259,7 @@ class Telemetry(AbstractContextManager["Telemetry"]):
 
 def _config_digest(settings: LogSettings, collector: Option[SpanCollector], /, *, online: bool) -> _ConfigDigest:
     """Computes a comparable digest over active log settings, online flag, and effective collector options."""
-    active = collector.filter(lambda _: online).map(
-        lambda target: (target.endpoint, None if target.headers is None else tuple(sorted(target.headers.items())), target.timeout, target.compression)
-    )
+    active = collector.filter(lambda _: online).map(lambda target: (target.endpoint, None if target.headers is None else tuple(sorted(target.headers.items())), target.timeout, target.compression))
     return (settings.level, settings.size, settings.age, settings.files, online, active)
 
 

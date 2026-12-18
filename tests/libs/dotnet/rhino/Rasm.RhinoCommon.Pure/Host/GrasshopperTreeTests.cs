@@ -1,6 +1,5 @@
 using System.IO.Compression;
 using System.Text;
-using System.Text.Json;
 using CsCheck;
 using Rasm.Data;
 using Rasm.RhinoCommon.Documents;
@@ -199,9 +198,6 @@ public sealed class GrasshopperTreeTests {
 
         MeshFace face = new(0, 1, 2, 3);
         Assert.Equal(face, ComputeJson.Deserialize<MeshFace>(ComputeJson.Serialize(face).ThrowIfFail()).ThrowIfFail());
-
-        JsonElement json = GrasshopperCodecs.Element.Decode("{\"a\":1}").ThrowIfFail();
-        Assert.Equal(1, json.GetProperty("a").GetInt32());
     }
 
     [Fact]
@@ -250,13 +246,13 @@ public sealed class GrasshopperTreeTests {
         GrasshopperArchive smallest = GrasshopperArchive.FromBytes(smallestDeflate).ThrowIfFail();
         GrasshopperArchive gzip = GrasshopperArchive.FromBytes(gzipped).ThrowIfFail();
 
-        Assert.Equal(semanticPayload, fastest.Inflate().ThrowIfFail().ToArray());
-        Assert.Equal(semanticPayload, gzip.Inflate().ThrowIfFail().ToArray());
-        Assert.Equal(fastest.InflatedDigest().ThrowIfFail(), smallest.InflatedDigest().ThrowIfFail());
-        Assert.Equal(fastest.InflatedDigest().ThrowIfFail(), gzip.InflatedDigest().ThrowIfFail());
+        Assert.Equal(semanticPayload, fastest.Inflate(semanticPayload.Length).ThrowIfFail().ToArray());
+        Assert.Equal(semanticPayload, gzip.Inflate(semanticPayload.Length).ThrowIfFail().ToArray());
+        Assert.Equal(fastest.InflatedDigest(semanticPayload.Length).ThrowIfFail(), smallest.InflatedDigest(semanticPayload.Length).ThrowIfFail());
+        Assert.Equal(fastest.InflatedDigest(semanticPayload.Length).ThrowIfFail(), gzip.InflatedDigest(semanticPayload.Length).ThrowIfFail());
 
-        _ = Expect.FailedReason(fastest.Inflate(maxBytes: Some(512)), RhinoReason.OutOfRange);
-        _ = Expect.FailedReason(fastest.Inflate(maxBytes: Some(0)), RhinoReason.OutOfRange);
+        _ = Expect.FailedReason(fastest.Inflate(semanticPayload.Length - 1), RhinoReason.OutOfRange);
+        _ = Expect.FailedReason(fastest.Inflate(0), RhinoReason.OutOfRange);
         _ = Expect.FailedReason(GrasshopperArchive.FromBase64("!!!not-base64!!!"), RhinoReason.Unreadable);
         _ = Expect.FailedReason(GrasshopperArchive.FromBytes([]), RhinoReason.Invalid);
     }

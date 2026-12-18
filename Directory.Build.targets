@@ -5,10 +5,6 @@
         <Configurations>$(Configurations);xcode-asan</Configurations> <!-- Nx passes the configuration by name to the CMake preset of the native library, so one name instruments the library and each project loading it -->
     </PropertyGroup>
 
-    <PropertyGroup Label="Test Access">
-        <TestAssemblyName>$(AssemblyName).Tests</TestAssemblyName>
-    </PropertyGroup>
-
     <PropertyGroup Label="Package Output">
         <PackageOutputPath>$([MSBuild]::NormalizeDirectory('$(ArtifactsPath)', 'package', '$(MSBuildProjectName)', '$(Version)'))</PackageOutputPath>
     </PropertyGroup>
@@ -58,10 +54,10 @@
         <Using Include="Rasm.Telemetry.Api" Condition="@(ProjectReference->AnyHaveMetadataValue('Filename', 'Rasm.Telemetry.Api'))" />
     </ItemGroup>
 
-    <ItemGroup Label="Test Access">
-        <InternalsVisibleTo Include="$(TestAssemblyName)" Condition="!$(AssemblyName.EndsWith('.Tests'))" />
+    <ItemGroup Label="Test Access" Condition="!$(AssemblyName.EndsWith('.Tests')) and !$(AssemblyName.EndsWith('.Benchmarks'))">
+        <InternalsVisibleTo Include="$(AssemblyName).Tests" />
         <InternalsVisibleTo Include="$(AssemblyName).Pure.Tests" Condition="Exists('$(MSBuildThisFileDirectory)tests/$([MSBuild]::MakeRelative($(MSBuildThisFileDirectory), $(MSBuildProjectDirectory))).Pure')" />
-        <InternalsVisibleTo Include="$(AssemblyName).Benchmarks" Condition="!$(AssemblyName.EndsWith('.Benchmarks'))" />
+        <InternalsVisibleTo Include="$(AssemblyName).Benchmarks" />
     </ItemGroup>
 
     <ItemGroup Label="Package Files" Condition="'$(IsPackable)' == 'true'">
@@ -99,7 +95,7 @@
     <ItemGroup Label="Platform References">
         <_DirectMacOSRef Include="@(PackageReference->WithMetadataValue('Identity', 'Microsoft.macOS.Ref.net10.0_26.0'))" />
         <_DirectMacOSRef Remove="@(_DirectMacOSRef->WithMetadataValue('AdditionalReference', 'true'))" />
-        <Reference Include="$(PkgMicrosoft_macOS_Ref_net10_0_26_0)/ref/$(_PlatformReferenceFramework)/Microsoft.macOS.dll" Private="false" Condition="'@(_DirectMacOSRef)' != ''" />
+        <Reference Include="$(PkgMicrosoft_macOS_Ref_net10_0_26_0)/ref/$(_PlatformReferenceFramework)/Microsoft.macOS.dll" Private="false" Condition="'@(_DirectMacOSRef)' != '' and '$(PkgMicrosoft_macOS_Ref_net10_0_26_0)' != ''" />
         <_DirectWindowsDesktopRef Include="@(PackageReference->WithMetadataValue('Identity', 'Microsoft.WindowsDesktop.App.Ref'))" />
         <_DirectWindowsDesktopRef Remove="@(_DirectWindowsDesktopRef->WithMetadataValue('AdditionalReference', 'true'))" />
         <WindowsDesktopReference Include="PresentationCore;PresentationFramework;System.Windows.Forms;WindowsBase" Exclude="@(Reference->'%(Filename)')" />
@@ -119,6 +115,8 @@
         <NativeAsset Include="@(NativeLibrary->HasMetadata('Port')->'$(NativeTreeRoot)xcode/vcpkg_installed/xcode/lib/lib%(Identity).dylib')" RuntimeIdentifier="osx-arm64" />
         <NativeAsset Include="@(NativeLibrary->HasMetadata('Port')->'$(NativeTreeRoot)xcode-asan/vcpkg_installed/xcode-asan/lib/lib%(Identity).dylib')" RuntimeIdentifier="osx-arm64" Preset="xcode-asan" />
         <NxImplicitDependency Include="@(NativeAsset->WithMetadataValue('RuntimeIdentifier', '$(_NativeRuntimeIdentifier)')->'%(NxImplicitDependency)')" />
+        <ProjectReferenceTargets Include="Build;Publish;GetNativeAssets" Targets="GetNativeAssets" SkipNonexistentTargets="true" />
+        <ProjectReferenceTargets Include="Build" Targets="GetSupportedPlatforms" OuterBuild="true" SkipNonexistentTargets="true" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
@@ -147,11 +145,11 @@
 
     <Target Name="GetSupportedPlatforms" Returns="@(SupportedPlatform)" />
 
-    <Target Name="RemoveUnsupportedProjectReferences" BeforeTargets="AssignProjectConfiguration">
+    <Target Name="RemoveUnsupportedProjectReferences" BeforeTargets="AssignProjectConfiguration" Condition="'@(ProjectReference->WithMetadataValue('ReferenceOutputAssembly', 'false')->WithoutMetadataValue('OutputItemType', 'Analyzer'))' != ''">
         <ItemGroup>
-            <_BuildOnlyReference Include="@(ProjectReference->WithMetadataValue('ReferenceOutputAssembly', 'false'))" />
+            <_BuildOnlyReference Include="@(ProjectReference->WithMetadataValue('ReferenceOutputAssembly', 'false')->WithoutMetadataValue('OutputItemType', 'Analyzer'))" />
         </ItemGroup>
-        <MSBuild Projects="@(_BuildOnlyReference)" Targets="GetSupportedPlatforms" BuildInParallel="$(BuildInParallel)" RemoveProperties="TargetFramework" SkipNonexistentTargets="true">
+        <MSBuild Projects="@(_BuildOnlyReference)" Targets="GetSupportedPlatforms" BuildInParallel="$(BuildInParallel)" RemoveProperties="TargetFramework;RuntimeIdentifier;Configuration" SkipNonexistentTargets="true">
             <Output TaskParameter="TargetOutputs" ItemName="_ReferencedPlatform" />
         </MSBuild>
         <ItemGroup>

@@ -10,8 +10,8 @@ import msgspec
 
 from rasm.records import accumulated, Case, combined, Fault, Outcome, Reason
 
-from ...data._lifecycle.identity import Key
-from ...data._rna.descriptors import Descriptor
+from ...data.lifecycle.identity import Key
+from ...data.rna.descriptors import Descriptor
 from ...nodes._desired import item_key
 from ...nodes._graphs import Expr, math, mixed
 from ...nodes._interfaces import Interface, InterfacePanel, Socket

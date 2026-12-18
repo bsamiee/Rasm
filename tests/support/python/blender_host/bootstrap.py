@@ -143,11 +143,7 @@ def _ui_pytest(args: list[str], /, *, measured: bool) -> Generator[float, None, 
         finally:
             del item.stash[resume]
             if (steps := timer.steps) is not None and inspect.getgeneratorstate(steps) == inspect.GEN_SUSPENDED:
-                match (sys.exception(), call):
-                    case (None, pytest.CallInfo(excinfo=pytest.ExceptionInfo() as error)):
-                        failure = error.value
-                    case (failure, _):
-                        pass
+                failure = sys.exception() or (call.excinfo.value if call is not None and call.excinfo is not None else None)
                 try:
                     close_call(item, timer, steps)
                 except BaseException as cleanup_failure:

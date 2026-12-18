@@ -76,7 +76,7 @@ auto successor_of(const List& live, const std::shared_ptr<const Rows>& rows) -> 
         states.resize(count);
         return states;
     };
-    const auto value_of = [&live, shaped = live.values.size() == rows->values.size(), edit = live.editing.lock(),
+    const auto value_of = [&live, edit = live.editing.lock(), shaped = live.values.size() == rows->values.size(),
                               keyframed = magic_enum::enum_flags_test(rows->presence, rhino_presence_flags_keyframed)](std::uint32_t component, double given) {
         const Value fresh{.current = given, .initial = given, .requested = given, .from = given};
         const bool writes = edit && edit->components.contains(component);
@@ -168,16 +168,16 @@ auto decode(const Scene& state, const rhino_display_list& spec, std::optional<co
 // --- [REDRAWS]
 
 auto redraw_hint(const Scene& state, const List& list, const CRhinoViewport& view) -> std::optional<unsigned int> {
-    auto hosts = hosts_of(state, list.handle) | std::views::values;
-    auto shown = hosts | std::views::filter([&](const auto& host) { return host->shows(view); });
+    const auto shows = [&view](const auto& host) { return host->shows(view); };
+    const auto overlaid = [](const auto& host) static { return host->overlaid(); };
     const auto reads_depth = [&](const rhino_part& part) {
         constexpr auto tested = rhino_style_flags_visible | rhino_style_flags_xray;
         return (list.rows->styles[part.style].flags & tested) != 0U && belongs_to(part, view.ViewportId());
     };
-    return std::ranges::empty(shown) ? std::nullopt
-         : std::ranges::all_of(shown, [](const auto& host) { return host->overlaid(); }) && !std::ranges::any_of(list.rows->parts, reads_depth)
-             ? std::optional<unsigned int>{CRhinoView::refresh_display_hint}
-         : std::optional<unsigned int>{CRhinoView::regenerate_display_hint};
+    return std::ranges::fold_left_first(hosts_of(state, list.handle) | std::views::values | std::views::filter(shows) | std::views::transform(overlaid), std::logical_and{})
+        .transform([&](bool all_overlays) {
+            return all_overlays && !std::ranges::any_of(list.rows->parts, reads_depth) ? CRhinoView::refresh_display_hint : CRhinoView::regenerate_display_hint;
+        });
 }
 
 auto redraw(const List& list) -> void {
@@ -188,9 +188,10 @@ auto redraw(const List& list) -> void {
     };
     const auto submitted = [&](CRhinoView& view) {
         const auto bound = [&] {
-            auto ports = list.evaluations | std::views::transform([](const Evaluation& evaluation) { return values::borrowed(CRhinoViewport::FromRuntimeSerialNumber(evaluation.viewport)); })
-                         | std::views::join | std::views::filter([&view](const CRhinoViewport& port) { return port.ParentView() == &view; });
-            auto targets = std::views::concat(std::array{&view.ActiveViewport(), &view.MainViewport()}, ports | std::views::transform([](CRhinoViewport& port) { return &port; }));
+            const auto viewport = [](const Evaluation& evaluation) static { return values::borrowed(CRhinoViewport::FromRuntimeSerialNumber(evaluation.viewport)); };
+            const auto belongs = [&view](const CRhinoViewport& port) { return port.ParentView() == &view; };
+            auto targets = std::views::concat(std::array{&view.ActiveViewport(), &view.MainViewport()},
+                list.evaluations | std::views::transform(viewport) | std::views::join | std::views::filter(belongs) | std::views::transform([](CRhinoViewport& port) { return &port; }));
             return std::ranges::fold_left(std::move(targets) | std::views::transform([&](const CRhinoViewport* port) { return redraw_hint(*state, list, *port); }) | std::views::join,
                 std::optional<unsigned int>{}, [](std::optional<unsigned int> prior, unsigned int next) {
                     return prior == CRhinoView::regenerate_display_hint ? prior : std::optional{next};

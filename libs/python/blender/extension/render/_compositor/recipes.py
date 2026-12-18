@@ -11,11 +11,11 @@ import msgspec
 
 from rasm.records import accumulated, combined, Fault, joined, Name, Outcome, paired
 
-from ...data._lifecycle.identity import Identity, Key
-from ...data._lifecycle.reports import Refusal
-from ...data._rna.descriptors import Descriptor
-from ...data._rna.paths import rna
-from ...data._rna.snapshots import Snapshot
+from ...data.lifecycle.identity import Identity, Key
+from ...data.rna.descriptors import Descriptor
+from ...data.rna.paths import rna
+from ...data.rna.snapshots import Snapshot
+from ...errors import HostReason
 from .effects import CompositorEffect, Entry
 from .entries import Enabled, relocated
 from .inputs import captured, hold, rebased, regrouped, restored
@@ -116,7 +116,7 @@ def applied(
         restores, prop = accumulated(map(rows.offering, retired)), Descriptor.of(bpy.types.SceneCompositorEffect, ("name",), bpy.types.StringProperty).prop
         names = accumulated(
             Descriptor.validated(prop, name).bind(
-                lambda _: Error(Fault.of(Refusal.TAKEN, name, member=scene.compositor_effects[name])) if name not in current and name in scene.compositor_effects else Ok(None)
+                lambda _: Error(Fault.of(HostReason.TAKEN, name, member=scene.compositor_effects[name])) if name not in current and name in scene.compositor_effects else Ok(None)
             )
             for name in requested
         )

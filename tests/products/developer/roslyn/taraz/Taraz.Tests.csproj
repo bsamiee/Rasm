@@ -47,8 +47,8 @@
         <PackageReference Include="Thinktecture.Runtime.Extensions" AdditionalReference="true" />
         <PackageReference Include="Thinktecture.Runtime.Extensions.SourceGenerator" PrivateAssets="all" ExcludeAssets="analyzers" GeneratePathProperty="true" />
         <PackageReference Include="UnitsNet" AdditionalReference="true" />
-        <Reference Include="$(PkgRiok_Mapperly)/analyzers/roslyn5.0/dotnet/cs/Riok.Mapperly.dll" />
-        <Reference Include="$(PkgThinktecture_Runtime_Extensions_SourceGenerator)/analyzers/dotnet/cs/Thinktecture.Runtime.Extensions.SourceGenerator.dll" />
+        <Reference Include="$(PkgRiok_Mapperly)/analyzers/roslyn5.0/dotnet/cs/Riok.Mapperly.dll" Condition="'$(PkgRiok_Mapperly)' != ''" />
+        <Reference Include="$(PkgThinktecture_Runtime_Extensions_SourceGenerator)/analyzers/dotnet/cs/Thinktecture.Runtime.Extensions.SourceGenerator.dll" Condition="'$(PkgThinktecture_Runtime_Extensions_SourceGenerator)' != ''" />
         <AdditionalAnalyzer Include="Microsoft.CodeAnalysis.NetAnalyzers" />
         <AdditionalAnalyzer Include="Microsoft.CodeAnalysis.CSharp.NetAnalyzers" />
     </ItemGroup>

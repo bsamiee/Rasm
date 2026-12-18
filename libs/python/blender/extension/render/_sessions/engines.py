@@ -19,11 +19,11 @@ from numpy.typing import NDArray
 from rasm.imaging.files.multilayer import Layer, Multilayer
 from rasm.records import accumulated, Fault, Outcome, Reason
 
-from ...data._lifecycle.identity import Identity, Key
-from ...data._lifecycle.registration import Acquisitions, entered, Tier
-from ...data._lifecycle.reports import rendered
-from ...data._rna.descriptors import Descriptor
-from ...data._rna.paths import Native, struct_at
+from ...data.lifecycle.identity import Identity, Key
+from ...data.lifecycle.registration import Acquisitions, entered, Tier
+from ...data.rna.descriptors import Descriptor
+from ...data.rna.paths import Native, struct_at
+from ...errors import rendered
 from .._outputs.framing import Framing, RenderRegion
 from .._outputs.results import COMBINED
 
@@ -171,14 +171,14 @@ class Engine(msgspec.Struct, frozen=True, kw_only=True):
 
         def view_update(engine: bpy.types.RenderEngine, context: bpy.types.Context, depsgraph: bpy.types.Depsgraph) -> None:
             """Runs viewport update, logging faults."""
-            seq.iter(lambda body: identity.reports.faulted(body(engine, context, depsgraph)))(self.view_update.to_list())
+            seq.iter(lambda body: identity.telemetry.faulted(body(engine, context, depsgraph)))(self.view_update.to_list())
 
         def view_draw(engine: bpy.types.RenderEngine, context: bpy.types.Context, depsgraph: bpy.types.Depsgraph) -> None:
             """Draws under scene display space shader, unbinding it after, logging faults."""
             with ExitStack() as scope:
                 engine.bind_display_space_shader(depsgraph.scene)
                 scope.callback(engine.unbind_display_space_shader)
-                seq.iter(lambda body: identity.reports.faulted(body(engine, context, depsgraph)))(self.view_draw.to_list())
+                seq.iter(lambda body: identity.telemetry.faulted(body(engine, context, depsgraph)))(self.view_draw.to_list())
 
         def bake(engine: bpy.types.RenderEngine, depsgraph: bpy.types.Depsgraph, target: bpy.types.Object, pass_type: "rna_enums.BakePassTypeItems", pass_filter: int, width: int, height: int) -> None:
             """Runs native bake body and reports its faults."""

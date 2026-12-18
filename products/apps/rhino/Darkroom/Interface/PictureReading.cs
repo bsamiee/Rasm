@@ -62,7 +62,8 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
     public Option<GradedFrame> Previous { get; init; }
     public Gamut Working { get; init; } = Gamut.StandardRgb;
     public Option<CameraView> LiveCamera { get; init; }
-    public Option<string> LiveCameraName { get; init; }
+    internal Option<(string Name, float Left, float Width)> LiveRegion { get; init; }
+    public Option<string> LiveCameraName => LiveRegion.Map(static region => region.Name).Filter(static name => !string.IsNullOrWhiteSpace(name));
     internal Option<ViewportStyleChoice> LiveStyle { get; init; }
     public Option<Guid> LiveViewport { get; init; }
     public Option<DocumentStamp> SceneStamp { get; init; }
@@ -240,13 +241,19 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             let result = picture.IfNone(static () => new PictureReading(None))
             from projection in IO.lift(() => (
                 Sheets: result.Frame.Map(graded => Sheeted(doc, graded.Camera.Sheet)).IfNone(HashMap<Key, Transform>()),
-                Name: active.Bind(current => Optional(doc.Views.ActiveView).Filter(viewport => viewport.ActiveViewportID == current.Viewport)
-                    .Bind(static viewport => Optional(viewport.ActiveViewport.Name)).Filter(static name => !string.IsNullOrWhiteSpace(name))))).OnMainThread
+                Region: from current in active
+                        from viewPort in Optional(doc.Views.ActiveView)
+                        where viewPort.ActiveViewportID == current.Viewport
+                        let local = viewPort.ActiveViewport
+                        let bounds = local.Bounds
+                        let width = (float)viewPort.MainViewport.Bounds.Width
+                        where width > 0f && bounds.Width > 0
+                        select (local.Name, local.Id == viewPort.MainViewport.Id ? 0f : bounds.Left / width, bounds.Width / width))).OnMainThread
             select result with {
                 Sheets = projection.Sheets,
                 Previous = previous,
                 LiveCamera = active.Map(static current => current.Camera),
-                LiveCameraName = projection.Name,
+                LiveRegion = projection.Region,
                 LiveStyle = liveStyle.Flatten(),
                 LiveViewport = active.Map(static current => current.Viewport),
                 SceneStamp = stamp,

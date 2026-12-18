@@ -18,18 +18,18 @@ from rasm.records import accumulated, combined, content_hash, Fault, joined, Out
 from ...commands import operators
 from ...commands.invocations import Popup
 from ...commands.operators import BoundBody, Call, called, Done, Operator, PopupKind, PopupTarget
-from ...data._ids.ownership import retained
-from ...data._lifecycle.identity import Identity
-from ...data._lifecycle.registration import Acquisitions, Declaration, Startup
-from ...data._lifecycle.reports import Refusal
-from ...data._rna.conditions import Scenes, Setting
-from ...data._rna.descriptors import Descriptor, written
-from ...data._rna.paths import rooted
-from ...data._rna.properties import enum_choices
-from ...data._rna.restoration import BeforeAfter
-from ...data._rna.snapshots import assigned, Snapshot, SNAPSHOT_DECODER
-from ...settings._attachments import Attached, Attachment, Recovery, RetentionSettings
-from ...settings._presets import Preset
+from ...data.ids.ownership import retained
+from ...data.lifecycle.identity import Identity
+from ...data.lifecycle.registration import Acquisitions, Declaration, Startup
+from ...data.rna.conditions import Scenes, Setting
+from ...data.rna.descriptors import Descriptor, written
+from ...data.rna.paths import rooted
+from ...data.rna.properties import enum_choices
+from ...data.rna.restoration import BeforeAfter
+from ...data.rna.snapshots import assigned, Snapshot, SNAPSHOT_DECODER
+from ...errors import HostReason
+from ...settings.attachments import Attached, Attachment, Recovery, RetentionSettings
+from ...settings.presets import Preset
 from ...ui._elements.menus import PresetMenu
 from ...ui._elements.panels import Preference
 from ...ui._layout.rows import Layout, Opens, OperatorButton
@@ -289,7 +289,7 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                         case TargetSlot.NEW:
                             return (
                                 catch(slots.new, exception=RuntimeError)(name=title)
-                                .map_error(partial(Fault.of, Refusal.REFUSED, f"{image!r}.render_slots.new"))
+                                .map_error(partial(Fault.of, HostReason.REFUSED, f"{image!r}.render_slots.new"))
                                 .bind(partial(added, image))
                                 .map(lambda _: NOTHING)
                             )
@@ -337,7 +337,7 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return outcome.or_else_with(lambda faults: paired(Error(faults), bound.restored(day, scene)).map(lambda _: Done()))
 
         def checked(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Outcome[Done]:
-            return bound.recovery.stored.read(scene).bind(lambda held: Error(Fault.of(Refusal.TAKEN, scene, member=bound.recovery.stored.name)) if held.is_some() else scene_render(scene, layer))
+            return bound.recovery.stored.read(scene).bind(lambda held: Error(Fault.of(HostReason.TAKEN, scene, member=bound.recovery.stored.name)) if held.is_some() else scene_render(scene, layer))
 
         def selected(scene: bpy.types.Scene) -> Outcome[Done]:
             def launched(layer: bpy.types.ViewLayer) -> Outcome[Done]:

@@ -19,7 +19,7 @@ import msgspec
 from opentelemetry.exporter.otlp.proto.http import Compression, trace_exporter
 from structlog.stdlib import LEVEL_TO_NAME
 
-from rasm.records import accumulated, Fault, joined, Outcome, paired, Reason, typed
+from rasm.records import accumulated, Fault, joined, merge, Outcome, paired, Reason, transfer, Tree, typed, Dated, History, label, Retention
 from rasm.telemetry import LogSettings
 
 from ..data.ids.ids import embedded_tree
@@ -27,12 +27,10 @@ from ..data.ids.ownership import Ownership, Saved
 from ..data.lifecycle.identity import Identity, Key
 from ..data.lifecycle.registration import Acquisitions, Startup, Tier, Timer, UnitHandler
 from ..data.rna.descriptors import custom_read, Descriptor, stored
-from ..data.rna.history import Dated, History, label, Retention
 from ..data.rna.paths import Native, RnaPath, rooted, Struct
 from ..data.rna.properties import annotated, Callbacks, Changed, choices, declaring, pointed
 from ..data.rna.restoration import BeforeAfter, native, NativeTree, NativeValue, persisted
 from ..data.rna.snapshots import Applied, Snapshot
-from ..data.rna.trees import merge, transfer, Tree
 from ..errors import HostReason
 
 if TYPE_CHECKING:

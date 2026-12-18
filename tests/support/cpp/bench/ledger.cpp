@@ -1,6 +1,5 @@
 #include "bench/ledger.h"
 
-#define XXH_INLINE_ALL
 #include <xxhash.h>
 
 #include <algorithm>
@@ -11,6 +10,7 @@
 #include <limits>
 #include <mutex>
 #include <optional>
+#include <ranges>
 #include <span>
 
 #include "bench/trace.hpp"
@@ -109,7 +109,7 @@ struct Site {
 
 class Sites final {
 public:
-    auto at(const std::array<const void*, bench_stack_depth>& stack) noexcept -> Site& {
+    auto at(const std::array<const void*, bench_stack_depth>& stack) noexcept [[clang::lifetimebound]] -> Site& {
         if (stack.front() == nullptr) {
             return unattributed_;
         }
@@ -149,7 +149,7 @@ public:
         const bool has_unattributed = unattributed_.count.load(std::memory_order_relaxed) != 0U;
         const auto required = attributed.size() + static_cast<std::size_t>(has_unattributed);
         if (output != nullptr && required != 0U && required <= capacity) {
-            const std::span records{output, required};
+            const auto records = std::views::counted(output, static_cast<std::ptrdiff_t>(required));
             std::ranges::transform(attributed, records.begin(), &Site::read);
             if (has_unattributed) {
                 records.back() = unattributed_.read();
@@ -260,8 +260,15 @@ auto bench::Allocation_event::contended() const noexcept -> void {
 
 extern "C" void bench_contended() noexcept { bench::Allocation_event{}.contended(); }
 
-#if defined(BENCH_COUNTING_VARIABLE) && (defined(__APPLE__) || defined(__linux__))
-extern "C" void bench_register_interposer(const void* marker) noexcept { bench::interposer_marker.store(marker, std::memory_order_release); }
+#if defined(BENCH_COUNTING_VARIABLE) && defined(__linux__)
+namespace {
+constinit std::atomic<const void*> interposer_marker{};
+static_assert(decltype(interposer_marker)::is_always_lock_free);
+}
+
+auto bench::interposer_address() noexcept -> const void* _Nullable { return interposer_marker.load(std::memory_order_acquire); }
+
+extern "C" void bench_register_interposer(const void* marker) noexcept { interposer_marker.store(marker, std::memory_order_release); }
 #endif
 
 // --- [READING] -------------------------------------------------------------------------

@@ -21,15 +21,15 @@ from rasm.records import combined, ContentHash, Deleted, diff, Edit, Fault, Inse
 
 from ...commands.invocations import Popup
 from ...commands.operators import Answer, answered, Call, called, Done, Empty, Operator
-from ...data._ids.images import loaded, Tag
-from ...data._ids.store import IdName
-from ...data._lifecycle.identity import Identity
-from ...data._lifecycle.registration import Acquisitions, Declaration
-from ...data._rna.descriptors import Value
-from ...data._rna.paths import rna, RnaPath, rooted
-from ...data._rna.properties import annotated, Callbacks, choices, enum_choices, EnumItem, IconedItem, offered
-from ...data._rna.snapshots import Snapshot
-from ...settings._attachments import Attachment
+from ...data.ids.ids import IdName
+from ...data.ids.images import loaded, Tag
+from ...data.lifecycle.identity import Identity
+from ...data.lifecycle.registration import Acquisitions, Declaration
+from ...data.rna.descriptors import Value
+from ...data.rna.paths import rna, RnaPath, rooted
+from ...data.rna.properties import annotated, Callbacks, choices, enum_choices, EnumItem, IconedItem, offered
+from ...data.rna.snapshots import Snapshot
+from ...settings.attachments import Attachment
 from ...ui._drawing.handlers import HandlerRefresh, Refresh
 from ...ui._images.compare import CompareView
 from ...ui._images.views import coverage, Masks, overlaid, revealed
@@ -112,7 +112,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return offered(
             tuple(
                 (identifier, name, description, previews.get(identifier).map(lambda preview: preview.icon_id).default_value(0), value)
-                for renders in identity.reports.reported(self.history.held)(identity).to_list()
+                for renders in identity.telemetry.reported(self.history.held)(identity).to_list()
                 for names in (renders.names,)
                 for identifier, name, description, _, value in choices(
                     (entry.value.hex(), f"{names[entry.value]}  {entry.moment.astimezone():%H:%M:%S}", renders.notes.get(entry.value.hex())) for entry in renders.history.past
@@ -123,7 +123,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def pick(self, identity: Identity, owner: Browsing) -> int:
         """Returns the gallery value of the stored render the browser draws as before frame, the first row's while none is stored."""
         rows = self.listed(identity, owner, None)
-        chosen = identity.reports.reported(self.history.held)(identity).bind(lambda renders: renders.before(owner.picked))
+        chosen = identity.telemetry.reported(self.history.held)(identity).bind(lambda renders: renders.before(owner.picked))
         return chosen.map(lambda key: next(row[4] for row in rows if row[0] == key.hex())).default_value(rows[0][4])
 
     def picking(self, identity: Identity, owner: Browsing, value: int) -> None:
@@ -193,13 +193,12 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             case Baseline.VIEW_LAYER:
                 formation = rooted(bpy.types.Scene, context).bind(partial(self.view, identity))
                 return joined(
-                    lambda source, encoding, formation, caption, projection: (
-                        converted_image(config, PyOpenColorIO.ROLE_SCENE_LINEAR, source, source=encoding)
+                    lambda source, formation, caption, projection: (
+                        converted_image(config, PyOpenColorIO.ROLE_SCENE_LINEAR, source[0], source=source[1])
                         .bind(lambda file: formation.form(config, rgba(file.pixels), file.colorspace))
                         .map(lambda plane: (plane, "Before effects", caption, projection))
                     ),
-                    shown[2].source(view=view),
-                    shown[2].source_encoding,
+                    paired(shown[2].source(view=view), shown[2].source_encoding),
                     formation,
                     self.caption(identity, context),
                     projection,

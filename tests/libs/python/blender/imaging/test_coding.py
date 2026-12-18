@@ -1,10 +1,10 @@
 """Integer coding, spatial diffusion, alpha association, and OpenImageIO buffer operations."""
 
-from collections import deque
 from fractions import Fraction
 import itertools
 import math
 
+from expression.collections import seq
 from hypothesis import given, strategies
 import numpy
 import OpenImageIO
@@ -69,7 +69,7 @@ def test_wavefront_diffusion_matches_sequential_floyd_steinberg(shape: tuple[int
         work[row + 1, col + 1] += err * (5.0 / 16.0)
         work[row + 1, col + 2] += err * (1.0 / 16.0)
 
-    deque(itertools.starmap(diffuse, itertools.product(range(height), range(width))), maxlen=0)
+    seq.iter(lambda pixel: diffuse(*pixel))(itertools.product(range(height), range(width)))
     actual = settled(depth.coded(plane, Coding.DIFFUSED))
     numpy.testing.assert_array_equal(actual, expected)
 

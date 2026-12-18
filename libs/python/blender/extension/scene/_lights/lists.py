@@ -11,19 +11,19 @@ import msgspec
 from rasm.records import accumulated, joined, Outcome, paired
 
 from ...commands.operators import Answer, answered, Call, Done, Empty, Operator, Unchanged
-from ...data._lifecycle.identity import Identity
-from ...data._lifecycle.registration import acquired_rows, Acquisitions
-from ...data._rna.conditions import chosen, Scenes, scope_choice, SCOPE_COLLECTION
-from ...data._rna.descriptors import Value
-from ...data._rna.paths import RnaPath, root_in, rooted
-from ...data._rna.snapshots import Applied, assigned, Snapshot
-from ...settings._attachments import Attached, Attachment
+from ...data.lifecycle.identity import Identity
+from ...data.lifecycle.registration import acquired_rows, Acquisitions
+from ...data.rna.conditions import chosen, Scenes, scope_choice, SCOPE_COLLECTION
+from ...data.rna.descriptors import Value
+from ...data.rna.paths import RnaPath, root_in, rooted
+from ...data.rna.snapshots import Applied, assigned, Snapshot
+from ...settings.attachments import Attached, Attachment
 from ...ui._elements.menus import Append
 from ...ui._layout.lists import ItemList
 from ...ui._layout.members import Member
 from ...ui._layout.rows import OperatorButton, Property
 from ...ui._layout.sections import Section
-from .._objects import active_object
+from ..objects import active_object
 from .emitters import emitters, emitting, picked, strengths, TEMPERATURE
 
 # --- [MODELS] ---------------------------------------------------------------------------

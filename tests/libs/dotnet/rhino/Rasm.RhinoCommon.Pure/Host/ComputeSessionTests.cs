@@ -3,10 +3,10 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO.Compression;
 using System.Net;
-using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Time.Testing;
+using ModelContextProtocol.Client;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
@@ -26,7 +26,7 @@ public sealed class ComputeSessionTests {
     // --- [IDENTITY_AND_TIMINGS]
 
     [Fact]
-    public void RequestMetadataEnforcesComputeLimitsAndIdentityMergesCorrelationAndCandidate() {
+    public void RequestMetadataEnforcesComputeLimitsAndIdentityMergesCorrelation() {
         _ = Expect.FailedReason(RequestMetadata.From([]), RhinoReason.OutOfRange);
         _ = Expect.FailedReason(
             RequestMetadata.From(toSeq(Enumerable.Range(0, RequestMetadata.MaxKeys + 1).Select(static i => ($"k{i}", (MetadataValue)i)))),
@@ -46,19 +46,13 @@ public sealed class ComputeSessionTests {
         ]).ThrowIfFail();
         Guid correlation = Guid.Parse("01960000-0000-7000-8000-000000000042");
         _ = Expect.FailedReason(RequestIdentity.From(Guid.Empty), RhinoReason.Invalid);
-        _ = Expect.FailedReason(RequestIdentity.From(correlation, candidate: Some("   ")), RhinoReason.Invalid);
         _ = Expect.FailedReason(RequestIdentity.From(correlation, timeout: Some(NodaTime.Duration.Zero)), RhinoReason.OutOfRange);
 
-        RequestIdentity identity = RequestIdentity.From(
-            correlation,
-            candidate: Some("cand-17"),
-            metadata: Some(baseMeta),
-            timeout: Some(NodaTime.Duration.FromSeconds(5))).ThrowIfFail();
-        RequestMetadata header = identity.HeaderMetadata().ThrowIfFail();
-        JsonElement parsed = JsonElement.Parse(header.HeaderValue);
+        RequestIdentity identity = RequestIdentity.From(correlation, metadata: Some(baseMeta), timeout: Some(NodaTime.Duration.FromSeconds(5))).ThrowIfFail();
+        RequestMetadata header = identity.Header.ThrowIfFail();
+        JsonElement parsed = JsonElement.Parse(header.Header);
 
-        Assert.Equal(correlation.ToString("D"), parsed.GetProperty("request_id").GetString());
-        Assert.Equal("cand-17", parsed.GetProperty("candidate").GetString());
+        Assert.Equal(correlation.ToString(), parsed.GetProperty(nameof(RequestIdentity.CorrelationId)).GetString());
         Assert.Equal("opt", parsed.GetProperty("stage").GetString());
         Assert.Equal(2L, parsed.GetProperty("attempt").GetInt64());
         Assert.Equal(0.75d, parsed.GetProperty("weight").GetDouble());
@@ -86,7 +80,7 @@ public sealed class ComputeSessionTests {
         using StubHandler handler = new(static (request, _) => {
             string path = request.RequestUri?.AbsolutePath ?? "";
             HttpResponseMessage response = path switch {
-                "/healthcheck" => TextResponse(HttpStatusCode.OK, "healthy", acceptEncodingGzip: true),
+                "/healthcheck" => Gzipping(TextResponse(HttpStatusCode.OK, "healthy")),
                 "/validate" => TextResponse(HttpStatusCode.Unauthorized, "bad key"),
                 "/activechildren" => TextResponse(HttpStatusCode.OK, "0"),
                 "/idlespan" => TextResponse(HttpStatusCode.OK, "3600"),
@@ -95,19 +89,17 @@ public sealed class ComputeSessionTests {
             return Task.FromResult(response);
         });
         using HttpClient client = new(handler, disposeHandler: false);
-        ComputeAddress address = ComputeAddress.Validated(s_endpoint, client: Some(client)).ThrowIfFail();
+        ComputeAddress address = ComputeAddress.From(s_endpoint).ThrowIfFail() with { Client = Some(client) };
 
         ComputeCapabilities caps = (await Expect.RunSafeAsync(
-            ComputeSession.Use(address, clock, static session => session.Probe(ComputeProbe.ProxyOnly)))).ThrowIfFail();
+            ComputeSession.Use(address, clock, static session => session.Probe(ComputeProbe.Proxy)))).ThrowIfFail();
 
         Assert.True(caps.Proxy.Healthy);
-        Assert.False(caps.Proxy.KeyValidated);
-        Assert.Equal(0, caps.Proxy.ActiveChildren);
+        Assert.False(caps.Proxy.KeyAccepted);
+        Assert.Equal(Some(0), caps.Proxy.ActiveChildren);
         Assert.Equal(Some(NodaTime.Duration.FromSeconds(3600d)), caps.Proxy.IdleSpan);
-        Assert.True(caps.Proxy.CompressionAdvertised);
+        Assert.True(caps.Proxy.AcceptsGzip);
         Assert.True(caps.Version.IsNone);
-        Assert.True(caps.Features.HasFlag(ComputeFeatures.ProxyHealth | ComputeFeatures.GzipCompression));
-        Assert.False(caps.Features.HasFlag(ComputeFeatures.KeyValidated));
         Assert.DoesNotContain(handler.Requests, static recorded => string.Equals(recorded.Path, "/version", StringComparison.Ordinal));
     }
 
@@ -117,7 +109,7 @@ public sealed class ComputeSessionTests {
         using StubHandler handler = new(static (request, _) => {
             string path = request.RequestUri?.AbsolutePath ?? "";
             HttpResponseMessage response = (request.Method.Method, path) switch {
-                ("GET", "/healthcheck") => TextResponse(HttpStatusCode.OK, "healthy", acceptEncodingGzip: true),
+                ("GET", "/healthcheck") => Gzipping(TextResponse(HttpStatusCode.OK, "healthy")),
                 ("GET", "/validate") => TextResponse(HttpStatusCode.OK, "valid"),
                 ("GET", "/activechildren") => TextResponse(HttpStatusCode.OK, "1"),
                 ("GET", "/idlespan") => TextResponse(HttpStatusCode.OK, "1800"),
@@ -132,28 +124,27 @@ public sealed class ComputeSessionTests {
             return Task.FromResult(response);
         });
         using HttpClient client = new(handler, disposeHandler: false);
-        ComputeAddress address = ComputeAddress.Validated(s_endpoint, apiKey: Some("secret-key"), client: Some(client)).ThrowIfFail();
+        ComputeAddress address = ComputeAddress.From(s_endpoint, apiKey: Some("secret-key")).ThrowIfFail() with { Client = Some(client) };
 
         ComputeCapabilities caps = (await Expect.RunSafeAsync(
             ComputeSession.Use(address, clock, static session => session.Probe(ComputeProbe.All)))).ThrowIfFail();
 
         Assert.Equal(new Version(9, 4, 26352, 2002), caps.Version.IfNone(() => throw new InvalidOperationException()).Rhino);
-        Assert.True(caps.Version.IfNone(() => throw new InvalidOperationException()).GitSha.IsNone);
-        Assert.Equal(Some(true), caps.McpEnabled);
-        Assert.True(caps.Features.HasFlag(ComputeFeatures.Mcp | ComputeFeatures.Geometry | ComputeFeatures.Grasshopper | ComputeFeatures.NativeGrasshopperArchive));
-        Assert.False(caps.Features.HasFlag(ComputeFeatures.Scripting));
+        Assert.True(caps.Version.IfNone(() => throw new InvalidOperationException()).Commit.IsNone);
+        Assert.Equal(Some(true), caps.Mcp);
+        Assert.False(caps.Scripting.Exists(static runtime => runtime.Supports(ScriptLanguage.Python3)));
         Assert.All(handler.Requests, static recorded => Assert.Equal(Some("secret-key"), recorded.ApiKey));
 
-        ComputeRequirements unmet = new() {
-            MinimumRhinoVersion = Some(new Version(10, 0)),
-            RequiredFeatures = ComputeFeatures.ProxyHealth | ComputeFeatures.Scripting,
-            RequiredLanguages = [ScriptLanguage.Python3],
-            RequiredRhinoPlugIns = ["MissingRhinoPlugIn"],
-            RequiredGrasshopperPlugIns = ["MissingGhPlugIn"],
-        };
+        Seq<ComputeRequirement> unmet = [
+            new ComputeRequirement.Healthy(),
+            new ComputeRequirement.RhinoRelease(new Version(10, 0), None),
+            new ComputeRequirement.Language(ScriptLanguage.Python3),
+            new ComputeRequirement.RhinoPlugIn("MissingRhinoPlugIn"),
+            new ComputeRequirement.GrasshopperPlugIn("MissingGhPlugIn"),
+        ];
         Error failure = caps.Supports(unmet).RequireFailure();
         Seq<Fault<RhinoReason>> faults = failure.Failures<Fault<RhinoReason>>();
-        Assert.Equal(5, faults.Count);
+        Assert.Equal(4, faults.Count);
         Assert.Contains(faults, static fault => fault.Reason == Some(RhinoReason.Unsupported));
         Assert.Contains(faults, static fault => fault.Reason == Some(RhinoReason.Mismatched));
         Assert.Contains(faults, static fault => fault.Reason == Some(RhinoReason.Missing));
@@ -162,7 +153,7 @@ public sealed class ComputeSessionTests {
     // --- [GEOMETRY]
 
     [Fact]
-    public async Task GeometryCallsSupportProjectionAvoidSingleItemBatchBugHandleGzipAndRejectEmpty200() {
+    public async Task GeometryCallsSupportProjectionAvoidSingleItemBatchBugCompressAdvertisedRequestsAndRejectEmpty200() {
         FakeTimeProvider clock = new();
         using StubHandler handler = new(static async (request, token) => {
             string pathAndQuery = request.RequestUri?.PathAndQuery ?? "";
@@ -182,43 +173,35 @@ public sealed class ComputeSessionTests {
                     Assert.Equal(1, echoed.GetArrayLength());
                 }
 
-                byte[] replyBytes = Encoding.UTF8.GetBytes("{\"ok\":true}");
-                using MemoryStream gzOut = new();
-                GZipStream gz = new(gzOut, CompressionLevel.Optimal, leaveOpen: true);
-                await using (gz.ConfigureAwait(false))
-                    await gz.WriteAsync(replyBytes, token);
-                HttpResponseMessage gzResponse = new(HttpStatusCode.OK) { Content = new ByteArrayContent(gzOut.ToArray()) };
-                gzResponse.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
-                gzResponse.Content.Headers.ContentEncoding.Add("gzip");
-                return gzResponse;
+                return Gzipping(JsonResponse(HttpStatusCode.OK, "{\"ok\":true}"));
             }
 
-            return pathAndQuery.Contains("multiple=true", StringComparison.Ordinal)
+            return Gzipping(pathAndQuery.Contains("multiple=true", StringComparison.Ordinal)
                 ? JsonResponse(HttpStatusCode.OK, "[10, 20]")
-                : JsonResponse(HttpStatusCode.OK, "{\"X\":1,\"Z\":3}");
+                : JsonResponse(HttpStatusCode.OK, "{\"X\":1,\"Z\":3}"));
         });
         using HttpClient client = new(handler, disposeHandler: false);
-        ComputeAddress address = ComputeAddress.Validated(s_endpoint, client: Some(client), compressRequests: true).ThrowIfFail();
+        ComputeAddress address = ComputeAddress.From(s_endpoint, compressAbove: Some(0)).ThrowIfFail() with { Client = Some(client) };
 
         ReturnProjection projection = ReturnProjection.From("Point3d", "X", "Z").ThrowIfFail();
-        GeometryCall singleCall = GeometryCall.From("/rhino/geometry/point3d/add", [ComputeJson.Element(new Point3d(1, 2, 3)).ThrowIfFail()], projection: Some(projection)).ThrowIfFail();
-        GeometryBatch oneItemBatch = GeometryBatch.From("rhino/geometry/curve/getlength", [[ComputeJson.Element(1).ThrowIfFail()]]).ThrowIfFail();
-        GeometryBatch twoItemBatch = GeometryBatch.From("rhino/geometry/curve/getlength", [[ComputeJson.Element(1).ThrowIfFail()], [ComputeJson.Element(2).ThrowIfFail()]]).ThrowIfFail();
-        GeometryCall emptyCall = GeometryCall.From("empty/route", []).ThrowIfFail();
-        GeometryCall largeCall = GeometryCall.From("compressed/echo", [ComputeJson.Element(new string('z', 2048)).ThrowIfFail()]).ThrowIfFail();
+        GeometryCall singleCall = GeometryCall.Of("/rhino/geometry/point3d/add", [ComputeJson.Element(new Point3d(1, 2, 3)).ThrowIfFail()], Some(projection)).ThrowIfFail();
+        GeometryCall oneItemBatch = GeometryCall.From("rhino/geometry/curve/getlength", [[ComputeJson.Element(1).ThrowIfFail()]]).ThrowIfFail();
+        GeometryCall twoItemBatch = GeometryCall.From("rhino/geometry/curve/getlength", [[ComputeJson.Element(1).ThrowIfFail()], [ComputeJson.Element(2).ThrowIfFail()]]).ThrowIfFail();
+        GeometryCall emptyCall = GeometryCall.Of("empty/route", []).ThrowIfFail();
+        GeometryCall largeCall = GeometryCall.Of("compressed/echo", [ComputeJson.Element(new string('z', 2048)).ThrowIfFail()]).ThrowIfFail();
 
         _ = (await Expect.RunSafeAsync(ComputeSession.Use(address, clock, session =>
-            from single in session.InvokeGeometry(singleCall)
-            from singleBatch in session.InvokeGeometryBatch(oneItemBatch)
-            from multiBatch in session.InvokeGeometryBatch(twoItemBatch)
-            from compressedReply in session.InvokeGeometry(largeCall)
-            from emptyFault in IO.liftAsync(() => Expect.FailReasonAsync(session.InvokeGeometry(emptyCall), RhinoReason.Unfinished))
+            from single in session.Invoke(singleCall)
+            from singleBatch in session.Invoke(oneItemBatch)
+            from multiBatch in session.Invoke(twoItemBatch)
+            from compressedReply in session.Invoke(largeCall)
+            from emptyFault in IO.liftAsync(() => Expect.FailReasonAsync(session.Invoke(emptyCall), RhinoReason.Unfinished))
             select IO.lift(() => {
-                Assert.Equal(1, single.GetProperty("X").GetInt32());
+                Assert.Equal(1, single[0].GetProperty("X").GetInt32());
                 Assert.Single(singleBatch);
                 Assert.Equal(2, multiBatch.Count);
                 Assert.Equal(20, multiBatch[1].GetInt32());
-                Assert.True(compressedReply.GetProperty("ok").GetBoolean());
+                Assert.True(compressedReply[0].GetProperty("ok").GetBoolean());
                 return unit;
             })).Bind(static inner => inner))).ThrowIfFail();
 
@@ -267,14 +250,14 @@ public sealed class ComputeSessionTests {
             int attempt = Interlocked.Increment(ref solveAttempts);
             if (attempt is 1) {
                 Assert.Equal("md5-cache-key", payload.GetProperty("pointer").GetString());
-                return TextResponse(HttpStatusCode.NotFound, "cache miss");
+                return TextResponse(HttpStatusCode.BadRequest, "Unable to load grasshopper definition.");
             }
 
-            Assert.Equal(JsonValueKind.Null, payload.GetProperty("pointer").ValueKind);
+            Assert.False(payload.TryGetProperty("pointer", out _));
             Assert.False(string.IsNullOrEmpty(payload.GetProperty("algo").GetString()));
-            Assert.Equal(1.5d, payload.GetProperty("angletolerance").GetDouble(), precision: 9);
-            Assert.Equal("Meters", payload.GetProperty("modelunits").GetString());
-            Assert.Equal(1, payload.GetProperty("dataformat").GetInt32());
+            Assert.Equal(1.5d, payload.GetProperty("angleTolerance").GetDouble(), precision: 9);
+            Assert.Equal("Meters", payload.GetProperty("modelUnits").GetString());
+            Assert.Equal(1, payload.GetProperty("dataFormat").GetInt32());
 
             HttpResponseMessage ok = JsonResponse(HttpStatusCode.OK, $$"""
                 {
@@ -304,7 +287,7 @@ public sealed class ComputeSessionTests {
             return ok;
         });
         using HttpClient client = new(handler, disposeHandler: false);
-        ComputeAddress address = ComputeAddress.Validated(s_endpoint, client: Some(client)).ThrowIfFail();
+        ComputeAddress address = ComputeAddress.From(s_endpoint).ThrowIfFail() with { Client = Some(client) };
         SolveContext context = SolveContext.From(LengthUnit.Meters, s_tolerances, dataVersion: 8, dataFormat: GrasshopperDataFormat.Grasshopper).ThrowIfFail();
         byte[] definitionBytes = Encoding.UTF8.GetBytes("<ghx/>");
         RequestIdentity identity = RequestIdentity.Create(clock);
@@ -319,20 +302,17 @@ public sealed class ComputeSessionTests {
                 return unit;
             })
             from encodedWidth in IO.lift(GrasshopperCodecs.EncodeTree(GrasshopperTree<double>.OfItem(4.5d), GrasshopperCodecs.Number))
-            from result in session.SolveDefinition(new DefinitionSolveRequest(
-                new DefinitionSource.Cached(contract.CacheKey.IfNone(""), definitionBytes, Some("panel.ghx")),
-                context,
-                Map(("width", encodedWidth))) {
-                Contract = Some(contract),
-                Identity = Some(identity),
-            })
+            from result in session.SolveDefinition(
+                new DefinitionSolveRequest(new DefinitionSource.Cached(contract.CacheKey.IfNone(""), definitionBytes, Some("panel.ghx")), context, Map(("width", encodedWidth))) {
+                    Contract = Some(contract),
+                },
+                Some(identity))
             select result))).ThrowIfFail();
 
         Assert.Equal(2, solveAttempts);
-        Assert.Equal(UnitSystem.Meters, solved.RequestedContext.Units);
         Assert.Equal(Some(UnitSystem.Millimeters), solved.ReportedUnits);
-        Assert.Equal(GrasshopperDataFormat.Resthopper, solved.ReportedFormat);
-        Assert.Equal(nativePayload, solved.NativeArchive.IfNone(() => throw new InvalidOperationException()).Inflate().ThrowIfFail().ToArray());
+        Assert.Equal(Some(GrasshopperDataFormat.Resthopper), solved.ReportedFormat);
+        Assert.Equal(nativePayload, solved.NativeArchive.IfNone(() => throw new InvalidOperationException()).Inflate(nativePayload.Length).ThrowIfFail().ToArray());
         Assert.Equal(Some(NodaTime.Duration.FromMilliseconds(48d)), solved.Timings.Bind(static t => t.Solve));
 
         GrasshopperTree<Point3d> points = solved.Output("pts", GrasshopperCodecs.Point).ThrowIfFail();
@@ -356,7 +336,7 @@ public sealed class ComputeSessionTests {
                 "{\"errors\":[\"component failed\"],\"warnings\":[],\"values\":[]}"));
         });
         using HttpClient client = new(handler, disposeHandler: false);
-        ComputeAddress address = ComputeAddress.Validated(s_endpoint, client: Some(client)).ThrowIfFail();
+        ComputeAddress address = ComputeAddress.From(s_endpoint).ThrowIfFail() with { Client = Some(client) };
         SolveContext context = SolveContext.From(UnitSystem.Millimeters, s_tolerances).ThrowIfFail();
         DefinitionSolveRequest request = new(new DefinitionSource.Inline([1, 2, 3]), context, []);
 
@@ -373,11 +353,11 @@ public sealed class ComputeSessionTests {
     // --- [SCRIPTING_AND_POOL]
 
     [Fact]
-    public async Task ScriptingMapsSuccessDisabledAndScriptErrorsAndPoolValidatesPorts() {
+    public async Task ScriptingMapsSuccessDisabledAndScriptErrorsAndPoolReportsConflicts() {
         FakeTimeProvider clock = new();
         using StubHandler handler = new(static async (request, token) => {
             string pathAndQuery = request.RequestUri?.PathAndQuery ?? "";
-            if (pathAndQuery is "/script/python3") {
+            if (pathAndQuery is "/script/evaluate") {
                 Assert.NotNull(request.Content);
                 string body = await request.Content.ReadAsStringAsync(token);
                 if (body.Contains("raise", StringComparison.Ordinal))
@@ -390,14 +370,14 @@ public sealed class ComputeSessionTests {
 
             return pathAndQuery switch {
                 "/launch-child?port=6005" => TextResponse(HttpStatusCode.Conflict, "port taken"),
-                "/launch-child?port=6006" => JsonResponse(HttpStatusCode.OK, "{\"spawned\":[6006],\"active\":1}"),
+                "/launch-child?port=6006" => JsonResponse(HttpStatusCode.OK, "{\"spawned\":[6006]}"),
                 "/recycle-children" => JsonResponse(HttpStatusCode.OK, "{\"shutdown\":[6006],\"spawned\":[6007],\"active\":1}"),
                 "/cache/purge" => JsonResponse(HttpStatusCode.OK, "{\"purged\":9}"),
                 _ => TextResponse(HttpStatusCode.NotFound, "missing"),
             };
         });
         using HttpClient client = new(handler, disposeHandler: false);
-        ComputeAddress address = ComputeAddress.Validated(s_endpoint, client: Some(client)).ThrowIfFail();
+        ComputeAddress address = ComputeAddress.From(s_endpoint).ThrowIfFail() with { Client = Some(client) };
 
         _ = (await Expect.RunSafeAsync(ComputeSession.Use(address, clock, session =>
             from ok in session.EvaluateScript(ScriptEvaluationRequest.From(ScriptLanguage.Python3, "area = 12.5", outputs: ["area"]).ThrowIfFail())
@@ -415,17 +395,16 @@ public sealed class ComputeSessionTests {
                 RhinoReason.Raised))
             from verifiedFail in IO.lift(() => {
                 ScriptFailure detail = Assert.IsType<ScriptFailure>(scriptFail.Subject);
-                Assert.Equal("ValueError", detail.ErrorType);
+                Assert.Equal(Some("ValueError"), detail.Type);
                 Assert.Equal(Some("line 1"), detail.Traceback);
                 return unit;
             })
-            from badPort in IO.liftAsync(() => Expect.FailReasonAsync(session.LaunchChild(Some(80)), RhinoReason.OutOfRange))
-            from conflictPort in IO.liftAsync(() => Expect.FailReasonAsync(session.LaunchChild(Some(6005)), RhinoReason.Taken))
-            from launchedPort in session.LaunchChild(Some(6006))
-            from recycled in session.RecycleChildren()
+            from conflictPort in IO.liftAsync(() => Expect.FailReasonAsync(session.Children(new ChildPoolAction.Launch(Some(6005))), RhinoReason.Taken))
+            from launched in session.Children(new ChildPoolAction.Launch(Some(6006)))
+            from recycled in session.Children(new ChildPoolAction.Recycle())
             from purged in session.PurgeCache()
             select IO.lift(() => {
-                Assert.Equal(6006, launchedPort);
+                Assert.Equal([6006], launched.Spawned);
                 Assert.Equal([6006], recycled.Shutdown);
                 Assert.Equal([6007], recycled.Spawned);
                 Assert.Equal(9L, purged);
@@ -450,12 +429,13 @@ public sealed class ComputeSessionTests {
             return TextResponse(HttpStatusCode.OK, "healthy");
         });
         using HttpClient borrowed = new(handler, disposeHandler: false);
-        ComputeAddress address = ComputeAddress.Validated(s_endpoint, client: Some(borrowed)).ThrowIfFail();
+        ComputeAddress address = ComputeAddress.From(s_endpoint).ThrowIfFail() with { Client = Some(borrowed) };
+        GeometryCall hang = GeometryCall.Of("hang", []).ThrowIfFail();
         await using ComputeSession session = (await Expect.RunSafeAsync(ComputeSession.Open(address, clock))).ThrowIfFail();
 
         using (CancellationTokenSource callerCancel = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken)) {
             using EnvIO scope = EnvIO.New(token: callerCancel.Token);
-            Task<Fin<JsonElement>> pending = session.InvokeGeometry(GeometryCall.From("hang", []).ThrowIfFail()).RunSafeAsync(scope).AsTask();
+            Task<Fin<Seq<JsonElement>>> pending = session.Invoke(hang).RunSafeAsync(scope).AsTask();
             _ = await entered.Task;
             await callerCancel.CancelAsync();
             Error cancelError = (await pending).RequireFailure();
@@ -464,14 +444,14 @@ public sealed class ComputeSessionTests {
 
         entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         RequestIdentity shortTimeout = RequestIdentity.From(Guid.CreateVersion7(clock.GetUtcNow()), timeout: Some(NodaTime.Duration.FromSeconds(2))).ThrowIfFail();
-        Task<Fin<JsonElement>> timedCall = Expect.RunSafeAsync(session.InvokeGeometry(GeometryCall.From("hang", [], identity: Some(shortTimeout)).ThrowIfFail()));
+        Task<Fin<Seq<JsonElement>>> timedCall = Expect.RunSafeAsync(session.Invoke(hang, Some(shortTimeout)));
         _ = await entered.Task;
         clock.Advance(TimeSpan.FromSeconds(3));
         Error timeoutError = (await timedCall).RequireFailure();
         Assert.True(Errors.TimedOut.Is(timeoutError));
 
         entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        Task<Fin<JsonElement>> inFlight = Expect.RunSafeAsync(session.InvokeGeometry(GeometryCall.From("hang", []).ThrowIfFail()));
+        Task<Fin<Seq<JsonElement>>> inFlight = Expect.RunSafeAsync(session.Invoke(hang));
         _ = await entered.Task;
         Task<Fin<Unit>> close1 = Expect.RunSafeAsync(session.Close);
         Task<Fin<Unit>> close2 = Expect.RunSafeAsync(session.Close);
@@ -485,66 +465,57 @@ public sealed class ComputeSessionTests {
         Assert.Equal(HttpStatusCode.OK, afterClose.StatusCode);
     }
 
-    // --- [MCP_SESSIONS]
+    // --- [DOCUMENTS]
 
     [Fact]
-    public async Task RemoteDocumentSessionForwardsHeadersHandlesRecycleClosesOnceAndCascadesOnParentClose() {
+    public async Task DocumentClientsForwardIdentityReleaseOnceAndCascadeOnParentClose() {
         FakeTimeProvider clock = new();
         int nextId = 0;
         ConcurrentDictionary<string, int> deleteCounts = new(StringComparer.Ordinal);
-        bool expireFirst = false;
 
-        using StubHandler handler = new((request, _) => {
+        using StubHandler handler = new(async (request, token) => {
             string? sessionId = request.Headers.TryGetValues("Mcp-Session-Id", out IEnumerable<string>? values) ? values.FirstOrDefault() : null;
-            if (request.Method == HttpMethod.Delete && sessionId is { Length: > 0 }) {
-                _ = deleteCounts.AddOrUpdate(sessionId, 1, static (_, count) => count + 1);
-                return Task.FromResult(JsonResponse(HttpStatusCode.OK, $"{{\"closed\":\"{sessionId}\"}}"));
+            if (request.Method == HttpMethod.Delete) {
+                _ = deleteCounts.AddOrUpdate(sessionId ?? string.Empty, 1, static (_, count) => count + 1);
+                return new HttpResponseMessage(HttpStatusCode.OK);
             }
 
-            if (sessionId is null) {
-                string created = string.Create(CultureInfo.InvariantCulture, $"sess-{Interlocked.Increment(ref nextId)}");
-                HttpResponseMessage init = JsonResponse(HttpStatusCode.OK, "{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"result\":{\"protocolVersion\":\"2025-03-26\"}}");
-                init.Headers.TryAddWithoutValidation("Mcp-Session-Id", created);
-                return Task.FromResult(init);
-            }
+            Assert.NotNull(request.Content);
+            JsonElement message = JsonElement.Parse(await request.Content.ReadAsStringAsync(token));
+            if (!message.TryGetProperty("id", out JsonElement id))
+                return new HttpResponseMessage(HttpStatusCode.Accepted);
 
-            if (expireFirst && string.Equals(sessionId, "sess-1", StringComparison.Ordinal))
-                return Task.FromResult(TextResponse(HttpStatusCode.NotFound, "session expired"));
-
-            return Task.FromResult(JsonResponse(HttpStatusCode.OK, "{\"jsonrpc\":\"2.0\",\"id\":\"2\",\"result\":{\"tools\":[\"create_box\"]}}"));
+            string result = message.GetProperty("method").GetString() switch {
+                "initialize" => $$"""{"protocolVersion":{{message.GetProperty("params").GetProperty("protocolVersion").GetRawText()}},"capabilities":{"tools":{}},"serverInfo":{"name":"stub","version":"1.0.0"}}""",
+                _ => """{"tools":[{"name":"create_box","inputSchema":{"type":"object"}}]}""",
+            };
+            HttpResponseMessage response = JsonResponse(HttpStatusCode.OK, $$"""{"jsonrpc":"2.0","id":{{id.GetRawText()}},"result":{{result}}}""");
+            _ = response.Headers.TryAddWithoutValidation("Mcp-Session-Id", sessionId ?? string.Create(CultureInfo.InvariantCulture, $"sess-{Interlocked.Increment(ref nextId)}"));
+            return response;
         });
         using HttpClient client = new(handler, disposeHandler: false);
-        ComputeAddress address = ComputeAddress.Validated(s_endpoint, client: Some(client)).ThrowIfFail();
-        JsonElement initParams = JsonElement.Parse("{\"protocolVersion\":\"2025-03-26\"}");
+        ComputeAddress address = ComputeAddress.From(s_endpoint).ThrowIfFail() with { Client = Some(client) };
         RequestIdentity identity = RequestIdentity.Create(clock);
 
         await using ComputeSession compute = (await Expect.RunSafeAsync(ComputeSession.Open(address, clock))).ThrowIfFail();
-        await using RemoteDocumentSession first = (await Expect.RunSafeAsync(compute.OpenDocumentSession(initParams, Some(identity)))).ThrowIfFail();
+        McpClient first = (await Expect.RunSafeAsync(compute.OpenDocument(identity: Some(identity)))).ThrowIfFail();
         Assert.Equal("sess-1", first.SessionId);
 
-        JsonElement tools = (await Expect.RunSafeAsync(first.ListTools(Some(identity)))).ThrowIfFail();
-        Assert.Equal("create_box", tools.GetProperty("tools")[0].GetString());
+        IList<McpClientTool> tools = await first.ListToolsAsync(cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal("create_box", Assert.Single(tools).Name);
+        Assert.All(handler.Requests, static recorded => Assert.True(recorded.Metadata.IsSome));
 
-        expireFirst = true;
-        _ = await Expect.FailReasonAsync(first.CallTool("create_box"), RhinoReason.Unavailable);
-        Assert.True(first.IsClosed);
-        int countAfterExpiry = handler.Requests.Count;
-        _ = await Expect.FailReasonAsync(first.ListTools(), RhinoReason.Unavailable);
-        Assert.Equal(countAfterExpiry, handler.Requests.Count);
+        _ = (await Expect.RunSafeAsync(compute.ReleaseDocument(first))).ThrowIfFail();
+        _ = (await Expect.RunSafeAsync(compute.ReleaseDocument(first))).ThrowIfFail();
+        Assert.Equal(1, deleteCounts["sess-1"]);
 
-        await using RemoteDocumentSession second = (await Expect.RunSafeAsync(compute.OpenDocumentSession(initParams))).ThrowIfFail();
-        _ = (await Expect.RunSafeAsync(second.Close)).ThrowIfFail();
-        _ = (await Expect.RunSafeAsync(second.Close)).ThrowIfFail();
+        _ = await Expect.FailReasonAsync(compute.UseDocument<Unit>(static _ => IO.fail<Unit>(Fault.Of(RhinoReason.Failed, "boom"))), RhinoReason.Failed);
         Assert.Equal(1, deleteCounts["sess-2"]);
 
-        _ = await Expect.FailReasonAsync(
-            compute.UseDocumentSession<Unit>(initParams, static _ => IO.fail<Unit>(Fault.Of(RhinoReason.Failed, "boom"))),
-            RhinoReason.Failed);
-        Assert.Equal(1, deleteCounts["sess-3"]);
-
-        await using RemoteDocumentSession cascaded = (await Expect.RunSafeAsync(compute.OpenDocumentSession(initParams))).ThrowIfFail();
+        McpClient cascaded = (await Expect.RunSafeAsync(compute.OpenDocument())).ThrowIfFail();
         _ = (await Expect.RunSafeAsync(compute.Close)).ThrowIfFail();
-        Assert.Equal(1, deleteCounts[cascaded.SessionId]);
+        Assert.Equal(1, deleteCounts[cascaded.SessionId ?? string.Empty]);
+        _ = await Expect.FailReasonAsync(compute.OpenDocument(), RhinoReason.Unavailable);
     }
 
     // --- [LOCAL_HOST]
@@ -564,15 +535,14 @@ public sealed class ComputeSessionTests {
 
     // --- [STUBS]
 
-    private static HttpResponseMessage TextResponse(HttpStatusCode status, string text, bool acceptEncodingGzip = false) {
-        HttpResponseMessage response = new(status) { Content = new StringContent(text, Encoding.UTF8, "text/plain") };
-        if (acceptEncodingGzip)
-            response.Headers.TryAddWithoutValidation("Accept-Encoding", "gzip");
+    private static HttpResponseMessage TextResponse(HttpStatusCode status, string text) => new(status) { Content = new StringContent(text, Encoding.UTF8, "text/plain") };
+
+    private static HttpResponseMessage JsonResponse(HttpStatusCode status, string json) => new(status) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+
+    private static HttpResponseMessage Gzipping(HttpResponseMessage response) {
+        _ = response.Headers.TryAddWithoutValidation("Accept-Encoding", "gzip");
         return response;
     }
-
-    private static HttpResponseMessage JsonResponse(HttpStatusCode status, string json)
-        => new(status) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
 }
 
 file sealed record RecordedRequest(string Method, string Path, string PathAndQuery, Option<string> ApiKey, Option<string> Metadata, Option<string> McpSessionId);

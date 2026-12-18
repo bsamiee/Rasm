@@ -3,7 +3,7 @@
 from collections.abc import Iterable, Mapping
 from contextlib import ExitStack
 from functools import partial, reduce
-from itertools import chain, takewhile
+from itertools import chain, starmap, takewhile
 from typing import Self
 
 import bpy
@@ -13,13 +13,12 @@ from expression.extra.result import catch
 from idprop.types import IDPropertyGroup
 import msgspec
 
-from rasm.records import accumulated, Fault, Outcome, Reason
+from rasm.records import accumulated, Fault, Outcome, reached, Reason
 
 from ..data.ids.ownership import kept_block, released, retained
 from ..data.rna.descriptors import Descriptor, written
 from ..data.rna.paths import Struct
 from ..data.rna.snapshots import Snapshot
-from ..data.rna.trees import reached
 from ..errors import HostReason
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -84,15 +83,12 @@ def reordered(collection: bpy.types.Collection, order: Mapping[_Member, Collecti
             case None:
                 return Error(Fault.of(Reason.ABSENT, collection, member=member.name))
             case bpy.types.CollectionObject() as entry:
-                writes = (
-                    written(entry, ("sort_index",), target.sort_index),
-                    *(written(entry, ("parented_sort_index",), index) for index in target.parented_sort_index.to_list()),
-                )
+                writes = (written(entry, ("sort_index",), target.sort_index), *(written(entry, ("parented_sort_index",), index) for index in target.parented_sort_index.to_list()))
                 return accumulated(writes).map(lambda _: None)
             case entry:
                 return written(entry, ("sort_index",), target.sort_index).map(lambda _: None)
 
-    return accumulated(apply_entry(member, target) for member, target in order.items()).map(lambda _: None)
+    return accumulated(starmap(apply_entry, order.items())).map(lambda _: None)
 
 
 def relinked(collection: bpy.types.Collection, members: tuple[_Member, ...], *, linked: bool) -> Outcome[tuple[_Member, ...]]:

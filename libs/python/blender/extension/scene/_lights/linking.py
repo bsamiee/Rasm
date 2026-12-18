@@ -11,17 +11,17 @@ import msgspec
 from rasm.records import accumulated, Outcome
 
 from ...commands.operators import Answer, Call, called, Done, Operator, Placement, Unchanged
-from ...data._ids.ownership import Ownership, Saved
-from ...data._lifecycle.identity import Identity
-from ...data._lifecycle.registration import Acquisitions
-from ...data._rna.descriptors import Descriptor
-from ...data._rna.paths import root_in, rooted, struct_at
-from ...data._rna.properties import choices
+from ...data.ids.ownership import Ownership, Saved
+from ...data.lifecycle.identity import Identity
+from ...data.lifecycle.registration import Acquisitions
+from ...data.rna.descriptors import Descriptor
+from ...data.rna.paths import root_in, rooted, struct_at
+from ...data.rna.properties import choices
 from ...ui._layout import members, rows
 from ...ui._layout.members import bound
 from ...ui._layout.rows import realized
-from .._collections import created, relinked
-from .._objects import active_object
+from ..collections import created, relinked
+from ..objects import active_object
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

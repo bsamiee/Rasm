@@ -468,7 +468,7 @@ internal sealed record PostgresSources(PostgresAddress Address, StoreSchema Sche
         return $"{Owner(address)} || {SqlCheck.Literal(suffix)}";
     }
 
-    internal static string Bounded(string name) => Encoding.UTF8.GetByteCount(name) <= MaxIdentifierBytes ? name : Fingerprint(name);
+    internal static string Bounded(string name) => Encoding.UTF8.GetByteCount(name) switch { <= MaxIdentifierBytes => name, _ => Fingerprint(name) };
 
     internal static string Listed(Seq<ColumnDescriptor> columns) => string.Join(", ", columns.Map(static column => Quote(column.ColumnName)));
 

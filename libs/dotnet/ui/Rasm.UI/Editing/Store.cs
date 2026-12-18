@@ -394,7 +394,7 @@ public static class StateSource {
     }
 
     private static Key.Path Paired(Key left, Key right)
-        => new Key.Path([new Key.Named(left.Identifier), new Key.Named(right.Identifier)]);
+        => new([new Key.Named(left.Identifier), new Key.Named(right.Identifier)]);
 
     public static StateSource<TState> Join<T, TRead, TState>(StateSource<T> source, StateReading<TRead> reading, Func<T, TRead, TState> combine, Func<TState, T> split)
         where T : notnull where TRead : notnull where TState : notnull {
@@ -554,7 +554,7 @@ public sealed class Store<T> : IDisposable where T : notnull {
 
     public IO<Snapshot<T>> Now => _held.ValueIO.Bind(Shown);
 
-    public IO<Unit> Refresh() => StateSource.Serial(_edits, _held.ValueIO.Bind(held => held.Closed ? unitIO : Followed));
+    public IO<Unit> Refresh() => StateSource.Serial(_edits, Followed);
 
     public Source<Snapshot<T>> Changed
         => new(SourceT.liftIO<IO, Channel<Snapshot<T>>>(use(Subscribed, Unsubscribed))
@@ -585,10 +585,11 @@ public sealed class Store<T> : IDisposable where T : notnull {
             .Ensuring(IO.lift(Completed)).RunSafe());
 
     private IO<Unit> StopFollowing
-        => IO.lift(() => Interlocked.Exchange(ref _cancelFollowing, null) ?? unitIO).Flatten();
+        => IO.lift(() => Interlocked.Exchange(ref _cancelFollowing, value: null) ?? unitIO).Flatten();
 
     private IO<Unit> CloseWrites
-        => _held.SwapIO(Closing).Bind(held => held.Writes.IterM(Written));
+        => _held.SwapIO(held => held.Closed ? held with { Writes = [] } : Ended(held) with { Closed = true })
+            .Bind(held => held.Writes.IterM(Written));
 
     private Channel<Snapshot<T>> Subscribed() {
         Channel<Snapshot<T>> channel = Channel.CreateBounded<Snapshot<T>>(new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropOldest });
@@ -657,24 +658,31 @@ public sealed class Store<T> : IDisposable where T : notnull {
             None: () => StateSource.Serial(_edits, Kept(property, edit))));
 
     private IO<Unit> Kept(Property<T> property, Edit<T> edit)
-        => from active in _held.ValueIO
-           from refreshed in !active.Closed && edit.Phase != EditPhase.Cancel && (edit.Phase == EditPhase.Begin || edit.Phase == EditPhase.Commit)
-               ? Read(_source).Bind(targets => _held.SwapIO(held => held.Updated(targets.Values, targets.Selection)))
-               : IO.pure(active)
-           from locked in refreshed.Closed || edit.Phase == EditPhase.Cancel ? IO.pure(LanguageExt.HashSet<Key>.Empty) : _source.Locked
+        => from scope in Observed(Some(edit.Phase))
            let fields = edit.Fields.TryAdd(property.Key)
-           from held in _held.SwapIO(held => (held.Closed, edit.Selection.IsSome && edit.Selection != held.Selection, fields.Exists(key => locked.Exists(key.Within))) switch {
-               (true, _, _) => held with { Writes = [] },
-               (false, true, _) => held.Rejected(fields, Fault.Of(UIReason.Order, property.Key)),
-               (false, false, true) => held.Rejected(fields, Fault.Of(UIReason.Derived, property.Key)),
-               (false, false, false) => Next(held, property, edit, fields),
-           })
+           from held in _held.SwapIO(current => current.Closed ? current with { Writes = [] }
+               : Apply(scope.Targets.Map(targets => current.Updated(targets.Values, targets.Selection)).IfNone(current), scope.Locked, fields, property, edit))
            from done in held.Closed
                ? unitIO
                : held.Writes.IsEmpty
                    ? Shown(held).Bind(Published)
                    : (held.Writes.IterM(Written) >> Followed).Uninterrupted
            select unit;
+
+    private Held Apply(Held held, HashSet<Key> locked, HashSet<Key> fields, Property<T> property, Edit<T> edit)
+        => (edit.Selection.IsSome && edit.Selection != held.Selection, fields.Exists(key => locked.Exists(key.Within))) switch {
+            (true, _) => held.Rejected(fields, Fault.Of(UIReason.Order, property.Key)),
+            (false, true) => held.Rejected(fields, Fault.Of(UIReason.Derived, property.Key)),
+            (false, false) => Next(held, property, edit, fields),
+        };
+
+    private IO<(Option<(Seq<T> Values, Option<HashSet<Key>> Selection)> Targets, HashSet<Key> Locked)> Observed(Option<EditPhase> phase)
+        => from open in _held.ValueIO.Map(static held => !held.Closed)
+           from targets in open && phase.ForAll(static step => step == EditPhase.Begin || step == EditPhase.Commit)
+               ? Read(_source).Map(Some)
+               : IO.pure(Option<(Seq<T>, Option<HashSet<Key>>)>.None)
+           from locked in open && phase.Exists(static step => step != EditPhase.Cancel) ? _source.Locked : IO.pure(LanguageExt.HashSet<Key>.Empty)
+           select (targets, locked);
 
     private IO<Unit> Written((HashSet<Key> Fields, Option<HashSet<Key>> Selection, Commit<T> Commit) write)
         => _source.Keyed.Match(
@@ -692,11 +700,10 @@ public sealed class Store<T> : IDisposable where T : notnull {
             None: () => source.Read.Map(static values => (values.Strict(), Option<HashSet<Key>>.None)));
 
     private IO<Unit> Followed
-        => from targets in Read(_source)
-           from held in _held.SwapIO(held => held.Updated(targets.Values, targets.Selection))
-           from shown in Shown(held)
-           from published in Published(shown)
-           select unit;
+        => Observed(None).Bind(scope => scope.Targets.Map(targets =>
+            from held in _held.SwapIO(current => current.Closed ? current : current.Updated(targets.Values, targets.Selection))
+            from published in held.Closed ? unitIO : Shown(held).Bind(Published)
+            select unit).IfNone(unitIO));
 
     private IO<Snapshot<T>> Shown(Held held)
         => (held.Closed ? IO.pure(LanguageExt.HashSet<Key>.Empty) : _source.Locked).Map(locked => new Snapshot<T>(held.Draft.Map(static draft => draft.Shown).IfNone(held.Source),
@@ -711,8 +718,6 @@ public sealed class Store<T> : IDisposable where T : notnull {
     // --- [TRANSITIONS]
 
     private Held Ended(Held held) => held with { Draft = None, Writes = held.Draft.ToSeq().Bind(draft => Pending(held.Selection, draft)) };
-
-    private Held Closing(Held held) => held.Closed ? held with { Writes = [] } : Ended(held) with { Closed = true };
 
     private Seq<(HashSet<Key> Fields, Option<HashSet<Key>> Selection, Commit<T> Commit)> Pending(Option<HashSet<Key>> selection, Draft draft)
         => draft.Steps.IsEmpty ? [] : [(draft.Fields, selection, Named(draft.Property, draft.Stepped.Head, draft.Accumulated))];

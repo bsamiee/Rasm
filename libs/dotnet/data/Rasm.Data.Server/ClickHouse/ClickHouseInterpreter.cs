@@ -193,29 +193,20 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
             : batch.Match(Some: held => held.Insert(rows), None: () => Run(typeof(TRow), db => Copy(db, rows.AsEnumerable())));
 
     private IO<long> Keyed<TRow>(DataConnection db, WriteMode mode, Seq<ColumnDescriptor> keys, Seq<TRow> rows) where TRow : class {
-        Seq<object?> Key(TRow row)
-            => keys.Map(column => column.GetProviderValue(row) switch {
-                byte[] bytes => toSeq(bytes),
-                ImmutableArray<byte> bytes => bytes.IsDefault ? Seq<byte>() : toSeq(bytes),
-                ReadOnlyMemory<byte> memory => toSeq(memory.ToArray()),
-                Memory<byte> memory => toSeq(memory.ToArray()),
-                var value => value,
-            }).Strict();
-
         IO<long> Apply((TRow Row, Seq<object?> Key)[] chunk) {
             TRow[] candidates = [.. chunk.Select(static pair => pair.Row)];
             ITable<TRow> table = db.GetTable<TRow>();
             IQueryable<TRow> held = (mode is WriteMode.Delete ? table : table.AsClickHouse().FinalHint()).Where(row => Enumerable.Contains(candidates, row));
             return mode is WriteMode.Delete
-                ? Deleted(held)
+                ? SqlTables.Delete(held, Counted)
                 : from found in IO.liftAsync(env => held.ToArrayAsync(env.Token))
-                  let existing = toHashSet(found.Select(Key))
+                  let existing = toHashSet(found.Select(row => SqlTables.Key(keys, row)))
                   let kept = toSeq(chunk).Filter(pair => existing.Contains(pair.Key)).Map(static pair => pair.Row).Strict()
                   from count in kept.IsEmpty ? IO.pure(0L) : Copy(db, kept.AsEnumerable())
                   select count;
         }
 
-        return toSeq(rows.Rev().Map(row => (Row: row, Key: Key(row))).DistinctBy(static pair => pair.Key).Reverse().Chunk(database.KeyBatchSize))
+        return toSeq(rows.Rev().Map(row => (Row: row, Key: SqlTables.Key(keys, row))).DistinctBy(static pair => pair.Key).Reverse().Chunk(database.KeyBatchSize))
             .MapM(Apply)
             .Map(static counts => counts.Sum(static count => count));
     }
@@ -223,22 +214,18 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
     // --- [MUTATIONS]
 
     protected override Fin<IO<IO<long>>> UpdateRows<TRow>(Filter<TRow> where, Seq<FieldUpdate<TRow>> updates, Option<Scope> scope)
-        => (Writable<TRow>(nameof(UpdateRows)), Unbatched<TRow>(nameof(UpdateRows), scope), SqlTables.Update(database.Mapping, where, updates), where.Predicate(database.Mapping))
-            .Apply((_, _, update, predicate) => updates.IsEmpty
-                ? IO.pure(IO.pure(0L))
-                : Run(typeof(TRow), db => Counted(db.GetTable<TRow>().Where(predicate), update(db).Map(static _ => unit))))
+        => (Writable<TRow>(nameof(UpdateRows)), Unbatched<TRow>(nameof(UpdateRows), scope), SqlTables.Update(database.Mapping, where, updates, Counted))
+            .Apply((_, _, update) => Run(typeof(TRow), update))
             .As();
 
     protected override Fin<IO<IO<long>>> DeleteRows<TRow>(Filter<TRow> where, Option<Scope> scope)
-        => (Writable<TRow>(nameof(DeleteRows)), Unbatched<TRow>(nameof(DeleteRows), scope), where.Predicate(database.Mapping))
-            .Apply((_, _, predicate) => Run(typeof(TRow), db => Deleted(db.GetTable<TRow>().Where(predicate))))
+        => (Writable<TRow>(nameof(DeleteRows)), Unbatched<TRow>(nameof(DeleteRows), scope), SqlTables.Delete(database.Mapping, where, Counted))
+            .Apply((_, _, delete) => Run(typeof(TRow), delete))
             .As();
 
-    private static IO<long> Deleted<TRow>(IQueryable<TRow> held) where TRow : class => Counted(held, IO.liftAsync(env => held.DeleteAsync(env.Token)).Map(static _ => unit));
-
-    private static IO<long> Counted<TRow>(IQueryable<TRow> held, IO<Unit> mutation) where TRow : class
+    private static IO<long> Counted<TRow>(IQueryable<TRow> held, IO<long> mutation) where TRow : class
         => from count in IO.liftAsync(env => held.LongCountAsync(env.Token))
-           from applied in when(count > 0, mutation).As()
+           from applied in when(count > 0, mutation.Map(static _ => unit)).As()
            select count;
 
     // --- [FAULTS]

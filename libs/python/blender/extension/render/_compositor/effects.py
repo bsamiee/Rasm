@@ -19,14 +19,14 @@ from rasm.imaging.geometry.frames import Raster
 from rasm.imaging.sampling.integration import Estimate, Precision
 from rasm.records import accumulated, Case, combined, Fault, joined, Name, Outcome, Reason, typed
 
-from ...data._ids.ownership import Mark, Ownership, retained, Saved
-from ...data._ids.store import IdName
-from ...data._lifecycle.identity import Identity, Key
-from ...data._lifecycle.registration import acquired_rows, Acquisitions, Declaration, Registrable
-from ...data._rna.animation import Animation, Driven, Keys
-from ...data._rna.descriptors import Value, written
-from ...data._rna.paths import rna, Struct
-from ...data._rna.properties import titled
+from ...data.ids.ids import IdName
+from ...data.ids.ownership import Mark, Ownership, retained, Saved
+from ...data.lifecycle.identity import Identity, Key
+from ...data.lifecycle.registration import acquired_rows, Acquisitions, Declaration, Registrable
+from ...data.rna.animation import Animation, Driven, Keys
+from ...data.rna.descriptors import Value, written
+from ...data.rna.paths import rna, Struct
+from ...data.rna.properties import titled
 from ...nodes import functions
 from ...nodes._addressing import InterfaceKeys
 from ...nodes._desired import End, INPUTS, item_key, Link, Node, OUTPUTS
@@ -34,7 +34,7 @@ from ...nodes._graphs import Expr, group_input
 from ...nodes._interfaces import Interface, InterfacePanel, Socket
 from ...nodes._trees import endpoints, links_of, socket_at
 from ...nodes.changes import made, NodeGroup, reconciled
-from ...settings._attachments import Stored
+from ...settings.attachments import Stored
 from ...ui._layout.rows import RowContent
 from .._outputs.framing import FrameSize
 from .._view_layers.passes import PassRequest, required, used

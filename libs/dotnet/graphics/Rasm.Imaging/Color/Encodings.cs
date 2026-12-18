@@ -1,7 +1,9 @@
 using System.Buffers.Binary;
+using System.IO.Hashing;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
+using Rasm.Imaging.Pixels;
 using SixLabors.ImageSharp.ColorProfiles;
 using SixLabors.ImageSharp.Metadata.Profiles.Cicp;
 using SixLabors.ImageSharp.Metadata.Profiles.Icc;
@@ -13,6 +15,8 @@ namespace Rasm.Imaging.Color;
 
 public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
     public static ColorEncoding Srgb { get; } = new(Gamut.StandardRgb, Transfer.Gamma.Srgb);
+
+    public void AppendDigest(XxHash128 hash) => hash.Matrix(Gamut.ToXyz).Text(Transfer.ToValue());
 
     // --- [CICP]
 

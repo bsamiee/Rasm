@@ -107,7 +107,7 @@ class Lookup(CompositorRecord, frozen=True, kw_only=True):
                 option
                 .of_optional(self.lattice)
                 .filter(lambda _: len(head) > 0)
-                .map(lambda size: latticed("prefix", f"{name} Prefix", shell.config, head, Lattice(size=size, spacing=Rational()), shell.color))
+                .map(lambda size: latticed("prefix", f"{name} Prefix", shell.config, head, Lattice(size=size, shaper=Rational()), shell.color))
                 .default_value(Ok(shell.color))
             )
             return entering.bind(lambda held: suffix.map(lambda table: tabled("source", name, *table, held, shell.config)).default_value(Ok(held)))
@@ -128,7 +128,10 @@ class Lookup(CompositorRecord, frozen=True, kw_only=True):
                 lambda parts: (
                     Ok(NOTHING)
                     if self.lattice is not None or not len(parts[0])
-                    else pixels(stage.image).bind(lambda values: converted(stage.config, bracketed(self.space, parts[0]), values)).bind(lambda values: located(values, stage.image)).map(Some)
+                    else pixels(stage.image)
+                    .bind(lambda values: bracketed(stage.config, self.space, parts[0]).bind(lambda transform: converted(stage.config, transform, values)))
+                    .bind(lambda values: located(values, stage.image))
+                    .map(Some)
                 )
             )
 
@@ -183,7 +186,8 @@ def export_cdl(call: Call[Exported]) -> Outcome[Answer]:
     def operations(held: PyOpenColorIO.CDLTransform) -> Outcome[PyOpenColorIO.GroupTransform]:
         match _Source[properties.source]:
             case _Source.SCENE_LINEAR:
-                return processor(PyOpenColorIO.GetCurrentConfig(), bracketed(PyOpenColorIO.ROLE_COLOR_TIMING, held)).map(PyOpenColorIO.Processor.createGroupTransform)
+                config = PyOpenColorIO.GetCurrentConfig()
+                return bracketed(config, PyOpenColorIO.ROLE_COLOR_TIMING, held).bind(partial(processor, config)).map(PyOpenColorIO.Processor.createGroupTransform)
             case _Source.CORRECTION:
                 held.getFormatMetadata().setID(properties.name)
                 return Ok(PyOpenColorIO.GroupTransform([held]))

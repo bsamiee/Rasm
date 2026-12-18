@@ -15,9 +15,9 @@ from numpy.typing import NDArray
 
 from rasm.records import accumulated, Fault, Outcome, Reason, typed
 
-from ...data._lifecycle.identity import Identity
-from ...data._lifecycle.registration import Acquisitions, Declaration, Resource, Tier
-from ...data._rna.paths import rna_definition
+from ...data.lifecycle.identity import Identity
+from ...data.lifecycle.registration import Acquisitions, Declaration, Resource, Tier
+from ...data.rna.paths import rna_definition
 from .previews import filled, PREVIEWS
 from .theme import Color, display_color, Metrics, Theme
 

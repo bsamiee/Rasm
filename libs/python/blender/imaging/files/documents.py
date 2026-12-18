@@ -274,7 +274,7 @@ class LinearRaw(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def typed_plane(array: NDArray[numpy.generic]) -> NDArray[Coded] | None:
+def typed_plane(array: NDArray[numpy.generic[object]]) -> NDArray[Coded] | None:
     """Narrows a decoded TIFF array to a supported `Coded` dtype or returns None."""
     if array.dtype == numpy.uint8:
         return numpy.asarray(array, dtype=numpy.uint8)
@@ -358,7 +358,7 @@ def place_channel(plane: NDArray[Coded] | None, rectangle: psdtags.PsdRectangle,
 
 def rebuild_layer_tree(records: Sequence[psdtags.PsdLayer], canvas: tuple[int, int], dtype: numpy.dtype[Coded]) -> DocumentLayers:
     """Reconstructs bottom-first `PixelLayer` and nested `LayerGroup` nodes from flat Photoshop layer records."""
-    opaque = float(numpy.iinfo(dtype).max) if numpy.issubdtype(dtype, numpy.integer) else 1.0
+    opaque = 1.0 if dtype.type is numpy.float32 else float(numpy.iinfo(numpy.uint8 if dtype.type is numpy.uint8 else numpy.uint16).max)
     stack: list[list[PixelLayer | LayerGroup]] = [[]]
     for layer in records:
         setting = next((item for item in layer.info if isinstance(item, psdtags.PsdSectionDividerSetting)), None)
@@ -371,15 +371,7 @@ def rebuild_layer_tree(records: Sequence[psdtags.PsdLayer], canvas: tuple[int, i
                 raise ValueError(message)
             children = tuple(stack.pop())
             mode = setting.blendmode if setting is not None and setting.blendmode is not None else layer.blendmode
-            stack[-1].append(
-                LayerGroup(
-                    name=unicode_name(layer),
-                    layers=children,
-                    mode=mode,
-                    opacity=layer.opacity / 255.0,
-                    visible=not bool(layer.flags & psdtags.PsdLayerFlag.VISIBLE),
-                )
-            )
+            stack[-1].append(LayerGroup(name=unicode_name(layer), layers=children, mode=mode, opacity=layer.opacity / 255.0, visible=not bool(layer.flags & psdtags.PsdLayerFlag.VISIBLE)))
         else:
             by_id = {channel.channelid: typed_plane(numpy.asarray(channel.data)) for channel in layer.channels if channel.data is not None}
             rgb = numpy.stack(tuple(place_channel(by_id.get(psdtags.PsdChannelId(index)), layer.rectangle, canvas, dtype) for index in range(3)), axis=-1)
@@ -388,13 +380,7 @@ def rebuild_layer_tree(records: Sequence[psdtags.PsdLayer], canvas: tuple[int, i
             mask: Option[NDArray[Coded]] = Some(place_channel(mask_plane, layer.mask.rectangle, canvas, dtype)) if mask_plane is not None else NOTHING
             stack[-1].append(
                 PixelLayer(
-                    name=unicode_name(layer),
-                    color=rgb,
-                    alpha=alpha,
-                    mask=mask,
-                    mode=layer.blendmode,
-                    opacity=layer.opacity / 255.0,
-                    visible=not bool(layer.flags & psdtags.PsdLayerFlag.VISIBLE),
+                    name=unicode_name(layer), color=rgb, alpha=alpha, mask=mask, mode=layer.blendmode, opacity=layer.opacity / 255.0, visible=not bool(layer.flags & psdtags.PsdLayerFlag.VISIBLE)
                 )
             )
     if len(stack) != 1:

@@ -32,7 +32,7 @@ internal closed partial record Frame {
         ConverterFactories = StoreCodec.BuiltInFactories,
     };
 
-    internal static int ChunkEnvelopeBytes { get; } = Serializer.Serialize<Frame>(new Chunk(new byte[1])).Length - 1 + sizeof(uint) - sizeof(byte);
+    internal static int ChunkEnvelopeBytes { get; } = Serializer.Serialize<Frame>(new Chunk(new byte[1]), CancellationToken.None).Length - 1 + sizeof(uint) - sizeof(byte);
 
     internal static MediaTypeHeaderValue Media => new("application/x-msgpack");
 
@@ -318,9 +318,9 @@ internal closed record FilterExpression {
 
     private static Fin<int> Visit(RemoteLimits limits, int remaining, int depth, FilterExpression expression) {
         return (remaining, depth, expression) switch {
-            (<= 0, _, _) => Fault.Of(DataReason.Invalid, (Limit: nameof(RemoteLimits.MaxFilterNodes), limits.MaxFilterNodes)),
-            (_, var level, _) when level > limits.MaxFilterDepth => Fault.Of(DataReason.Invalid,
-                (Limit: nameof(RemoteLimits.MaxFilterDepth), Depth: level, limits.MaxFilterDepth)),
+            ( <= 0, _, _) => Fault.Of(DataReason.Invalid, (Limit: nameof(RemoteLimits.MaxFilterNodes), limits.MaxFilterNodes)),
+            (_, var level, _) when level > limits.MaxFilterDepth
+                => Fault.Of(DataReason.Invalid, (Limit: nameof(RemoteLimits.MaxFilterDepth), Depth: level, limits.MaxFilterDepth)),
             (_, _, All all) => VisitTerms(all.Terms),
             (_, _, Any any) => VisitTerms(any.Terms),
             (_, _, Not { Term: var term }) => Visit(limits, remaining - 1, depth + 1, term),

@@ -67,7 +67,7 @@ public sealed class MachinePowerTests {
 
     [Fact]
     public async Task ShutDownRejectsNegativeDelayBeforeInvokingHost() {
-        MachinePower power = new MachinePower.ShutDown(-new ProcessOptions().CrashFlushBudget);
+        MachinePower power = new MachinePower.ShutDown(-new TelemetryOptions().CrashFlushBudget);
         HostingReason.Invalid rejection = (await power.RunWith(TimeProvider.System).RequireFailureAsync()).Single<HostingReason.Invalid>();
 
         Assert.Equal(nameof(MachinePower.ShutDown.Delay), rejection.Parameter);
@@ -77,7 +77,7 @@ public sealed class MachinePowerTests {
     public async Task ShutDownCancelsDuringDelayWithoutInvokingShutdown() {
         using CancellationTokenSource stop = new();
         await stop.CancelAsync();
-        MachinePower power = new MachinePower.ShutDown(new ProcessOptions().CrashFlushBudget * 60);
+        MachinePower power = new MachinePower.ShutDown(new TelemetryOptions().CrashFlushBudget * 60);
 
         Fin<Unit> outcome = await IO.liftVAsync(() => power.RunWith(TimeProvider.System).RunAsync(stop.Token)).RunSafeAsync();
 

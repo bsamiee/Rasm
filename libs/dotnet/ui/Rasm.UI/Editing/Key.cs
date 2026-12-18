@@ -37,14 +37,6 @@ public closed record Key {
             _ => this == outer,
         };
 
-    private static Seq<Key> Flattened(Seq<Key> segments)
-        => segments
-            .Bind(static segment => segment switch {
-                Path { Segments: var inner } => inner,
-                Named or Ordinal or Position or Slot => [segment],
-            })
-            .Strict();
-
     public sealed record Named(string Name) : Key((Name is [Prefix, ..] ? $"{Prefix}{Name}" : Name)
         .Replace(Escape, Escape + Escape, StringComparison.Ordinal)
         .Replace(Joint, Escape + Joint, StringComparison.Ordinal)) {
@@ -84,7 +76,10 @@ public closed record Key {
         Path path => path.Identifier[1..],
         Named or Ordinal or Position or Slot => Joint + segment.Identifier,
     }))}") {
-        public Seq<Key> Segments { get; } = Flattened(Segments);
+        public Seq<Key> Segments { get; } = Segments.Bind(static segment => segment switch {
+            Path { Segments: var inner } => inner,
+            Named or Ordinal or Position or Slot => [segment],
+        }).Strict();
     }
 }
 

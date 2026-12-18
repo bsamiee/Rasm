@@ -112,8 +112,12 @@ class Comparison(Frozen, frozen=True, kw_only=True, eq=False):
 
         def perceptual(space: PyOpenColorIO.ColorSpace) -> Outcome[NDArray[numpy.float32]]:
             high_range = space.getReferenceSpaceType() == PyOpenColorIO.REFERENCE_SPACE_SCENE or hdr(space)
-            transform = PyOpenColorIO.GroupTransform([xyz(config, space.getName()), matrix(numpy.asarray(RGB_COLOURSPACE_BT709.matrix_XYZ_to_RGB, dtype=numpy.float64))])
-            return processor(config, transform).bind(partial(_flipped, reference, test, high_range=high_range))
+            return (
+                xyz(config, space.getName())
+                .map(lambda transform: PyOpenColorIO.GroupTransform([transform, matrix(numpy.asarray(RGB_COLOURSPACE_BT709.matrix_XYZ_to_RGB, dtype=numpy.float64))]))
+                .bind(partial(processor, config))
+                .bind(partial(_flipped, reference, test, high_range=high_range))
+            )
 
         return paired(
             Ok(OpenImageIO.ImageBufAlgo.compare(first, second, math.inf, math.inf)).filter_with(

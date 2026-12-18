@@ -49,11 +49,11 @@ class ImageTag(msgspec.Struct, frozen=True, kw_only=True):
         return Ok(
             cls(
                 colorspace=settings.name,
-                is_data=bool(settings.is_data),
+                is_data=settings.is_data,
                 interop_id=str(settings.interop_id),
                 alpha_mode=image.alpha_mode,
                 working_space=str(file_space.working_space),
-                working_space_interop_id=str(file_space.working_space_interop_id),
+                working_space_interop_id=file_space.working_space_interop_id,
             )
         )
 
@@ -88,7 +88,9 @@ class Tag(msgspec.Struct, frozen=True, kw_only=True):
 def loaded(path: str, tag: Tag) -> Outcome[bpy.types.Image]:
     """Loads or reuses file image, then applies tag."""
     return (
-        catch(bpy.data.images.load, exception=RuntimeError)(path, check_existing=True).map_error(partial(Fault.of, HostReason.REFUSED, path)).bind(lambda image: tag.applied(image).map(lambda _: image))
+        catch(bpy.data.images.load, exception=RuntimeError)(path, check_existing=True)
+        .map_error(partial(Fault.of, HostReason.REFUSED, path))
+        .bind(lambda image: tag.applied(image).map(lambda _: image))
     )
 
 
@@ -145,7 +147,7 @@ def read_pixels_into(image: bpy.types.Image, buf: NDArray[numpy.float32]) -> Out
     if image.type == "MULTILAYER":
         return Error(Fault.of(Reason.UNMET, image, member="single-layer image"))
     width, height = int(image.size[0]), int(image.size[1])
-    channels = int(image.channels)
+    channels = image.channels
     if width <= 0 or height <= 0 or channels <= 0:
         return Error(Fault.of(Reason.ABSENT, image, member=image.filepath))
     expected = (height, width, channels)
@@ -160,7 +162,7 @@ def pixels(image: bpy.types.Image) -> Outcome[NDArray[numpy.float32]]:
     if image.type == "MULTILAYER":
         return Error(Fault.of(Reason.UNMET, image, member="single-layer image"))
     width, height = int(image.size[0]), int(image.size[1])
-    channels = int(image.channels)
+    channels = image.channels
     if width <= 0 or height <= 0 or channels <= 0:
         return Error(Fault.of(Reason.ABSENT, image, member=image.filepath))
     plane = numpy.empty((height, width, channels), dtype=numpy.float32)
@@ -181,7 +183,7 @@ def filled(image: bpy.types.Image, plane: NDArray[numpy.float32]) -> Outcome[Non
             pass
         case _:
             return Error(Fault.of(Reason.OUTSIDE, image, plane.shape, member="image pixel dimensions"))
-    straight = _unassociated(plane) if _straight(image) else plane
+    straight = _unassociated(plane) if straight_alpha(image) else plane
     color = numpy.repeat(straight, 3, axis=-1) if channels == 1 and image.channels >= 3 else straight
     channels = color.shape[2]
     if image.channels == channels:
@@ -204,7 +206,7 @@ def _unassociated(plane: NDArray[numpy.float32], /) -> NDArray[numpy.float32]:
     return result
 
 
-def _straight(image: bpy.types.Image) -> bool:
+def straight_alpha(image: bpy.types.Image) -> bool:
     """Whether the image's byte buffer stores straight color under an alpha the host reads."""
     match image:
         case bpy.types.Image(is_float=False, channels=4, alpha_mode="STRAIGHT" | "PREMUL", colorspace_settings=bpy.types.ColorManagedInputColorspaceSettings(is_data=False)):
@@ -215,4 +217,4 @@ def _straight(image: bpy.types.Image) -> bool:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["AlphaMode", "ImageTag", "Region", "Tag", "aspect", "disk_path", "filled", "load_imbuf", "loaded", "pixels", "read_pixels_into"]
+__all__ = ["AlphaMode", "ImageTag", "Region", "Tag", "aspect", "disk_path", "filled", "load_imbuf", "loaded", "pixels", "read_pixels_into", "straight_alpha"]

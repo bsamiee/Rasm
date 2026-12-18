@@ -202,6 +202,9 @@ public:
         values::contain([this] { enable(false); });
     }
 
+protected:
+    auto enable(bool on) -> void final { this->Enable(on); }
+
 private:
     friend class Watchers;
 
@@ -218,8 +221,6 @@ private:
             };
         return register_sdk(*static_cast<Sdk*>(this));
     }
-
-    auto enable(bool on) -> void final { this->Enable(on); }
 };
 
 class Watchers {
@@ -278,7 +279,7 @@ public:
     auto reset() noexcept -> void;
 
 private:
-    friend auto on_close_document(std::function<void(CRhinoDoc&)> callback) -> std::expected<Close_listener, values::Rhino_error>;
+    friend auto on_close_document(std::function<void(CRhinoDoc&)> callback, std::optional<std::uint32_t> document) -> std::expected<Close_listener, values::Rhino_error>;
     Close_listener(std::shared_ptr<Application_watcher> watcher, std::shared_ptr<Close_registration> registration) noexcept;
 
     std::shared_ptr<Application_watcher> watcher_{};
@@ -287,7 +288,7 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto on_close_document(std::function<void(CRhinoDoc&)> callback) -> std::expected<Close_listener, values::Rhino_error>;
+auto on_close_document(std::function<void(CRhinoDoc&)> callback, std::optional<std::uint32_t> document = std::nullopt) -> std::expected<Close_listener, values::Rhino_error>;
 
 auto notification_watchers(const ON_UUID& product) -> std::vector<std::shared_ptr<Watcher>>;
 

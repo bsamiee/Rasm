@@ -19,10 +19,12 @@ dependencies = [
     # --- [MATHEMATICS]
 
     "numpy",           # Arrays for image planes and analysis
+    "scikit-image",    # Registration and structural image comparison
     "scipy",           # Color algebra, vector quadrature, FFT sizing, filtering, and regression
 
     # --- [IMAGING]
 
+    "colour-science",  # CIE observer functions, transfer curves, and color appearance
     "imagecodecs",     # In-memory JPEG encoding and decoding for compressed image generations
     "opencolorio",     # Color processing, config authoring, and LUT baking
     "openimageio",     # Image IO and analysis

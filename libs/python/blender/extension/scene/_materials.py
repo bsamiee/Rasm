@@ -20,22 +20,22 @@ from rasm.records import accumulated, Case, Fault, Finite, joined, NonNegative, 
 
 from ..commands.invocations import Open
 from ..commands.operators import Answer, Call, Done, Empty, Operator, Unchanged
-from ..data._ids.images import Tag
-from ..data._ids.ownership import kept_block, Ownership, retained, Saved
-from ..data._lifecycle.identity import Identity
-from ..data._lifecycle.registration import Acquisitions
-from ..data._lifecycle.reports import Refusal
-from ..data._rna.conditions import Present, Scenes
-from ..data._rna.descriptors import Descriptor
-from ..data._rna.snapshots import Applied, Snapshot
+from ..data.ids.images import Tag
+from ..data.ids.ownership import kept_block, Ownership, retained, Saved
+from ..data.lifecycle.identity import Identity
+from ..data.lifecycle.registration import Acquisitions
+from ..data.rna.conditions import Present, Scenes
+from ..data.rna.descriptors import Descriptor
+from ..data.rna.snapshots import Applied, Snapshot
+from ..errors import HostReason
 from ..nodes._content import Loaded
 from ..nodes._desired import Members
 from ..nodes._graphs import Expr, Term, vector, xyz
 from ..nodes._trees import emptied, tree_of
 from ..nodes.changes import reconciled
 from ..nodes.functions import grouped, lowered
-from ..settings._attachments import Stored
-from ._objects import ObjectState, reconciler, targets
+from ..settings.attachments import Stored
+from .objects import ObjectState, reconciler, targets
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -254,7 +254,9 @@ def material(setup: _ShadingSetup, identity: Identity, scope: Option[ExitStack] 
     """Reuses or creates owned setup material, storing the setup on its tree, removing a created one on fault or scope unwind."""
 
     def built() -> Outcome[bpy.types.Material]:
-        return kept_block(catch(bpy.data.materials.new, exception=RuntimeError)(bpy.path.display_name(setup.ownership.key)).map_error(partial(Fault.of, Refusal.REFUSED, setup.ownership.key)), emptied)
+        return kept_block(
+            catch(bpy.data.materials.new, exception=RuntimeError)(bpy.path.display_name(setup.ownership.key)).map_error(partial(Fault.of, HostReason.REFUSED, setup.ownership.key)), emptied
+        )
 
     return setup.ownership.made(identity, built, filled=lambda held: tree_of(held).bind(lambda tree: stored(identity).write(tree, setup)).bind(lambda _: shaded(held, setup, identity)), scope=scope)
 
@@ -290,7 +292,7 @@ def texture_setup(call: Call[Empty]) -> Outcome[Answer]:
     with ExitStack() as rollback:
         return retained(
             accumulated(
-                Ok((kind, path)).filter_with(lambda pair: first.setdefault(*pair) == pair[1], lambda pair: Fault.of(Refusal.TAKEN, pair[1], member=first[pair[0]]))
+                Ok((kind, path)).filter_with(lambda pair: first.setdefault(*pair) == pair[1], lambda pair: Fault.of(HostReason.TAKEN, pair[1], member=first[pair[0]]))
                 for path in paths
                 for stem in ("_".join(words(PurePath(path).stem)),)
                 for found in (tuple((len(word), member) for member, role in _MAPS.items() for word in role.words if re.search(rf"(?<![a-z]){re.escape(word)}(?![a-z])", stem, re.IGNORECASE)),)

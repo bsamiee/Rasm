@@ -5,6 +5,14 @@
         <_GrasshopperKeywordsFile>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', '$(TargetName).gh-keywords'))</_GrasshopperKeywordsFile>
     </PropertyGroup>
 
+    <PropertyGroup Label="Grasshopper Metadata">
+        <_GrasshopperSdkToolsDir>$([MSBuild]::NormalizeDirectory('$(MSBuildToolsPath)', 'Sdks', 'Microsoft.NET.Sdk', 'tools', 'net472'))</_GrasshopperSdkToolsDir>
+        <_GrasshopperMetadataRef Condition="Exists('$(_GrasshopperSdkToolsDir)System.Reflection.Metadata.dll')">$(_GrasshopperSdkToolsDir)System.Reflection.Metadata.dll</_GrasshopperMetadataRef>
+        <_GrasshopperMetadataRef Condition="'$(_GrasshopperMetadataRef)' == ''">System.Reflection.Metadata</_GrasshopperMetadataRef>
+        <_GrasshopperImmutableRef Condition="Exists('$(_GrasshopperSdkToolsDir)System.Collections.Immutable.dll')">$(_GrasshopperSdkToolsDir)System.Collections.Immutable.dll</_GrasshopperImmutableRef>
+        <_GrasshopperImmutableRef Condition="'$(_GrasshopperImmutableRef)' == ''">System.Collections.Immutable</_GrasshopperImmutableRef>
+    </PropertyGroup>
+
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Grasshopper Icons">
@@ -51,94 +59,82 @@
             <OutputFile Required="true" />
         </ParameterGroup>
         <Task>
-            <Reference Include="System.Reflection.Metadata" />
+            <Reference Include="$(_GrasshopperImmutableRef)" />
+            <Reference Include="$(_GrasshopperMetadataRef)" />
             <Using Namespace="System.Reflection.Metadata" />
             <Using Namespace="System.Reflection.PortableExecutable" />
             <Code Type="Fragment" Language="cs"><![CDATA[
-                SortedSet<string> keywords = new SortedSet<string>(StringComparer.Ordinal);
-                if (ExplicitIds != null)
+                var explicitEntries = (ExplicitIds ?? Array.Empty<ITaskItem>())
+                    .Select(item => (item.ItemSpec ?? string.Empty).Trim())
+                    .Where(text => text.Length > 0)
+                    .Select(text => (Text: text, Valid: Guid.TryParse(text, out var id), Id: id))
+                    .ToArray();
+                var invalid = explicitEntries.FirstOrDefault(entry => !entry.Valid);
+                if (invalid.Text != null)
                 {
-                    foreach (ITaskItem item in ExplicitIds)
-                    {
-                        string text = (item.ItemSpec ?? string.Empty).Trim();
-                        if (text.Length == 0)
-                            continue;
-
-                        if (!Guid.TryParse(text, out Guid explicitGuid))
-                        {
-                            Log.LogError("GrasshopperIoId item '{0}' is not a valid GUID.", text);
-                            return false;
-                        }
-
-                        keywords.Add("ioid:" + explicitGuid.ToString("D"));
-                    }
+                    Log.LogError("GrasshopperIoId item '{0}' is not a valid GUID.", invalid.Text);
+                    return false;
                 }
 
-                if (File.Exists(AssemblyPath))
+                IEnumerable<string> ReadAssemblyIds(string path)
                 {
-                    using (FileStream stream = File.OpenRead(AssemblyPath))
-                    using (PEReader peReader = new PEReader(stream))
-                    {
-                        if (peReader.HasMetadata)
+                    if (!File.Exists(path)) return Array.Empty<string>();
+                    using var stream = File.OpenRead(path);
+                    using var peReader = new PEReader(stream);
+                    if (!peReader.HasMetadata) return Array.Empty<string>();
+                    var reader = peReader.GetMetadataReader();
+                    return reader.CustomAttributes
+                        .Select(handle => reader.GetCustomAttribute(handle))
+                        .Select(attribute => (Attribute: attribute, Type: attribute.Constructor.Kind switch
                         {
-                            MetadataReader reader = peReader.GetMetadataReader();
-                            foreach (CustomAttributeHandle handle in reader.CustomAttributes)
-                            {
-                                CustomAttribute attribute = reader.GetCustomAttribute(handle);
-                                EntityHandle typeHandle = default;
-                                if (attribute.Constructor.Kind == HandleKind.MemberReference)
-                                    typeHandle = reader.GetMemberReference((MemberReferenceHandle)attribute.Constructor).Parent;
-                                else if (attribute.Constructor.Kind == HandleKind.MethodDefinition)
-                                    typeHandle = reader.GetMethodDefinition((MethodDefinitionHandle)attribute.Constructor).GetDeclaringType();
-
-                                string attrNamespace = string.Empty;
-                                string attrName = string.Empty;
-                                if (typeHandle.Kind == HandleKind.TypeReference)
-                                {
-                                    TypeReference typeRef = reader.GetTypeReference((TypeReferenceHandle)typeHandle);
-                                    attrNamespace = reader.GetString(typeRef.Namespace);
-                                    attrName = reader.GetString(typeRef.Name);
-                                }
-                                else if (typeHandle.Kind == HandleKind.TypeDefinition)
-                                {
-                                    TypeDefinition typeDef = reader.GetTypeDefinition((TypeDefinitionHandle)typeHandle);
-                                    attrNamespace = reader.GetString(typeDef.Namespace);
-                                    attrName = reader.GetString(typeDef.Name);
-                                }
-
-                                if (!string.Equals(attrNamespace, "GrasshopperIO", StringComparison.Ordinal)
-                                    || !string.Equals(attrName, "IoIdAttribute", StringComparison.Ordinal))
-                                    continue;
-
-                                BlobReader blob = reader.GetBlobReader(attribute.Value);
-                                if (blob.RemainingBytes < 3 || blob.ReadUInt16() != 1)
-                                    continue;
-
-                                string rawId = blob.ReadSerializedString();
-                                if (!string.IsNullOrWhiteSpace(rawId) && Guid.TryParse(rawId.Trim(), out Guid parsedGuid))
-                                    keywords.Add("ioid:" + parsedGuid.ToString("D"));
-                            }
-                        }
-                    }
+                            HandleKind.MemberReference => reader.GetMemberReference((MemberReferenceHandle)attribute.Constructor).Parent,
+                            HandleKind.MethodDefinition => reader.GetMethodDefinition((MethodDefinitionHandle)attribute.Constructor).GetDeclaringType(),
+                            _ => default(EntityHandle),
+                        }))
+                        .Where(entry => (entry.Type.Kind switch
+                        {
+                            HandleKind.TypeReference => (reader.GetString(reader.GetTypeReference((TypeReferenceHandle)entry.Type).Namespace), reader.GetString(reader.GetTypeReference((TypeReferenceHandle)entry.Type).Name)),
+                            HandleKind.TypeDefinition => (reader.GetString(reader.GetTypeDefinition((TypeDefinitionHandle)entry.Type).Namespace), reader.GetString(reader.GetTypeDefinition((TypeDefinitionHandle)entry.Type).Name)),
+                            _ => (string.Empty, string.Empty),
+                        }) is ("GrasshopperIO", "IoIdAttribute"))
+                        .Select(entry =>
+                        {
+                            var blob = reader.GetBlobReader(entry.Attribute.Value);
+                            return blob.RemainingBytes >= 3 && blob.ReadUInt16() == 1 ? blob.ReadSerializedString() : null;
+                        })
+                        .Select(raw => !string.IsNullOrWhiteSpace(raw) && Guid.TryParse(raw.Trim(), out var id) ? "ioid:" + id.ToString("D") : null)
+                        .Where(keyword => keyword != null)
+                        .ToArray();
                 }
 
-                string directory = Path.GetDirectoryName(OutputFile);
+                var keywords = explicitEntries
+                    .Select(entry => "ioid:" + entry.Id.ToString("D"))
+                    .Concat(ReadAssemblyIds(AssemblyPath))
+                    .Distinct(StringComparer.Ordinal)
+                    .OrderBy(keyword => keyword, StringComparer.Ordinal)
+                    .ToArray();
+
+                var directory = Path.GetDirectoryName(OutputFile);
                 if (!string.IsNullOrEmpty(directory))
                     Directory.CreateDirectory(directory);
 
-                string content = keywords.Count == 0 ? string.Empty : string.Join("\n", keywords) + "\n";
+                var content = keywords.Length == 0 ? string.Empty : string.Join("\n", keywords) + "\n";
                 if (!File.Exists(OutputFile) || !string.Equals(File.ReadAllText(OutputFile), content, StringComparison.Ordinal))
                     File.WriteAllText(OutputFile, content, new UTF8Encoding(false));
             ]]></Code>
         </Task>
     </UsingTask>
 
-    <Target Name="WriteGrasshopperKeywords" AfterTargets="CoreCompile" BeforeTargets="WriteYakManifest"
+    <Target Name="WriteGrasshopperKeywords" AfterTargets="CoreCompile" DependsOnTargets="ResolveAssemblyReferences"
             Condition="'$(_IsRhinoPlugInOutput)' == 'true' and '$(DesignTimeBuild)' != 'true' and ('@(ReferencePath->WithMetadataValue('Filename', 'Rasm.Grasshopper'))' != '' or '@(ReferencePath->WithMetadataValue('Filename', 'GrasshopperIO'))' != '' or '@(GrasshopperIoId)' != '')"
             Inputs="$(MSBuildAllProjects);@(IntermediateAssembly)"
             Outputs="$(_GrasshopperKeywordsFile)">
         <ExtractGrasshopperKeywords AssemblyPath="@(IntermediateAssembly->'%(FullPath)')" ExplicitIds="@(GrasshopperIoId)" OutputFile="$(_GrasshopperKeywordsFile)" />
-        <ItemGroup>
+    </Target>
+
+    <Target Name="CollectGrasshopperKeywords" AfterTargets="WriteGrasshopperKeywords" BeforeTargets="WriteYakManifest" DependsOnTargets="WriteGrasshopperKeywords"
+            Condition="'$(_IsRhinoPlugInOutput)' == 'true' and '$(DesignTimeBuild)' != 'true'">
+        <ItemGroup Condition="Exists('$(_GrasshopperKeywordsFile)')">
             <FileWrites Include="$(_GrasshopperKeywordsFile)" />
             <YakKeywordFile Include="$(_GrasshopperKeywordsFile)" />
         </ItemGroup>

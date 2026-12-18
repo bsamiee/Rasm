@@ -49,7 +49,7 @@ public sealed record GrasshopperPath : IComparable<GrasshopperPath> {
     public int CompareTo(GrasshopperPath? other)
         => other switch {
             null => 1,
-            { Indices: var theirs } => Indices.Zip(theirs).Map(static pair => pair.Item1.CompareTo(pair.Item2)).Find(static order => order is not 0)
+            { Indices: var theirs } => Indices.Zip(theirs).Map(static pair => pair.Item1.CompareTo(pair.Item2)).Filter(static order => order is not 0).Head
                 .IfNone(() => Indices.Count.CompareTo(theirs.Count)),
         };
 
@@ -83,6 +83,8 @@ public sealed record GrasshopperTree<T>(Map<GrasshopperPath, Seq<Option<T>>> Bra
     public static GrasshopperTree<T> Empty { get; } = new(Map<GrasshopperPath, Seq<Option<T>>>.Empty);
 
     public Seq<GrasshopperPath> Paths => toSeq(Branches.Keys);
+
+    public int BranchCount => Branches.Count;
 
     public int SlotCount => Branches.Values.Sum(static items => items.Count);
 
@@ -198,17 +200,19 @@ public sealed class GrasshopperArchive : IEquatable<GrasshopperArchive> {
 
     public string ToBase64() => Convert.ToBase64String(_data);
 
-    public IO<ReadOnlyMemory<byte>> Inflate(int limit)
-        => IO.lift(Fault.Unless(limit > 0, RhinoReason.OutOfRange, limit)).Bind(_ => use(Decompressor).Bind(source => use(static () => new MemoryStream()).Bind(sink =>
+    public Fin<ReadOnlyMemory<byte>> Inflate(int limit)
+        => (IO.lift(Fault.Unless(limit > 0, RhinoReason.OutOfRange, limit)).Bind(_ => use(Decompressor).Bind(source => use(static () => new MemoryStream()).Bind(sink =>
                     use(static () => MemoryPool<byte>.Shared.Rent()).Bind(chunk => +Monad.recur(0L, total =>
-                        from read in IO.liftVAsync(env => source.ReadAsync(chunk.Memory, env.Token))
+                        from read in IO.lift(() => source.Read(chunk.Memory.Span))
                         from bounded in IO.lift(Fault.Unless(total + read <= limit, RhinoReason.OutOfRange, (Limit: limit, Read: total + read)))
-                        from written in when(read > 0, IO.liftVAsync(env => sink.WriteAsync(chunk.Memory[..read], env.Token).ToUnit()))
+                        from written in IO.lift(() => sink.Write(chunk.Memory.Span[..read]))
                         select read is 0 ? Next.Done<long, ReadOnlyMemory<byte>>(sink.ToArray()) : Next.Loop<long, ReadOnlyMemory<byte>>(total + read)))))
                 .Bracket())
-            | @catch(static error => error.IsExceptional, static error => IO.fail<ReadOnlyMemory<byte>>(Fault.Of(RhinoReason.Unreadable, typeof(GrasshopperArchive), inner: error)));
+            | @catch(static error => error.IsExceptional, static error => IO.fail<ReadOnlyMemory<byte>>(Fault.Of(RhinoReason.Unreadable, typeof(GrasshopperArchive), inner: error))))
+            .As()
+            .RunSafe();
 
-    public IO<ContentDigest> InflatedDigest(int limit) => Inflate(limit).Map(static bytes => ContentDigest.Compute(DigestKind.Sha256, bytes.Span));
+    public Fin<ContentDigest> InflatedDigest(int limit) => Inflate(limit).Map(static bytes => ContentDigest.Compute(DigestKind.Sha256, bytes.Span));
 
     public bool Equals(GrasshopperArchive? other) => other is not null && CompressedDigest == other.CompressedDigest && _data.AsSpan().SequenceEqual(other._data);
 

@@ -30,6 +30,10 @@ counted_\function:
         ".text\n");
 #undef BENCH_OBJC_INTERPOSE
 
+extern "C" {
+[[gnu::used, gnu::visibility("default")]] extern constinit const char bench_apple_interposer_anchor{};
+}
+
 namespace {
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -40,11 +44,7 @@ struct Interposition {
     decltype(Function) original{Function};
 };
 
-constexpr char interposer_marker{};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-[[gnu::constructor]] auto register_interposer() noexcept -> void { bench_register_interposer(&interposer_marker); }
 
 template <auto Function>
 auto resize(void* block, std::size_t requested, auto... arguments) -> void* {

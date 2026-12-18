@@ -346,18 +346,7 @@ public sealed record LutSpace(ColorEncoding Encoding, ColorTransform Into, Color
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class Luts {
-    extension(Lut3D) {
-        public static Fin<Lut3D> From(int size, ReadOnlyMemory<float> samples, Vector3 domainMinimum, Vector3 domainMaximum)
-            => size switch {
-                < 2 => Fault.Of(ImagingReason.Range, size),
-                _ when size > System.Array.MaxLength / 3 / size / size => Fault.Of(ImagingReason.Oversize, size),
-                _ when samples.Length != 3 * size * size * size => Fault.Of(ImagingReason.Miscounted, (size, samples.Length)),
-                _ => Checked(samples.Span, domainMinimum, domainMaximum).Bind(_ => Try.lift(() => new Lut3D(size, samples.Span, domainMinimum, domainMaximum)).Run()
-                    .MapFail(cause => Fault.Of(ImagingReason.Refused, size, inner: cause))),
-            };
-    }
-
+internal static class Luts {
     internal static Fin<Unit> Checked(ReadOnlySpan<float> samples, Vector3 domainMinimum, Vector3 domainMaximum)
         => (Fault.Unless(TensorPrimitives.IsFiniteAll(samples), ImagingReason.Range, samples.Length),
          Fault.Unless(Vector3.AllWhereAllBitsSet(Vector3.LessThan(domainMinimum, domainMaximum) & Vector3.IsFinite(domainMaximum - domainMinimum)),

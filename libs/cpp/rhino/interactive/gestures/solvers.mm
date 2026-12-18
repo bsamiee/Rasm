@@ -64,19 +64,13 @@ struct Outcome {
 auto grid_of(const Drag& drag, const scene::Reader& reader, const ON_Xform& outer, const CRhinoViewport& viewport) -> std::optional<Snap_grid> {
     const auto motions = scene::drag_slice(reader.rows(), drag.part, reader.rows().motions, &rhino_drag::motions);
     const auto& grid = viewport.ConstructionPlane();
-    if (motions.empty() || !drag.settings.sets(rhino_drag_flags_grid_snap) || !RhinoApp().AppSettings().GridSnap()
-        || grid.m_snap_spacing <= 0.0 || !ON_IsValid(grid.m_snap_spacing)) {
-        return std::nullopt;
-    }
-
-    if (motions.size() > 1U) {
+    const auto planar_grid = [&] -> std::optional<Snap_grid> {
         const auto planar = drag.settings.constraint.visit(values::Overloaded{
             [&grid](const ON_Plane& plane) { return plane.zaxis.IsParallelTo(grid.m_plane.zaxis) != 0; },
             [](const auto&) static { return false; }
         });
-        return planar ? std::optional<Snap_grid>{Planar_grid{grid.m_plane, grid.m_snap_spacing}} : std::nullopt;
-    }
-
+        return planar ? std::optional<Snap_grid>{Planar_grid{.plane = grid.m_plane, .spacing = grid.m_snap_spacing}} : std::nullopt;
+    };
     const auto axis = [&] -> std::optional<ON_Line> {
         const Motion_start& start = drag.motions.front();
         const auto rail = [&] { return ON_Line{outer * start.rail->PointAtStart(), outer * start.rail->PointAtEnd()}; };
@@ -88,7 +82,7 @@ auto grid_of(const Drag& drag, const scene::Reader& reader, const ON_Xform& oute
                : motions.front().kind == rhino_motion_kind_translate && start.frame.count == 1U ? std::optional{translated()}
                                                                                                 : std::nullopt;
     };
-    return axis().and_then([&](const ON_Line& line) -> std::optional<Snap_grid> {
+    const auto rail = [&](const ON_Line& line) -> std::optional<Snap_grid> {
         const ON_3dVector direction = line.Direction().UnitVector();
         const auto parallel = [&direction](const ON_Plane& frame) { return direction.IsParallelTo(frame.xaxis) || direction.IsParallelTo(frame.yaxis) || direction.IsParallelTo(frame.zaxis); };
         const bool construction = parallel(grid.m_plane);
@@ -96,7 +90,10 @@ auto grid_of(const Drag& drag, const scene::Reader& reader, const ON_Xform& oute
         const ON_3dVector offset = drag.motions.front().rail || drag.settings.base ? ON_3dVector::ZeroVector : drag.start - reader.placement().frame.origin;
         const ON_3dPoint zero = origin + offset;
         return construction || parallel(ON_Plane::World_xy) ? std::optional<Snap_grid>{ON_Line{zero, zero + grid.m_snap_spacing * direction}} : std::nullopt;
-    });
+    };
+    const bool enabled = !motions.empty() && drag.settings.sets(rhino_drag_flags_grid_snap) && RhinoApp().AppSettings().GridSnap()
+                         && grid.m_snap_spacing > 0.0 && ON_IsValid(grid.m_snap_spacing);
+    return !enabled ? std::nullopt : motions.size() > 1U ? planar_grid() : axis().and_then(rail);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -203,24 +200,11 @@ auto follow_motion(scene::Evaluation& evaluation, Holding& held, const Pointer& 
     const bool exact = pointer.typed || pointer.snap || from_start;
     const bool ruled = (pointer.modifiers & NSEventModifierFlagShift) != 0U;
     const bool bypass = (pointer.modifiers & NSEventModifierFlagOption) != 0U;
-    const bool grid = !exact && !bypass && drag.grid.has_value();
-    const auto gridded = [&] {
-        return std::visit(values::Overloaded {
-            [&](const ON_Line& line) {
-                const ON_3dVector axis = line.Direction();
-                const double distance = (pointer.point - line.from) * axis / axis.LengthSquared();
-                return pointer.point + (std::round(distance) - distance) * axis;
-            },
-            [&](const Planar_grid& plane) {
-                const ON_3dVector from_grid = pointer.point - plane.plane.origin;
-                const double x = from_grid * plane.plane.xaxis;
-                const double y = from_grid * plane.plane.yaxis;
-                return pointer.point + (stepped(x, plane.spacing) - x) * plane.plane.xaxis + (stepped(y, plane.spacing) - y) * plane.plane.yaxis;
-            }
-        }, *drag.grid);
-    };
     const bool geared = !exact && reader.row().frame_kind == rhino_frame_kind_facing;
-    drag.geared = grid ? gridded() : geared ? drag.geared + (pointer.point - drag.sampled) * gear_of(pointer.modifiers) : pointer.point;
+    const bool grid = !exact && !bypass && drag.grid.has_value();
+    drag.geared = grid ? drag.grid->snapped(pointer.point)
+                  : geared ? drag.geared + (pointer.point - drag.sampled) * gear_of(pointer.modifiers)
+                           : pointer.point;
     drag.sampled = pointer.point;
     const Resolution resolution = resolution_of(held);
     const std::span<double> requested = resolution.requested;
@@ -417,6 +401,21 @@ auto measured(std::optional<Caption>& held, const Caption_key& caption) -> const
 }
 
 // --- [VALUES]
+
+auto Snap_grid::snapped(const ON_3dPoint& point) const -> ON_3dPoint {
+    return visit(values::Overloaded{
+        [&point](const ON_Line& rail) {
+            double location{};
+            return rail.ClosestPointTo(point, &location) ? point + (std::round(location) - location) * rail.Direction() : point;
+        },
+        [&point](const Planar_grid& grid) {
+            const ON_3dVector from_grid = point - grid.plane.origin;
+            const double x = from_grid * grid.plane.xaxis;
+            const double y = from_grid * grid.plane.yaxis;
+            return point + (stepped(x, grid.spacing) - x) * grid.plane.xaxis + (stepped(y, grid.spacing) - y) * grid.plane.yaxis;
+        }
+    });
+}
 
 auto press(const std::shared_ptr<scene::List>& list, std::uint32_t part, const CRhinoViewport& viewport, const Pointer& pointer, std::uint32_t document) -> std::expected<Hold, values::Rhino_error> {
     return press_at(list, part, pointer, document, viewport);

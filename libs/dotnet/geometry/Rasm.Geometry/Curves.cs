@@ -29,7 +29,7 @@ public sealed partial class ParameterSpan {
     public Fin<ParameterSpan> SubSpan(double fromNormalized, double toNormalized) => Validated(At(fromNormalized), At(toNormalized));
 
     public Fin<Seq<ParameterSpan>> Subdivide(int panels)
-        => guard<Error>(panels is >= 1 and < System.Array.MaxLength, () => new GeometryError.Cardinality<int>(panels)).ToFin()
+        => guard<Error>(panels >= 1 && panels < System.Array.MaxLength, () => new GeometryError.Cardinality<int>(panels)).ToFin()
             .Bind(_ => {
                 Seq<double> knots = toSeq(Generate.LinearSpaced(panels + 1, Start, End)).Strict();
                 return knots.Zip(knots.Tail).Traverse(static pair => Validated(pair.First, pair.Second)).As();
@@ -189,7 +189,7 @@ public closed record AnalyticCurve {
                 static bool Aligned(Vector3D<double> a, Vector3D<double> b, double limit) {
                     double la = a.Norm;
                     double lb = b.Norm;
-                    return !(la is > 0d and < double.PositiveInfinity && lb is > 0d and < double.PositiveInfinity) || a.Dot(b) >= la * lb * limit;
+                    return !(la is > 0d and < double.PositiveInfinity && lb is > 0d and < double.PositiveInfinity) || a.Dot(in b) >= la * lb * limit;
                 }
 
                 Seq<(double Parameter, Vector3D<double> Point, Vector3D<double> Derivative)> Subdivide(
@@ -201,7 +201,7 @@ public closed record AnalyticCurve {
                     Vector3D<double> chord = p1 - p0;
                     double chordLength = chord.Norm;
                     double deviation = chordLength > 0d
-                        ? (pm - (p0 + double.Clamp((pm - p0).Dot(chord) / (chordLength * chordLength), 0d, 1d) * chord)).Norm
+                        ? (pm - (p0 + double.Clamp((pm - p0).Dot(in chord) / (chordLength * chordLength), 0d, 1d) * chord)).Norm
                         : (pm - p0).Norm;
                     bool flat = deviation <= chordTolerance && Aligned(d0, dm, cosLimit) && Aligned(dm, d1, cosLimit);
                     return depth >= maxDepth || (flat && (depth >= 2 || chordLength > chordTolerance))
@@ -439,10 +439,10 @@ public closed record AnalyticCurve {
             => (guard<Error>(curvature.Coefficients.All(double.IsFinite), () => new GeometryError.Range<Polynomial>(curvature)).ToFin(),
                 relativeAccuracy.Match(
                     Some: static value => guard<Error>(value is > 0d and < double.PositiveInfinity, () => new GeometryError.Range<double>(value)).ToFin().Map(_ => value),
-                    None: static () => Fin.Succ(1e-10d)),
+                    None: static () => 1e-10d),
                 maxAnchors.Match(
                     Some: static value => guard<Error>(value >= 1, () => new GeometryError.Range<int>(value)).ToFin().Map(_ => value),
-                    None: static () => Fin.Succ(1 << 16)))
+                    None: static () => 1 << 16))
                 .Apply((_, accuracy, limit) => new Intrinsic(curvature, length, accuracy, limit)).As();
 
         private Complex Reached(double t) {

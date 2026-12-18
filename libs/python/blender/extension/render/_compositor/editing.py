@@ -17,12 +17,12 @@ import msgspec
 
 from rasm.records import accumulated, Fault, joined, Outcome, Reason
 
-from ...data._ids.ownership import retained, tracked
-from ...data._ids.store import Handle, holder
-from ...data._lifecycle.identity import Identity, Key
-from ...data._lifecycle.registration import Acquisitions, Tier
-from ...data._rna.descriptors import Descriptor, Value, written
-from ...data._rna.paths import root_in
+from ...data.ids.ids import Handle, holder
+from ...data.ids.ownership import retained, tracked
+from ...data.lifecycle.identity import Identity, Key
+from ...data.lifecycle.registration import Acquisitions, Tier
+from ...data.rna.descriptors import Descriptor, Value, written
+from ...data.rna.paths import root_in
 from ...nodes._addressing import InterfaceKeys, owned
 from ...nodes._trees import created, endpoints, group_set, linked_sockets, links_of, native, ordered, tree_of
 from ...nodes.changes import made, NodeGroup, valued
@@ -111,7 +111,7 @@ class Arranger(msgspec.Struct, frozen=True, kw_only=True):
 
         @contextmanager
         def drawn() -> Generator[Outcome[None]]:
-            with identity.reports.deferred(moved) as later:
+            with identity.scheduler.deferred(moved) as later:
 
                 def drew() -> None:
                     context = bpy.context

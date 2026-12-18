@@ -757,22 +757,20 @@ file static class Keying<T, TKey> where T : notnull where TKey : notnull {
 
     private static Option<(Func<T, TKey> ToKey, IKeyFactory<T, TKey> Factory)> BuildForm()
         => typeof(T).IsAssignableTo(typeof(IConvertible<TKey>))
-            ? FindFactory().Map<(Func<T, TKey> ToKey, IKeyFactory<T, TKey> Factory)>(static factory => (static value => ((IConvertible<TKey>)value).ToValue(), factory))
+            ? toSeq(typeof(T).GetInterfaces())
+                .Find(static iface => iface.IsGenericType
+                    && iface.GetGenericTypeDefinition() == typeof(IObjectFactory<,,>)
+                    && iface.GenericTypeArguments[0] == typeof(T)
+                    && iface.GenericTypeArguments[1] == typeof(TKey))
+                .Map(static iface => iface.GenericTypeArguments[2])
+                .Match(
+                    Some: static errorType => Optional(Activator.CreateInstance(typeof(ObjectFactoryBridge<,,>).MakeGenericType(typeof(T), typeof(TKey), errorType)) as IKeyFactory<T, TKey>),
+                    None: static () => typeof(TKey) == typeof(string) && typeof(T).GetInterfaces().Any(static iface => iface.IsGenericType
+                        && iface.GetGenericTypeDefinition() == typeof(IParsable<>) && iface.GenericTypeArguments[0] == typeof(T))
+                        ? Optional(Activator.CreateInstance(typeof(ParsableBridge<>).MakeGenericType(typeof(T))) as IKeyFactory<T, TKey>)
+                        : StateShape.Of<T>().Factory<T, TKey>().Map(static IKeyFactory<T, TKey> (make) => new ShapeFactoryBridge<T, TKey>(make)))
+                .Map(static (Func<T, TKey> ToKey, IKeyFactory<T, TKey> Factory) (factory) => (static value => ((IConvertible<TKey>)value).ToValue(), factory))
             : None;
-
-    private static Option<IKeyFactory<T, TKey>> FindFactory()
-        => toSeq(typeof(T).GetInterfaces())
-            .Find(static iface => iface.IsGenericType
-                && iface.GetGenericTypeDefinition() == typeof(IObjectFactory<,,>)
-                && iface.GenericTypeArguments[0] == typeof(T)
-                && iface.GenericTypeArguments[1] == typeof(TKey))
-            .Map(static iface => iface.GenericTypeArguments[2])
-            .Match(
-                Some: static errorType => Optional(Activator.CreateInstance(typeof(ObjectFactoryBridge<,,>).MakeGenericType(typeof(T), typeof(TKey), errorType)) as IKeyFactory<T, TKey>),
-                None: static () => typeof(TKey) == typeof(string) && typeof(T).GetInterfaces().Any(static iface => iface.IsGenericType
-                    && iface.GetGenericTypeDefinition() == typeof(IParsable<>) && iface.GenericTypeArguments[0] == typeof(T))
-                    ? Optional(Activator.CreateInstance(typeof(ParsableBridge<>).MakeGenericType(typeof(T))) as IKeyFactory<T, TKey>)
-                    : StateShape.Of<T>().Factory<T, TKey>().Map(static IKeyFactory<T, TKey> (make) => new ShapeFactoryBridge<T, TKey>(make)));
 }
 
 file interface IKeyFactory<T, TKey> where T : notnull where TKey : notnull {

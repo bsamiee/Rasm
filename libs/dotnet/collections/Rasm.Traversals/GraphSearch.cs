@@ -16,7 +16,7 @@ public static class GraphSearch {
     extension<TVertex, TEdge>(IVertexListGraph<TVertex, TEdge> graph) where TVertex : notnull where TEdge : IEdge<TVertex> {
         public (Seq<Seq<TVertex>> All, Seq<Seq<TVertex>> Cyclic) Components {
             get {
-                Dictionary<TVertex, int> labels = new(graph.VertexCount);
+                Dictionary<TVertex, int> labels = [];
                 Seq<Seq<TVertex>> all = Partitioned(graph.Vertices, graph.StronglyConnectedComponents(labels), vertex => labels[vertex]).Rev().Strict();
                 return (all, all.Filter(component => component switch { [] => false, [var single] => graph.ContainsEdge(single, single), _ => true }).Strict());
             }
@@ -133,7 +133,7 @@ public static class GraphSearch {
     extension<TVertex, TEdge>(IUndirectedGraph<TVertex, TEdge> graph) where TVertex : notnull where TEdge : IEdge<TVertex> {
         public Seq<Seq<TVertex>> Components {
             get {
-                Dictionary<TVertex, int> labels = new(graph.VertexCount);
+                Dictionary<TVertex, int> labels = [];
                 return Partitioned(graph.Vertices, graph.ConnectedComponents(labels), vertex => labels[vertex]);
             }
         }
@@ -188,15 +188,12 @@ public static class GraphSearch {
                     .Map(reading => (Vertex: vertex, Reading: reading)))
                     .Map(layer => {
                         HashMap<TVertex, Fin<TRead>> readings = state.Readings.AddRange(layer);
-                        Seq<Seq<TVertex>> layers = state.Layers.Add(state.Frontier);
-                        return maxDepth.Exists(limit => state.Depth >= limit)
-                            ? Next.Done<Search<TVertex, TRead>, Search<TVertex, TRead>>(new([], layers, readings, state.Depth + 1))
+                        Seq<TVertex> frontier = maxDepth.Exists(limit => state.Depth >= limit)
+                            ? []
                             : layer.Bind(row => row.Reading.ToSeq().Bind(value => neighbors(row.Vertex, value)))
-                                .Filter(vertex => !readings.ContainsKey(vertex)).Distinct().Strict() switch {
-                                    { IsEmpty: true } => Next.Done<Search<TVertex, TRead>, Search<TVertex, TRead>>(new([], layers, readings, state.Depth + 1)),
-                                    var frontier => Next.Loop<Search<TVertex, TRead>, Search<TVertex, TRead>>(new(frontier, layers, readings, state.Depth + 1)),
-                                };
-                    }))).As().Map(static state => (Vertices: state.Layers.Flatten().Strict(), state.Readings));
+                                .Filter(vertex => !readings.ContainsKey(vertex)).Distinct().Strict();
+                        return Next.Loop<Search<TVertex, TRead>, Search<TVertex, TRead>>(new(frontier, state.Visited + state.Frontier, readings, state.Depth + 1));
+                    }))).Map(static state => (Vertices: state.Visited.Strict(), state.Readings));
 
     // --- [SUPPORT]
 
@@ -217,11 +214,8 @@ public static class GraphSearch {
 
     private static VertexAction<TVertex> AbortAt<TVertex>(IComputation search, TVertex target, CancellationToken cancellationToken) where TVertex : notnull {
         EqualityComparer<TVertex> comparer = EqualityComparer<TVertex>.Default;
-        return vertex => {
-            if (comparer.Equals(vertex, target) || cancellationToken.IsCancellationRequested)
-                search.Abort();
-        };
+        return vertex => (comparer.Equals(vertex, target) || cancellationToken.IsCancellationRequested ? search.Abort : (Action?)null)?.Invoke();
     }
 
-    private sealed record Search<TVertex, TRead>(Seq<TVertex> Frontier, Seq<Seq<TVertex>> Layers, HashMap<TVertex, Fin<TRead>> Readings, int Depth) where TVertex : notnull;
+    private sealed record Search<TVertex, TRead>(Seq<TVertex> Frontier, Seq<TVertex> Visited, HashMap<TVertex, Fin<TRead>> Readings, int Depth) where TVertex : notnull;
 }

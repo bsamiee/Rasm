@@ -25,9 +25,9 @@ import numpy
 from rasm.records import accumulated, Case, combined, Fault, Outcome, Reason, typed
 
 from ...commands.operators import called
-from ...data._rna.descriptors import Value
-from ...data._rna.paths import rna, rooted, Struct
-from ...data._rna.snapshots import assigned, Snapshot
+from ...data.rna.descriptors import Value
+from ...data.rna.paths import rna, rooted, Struct
+from ...data.rna.snapshots import assigned, Snapshot
 from .theme import display_color
 
 # --- [TYPES] ----------------------------------------------------------------------------

@@ -18,16 +18,16 @@ from rasm.imaging.color.luts import LutOutput
 from rasm.records import Fault, joined, Outcome
 
 from ...commands.invocations import Save
-from ...commands.operators import Answer, Call, Done, Empty, Notes, Operator
-from ...data._lifecycle.identity import Identity
-from ...data._lifecycle.registration import Acquisitions, Declaration
-from ...data._rna.conditions import AllOf, Setting
-from ...data._rna.descriptors import Descriptor
-from ...data._rna.paths import rooted
-from ...data._rna.properties import Callbacks, choices, enum_choices
-from ...data._rna.snapshots import Snapshot
+from ...commands.operators import Answer, Call, Done, Empty, Operator, ReportEntry
+from ...data.lifecycle.identity import Identity
+from ...data.lifecycle.registration import Acquisitions, Declaration
+from ...data.rna.conditions import AllOf, Setting
+from ...data.rna.descriptors import Descriptor
+from ...data.rna.paths import rooted
+from ...data.rna.properties import Callbacks, choices, enum_choices
+from ...data.rna.snapshots import Snapshot
 from ...scene._materials import color_matrix
-from ...settings._attachments import Attachment
+from ...settings.attachments import Attachment
 from ...ui._layout.members import Member
 from ...ui._layout.rows import grouped, Layout, OperatorButton, Property, RowContent
 from ...ui._layout.sections import Section
@@ -124,7 +124,7 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [FITS]
 
-    def conditioned(self, fit: Calibration) -> Notes:
+    def conditioned(self, fit: Calibration) -> tuple[ReportEntry, ...]:
         """Warns of a fit conditioned past the ceiling."""
         return (("WARNING", f"Fitted transform poorly conditioned ({fit.condition:.2e}), check chart alignment"),) if fit.condition > self.ceiling else ()
 

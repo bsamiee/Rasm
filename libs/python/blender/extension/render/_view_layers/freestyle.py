@@ -14,14 +14,14 @@ import msgspec
 from rasm.records import accumulated, combined, Fault, joined, Name, Outcome, Reason
 
 from ...commands.operators import Answer, Call, Empty, Operator
-from ...data._ids.ownership import Ownership, Saved
-from ...data._lifecycle.identity import Identity
-from ...data._lifecycle.registration import Acquisitions
-from ...data._lifecycle.reports import Refusal
-from ...data._rna.descriptors import Descriptor
-from ...data._rna.paths import rooted
-from ...data._rna.snapshots import Applied, Snapshot
-from ...settings._presets import Preset
+from ...data.ids.ownership import Ownership, Saved
+from ...data.lifecycle.identity import Identity
+from ...data.lifecycle.registration import Acquisitions
+from ...data.rna.descriptors import Descriptor
+from ...data.rna.paths import rooted
+from ...data.rna.snapshots import Applied, Snapshot
+from ...errors import HostReason
+from ...settings.presets import Preset
 from ...ui._layout.rows import ConditionalRow, OperatorButton, realized, RowDraw
 from ...ui._layout.sections import Section
 from ...ui._layout.values import Listing
@@ -117,13 +117,13 @@ def _applied(identity: Identity, freestyle: _Freestyle, layer: bpy.types.ViewLay
         count = kept(held, desired, lambda modifier, modified: (modifier.name, modifier.type) == (modified.name, modified.kind))
 
         def removed(modifier: bpy.types.LineStyleModifier) -> Outcome[None]:
-            return catch(held.remove, exception=RuntimeError)(modifier).map(lambda _: None).map_error(partial(Fault.of, Refusal.REFUSED, style))
+            return catch(held.remove, exception=RuntimeError)(modifier).map(lambda _: None).map_error(partial(Fault.of, HostReason.REFUSED, style))
 
         def added(modifier: _StyleModifier) -> Outcome[None]:
             return (
                 catch(catch(held.new, exception=RuntimeError), exception=TypeError)(name=modifier.name, type=modifier.kind)
                 .map(lambda _: None)
-                .map_error(lambda error: Fault.of(Reason.OUTSIDE if isinstance(error, TypeError) else Refusal.REFUSED, f"{style!r}.{identifier}", error))
+                .map_error(lambda error: Fault.of(Reason.OUTSIDE if isinstance(error, TypeError) else HostReason.REFUSED, f"{style!r}.{identifier}", error))
             )
 
         return accumulated(map(removed, tuple(held)[count:])).bind(lambda _: accumulated(map(added, desired[count:]))).map(lambda _: None)
@@ -157,7 +157,7 @@ def _applied(identity: Identity, freestyle: _Freestyle, layer: bpy.types.ViewLay
         return style.bind(written)
 
     def removed(held: bpy.types.FreestyleLineSet) -> Outcome[None]:
-        return catch(linesets.remove, exception=RuntimeError)(held).map_error(partial(Fault.of, Refusal.REFUSED, layer.freestyle_settings))
+        return catch(linesets.remove, exception=RuntimeError)(held).map_error(partial(Fault.of, HostReason.REFUSED, layer.freestyle_settings))
 
     first = freestyle.settings.apply(layer.freestyle_settings)
     return (

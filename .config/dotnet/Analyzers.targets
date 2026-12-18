@@ -1,4 +1,7 @@
 <Project>
+    <Import Project="$(RepositoryRoot)products/developer/roslyn/taraz/Taraz.CSharp/buildTransitive/Taraz.CSharp.targets" Condition="'$(IsRoslynComponent)' != 'true'" />
+    <Import Project="$(RepositoryRoot)products/developer/roslyn/taraz/Taraz.Rhino/buildTransitive/Taraz.Rhino.targets" Condition="'$(IsRoslynComponent)' != 'true'" />
+
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Banned Members" Condition="'$(IsRoslynComponent)' != 'true' and '@(ProjectReference->AnyHaveMetadataValue('Filename', 'Taraz.CSharp'))' != 'true'">
@@ -12,8 +15,8 @@
         <AdditionalFiles Include="$(MSBuildThisFileDirectory)MemberRoles.Workspace.txt" Visible="false" />
     </ItemGroup>
 
-    <!-- [IMPORTS] ─────────────────────────────────────────────────────────────────── -->
-
-    <Import Project="$(RepositoryRoot)products/developer/roslyn/taraz/Taraz.CSharp/buildTransitive/Taraz.CSharp.targets" Condition="'$(IsRoslynComponent)' != 'true'" />
-    <Import Project="$(RepositoryRoot)products/developer/roslyn/taraz/Taraz.Rhino/buildTransitive/Taraz.Rhino.targets" Condition="'$(IsRoslynComponent)' != 'true'" />
+    <ItemGroup Label="Symbol Lists" Condition="'$(IsRoslynComponent)' != 'true'">
+        <AdditionalFiles Remove="@(AdditionalFiles->WithMetadataValue('DefiningProjectName', 'Taraz.CSharp'))" Condition="'@(ProjectReference->WithMetadataValue('OutputItemType', 'Analyzer')->AnyHaveMetadataValue('Filename', 'Taraz.CSharp'))' != 'true'" />
+        <AdditionalFiles Remove="@(AdditionalFiles->WithMetadataValue('DefiningProjectName', 'Taraz.Rhino'))" Condition="'@(ProjectReference->WithMetadataValue('OutputItemType', 'Analyzer')->AnyHaveMetadataValue('Filename', 'Taraz.Rhino'))' != 'true'" />
+    </ItemGroup>
 </Project>

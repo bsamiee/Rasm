@@ -164,10 +164,9 @@ internal static class SettingOut {
 
     public static Seq<(double Rise, Complex Center)> Centers(ArchShape shape, Scale range) {
         double rise = double.Abs(shape.Rise);
-        if (shape.Profile.Foiled || shape.Type.Focus.IsSome || rise < range.Low.At || rise > range.High.At)
-            return [];
-
-        return Visible(shape.Type.Pin(rise, () => shape.Profile)).Map(live => Locus(shape, range, rise, live)).IfNone([]);
+        return !shape.Profile.Foiled && shape.Type.Focus.IsNone && rise >= range.Low.At && rise <= range.High.At
+            ? Visible(shape.Type.Pin(rise, () => shape.Profile)).Map(live => Locus(shape, range, rise, live)).IfNone([])
+            : [];
     }
 
     private static Seq<(double Rise, Complex Center)> Locus(ArchShape shape, Scale range, double rise, Complex live) {
@@ -198,11 +197,12 @@ internal static class SettingOut {
     // --- [GUIDES]
 
     public static Seq<Mark> Marks(Arch arch) {
-        if (arch.Shape.Type.Focus.IsNone)
-            return arch.Shape.Type.Construction(arch.Shape.Profile);
+        return arch.Shape.Type.Focus.IsSome ? RadialStones()
+            : arch.Shape.Type.Construction(arch.Shape.Profile);
 
-        RingSection section = arch.Section.IfNone(() => new RingSection(arch.Shape, ArchRing.Shares(arch.Shape) with { Count = 1 }));
-        return section.Aim.Map(aim =>
+        Seq<Mark> RadialStones() {
+            RingSection section = arch.Section.IfNone(() => new RingSection(arch.Shape, ArchRing.Shares(arch.Shape) with { Count = 1 }));
+            return section.Aim.Map(aim =>
             section.Beds.Map<Mark>((along, joint) => new Mark.Trace(section.Inner(along), aim) {
                 Opacity = joint > 0 && joint < section.Ring.Count ? Some(0.34d) : None, Whole = true,
             })
@@ -210,17 +210,15 @@ internal static class SettingOut {
                 new Mark.Point(aim) { Caption = "Every joint aims here", Whole = true },
                 new Mark.Trace(Strokes.Foot, -Strokes.Foot) { Dash = Mark.Drawn, Whole = true },
                 new Mark.Angle(-Strokes.Foot, double.Pi, double.Pi + section.Ring.Slope) { Whole = true })).IfNone([]);
+        }
     }
 
     public static (
         Seq<(CircularArc Arc, bool Enclosing, Seq<Complex> FrontEnds, Seq<Complex> BackEnds)> Arcs,
         Option<(Complex From, Complex To)> Crown,
         bool Traced) Compass(Arch arch) {
-        if (arch.Shape.Type.Focus.IsSome)
-            return ([], None, false);
-
         ArchProfile profile = arch.Shape.Profile;
-        return (profile switch {
+        return arch.Shape.Type.Focus.IsSome ? ([], None, false) : (profile switch {
             { Arcs: [] } => [],
             { Foiled: true } =>
                 profile.Line.Arcs.Map(static (arc, index) => (arc, false, index is 0 ? Seq(arc.Start) : [], Seq<Complex>())).Strict()
@@ -252,10 +250,8 @@ internal static class SettingOut {
 
     public static Option<(Line Front, Line Back)> Footprint(Arch arch)
         => arch.Ring.Map(ring => {
-            Transform deep = arch.Deep(ring.Depth);
-            Vector3d stilt = arch.Up * arch.Stilt;
             Line front = new(arch.Span.Start, arch.Span.End);
-            Line back = new(deep * (front.From + stilt) - stilt, deep * (front.To + stilt) - stilt);
-            return (front, back);
+            Transform deep = arch.Deep(ring.Depth, belowSpringing: true);
+            return (front, new Line(deep * front.From, deep * front.To));
         });
 }

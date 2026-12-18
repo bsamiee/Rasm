@@ -18,12 +18,12 @@ from rasm.records import accumulated, amended, combined, Fault, joined, Lens, Ou
 from rasm.rendering.outputs import Output
 
 from ...commands.operators import called
-from ...data._ids.ownership import retained, Saved
-from ...data._ids.store import IdName
-from ...data._lifecycle.identity import Identity, Key
-from ...data._rna.descriptors import Value, written
-from ...data._rna.paths import root_in, rooted, subclass
-from ...data._rna.snapshots import assigned, Snapshot
+from ...data.ids.ids import IdName
+from ...data.ids.ownership import retained, Saved
+from ...data.lifecycle.identity import Identity, Key
+from ...data.rna.descriptors import Value, written
+from ...data.rna.paths import root_in, rooted, subclass
+from ...data.rna.snapshots import assigned, Snapshot
 from ...nodes import functions
 from ...nodes._addressing import owned
 from ...nodes._desired import FrameNode, Graph, INPUTS, item_key, Members
@@ -32,7 +32,7 @@ from ...nodes._interfaces import Interface, InterfacePanel
 from ...nodes._trees import DATA_TYPES, new_group, ordered_items
 from ...nodes.changes import NodeGroup, reconciled
 from ...nodes.functions import lowered
-from ...settings._attachments import Attached, Stored
+from ...settings.attachments import Attached, Stored
 from .._outputs.formats import FileItem, FileItems, OutputFormat
 from .._outputs.paths import Pathed
 from .._view_layers.passes import PassFlags, PassRequest, required

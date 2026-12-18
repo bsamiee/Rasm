@@ -2,9 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using System.Threading;
 using BitFaster.Caching.Lru;
-using Rasm.UI.Controls;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
@@ -93,9 +91,7 @@ internal sealed record AvailableSpace(LayoutPass Pass, LayoutNode Layout, Physic
 internal closed record LayoutNode {
     private static readonly Lazy<float> s_nothing = new(0f);
     private static readonly ConditionalWeakTable<LayoutNode, FastConcurrentLru<(bool Min, PhysicalAxis Along, int ProposalBits), float>> s_measurements = [];
-    private static long s_nextStructure;
-
-    internal static long NextStructureId() => Interlocked.Increment(ref s_nextStructure);
+    private readonly object _structure = new();
 
     public virtual bool Equals([NotNullWhen(true)] LayoutNode? other) => ReferenceEquals(this, other);
 
@@ -103,9 +99,8 @@ internal closed record LayoutNode {
 
     // --- [FACTS]
 
-    internal long StructureId { get; init; } = NextStructureId();
     internal required Seq<Key> Path { get; init; }
-    internal required View View { get; init; }
+    internal required View View { get; init { field = value; Settled = None; } }
     internal required Cascade Cascade { get; init; }
     internal required Cascade Inner { get; init; }
     internal required RoleStyle Style { get; init; }
@@ -187,11 +182,13 @@ internal closed record LayoutNode {
 
     internal NodeTraits SubtreeTraits => Settled.Map(static held => held.Subtree).IfNone(() => SelfTraits);
 
-    internal bool HasTrait(NodeTrait trait) => (SubtreeTraits & trait.Bit) != 0;
+    internal bool HasTrait(NodeTrait trait) => (SubtreeTraits & trait.Bit) is not NodeTraits.None;
+
+    internal bool SameStructure(LayoutNode other) => ReferenceEquals(_structure, other._structure);
 
     internal Seq<Seq<Key>> Bearing(NodeTrait trait) => HasTrait(trait)
         ? toSeq(SuperEnumerable.TraverseDepthFirst(this, node => node.Children.Filter(child => child.HasTrait(trait))))
-            .Filter(node => (node.SelfTraits & trait.Bit) != 0).Map(static node => node.Path)
+            .Filter(node => (node.SelfTraits & trait.Bit) is not NodeTraits.None).Map(static node => node.Path)
         : [];
 
     internal Sizing Sized(PhysicalAxis along) => along.Map(horizontal: View.BoxSizing.Width, vertical: View.BoxSizing.Height);
@@ -375,54 +372,45 @@ internal static partial class Layouts {
     }
 
     private static Option<LayoutNode> Reused(LayoutNode layout, HashMap<Seq<Key>, LayoutNode> prior)
-        => prior.Find(layout.Path).Filter(held => ReferenceEquals(held, layout) || held.StructureId == layout.StructureId);
+        => prior.Find(layout.Path).Filter(layout.SameStructure);
 
-    internal static bool ActionallySame(View prior, View next) {
-        if (ReferenceEquals(prior, next)) return true;
-        if (!ReferenceEquals(prior.Behavior, next.Behavior)
-            && !(ReferenceEquals(prior.Behavior, Behavior.None) && ReferenceEquals(next.Behavior, Behavior.None)))
-            return false;
-        if (prior.Spoken != next.Spoken) return false;
-        return (prior, next) switch {
-            (View.Component, View.Component) => false,
-            (View.Text a, View.Text b) => a.Spans.Count == b.Spans.Count && a.Spans.Zip(b.Spans).ForAll(static pair => OptionRefEqual(pair.First.Part, pair.Second.Part)),
-            (View.List a, View.List b) => ReferenceEquals(a.Element, b.Element) && OptionRefEqual(a.Estimate, b.Estimate),
-            (View.Overflowing a, View.Overflowing b) => ReferenceEquals(a.Rest, b.Rest),
-            (View.Opening a, View.Opening b) => ReferenceEquals(a.Opened, b.Opened) && OptionRefEqual(a.Dismissed, b.Dismissed),
-            (View.Plotted a, View.Plotted b) => OptionRefEqual(a.Hovered, b.Hovered) && OptionRefEqual(a.Pointed, b.Pointed) && OptionRefEqual(a.Crosshair, b.Crosshair),
-            _ => true,
-        };
-    }
+    internal static bool ActionallySame(View prior, View next)
+        => ReferenceEquals(prior, next) || (ReferenceEquals(prior.Behavior, next.Behavior) && prior.Spoken == next.Spoken
+            && (prior, next) switch {
+                (View.Component, View.Component) => false,
+                (View.Text a, View.Text b) => a.Spans.Count == b.Spans.Count && a.Spans.Zip(b.Spans).ForAll(static pair => OptionRefEqual(pair.First.Part, pair.Second.Part)),
+                (View.List a, View.List b) => ReferenceEquals(a.Element, b.Element) && OptionRefEqual(a.Estimate, b.Estimate),
+                (View.Overflowing a, View.Overflowing b) => ReferenceEquals(a.Rest, b.Rest),
+                (View.Opening a, View.Opening b) => ReferenceEquals(a.Opened, b.Opened) && OptionRefEqual(a.Dismissed, b.Dismissed),
+                (View.Plotted a, View.Plotted b) => OptionRefEqual(a.Hovered, b.Hovered) && OptionRefEqual(a.Pointed, b.Pointed) && OptionRefEqual(a.Crosshair, b.Crosshair),
+                _ => true,
+            });
 
-    internal static bool VisuallySame(View prior, View next) {
-        if (ReferenceEquals(prior, next)) return true;
-        if (prior.GetType() != next.GetType()) return false;
-        if (prior.BoxSizing != next.BoxSizing || prior.Style != next.Style || prior.Entrance != next.Entrance) return false;
-        return (prior, next) switch {
-            (View.Text a, View.Text b) => a.Spans == b.Spans && a.Role == b.Role && a.MaxLines == b.MaxLines && a.MaxHeight == b.MaxHeight
-                && a.Truncation == b.Truncation && a.Alignment == b.Alignment && a.VerticalAlignment == b.VerticalAlignment && a.Placeholder == b.Placeholder,
-            (View.Glyph a, View.Glyph b) => a.Icon == b.Icon,
-            (View.Image a, View.Image b) => a.Source == b.Source && a.Rules == b.Rules,
-            (View.Mark a, View.Mark b) => a.Figure == b.Figure && a.Inspect == b.Inspect,
-            (View.Native a, View.Native b) => a.Control == b.Control,
-            (View.Flex a, View.Flex b) => a.Axis == b.Axis && a.Gap == b.Gap && a.Align == b.Align && a.Wraps == b.Wraps && a.Baseline == b.Baseline && a.Views.Count == b.Views.Count,
-            (View.Grid a, View.Grid b) => a.Columns == b.Columns && a.Align == b.Align && a.Rows.Count == b.Rows.Count
-                && a.Rows.Zip(b.Rows).ForAll(static pair => pair.First.Count == pair.Second.Count),
-            (View.List a, View.List b) => a.Axis == b.Axis && a.Keys == b.Keys && a.Extent == b.Extent && a.Across == b.Across
-                && a.Align == b.Align && ReferenceEquals(a.Rows, b.Rows) && a.VariableExtent == b.VariableExtent && a.Anchor == b.Anchor
-                && ReferenceEquals(a.Element, b.Element) && OptionRefEqual(a.Estimate, b.Estimate),
-            (View.Scroll a, View.Scroll b) => a.Axis == b.Axis && a.Snap == b.Snap && a.Follows == b.Follows && a.KeepsEnd == b.KeepsEnd,
-            (View.Layers a, View.Layers b) => a.Align == b.Align && a.Views.Count == b.Views.Count,
-            (View.Fitted a, View.Fitted b) => a.Along == b.Along && a.Others.Count == b.Others.Count,
-            (View.Overflowing a, View.Overflowing b) => a.Axis == b.Axis && a.From == b.From && a.Align == b.Align && a.Kept == b.Kept
-                && a.Views.Count == b.Views.Count && ReferenceEquals(a.Rest, b.Rest),
-            (View.Opening a, View.Opening b) => a.Trigger == b.Trigger && a.Tier == b.Tier && a.Side == b.Side && a.Gap == b.Gap && a.Flips == b.Flips,
-            (View.Plotted a, View.Plotted b) => a.Plane == b.Plane && a.Guides == b.Guides && a.Views.Count == b.Views.Count
-                && a.Views.Zip(b.Views).ForAll(static pair => pair.First.At == pair.Second.At && pair.First.Span == pair.Second.Span && pair.First.Align == pair.Second.Align),
-            (View.Component, View.Component) => false,
-            _ => false,
-        };
-    }
+    internal static bool VisuallySame(View prior, View next)
+        => ReferenceEquals(prior, next) || (prior.BoxSizing == next.BoxSizing && prior.Style == next.Style && prior.Entrance == next.Entrance
+            && (prior, next) switch {
+                (View.Text a, View.Text b) => a.Spans == b.Spans && a.Role == b.Role && a.MaxLines == b.MaxLines && a.MaxHeight == b.MaxHeight
+                    && a.Truncation == b.Truncation && a.Alignment == b.Alignment && a.VerticalAlignment == b.VerticalAlignment && a.Placeholder == b.Placeholder,
+                (View.Glyph a, View.Glyph b) => a.Icon == b.Icon,
+                (View.Image a, View.Image b) => a.Source == b.Source && a.Rules == b.Rules,
+                (View.Mark a, View.Mark b) => a.Figure == b.Figure && a.Inspect == b.Inspect,
+                (View.Native a, View.Native b) => a.Control == b.Control,
+                (View.Flex a, View.Flex b) => a.Axis == b.Axis && a.Gap == b.Gap && a.Align == b.Align && a.Wraps == b.Wraps && a.Baseline == b.Baseline && a.Views.Count == b.Views.Count,
+                (View.Grid a, View.Grid b) => a.Columns == b.Columns && a.Align == b.Align && a.Rows.Count == b.Rows.Count
+                    && a.Rows.Zip(b.Rows).ForAll(static pair => pair.First.Count == pair.Second.Count),
+                (View.List a, View.List b) => a.Axis == b.Axis && a.Keys == b.Keys && a.Extent == b.Extent && a.Across == b.Across
+                    && a.Align == b.Align && ReferenceEquals(a.Rows, b.Rows) && a.VariableExtent == b.VariableExtent && a.Anchor == b.Anchor
+                    && ReferenceEquals(a.Element, b.Element) && OptionRefEqual(a.Estimate, b.Estimate),
+                (View.Scroll a, View.Scroll b) => a.Axis == b.Axis && a.Snap == b.Snap && a.Follows == b.Follows && a.KeepsEnd == b.KeepsEnd,
+                (View.Layers a, View.Layers b) => a.Align == b.Align && a.Views.Count == b.Views.Count,
+                (View.Fitted a, View.Fitted b) => a.Along == b.Along && a.Others.Count == b.Others.Count,
+                (View.Overflowing a, View.Overflowing b) => a.Axis == b.Axis && a.From == b.From && a.Align == b.Align && a.Kept == b.Kept
+                    && a.Views.Count == b.Views.Count && ReferenceEquals(a.Rest, b.Rest),
+                (View.Opening a, View.Opening b) => a.Trigger == b.Trigger && a.Tier == b.Tier && a.Side == b.Side && a.Gap == b.Gap && a.Flips == b.Flips,
+                (View.Plotted a, View.Plotted b) => a.Plane == b.Plane && a.Guides == b.Guides && a.Views.Count == b.Views.Count
+                    && a.Views.Zip(b.Views).ForAll(static pair => pair.First.At == pair.Second.At && pair.First.Span == pair.Second.Span && pair.First.Align == pair.Second.Align),
+                _ => false,
+            });
 
     private static bool OptionRefEqual<T>(Option<T> left, Option<T> right) where T : class
         => (left.Case, right.Case) switch {
@@ -441,110 +429,100 @@ internal static partial class Layouts {
 
     internal static LayoutNode Built(LayoutPass pass, Cascade cascade, Seq<Key> path, View node, Option<LayoutNode> prior) {
         HashSet<StyleState> live = pass.Live.Find(path).IfNone(HashSet<StyleState>());
-        Option<LayoutNode> reusable = prior.Filter(kept => !pass.Changed.Contains(path) && kept.Mirrors == pass.Mirrors
+        Option<LayoutNode> reusable = prior.Filter(kept => kept.Path == path && !pass.Changed.Contains(path) && kept.Mirrors == pass.Mirrors
             && kept.Cascade.Equals(cascade) && Listed(pass, kept));
 
-        if (reusable.Filter(kept => ActionallySame(kept.View, node) && kept.View.Equals(node)).Case is LayoutNode exact)
-            return exact;
+        LayoutPass descendants = node is View.Plotted && pass.Mirrors ? pass with { Mirrors = false } : pass;
+        return (reusable.Filter(kept => ActionallySame(kept.View, node) && kept.View.Equals(node))
+            || reusable.Filter(kept => VisuallySame(kept.View, node)).Bind(Rebind)).IfNone(Build);
 
-        if (reusable.Filter(kept => VisuallySame(kept.View, node)).Case is LayoutNode kept) {
-            if (node is View.Mark or View.Text or View.Glyph or View.Image or View.Native) {
-                LayoutNode refreshed = (kept, node) switch {
-                    (LayoutNode.Text textNode, View.Text textView) => textNode with { View = node, Written = textView },
-                    _ => kept with { View = node },
-                };
-                return NodeTrait.Evaluate(refreshed) == kept.SelfTraits ? refreshed : refreshed.Cornered();
-            }
-
-            Option<Seq<(Key Segment, View View, int Ordinal)>> childViews = node switch {
-                View.Flex { Views: var views } => Some(Segments(views)),
-                View.Grid { Rows: var rows } => Some(Segments(rows.Flatten())),
-                View.Scroll { Content: var content } => Some(Segments([content])
-                    .Add((Key.Slot.Handle, new View.Layers { Key = Key.Slot.Handle, Style = new(StyleRole.Scrollbar) }, 1))),
-                View.Layers { Views: var views } => Some(Segments(views)),
-                View.Fitted { First: var first, Others: var others } => Some(Segments(first.Cons(others))),
-                View.Opening { Owner: var owner } => Some(Segments([owner])),
-                View.Plotted { Views: var views } => Some(Segments(views.Map(static pinned => pinned.View))),
-                _ => None,
+        Option<LayoutNode> Rebind(LayoutNode kept)
+            => node switch {
+                View.Mark or View.Text or View.Glyph or View.Image or View.Native => Some(
+                    ((kept, node) switch {
+                        (LayoutNode.Text textNode, View.Text textView) => textNode with { View = node, Written = textView },
+                        _ => kept with { View = node },
+                    }).Cornered()),
+                View.List or View.Overflowing or View.Component => None,
+                View.Flex or View.Grid or View.Scroll or View.Layers or View.Fitted or View.Opening or View.Plotted =>
+                    RebindChildren(kept, FixedMembers(node).Strict()),
             };
 
-            if (childViews.Case is Seq<(Key Segment, View View, int Ordinal)> rawSegments) {
-                Seq<(Key Segment, View View, int Ordinal)> segments = rawSegments.Strict();
-                if (segments.Count == kept.Members.Count) {
-                    LayoutPass descendants = node is View.Plotted && pass.Mirrors ? pass with { Mirrors = false } : pass;
-                    Seq<LayoutNode> refreshedMembers = segments.Zip(kept.Members)
-                        .Map(pair => Built(descendants, kept.Inner, path.Add(pair.First.Segment), pair.First.View, Some(pair.Second)))
-                        .Strict();
-                    if (refreshedMembers.Zip(kept.Members).ForAll(static pair => pair.First.StructureId == pair.Second.StructureId)) {
-                        Seq<LayoutNode> refreshedChildren = kept.Children.Map(child =>
-                            refreshedMembers.Find(member => member.Path == child.Path).IfNone(child)).Strict();
-                        LayoutNode updated = kept with {
-                            View = node,
-                            Members = refreshedMembers,
-                            Children = refreshedChildren,
-                        };
-                        return updated.Cornered();
-                    }
-                }
-            }
-        }
+        Option<LayoutNode> RebindChildren(LayoutNode kept, Seq<(Key Segment, View View, int Ordinal)> segments)
+            => segments.Count != kept.Members.Count ? None
+                : Some(segments.Zip(kept.Members)
+                    .Map(pair => Built(descendants, kept.Inner, path.Add(pair.First.Segment), pair.First.View, Some(pair.Second)))
+                    .Strict()).Filter(members => members.Zip(kept.Members).ForAll(static pair => pair.First.SameStructure(pair.Second)))
+                    .Map(members => (kept with {
+                        View = node,
+                        Members = members,
+                        Children = kept.Children.Map(child => members.Find(member => member.Path == child.Path).IfNone(child)).Strict(),
+                    }).Cornered());
 
-        Cascade inner = cascade.Entered(node with { Style = node.Style with { States = node.Style.States.Union(live) } });
-        LayoutNode shell = node.Written.Match(
-            Some: text => {
-                (Passage passage, Inking inking) = Typesetting.Composed(pass.Shaping, inner, text,
-                    node.Behavior.Part.Bind(static Option<TextSelection> (part) => part switch {
-                        Part.Select { Selection.Value: var selection } => selection,
-                        Part.Enter { Selection: var selection } => selection.Bind(static bound => bound.Value),
-                        Part.Press or Part.Choose or Part.Drag or Part.Navigate or Part.Trace or Part.Chord or Part.Browse => None,
-                    }), pass.Format.Culture);
-                Paragraph paragraph = prior.Bind(static held => held.TextNode).Map(static held => held.Typeset.Paragraph)
-                    .Filter(held => held.Passage == passage).IfNone(() => new Paragraph(passage));
-                return (LayoutNode)new LayoutNode.Text(text, paragraph.Natural, inking) {
-                    Path = path,
-                    View = node, Cascade = cascade, Inner = inner, Style = inner.Enclosing, Live = live,
+        LayoutNode Build() {
+            Cascade inner = cascade.Entered(node with { Style = node.Style with { States = node.Style.States.Union(live) } });
+            LayoutNode shell = node.Written.Match(
+                Some: text => {
+                    (Passage passage, Inking inking) = Typesetting.Composed(pass.Shaping, inner, text,
+                        node.Behavior.Part.Bind(static Option<TextSelection> (part) => part switch {
+                            Part.Select { Selection.Value: var selection } => selection,
+                            Part.Enter { Selection: var selection } => selection.Bind(static bound => bound.Value),
+                            Part.Press or Part.Choose or Part.Drag or Part.Navigate or Part.Trace or Part.Chord or Part.Browse => None,
+                        }), pass.Format.Culture);
+                    Paragraph paragraph = prior.Bind(static held => held.TextNode).Map(static held => held.Typeset.Paragraph)
+                        .Filter(held => held.Passage == passage).IfNone(() => new Paragraph(passage));
+                    return (LayoutNode)new LayoutNode.Text(text, paragraph.Natural, inking) {
+                        Path = path,
+                        View = node, Cascade = cascade, Inner = inner, Style = inner.Enclosing, Live = live,
+                    };
+                },
+                None: () => new LayoutNode.Box { Path = path, View = node, Cascade = cascade, Inner = inner, Style = inner.Enclosing, Live = live });
+            LayoutNode carrying = node.Case<View.List>().Filter(static list => list.UsesVariableExtent).Map(list => {
+                HashSet<Key> active = toHashSet(list.Keys);
+                return shell with {
+                    MeasuredExtents = prior.Map(held => held.MeasuredExtents.Filter((key, _) => active.Contains(key))).IfNone([]),
                 };
-            },
-            None: () => new LayoutNode.Box { Path = path, View = node, Cascade = cascade, Inner = inner, Style = inner.Enclosing, Live = live });
-        if (node is View.List variableList && variableList.UsesVariableExtent) {
-            HashSet<Key> activeKeys = toHashSet(variableList.Keys);
-            HashMap<Key, float> carried = prior.Map(held => held.MeasuredExtents.Filter((key, _) => activeKeys.Contains(key))).IfNone([]);
-            shell = shell with { MeasuredExtents = carried };
+            }).IfNone(shell);
+            HashMap<Seq<Key>, LayoutNode> earlier = prior.Map(static held => HashMap<Seq<Key>, LayoutNode>()
+                .AddOrUpdateRange(held.Members.Map(static child => (child.Path, child)))).IfNone([]);
+            Seq<(LayoutNode Layout, int Ordinal)> built = (node switch {
+                View.List list => Visible(pass, prior.IfNone(carrying), list)
+                    .Map(held => (held.Key, Element: list.Element(held.Key), held.Index))
+                    .Map(held => (Segment: held.Key, View: held.Element with {
+                        Style = held.Element.Style
+                        with { Role = held.Element.Style.Role | Some(list.Rows) },
+                    }, Ordinal: held.Index)),
+                View.Overflowing overflowing => Collapsible(overflowing),
+                View.Component component => Segments([component.Drawn(new Context(cascade.Theme, inner.Enclosing.Phase, pass.Tier, pass.Format, pass.Width) { Enclosing = inner })]),
+                View.Flex or View.Grid or View.Scroll or View.Layers or View.Fitted or View.Opening or View.Plotted
+                    or View.Mark or View.Text or View.Glyph or View.Image or View.Native => FixedMembers(node),
+            }).Map(member => (Member: member, At: path.Add(member.Segment)))
+                .Map(held => (Layout: Built(descendants, inner, held.At, held.Member.View, pass.Prior.Find(held.At) || earlier.Find(held.At)), held.Member.Ordinal))
+                .Strict();
+            Seq<LayoutNode> members = built.Map(static member => member.Layout).Strict();
+            LayoutNode layout = carrying with {
+                Mirrors = pass.Mirrors,
+                Members = members,
+                Children = members.Take((node.Case<View.Overflowing>().Map(static overflowing => overflowing.Views.Count)
+                    | node.Case<View.Fitted>().Map(static _ => 1)).IfNone(members.Count)).Strict(),
+                Ordinals = built.Map(static member => member.Ordinal).Strict(),
+            };
+            return Measured(layout);
         }
-        HashMap<Seq<Key>, LayoutNode> earlier = prior.Map(static held => HashMap<Seq<Key>, LayoutNode>()
-            .AddOrUpdateRange(held.Members.Map(static child => (child.Path, child)))).IfNone([]);
-        LayoutPass descendantsPass = node is View.Plotted && pass.Mirrors ? pass with { Mirrors = false } : pass;
-        Seq<(LayoutNode Layout, int Ordinal)> built = (node switch {
+    }
+
+    private static Seq<(Key Segment, View View, int Ordinal)> FixedMembers(View node)
+        => node switch {
             View.Flex { Views: var views } => Segments(views),
             View.Grid { Rows: var rows } => Segments(rows.Flatten()),
-            View.List list => Visible(pass, prior.IfNone(shell), list)
-                .Map(held => (held.Key, Element: list.Element(held.Key), held.Index))
-                .Map(held => (Segment: held.Key, View: held.Element with {
-                    Style = held.Element.Style
-                    with { Role = held.Element.Style.Role | Some(list.Rows) },
-                }, Ordinal: held.Index)),
             View.Scroll { Content: var content } => Segments([content])
                 .Add((Key.Slot.Handle, new View.Layers { Key = Key.Slot.Handle, Style = new(StyleRole.Scrollbar) }, 1)),
             View.Layers { Views: var views } => Segments(views),
             View.Fitted { First: var first, Others: var others } => Segments(first.Cons(others)),
-            View.Overflowing overflowing => Collapsible(overflowing),
             View.Opening { Owner: var owner } => Segments([owner]),
             View.Plotted { Views: var views } => Segments(views.Map(static pinned => pinned.View)),
-            View.Component component => Segments([component.Drawn(new Context(cascade.Theme, inner.Enclosing.Phase, pass.Tier, pass.Format, pass.Width) { Enclosing = inner })]),
-            View.Mark or View.Text or View.Glyph or View.Image or View.Native => [],
-        }).Map(member => (Member: member, At: path.Add(member.Segment)))
-            .Map(held => (Layout: Built(descendantsPass, inner, held.At, held.Member.View, pass.Prior.Find(held.At) || earlier.Find(held.At)), held.Member.Ordinal))
-            .Strict();
-        Seq<LayoutNode> members = built.Map(static member => member.Layout).Strict();
-        LayoutNode layout = shell with {
-            Mirrors = pass.Mirrors,
-            Members = members,
-            Children = members.Take((node.Case<View.Overflowing>().Map(static overflowing => overflowing.Views.Count)
-                | node.Case<View.Fitted>().Map(static _ => 1)).IfNone(members.Count)).Strict(),
-            Ordinals = built.Map(static member => member.Ordinal).Strict(),
+            View.List or View.Overflowing or View.Mark or View.Text or View.Glyph or View.Image or View.Native or View.Component => [],
         };
-        return Measured(layout);
-    }
 
     private static LayoutNode Measured(LayoutNode layout) {
         float width = (from aspect in Aspect(layout)

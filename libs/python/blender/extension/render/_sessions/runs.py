@@ -23,10 +23,10 @@ from rasm.rendering.batch.supervision import awake, Program, Run, RunCommand, Ru
 from rasm.rendering.outputs import NumberKey, Output
 
 from ...commands.operators import called
-from ...data._ids.store import IdName
-from ...data._rna.paths import rna, rooted, struct_at
-from ...data._rna.snapshots import Snapshot
-from ...files._sessions import saved
+from ...data.ids.ids import IdName
+from ...data.rna.paths import rna, rooted, struct_at
+from ...data.rna.snapshots import Snapshot
+from ...files.sessions import saved
 from ...nodes._trees import nested
 from .._outputs.paths import OutputPath
 from .._view_layers.passes import assign_use, layer_of, PassFlags, solo_uses, used
@@ -163,7 +163,7 @@ def prepared(dispatcher: Dispatcher, arguments: PrepareArguments, trailing: tupl
         queue = RenderQueue(jobs=jobs, blender=bpy.app.version_string, extension=dispatcher.identity.manifest.version)
 
         def recorded(issued: str) -> Outcome[Sent]:
-            dispatcher.identity.reports.logger.info("Queue sent", issued=issued)
+            dispatcher.identity.telemetry.logger.info("Queue sent", issued=issued)
             record = Sent(queue=queue, target=arguments.target, issued=(issued,))
             return RecordFile(path=dispatcher.host.path(arguments.plan, RunFile.SENT), decoder=SENT_DECODER).written(record).map(lambda _: record)
 
@@ -236,7 +236,7 @@ def commanded(dispatcher: Dispatcher, arguments: Run | RenderFrames, trailing: t
             def finished(progress: Progress, mark: FrameTime) -> Outcome[FrameTime]:
                 before = frozenset(held.job for held in progress.marks[:-1])
                 first = holding <= before | {mark.job} and not holding <= before
-                seq.iter(lambda forecast: identity.reports.faulted(dispatcher.posted(preferences.listener, Estimated(forecast=forecast))))(
+                seq.iter(lambda forecast: identity.telemetry.faulted(dispatcher.posted(preferences.listener, Estimated(forecast=forecast))))(
                     progress.forecast(queue, datetime.datetime.now(datetime.UTC)).filter(lambda _: first).to_list()
                 )
                 job = queue.jobs[mark.job]
@@ -309,16 +309,16 @@ def supervised(dispatcher: Dispatcher, run: Run | Program, trailing: tuple[str, 
 
         def finished(progress: Progress) -> None:
             notice = Cancelled(frames=len(progress.marks)) if progress.ending is Ending.CANCELLED else Completed(frames=len(progress.marks), elapsed=progress.elapsed)
-            identity.reports.reported(dispatcher.posted)(preferences.listener, notice).to_optional()
+            identity.telemetry.reported(dispatcher.posted)(preferences.listener, notice).to_optional()
 
         def failed(faults: Faults) -> Outcome[Progress]:
-            identity.reports.reported(dispatcher.posted)(preferences.listener, Failed(job=key.hex(), reason=" ".join(fault.message for fault in faults))).to_optional()
+            identity.telemetry.reported(dispatcher.posted)(preferences.listener, Failed(job=key.hex(), reason=" ".join(fault.message for fault in faults))).to_optional()
             return Error(faults)
 
         def started(progress: Progress) -> None:
             match progress.marks:
                 case ():
-                    identity.reports.reported(dispatcher.posted)(preferences.listener, Started(jobs=len(queue.jobs), frames=len(queue.steps))).to_optional()
+                    identity.telemetry.reported(dispatcher.posted)(preferences.listener, Started(jobs=len(queue.jobs), frames=len(queue.steps))).to_optional()
                 case _:
                     pass
 

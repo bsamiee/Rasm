@@ -10,7 +10,8 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
-from rasm.blender.data import normalized, Ownership, Saved, Tag
+from rasm.blender.data import Ownership, Saved, Tag
+from rasm.blender.data.ids.color import normalized
 from rasm.blender.nodes import equal, Expr, EXPRESSIONS, Generated, Interface, InterfacePanel, MapRange, math, MenuItem, mixed, Socket, vector, where, WhiteNoise, xyz
 from rasm.blender.render import CLOCK, Clock, clocked, CompositorEffect, CompositorRecord, FilePath, GraphInputs, luminance, Mix, origin, PixelGrid, precise, SEED, space_item, tiled, timing
 from rasm.imaging.color.processors import GRAY

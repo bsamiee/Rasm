@@ -18,14 +18,14 @@ from rasm.imaging.geometry.frames import Homography, Quad
 from rasm.imaging.geometry.panoramas import PanoramaView
 from rasm.records import Fault, joined, Outcome, Reason
 
-from ...data._ids.images import normalized
-from ...data._ids.ownership import Ownership, Saved
-from ...data._lifecycle.identity import Identity
-from ...data._lifecycle.registration import Acquisitions, Declaration
-from ...data._rna.conditions import Setting
-from ...data._rna.paths import root_in
-from ...data._rna.properties import enum_choices
-from ...settings._attachments import Attached, Attachment, Stored
+from ...data.ids.color import normalized
+from ...data.ids.ownership import Ownership, Saved
+from ...data.lifecycle.identity import Identity
+from ...data.lifecycle.registration import Acquisitions, Declaration
+from ...data.rna.conditions import Setting
+from ...data.rna.paths import root_in
+from ...data.rna.properties import enum_choices
+from ...settings.attachments import Attached, Attachment, Stored
 from ...ui._drawing.canvas import Canvas, DrawType
 from ...ui._drawing.charts import Layer
 from ...ui._drawing.handlers import HandlerRefresh

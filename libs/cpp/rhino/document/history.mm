@@ -218,7 +218,7 @@ auto write_colors(CRhinoHistory& history, int slot, std::span<const rhino_color>
 
 auto write_strings(CRhinoHistory& history, int slot, std::span<const rhino_text> rows) -> std::expected<void, values::Rhino_error> {
     return values::traverse(rows, values::terminated_text).and_then([&](const std::vector<ON_wString>& texts) {
-        const auto units = texts | std::views::transform([](const ON_wString& text) static { return text.Array(); }) | std::ranges::to<std::vector<const wchar_t*>>();
+        const auto units = texts | std::ranges::to<std::vector<const wchar_t*>>();
         return write_values<const wchar_t*, &CRhinoHistory::SetStringValues>(history, slot, units);
     });
 }

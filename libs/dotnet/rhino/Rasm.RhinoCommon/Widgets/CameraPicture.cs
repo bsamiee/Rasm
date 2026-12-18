@@ -76,20 +76,23 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
             && Transition == other.Transition && AwaitingAdoption == other.AwaitingAdoption && Unavailable == other.Unavailable;
 
     internal CameraPicture Adopted(HashMap<FrameKey, bool> readiness)
-        => Waiting(readiness) ? this with { AwaitingAdoption = true } : this;
+        => Unavailable.IsSome && Status(readiness).IsNone ? this with { AwaitingAdoption = true } : this;
 
-    private bool Waiting(HashMap<FrameKey, bool> readiness) {
+    private Option<bool> Status(HashMap<FrameKey, bool> readiness) {
         FrameKey frame = Frame;
-        return Unavailable.IsSome && !readiness.Find(frame).IfNone(() => readiness.Exists((key, ready) => ready && key.Track == frame.Track));
+        return readiness.Find(frame) || Conversions.Present(FrameGroup.IsNone && readiness.Exists((key, ready) => ready && key.Track == frame.Track), true);
     }
 
     internal static Seq<WidgetPart> WithPlaceholders(WidgetPart part, HashMap<FrameKey, bool> readiness)
         => part.Primitives.Choose(static primitive => Optional(primitive as CameraPicture)).Map(picture => picture.In(part.Viewport))
-                .Filter(picture => picture.Waiting(readiness)).Strict() switch {
+                .Choose(picture => from words in picture.Unavailable
+                                   let status = picture.Status(readiness)
+                                   where !status.IfNone(false)
+                                   select (Picture: picture, Label: status.IsNone ? words.Loading : words.Failed)).Strict() switch {
             { IsEmpty: true } => [part],
-            var waiting => (Seq(part with { Primitives = part.Primitives.Filter(primitive => primitive is not CameraPicture picture || !picture.In(part.Viewport).Waiting(readiness)) })
-                    + waiting.Choose(picture => picture.Unavailable.Bind(words =>
-                        picture.Placeholder(readiness.ContainsKey(picture.Frame) ? words.Failed : words.Loading, part.Viewport))))
+            var waiting => (Seq(part with { Primitives = part.Primitives.Filter(primitive =>
+                    primitive is not CameraPicture picture || !waiting.Exists(row => row.Picture.Frame == picture.In(part.Viewport).Frame)) })
+                    + waiting.Choose(row => row.Picture.Placeholder(row.Label, part.Viewport)))
                 .Filter(static held => !held.Primitives.IsEmpty)
                 .Strict(),
         };
@@ -166,9 +169,10 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
             : Bounds(viewport, Corners(Camera.Sheet));
         SKRect bounds = Projection is PictureProjection.Screen || batched || (Clip.IsNone && Side.IsNone) ? sheet : Bounds(viewport, Outline);
         Vector2 scale = new((float)pixels.Width / client.Width, (float)pixels.Height / client.Height);
+        float Edge(float edge) => batched ? edge : float.Round(edge, MidpointRounding.ToEven);
         RectangleF area = RectangleF.FromLTRB(
-            float.Round((origin.X + sheet.Left) * scale.X), float.Round((origin.Y + sheet.Top) * scale.Y),
-            float.Round((origin.X + sheet.Right) * scale.X), float.Round((origin.Y + sheet.Bottom) * scale.Y));
+            Edge((origin.X + sheet.Left) * scale.X), Edge((origin.Y + sheet.Top) * scale.Y),
+            Edge((origin.X + sheet.Right) * scale.X), Edge((origin.Y + sheet.Bottom) * scale.Y));
         return (bounds, client, area) switch {
             ({ Width: > 0f, Height: > 0f }, { Width: > 0, Height: > 0 }, { Width: > 0f, Height: > 0f }) when drawable.IntersectsWith(bounds) => Some(new Placement(
                 new MTLViewport(origin.X * scale.X, origin.Y * scale.Y, local.Width * scale.X, local.Height * scale.Y, 0d, 1d),
@@ -191,7 +195,9 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
 
     private Slot Batch => new(FrameGroup.IsSome, FrameGroup.IfNone(Identity), Projection);
 
-    private sealed record Request(Seq<FrameKey> Content, Size Size, nint Device, Option<IO<Option<TextureLease>>> Depth);
+    private sealed record Request(Seq<FrameKey> Content, Size Size, nint Device, Option<IO<Option<TextureLease>>> Depth) {
+        internal bool Coordinated => Content.Head.Exists(static key => key.Track.Group.IsSome);
+    }
 
     private readonly record struct SlotKey(uint View, Guid Viewport, nint Device, Slot Slot, int Ordinal);
 
@@ -210,7 +216,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
         internal Frames Refused(FrameKey key, Error error)
             => Standing.ContainsKey(key) ? this with { Standing = Standing.Remove(key) } : Stored(key, error);
 
-        internal Frames Settled => this with { Standing = Standing.Filter((key, _) => Exact(key).IsNone) };
+        internal Frames Settled => this with { Standing = [] };
 
         internal Seq<CameraFrame> Leaving(Frames next) {
             Seq<CameraFrame> kept = next.Leases;
@@ -238,10 +244,15 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
             HashMap<FrameKey, CameraFrame> exact = Request.Size == next.Size
                 ? Frames.Retained(next.Content.Choose(key => held.Exact(key).Map(frame => (key, frame))).Strict())
                 : [];
-            HashMap<FrameKey, CameraFrame> standing = standIns
-                ? Frames.Retained(next.Content.Filter(key => !exact.ContainsKey(key)).Choose(key => Displayed(held, key).Map(frame => (key, frame))).Strict())
-                : [];
-            return new(standing, exact.Map(static Fin<CameraFrame> (CameraFrame frame) => frame));
+            Seq<(FrameKey Key, CameraFrame Frame)> standing = (standIns, next.Coordinated) switch {
+                (false, _) => [],
+                (true, true) when exact.Count == next.Content.Count => [],
+                (true, true) => next.Content.Choose(key => held.Shown(key).Map(frame => (key, frame))).Strict() is var compatible
+                    && compatible.Count == next.Content.Count ? compatible : [],
+                (true, false) => next.Content.Filter(key => !exact.ContainsKey(key)).Choose(key => Displayed(held, key).Map(frame => (key, frame))).Strict(),
+            };
+            return new(Frames.Retained(standing),
+                exact.Map(static Fin<CameraFrame> (CameraFrame frame) => frame));
         }
 
         private Option<CameraFrame> Displayed(Frames held, FrameKey key)
@@ -276,7 +287,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
         Func<SlotKey, IO<Unit>, IO<Unit>> progressed) {
         private readonly Ref<HashMap<SlotKey, Page>> _pages = Ref(HashMap<SlotKey, Page>());
         private readonly Atom<HashMap<nint, ViewportPresenter>> _presenters = Atom(HashMap<nint, ViewportPresenter>());
-        private readonly Atom<HashMap<(uint View, object Id), Rasm.UI.Mounting.Morph<UnitRect>>> _clips = Atom(HashMap<(uint, object), Rasm.UI.Mounting.Morph<UnitRect>>());
+        private readonly Atom<HashMap<(uint View, Track Track), Rasm.UI.Mounting.Morph<UnitRect>>> _clips = Atom(HashMap<(uint, Track), Rasm.UI.Mounting.Morph<UnitRect>>());
         private readonly Atom<HashMap<(uint View, FrameStage Stage), CameraSample>> _sampled = Atom(HashMap<(uint, FrameStage), CameraSample>());
 
         internal IO<Unit> Enabled
@@ -294,10 +305,9 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
             => from prior in _pages.Exchange(held => held.Filter((key, _) => !removed(key)))
                from retired in Retire(toSeq(prior.Filter((key, _) => removed(key)).Values))
                let alive = toHashSet(toSeq(_pages.Value.Keys).Map(static key => key.View))
-               let identities = toHashSet(current.Map(static picture => picture.Identity))
                let tracks = toHashSet(current.Map(static picture => picture.Frame.Track))
                let keys = toHashSet(current.Map(static picture => picture.Frame))
-               from eased in _clips.SwapIO(held => held.Filter((key, _) => alive.Contains(key.View) && identities.Contains(key.Id)))
+               from eased in _clips.SwapIO(held => held.Filter((key, _) => alive.Contains(key.View) && tracks.Contains(key.Track)))
                from forgotten in ready.SwapIO(held => held.Filter((key, _) => tracks.Contains(key.Track)))
                from pruned in _sampled.SwapIO(held => held.Filter((key, sample) => alive.Contains(key.View) && keys.Contains(sample.Source)))
                from trimmed in samples.SwapIO(held => held.Filter((key, sample) => alive.Contains(key) && keys.Contains(sample.Source)))
@@ -376,7 +386,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
                let local = args.Viewport.Bounds
                let client = live.Map(static held => held.MainViewport.Bounds.Size).IfNone(local.Size)
                let origin = live.Exists(held => held.MainViewport.Id != args.Viewport.Id) ? local.Location : System.Drawing.Point.Empty
-               from sample in drawn[0].Framed(args.Viewport, client, origin, pixels, batch.Count > 1).Match(
+               from sample in drawn[0].Framed(args.Viewport, client, origin, pixels, drawn[0].FrameGroup.IsSome).Match(
                    Some: placement => Residing(args, view, live, drawn, ordinal, pass, placement)
                        .Bind(resident => Painted(args, live.IsSome, drawn, pass, placement, single, resident)),
                    None: static () => IO.pure(Option<CameraSample>.None))
@@ -387,7 +397,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
 
         private IO<CameraPicture> Morphed(RhinoView view, CameraPicture picture, (TimeProvider Clock, Rasm.UI.Styling.TimingCurve Curve) transition)
             => from now in IO.lift(() => NodaTime.Duration.FromTimeSpan(transition.Clock.GetElapsedTime(0L)))
-               let key = (view.RuntimeSerialNumber, picture.Identity)
+               let key = (view.RuntimeSerialNumber, picture.Frame.Track)
                let target = picture.Clip.IfNone(s_whole)
                from morph in _clips.SwapIO(held => held.AddOrUpdate(key, held.Find(key)
                    .Map(prior => prior.Retargeted(target, now, transition.Curve))
@@ -428,7 +438,8 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
 
         private IO<Unit> Loading(SlotKey key, Seq<CameraPicture> batch, Page page, IO<Unit> redraw)
             => Pending(batch, page.Resident.Value)
-                .MapM(picture => Scopes.Forked(Load(picture, page.Resident.Value, Progress(key, batch, page, picture.Frame, redraw))))
+                .MapM(picture => Scopes.Forked(Load(picture, page.Resident.Value,
+                    page.Resident.Value.Request.Coordinated ? unitIO : Progress(key, batch, page, picture.Frame, redraw))))
                 .Bind(static forks => forks.MapM(static fork => fork.Await))
                 .Bind(_ => MainLoop.Post(Current(key, page, page.Resident.Value.Changed(static held => held.Settled) >> Status(batch, page.Resident.Value) >> redraw)));
 
@@ -441,8 +452,12 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
 
         private IO<Option<CameraSample>> Painted(DrawEventArgs args, bool live, Seq<CameraPicture> drawn, Pass pass, Placement placement, bool single, Resident resident)
             => from frames in IO.lift(() => resident.Held.Value)
-               from painted in drawn.Filter(picture => !live || !picture.AwaitingAdoption)
-                   .Choose(picture => frames.Shown(picture.Frame).Map(frame => (Picture: picture, Frame: frame)))
+               let coordinated = resident.Request.Coordinated
+               let complete = frames.Loaded.Count == resident.Request.Content.Count
+               let adopted = !live || !coordinated || drawn.ForAll(static picture => !picture.AwaitingAdoption)
+               from painted in drawn.Filter(picture => adopted && (!live || !picture.AwaitingAdoption))
+                   .Choose(picture => (coordinated && !complete ? frames.Standing.Find(picture.Frame) : frames.Shown(picture.Frame))
+                       .Map(frame => (Picture: picture, Frame: frame)))
                    .MapM(row => Painting(args, pass, placement, resident, row.Picture, row.Frame))
                from refused in when(live && painted.Exists(static row => row.IsNone), Status(drawn, resident)).As()
                select Sample(args, drawn, placement, single, painted.Somes().Head);
@@ -464,7 +479,9 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
                select sample;
 
         private IO<Unit> Status(Seq<CameraPicture> batch, Resident resident)
-            => ready.SwapMaybeIO(prior => Readiness(prior, batch, resident.Held.Value)).Map(unit);
+            => ready.SwapMaybeIO(prior => resident.Held.Value is var frames
+                && (!resident.Request.Coordinated || frames.Loaded.Count == resident.Request.Content.Count)
+                    ? Readiness(prior, batch, frames) : None).Map(unit);
 
         private static Option<HashMap<FrameKey, bool>> Readiness(HashMap<FrameKey, bool> prior, Seq<CameraPicture> batch, Frames frames) {
             Seq<FrameKey> current = batch.Map(static picture => picture.Frame).Strict();
@@ -492,7 +509,8 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
     private static IO<Resident> Opened(Request request)
         => (from resources in Scopes.Acquired(Resources.NewIO(parent: null), static held => held.DisposeIO())
             from depth in request.Depth.Match(
-                Some: read => Scopes.Acquired(read.Catch(static _ => IO.pure(Option<TextureLease>.None)).As()).Scoped(resources),
+                Some: read => Scopes.Acquired(read
+                    | @catch(static error => !error.Is(Errors.Cancelled), static _ => IO.pure(Option<TextureLease>.None))).Scoped(resources),
                 None: static () => IO.pure(Option<TextureLease>.None))
             select new Resident(request, resources, depth))
             .Bind(static resident => Scopes.Acquired(IO.pure(resident), static held => IO.lift(() => held.Held.Value.Dispose())));
@@ -547,7 +565,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
             pass.Encoder.SetViewport(new MTLViewport(placement.Area.X, placement.Area.Y, placement.Area.Width, placement.Area.Height, 0d, 1d));
             try {
                 return pass.Presenter.Draw(pass.Encoder, pass.Target, source, Opacity, halfPlane: cut,
-                    clip: Snapped(new Vector2(placement.Area.Width, placement.Area.Height)), color: color);
+                    clip: FrameGroup.IsSome ? Clip : Snapped(new Vector2(placement.Area.Width, placement.Area.Height)), color: color);
             } finally {
                 pass.Encoder.SetViewport(placement.Region);
             }

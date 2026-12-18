@@ -88,12 +88,7 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
 
     protected internal override Fin<IO<IO<Option<Stored<EncodedBytes>>>>> GetDocument(string collection, string key)
         => _address.Documents(collection, key).Map(rows => FilePublication.Answered(key, Probed(rows, static row => row.Path)
-                .Bind(found => found.Traverse(held => Pinned(held.Row.Path, held.Entry, offset: 0).Using(content =>
-                    from bytes in IO.lift(() => new byte[held.Entry.ByteCount])
-                    from filled in IO.liftVAsync(env => content.ReadExactlyAsync(bytes, env.Token).ToUnit())
-                    from same in guard<Error>(ContentDigest.Compute(held.Entry.Digest.Kind, bytes) == held.Entry.Digest,
-                        () => Fault.Of(DataReason.Contended, (held.Row.Path, held.Entry.Revision)))
-                    select held.Entry.Describe(key, new EncodedBytes(held.Row.Kind, bytes)))).As())
+                .Bind(found => found.Traverse(held => ReadDocument(key, held.Row.Kind, held.Row.Path, held.Entry)).As())
                 | @catch(FilePublication.Missing, static _ => IO.pure(Option<Stored<EncodedBytes>>.None)))
             .Map(IO.pure));
 
@@ -117,10 +112,27 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
         => _address.Resolved<FolderPath>(collection).Map(folder => FilePublication.Answered(collection, Listed(
                 folder,
                 SearchOption.TopDirectoryOnly,
-                FolderAddress.Unsuffixed,
+                FolderAddress.Document,
                 page,
-                static (stored, held) => held.Describe(stored, unit)))
+                static (stored, _, _, held) => IO.pure(held.Describe(stored, unit))))
             .Map(IO.pure));
+
+    protected internal override Fin<IO<IO<Seq<Stored<EncodedBytes>>>>> ListDocumentValues(string collection, Page page)
+        => _address.Resolved<FolderPath>(collection).Map(folder => FilePublication.Answered(collection, Listed(
+                folder,
+                SearchOption.TopDirectoryOnly,
+                FolderAddress.Document,
+                page,
+                ReadDocument))
+            .Map(IO.pure));
+
+    private static IO<Stored<EncodedBytes>> ReadDocument(string key, CodecKind kind, FilePath path, SidecarEntry entry)
+        => Pinned(path, entry, offset: 0).Using(content =>
+            from bytes in IO.lift(() => new byte[entry.ByteCount])
+            from filled in IO.liftVAsync(env => content.ReadExactlyAsync(bytes, env.Token).ToUnit())
+            from same in guard<Error>(ContentDigest.Compute(entry.Digest.Kind, bytes) == entry.Digest,
+                () => Fault.Of(DataReason.Contended, (Path: path, entry.Revision)))
+            select entry.Describe(key, new EncodedBytes(kind, bytes)));
 
     // --- [BLOBS]
 
@@ -200,7 +212,7 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
 
     protected internal override Fin<IO<IO<Seq<BlobMeta>>>> ListBlobs(Page page)
         => FilePublication.Answered(_address.Root, Listed(
-            _address.Root, SearchOption.AllDirectories, static name => Some(name), page, static (key, entry) => entry.Describe(key))).Map(IO.pure);
+            _address.Root, SearchOption.AllDirectories, static name => Some((Key: name, Part: unit)), page, static (key, _, _, entry) => IO.pure(entry.Describe(key)))).Map(IO.pure);
 
     // --- [NOTICES]
 
@@ -245,7 +257,8 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
             Option<(T Row, SidecarEntry Entry)>.None,
             (found, row) => iff(found.IsSome, IO.pure(found), Entry(path(row)).Map(entry => entry.Map(held => (Row: row, Entry: held)))).As());
 
-    private IO<Seq<TItem>> Listed<TItem>(FolderPath folder, SearchOption depth, Func<string, Option<string>> keyed, Page page, Func<string, SidecarEntry, TItem> item)
+    private IO<Seq<TItem>> Listed<TPart, TItem>(FolderPath folder, SearchOption depth, Func<string, Option<(string Key, TPart Part)>> keyed, Page page,
+        Func<string, TPart, FilePath, SidecarEntry, IO<TItem>> item)
         => IO.lift(() => _address.Confined(folder))
             .Bind(_ => IO.lift(() => toSeq(new FileSystemEnumerable<string>(
                     folder,
@@ -266,16 +279,19 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
             .Bind(files => IO.liftVAsync(async env => {
                 IAsyncEnumerable<TItem> live = page
                     .Ordered(
-                        files.Choose(file => keyed(Path.GetRelativePath(folder, file).Replace(Path.DirectorySeparatorChar, '/')).Map(key => (Key: key, File: file))),
+                        files.Choose(file => keyed(Path.GetRelativePath(folder, file).Replace(Path.DirectorySeparatorChar, '/'))
+                            .Map(held => (held.Key, held.Part, File: file))),
                         static row => row.Key)
                     .ToAsyncEnumerable()
-                    .Select(((string Key, string File) row, CancellationToken _) => IO
-                        .lift(FilePath.From(row.File))
-                        .Bind(Entry)
-                        .Map(found => found.Map(held => item(row.Key, held)))
-                        .RunAsync(env))
+                    .Select<(string Key, TPart Part, string File), Option<TItem>>((row, _) => Read(row).RunAsync(env))
                     .SelectMany(static found => found.ToSeq().AsEnumerable());
                 return toSeq(await page.Limit.Fold(live, static (rows, count) => rows.Take(count)).ToArrayAsync(env.Token).ConfigureAwait(false));
+
+                IO<Option<TItem>> Read((string Key, TPart Part, string File) row)
+                    => (from path in IO.lift(FilePath.From(row.File))
+                        from found in Entry(path)
+                        from value in found.Traverse<IO, TItem>(held => item(row.Key, row.Part, path, held)).As()
+                        select value) | @catch(FilePublication.Missing, static _ => IO.pure(Option<TItem>.None));
             }));
 
     // --- [WRITES]
@@ -414,7 +430,7 @@ file sealed class FileWatcher(FolderPath folder, Option<string> prefix) : IDispo
     private Option<string> Key(string path)
         => Some(Path.GetRelativePath(folder, path).Replace(Path.DirectorySeparatorChar, '/'))
             .Filter(static relative => !FolderAddress.Concealed(relative))
-            .Map(static relative => FolderAddress.Unsuffixed(relative).IfNone(relative));
+            .Map(static relative => FolderAddress.Document(relative).Map(static document => document.Key).IfNone(relative));
 
     private Option<string> Scoped(Option<string> key) => key.Filter(name => prefix.ForAll(stated => name.StartsWith(stated, StringComparison.Ordinal)));
 

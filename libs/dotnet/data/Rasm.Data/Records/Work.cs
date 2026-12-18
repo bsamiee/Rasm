@@ -70,23 +70,16 @@ public sealed record Lease<TData, TCheckpoint>(string Queue, WorkId Id, string P
     internal Option<StoreCodec<TCheckpoint>> Codec { get; init; }
 
     public Operation<LeaseOutcome> Renew(NodaTime.Duration extension)
-        => Updated(Fault
-            .Unless(extension > NodaTime.Duration.Zero, DataReason.Invalid, (Queue, Id, Extension: extension))
-            .Map<LeaseAction>(_ => new LeaseAction.Renew(extension)));
+        => Work.Update(Queue, Id, Token, new LeaseAction.Renew(extension));
 
     public Operation<LeaseOutcome> Checkpoint(TCheckpoint state)
-        => Updated(Codec
+        => Work.Update(Queue, Id, Token, Codec
             .ToFin(Fault.Of(DataReason.Invalid, (Queue, Id, Checkpoint: typeof(TCheckpoint))))
             .Bind(codec => codec.Encode(state))
             .Map<LeaseAction>(static bytes => new LeaseAction.Checkpoint(bytes)));
 
     public Operation<LeaseOutcome> Finish(WorkOutcome outcome)
-        => Updated(Fault
-            .Unless(outcome is not WorkOutcome.Retry { Delay: var delay } || delay >= NodaTime.Duration.Zero, DataReason.Invalid, (Queue, Id, Outcome: outcome))
-            .Map<LeaseAction>(_ => new LeaseAction.Finish(outcome)));
-
-    private Operation<LeaseOutcome> Updated(Fin<LeaseAction> action)
-        => action.Writing(action.Exists(static held => held.IsIdempotent) ? Replay.Idempotent : Replay.Atomic, (target, held) => target.UpdateLease(Queue, Id, Token, held));
+        => Work.Update(Queue, Id, Token, new LeaseAction.Finish(outcome));
 }
 
 [TypeShape(InferClosedTypePolymorphism = true)]
@@ -108,7 +101,12 @@ public closed record LeaseAction {
 
     public sealed record Finish(WorkOutcome Outcome) : LeaseAction;
 
-    internal bool IsIdempotent => this is not Finish;
+    internal bool IsValid
+        => this switch {
+            Renew { Extension: var extension } => extension > NodaTime.Duration.Zero,
+            Finish { Outcome: WorkOutcome.Retry { Delay: var delay } } => delay >= NodaTime.Duration.Zero,
+            Checkpoint or Finish { Outcome: WorkOutcome.Complete or WorkOutcome.DeadLetter or WorkOutcome.Cancel } => true,
+        };
 }
 
 [TypeShape(InferClosedTypePolymorphism = true)]
@@ -125,6 +123,10 @@ public closed record ReleaseAction {
 public static class Work {
     public static Operation<WriteOutcome<WorkId>> Enqueue<TData>(string queue, string partition, TData data, StoreCodec<TData> codec, int maxAttempts, int priority = 0,
         Option<NodaTime.Duration> delay = default, Option<Dedupe> dedupe = default)
+        => Enqueue(queue, partition, codec.Encode(data), maxAttempts, priority, delay, dedupe);
+
+    internal static Operation<WriteOutcome<WorkId>> Enqueue(string queue, string partition, Fin<EncodedBytes> data, int maxAttempts, int priority,
+        Option<NodaTime.Duration> delay, Option<Dedupe> dedupe)
         => (
                 Fault.Unless(
                     maxAttempts >= 1
@@ -132,23 +134,14 @@ public static class Work {
                         && dedupe.ForAll(static held => !string.IsNullOrEmpty(held.Key) && held.For.ForAll(static span => span >= NodaTime.Duration.Zero)),
                     DataReason.Invalid,
                     (Queue: queue, MaxAttempts: maxAttempts, Delay: delay, Dedupe: dedupe)),
-                codec.Encode(data))
+                data)
             .Apply(static (_, encoded) => encoded)
             .As()
             .Writing(dedupe.IsSome ? Replay.Idempotent : Replay.Atomic, (target, encoded) => target.Enqueue(queue, partition, encoded, priority, maxAttempts, delay, dedupe));
 
     public static Operation<Seq<Lease<TData, TCheckpoint>>> Lease<TData, TCheckpoint>(string queue, WorkerId worker, NodaTime.Duration lease, StoreCodec<TData> dataCodec,
         StoreCodec<TCheckpoint> checkpointCodec, int count = 1, Option<string> partition = default) {
-        Operation<Seq<Lease<TData, TCheckpoint>>> claim = Fault
-            .Unless(count >= 1 && lease > NodaTime.Duration.Zero, DataReason.Invalid, (Queue: queue, Count: count, Lease: lease))
-            .Writing(Replay.Atomic, (target, _) => target.Lease(queue, worker, lease, count, partition).Then(Decoded));
-
-        return new(Replay.Atomic, (target, scope, policy) =>
-            scope.IsNone && target.Capabilities.HasFlag(StoreCapabilities.WriteTransaction)
-                ? claim.In(new Scope.WriteTransaction()).Plan(target, scope, policy)
-                : claim.Plan(target, scope, policy));
-
-        IO<Seq<Lease<TData, TCheckpoint>>> Decoded(Seq<Lease<EncodedBytes, EncodedBytes>> found) => IO.lift(found.Traverse(Decode).As());
+        return Lease(queue, worker, lease, count, partition, found => found.Traverse(Decode).As());
 
         Fin<Lease<TData, TCheckpoint>> Decode(Lease<EncodedBytes, EncodedBytes> held)
             => (dataCodec.Decode(held.Data), held.Resume.Traverse(checkpointCodec.Decode).As())
@@ -157,6 +150,23 @@ public static class Work {
                 })
                 .As();
     }
+
+    internal static Operation<TResult> Lease<TResult>(string queue, WorkerId worker, NodaTime.Duration lease, int count, Option<string> partition,
+        Func<Seq<Lease<EncodedBytes, EncodedBytes>>, Fin<TResult>> read) {
+        Operation<TResult> claim = Fault
+            .Unless(count >= 1 && lease > NodaTime.Duration.Zero, DataReason.Invalid, (Queue: queue, Count: count, Lease: lease))
+            .Writing(Replay.Atomic, (target, _) => target.Lease(queue, worker, lease, count, partition).Then(found => IO.lift(read(found))));
+        Scope.WriteTransaction write = new();
+        return new(Replay.Atomic, (target, scope, policy) =>
+            scope.IsNone && target.Capabilities.HasFlag(StoreCapabilities.WriteTransaction)
+                ? claim.In(write).Plan(target, scope, policy)
+                : claim.Plan(target, scope, policy));
+    }
+
+    internal static Operation<LeaseOutcome> Update(string queue, WorkId id, DeliveryToken token, Fin<LeaseAction> action)
+        => action.Bind(held => Fault.Unless(held.IsValid, DataReason.Invalid, (Queue: queue, Id: id, Action: held)).Map(_ => held))
+            .Writing(action.Exists(static held => held is LeaseAction.Checkpoint) ? Replay.Idempotent : Replay.Atomic,
+                (target, held) => target.UpdateLease(queue, id, token, held));
 
     public static Operation<bool> Release(string queue, WorkId id, ReleaseAction action)
         => Fault
@@ -172,13 +182,7 @@ public static class Work {
 
     public static Operation<Seq<WorkItem<TData, TCheckpoint>>> Inspect<TData, TCheckpoint>(string queue, StoreCodec<TData> dataCodec, StoreCodec<TCheckpoint> checkpointCodec,
         Option<WorkFilter> where = default) {
-        WorkFilter filter = where.IfNone(static () => new WorkFilter());
-        return Fault
-            .Unless(
-                filter.Limit.ForAll(static limit => limit >= 1) && filter.StaleAfter.ForAll(static span => span >= NodaTime.Duration.Zero),
-                DataReason.Invalid,
-                (Queue: queue, Where: where))
-            .Reading((target, _) => target.Inspect(queue, filter).Then(items => IO.lift(items.Traverse(Decode).As())));
+        return Inspect(queue, where.IfNone(static () => new WorkFilter()), items => items.Traverse(Decode).As());
 
         Fin<WorkItem<TData, TCheckpoint>> Decode(WorkItem<EncodedBytes, EncodedBytes> item)
             => (dataCodec.Decode(item.Data), item.Checkpoint.Traverse(checkpointCodec.Decode).As())
@@ -186,4 +190,12 @@ public static class Work {
                     item.Attempts, item.MaxAttempts, item.Priority, item.VisibleAt, item.UpdatedAt, item.Detail))
                 .As();
     }
+
+    internal static Operation<TResult> Inspect<TResult>(string queue, WorkFilter where, Func<Seq<WorkItem<EncodedBytes, EncodedBytes>>, Fin<TResult>> read)
+        => Fault
+            .Unless(
+                where.Limit.ForAll(static limit => limit >= 1) && where.StaleAfter.ForAll(static span => span >= NodaTime.Duration.Zero),
+                DataReason.Invalid,
+                (Queue: queue, Where: where))
+            .Reading((target, _) => target.Inspect(queue, where).Then(items => IO.lift(read(items))));
 }

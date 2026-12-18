@@ -491,10 +491,10 @@ internal sealed class Paragraph {
         Bidi.Result displayBidi = Bidi.Resolve(displayed, direction, Passage.Culture,
             pieces.Map(static piece => (piece.Offset, piece.Slice.Length, piece.Run.Style)));
         return toSeq(from piece in pieces
-                from item in Enumerable.Range(piece.Offset, piece.Slice.Length).GroupAdjacent(at => displayBidi.Levels[at])
-                let begin = item.First()
-                let originalStart = piece.Run.Kind is RunKind.Ellipsis ? 0 : piece.Run.Start + (begin - piece.Offset)
-                select Typesetting.Shaped(Passage.Shaping, displayed, begin, originalStart, item.Count(),
-                    piece.Run.Style, piece.Run.Typeface, item.Key, Passage.Culture, piece.Run.Kind)).Strict();
+                     from item in Enumerable.Range(piece.Offset, piece.Slice.Length).GroupAdjacent(at => displayBidi.Levels[at])
+                     let begin = item.First()
+                     let originalStart = piece.Run.Kind is RunKind.Ellipsis ? 0 : piece.Run.Start + (begin - piece.Offset)
+                     select Typesetting.Shaped(Passage.Shaping, displayed, begin, originalStart, item.Count(),
+                         piece.Run.Style, piece.Run.Typeface, item.Key, Passage.Culture, piece.Run.Kind)).Strict();
     }
 }

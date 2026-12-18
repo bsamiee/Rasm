@@ -13,15 +13,15 @@ import msgspec
 
 from rasm.records import accumulated, amended, Case, Fault, focused, Lens, Outcome, Reason
 
-from ...data._ids.ownership import Ownership, Saved
-from ...data._lifecycle.identity import Key
-from ...data._rna.paths import Struct
-from ...data._rna.properties import case_choices, choices, enum_choices, EnumItem
+from ...data.ids.ownership import Ownership, Saved
+from ...data.lifecycle.identity import Key
+from ...data.rna.paths import Struct
+from ...data.rna.properties import case_choices, choices, enum_choices, EnumItem
 from ...nodes._desired import item_key
 from ...nodes._graphs import Expr, group_input
 from ...nodes._interfaces import Interface, Socket
 from ...nodes.changes import NodeGroup
-from ...settings._attachments import Attachment
+from ...settings.attachments import Attachment
 from .._view_layers.passes import used
 from .effects import CompositorRecord, Entry
 from .entries import Pinned, StackEnd, Toward

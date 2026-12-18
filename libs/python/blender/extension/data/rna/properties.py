@@ -7,7 +7,7 @@ import enum
 from functools import partial, reduce
 import graphlib
 import inspect
-from types import MappingProxyType
+from types import MappingProxyType, new_class
 from typing import Final, get_args, get_type_hints, Literal, Never, overload, ReadOnly, TypeAliasType, TypedDict
 from uuid import NAMESPACE_URL, uuid5
 import zlib
@@ -18,15 +18,13 @@ from expression.collections import seq
 from expression.extra.result import catch
 import numpy
 
-from rasm.records import Fault, Outcome
+from rasm.records import Fault, Outcome, reached, label
 
 from ...errors import HostReason
 from ..ids.ids import Handle, holder
 from ..lifecycle.identity import Identity
 from .descriptors import Descriptor
-from .history import label
 from .paths import rna_definition, Struct
-from .trees import reached
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -77,15 +75,7 @@ _NUMBERS: Final[Mapping[tuple[type[bpy.types.Property], bool], bpy.props._Proper
     (bpy.types.BoolProperty, False): bpy.props.BoolProperty(),
     (bpy.types.BoolProperty, True): bpy.props.BoolVectorProperty(),
 })
-_CALLBACK_ARITIES: Final[Mapping[str, _Arity]] = MappingProxyType({
-    "get": 1,
-    "set": 2,
-    "update": 2,
-    "poll": 2,
-    "get_transform": 3,
-    "search": 3,
-    "set_transform": 4,
-})
+_CALLBACK_ARITIES: Final[Mapping[str, _Arity]] = MappingProxyType({"get": 1, "set": 2, "update": 2, "poll": 2, "get_transform": 3, "search": 3, "set_transform": 4})
 _MAX_STRUCT_NAME_BYTES: Final = 63
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -211,7 +201,7 @@ def redeclared(prop: bpy.types.FloatProperty | bpy.types.IntProperty | bpy.types
                 },
             )
         case bpy.types.StringProperty():
-            default: str | bytes = prop.default.encode("utf-8") if prop.subtype == "BYTE_STRING" and isinstance(prop.default, str) else prop.default
+            default: str | bytes = prop.default.encode("utf-8") if prop.subtype == "BYTE_STRING" else prop.default
             text = partial(bpy.props.StringProperty, name=prop.name, description=prop.description, translation_context=prop.translation_context, default=default, maxlen=prop.length_max)
             match prop.subtype:
                 case "FILE_PATH" | "DIR_PATH" | "FILE_NAME" | "BYTE_STRING" | "PASSWORD" as subtype:
@@ -366,13 +356,7 @@ def scoped_group_name(identity: Identity, cls: type[bpy.types.PropertyGroup], /,
 
 
 def declaring[G: bpy.types.PropertyGroup](
-    identity: Identity,
-    form: type[G],
-    callbacks: Mapping[str, Callbacks[Never]],
-    change: Option[Changed],
-    /,
-    *,
-    scope: str = "",
+    identity: Identity, form: type[G], callbacks: Mapping[str, Callbacks[Never]], change: Option[Changed], /, *, scope: str = ""
 ) -> tuple[tuple[type[bpy.types.PropertyGroup], ...], type[G]]:
     """Derives clean scoped `PropertyGroup` subclasses for `form` and its nested groups without mutating any class in place.
 
@@ -385,8 +369,11 @@ def declaring[G: bpy.types.PropertyGroup](
 
     Returns:
         Ordered tuple of all derived group subclasses (dependencies first) paired with the derived subclass of `form`.
+
+    Raises:
+        TypeError: The host's metaclass produced a class outside its property group hierarchy.
     """
-    all_groups = (*nested(form), form)
+    all_groups: tuple[type[bpy.types.PropertyGroup], ...] = (*nested(form), form)
     group_set = frozenset(all_groups)
     deps: dict[type[bpy.types.PropertyGroup], set[type[bpy.types.PropertyGroup]]] = {
         group: {
@@ -413,7 +400,9 @@ def declaring[G: bpy.types.PropertyGroup](
             bound = change.map(partial(_updated, bound)).default_value(bound)
             fresh_annotations[name] = _hosted(bound)
         derived_name = scoped_group_name(identity, group, scope=scope if customized else "")
-        derived: type[bpy.types.PropertyGroup] = type(derived_name, (group,), {"__annotations__": fresh_annotations})
+        derived = new_class(derived_name, (group,), exec_body=lambda namespace: namespace.update(__annotations__=fresh_annotations))
+        if not issubclass(derived, bpy.types.PropertyGroup):
+            raise TypeError(derived)
         rebuilt[group] = derived
 
     derived_form = rebuilt[form]

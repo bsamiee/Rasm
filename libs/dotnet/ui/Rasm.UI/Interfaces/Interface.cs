@@ -126,7 +126,8 @@ public sealed record LivePicturePolicy {
     public Option<SKSizeI> ResolutionBudget { get; init; }
 
     internal FootprintPolicy Resolved(FootprintPolicy local) {
-        FootprintPolicy chosen = local is FootprintPolicy.Exact && Footprint is not FootprintPolicy.Exact ? Footprint : local;
+        FootprintPolicy chosen = local is FootprintPolicy.Exact { Budget.IsNone: true, IntrinsicLimit.IsNone: true, Overshoot: 1f }
+            ? Footprint : local;
         return chosen.Budget.IsSome || ResolutionBudget.IsNone ? chosen : chosen with { Budget = ResolutionBudget };
     }
 }

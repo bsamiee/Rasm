@@ -42,9 +42,7 @@ public:
         return values::filled(ON_UUID{ON_nil_uuid}, values::Rhino_error::declined, [&found](ON_UUID& id) { return found.Properties().SnapshotsTemporarySave(id) && !ON_UuidIsNil(id); })
             .and_then([&found, document](const ON_UUID& id) {
                 auto unowned = boost::scope::make_scope_exit([&found, &id] noexcept { values::contain([&] { discard(found, id); }); });
-                return events::on_close_document([document, id](CRhinoDoc& closing) {
-                    std::ranges::for_each(closing.RuntimeSerialNumber() == document ? std::optional<CRhinoDoc&>{closing} : std::nullopt, [&id](CRhinoDoc& held) { discard(held, id); });
-                }).transform([&](events::Close_listener listener) {
+                return events::on_close_document(std::bind_back(discard, id), document).transform([&](events::Close_listener listener) {
                     auto held = std::make_shared<Snapshot_hold>(document, id, std::move(listener));
                     unowned.set_active(false);
                     return held;
@@ -67,7 +65,8 @@ private:
 class History_pause {
 public:
     History_pause(CRhinoHistoryManager& history, std::uint32_t document)
-        : document_{document}, recording_{history.HistoryRecordingEnabled()}, next_command_{history.RecordNextCommand()} {
+        : document_{document}, next_command_{history.RecordNextCommand()} {
+        history.PushRecordSetting();
         history.EnableHistoryRecording(false);
         history.SetRecordNextCommand(false);
     }
@@ -82,7 +81,7 @@ public:
             registry().erase(document_);
             const auto history = values::borrowed(CRhinoDoc::FromRuntimeSerialNumber(document_)).and_then([](CRhinoDoc& found) static { return values::borrowed(RhinoHistoryManager(&found)); });
             std::ranges::for_each(history, [this](CRhinoHistoryManager& held) {
-                held.EnableHistoryRecording(recording_);
+                held.PopRecordSetting();
                 held.SetRecordNextCommand(next_command_);
             });
         });
@@ -106,7 +105,6 @@ private:
     }
 
     std::uint32_t document_;
-    bool recording_;
     bool next_command_;
 };
 

@@ -95,7 +95,11 @@ auto measure_batch(benchmark::State& state, benchmark::IterationCount batch, Run
             if (!state.skipped()) {
                 const benchmark::ScopedPauseTiming timing{state};
                 measurement.pause();
-                if (((std::invoke_r<void>(refill), !state.skipped()) && ...)) {
+                const auto refilled = [&state](auto& step) {
+                    std::invoke_r<void>(step);
+                    return !state.skipped();
+                };
+                if ((refilled(refill) && ...)) {
                     measurement.resume();
                 }
             }

@@ -11,9 +11,9 @@ import msgspec
 
 from rasm.records import Fault, Outcome, Reason
 
-from ..data._ids.ownership import Mark
-from ..data._lifecycle.identity import Identity, Key
-from ..data._rna.descriptors import Descriptor, Value
+from ..data.ids.ownership import Mark
+from ..data.lifecycle.identity import Identity, Key
+from ..data.rna.descriptors import Descriptor, Value
 from ._desired import Content, ItemContent
 from ._interfaces import DesiredItem, Interface, InterfacePanel, Socket
 from ._trees import interface_of, socket_at

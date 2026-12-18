@@ -81,7 +81,7 @@ internal static class CameraRows {
                 .. Conversions.Present(ViewportSource(entry.View), Button("Camera.Rebase", Start(doc, "Camera.Rebase",
                     from stopped in Stop(doc)
                     from opening in entry.SourceCamera(doc)
-                    from changed in ChangedMotion(room, entry, opening, series with { Opening = Some(opening) })
+                    from changed in ChangedMotion(room, entry, series with { Opening = Some(opening) }, Some(opening))
                     select changed))).ToSeq(),
                 .. MotionRows(room, entry, series),
                 Frame(room, entry, series, preview),
@@ -183,7 +183,7 @@ internal static class CameraRows {
 
     private static IO<Unit> ClearedFrame(RhinoDoc doc, Guid id)
         => DarkroomState.Write(doc, view => view.Entry == Some(id)
-            ? view with { CameraFrame = None, Moment = 0 } : view);
+            ? view with { CameraFrame = None, Moment = 0, PinnedPrints = [], PinnedGrade = None } : view);
 
     private static IO<Unit> Linked(RhinoDoc doc, QueuedRender entry, RenderView source, Option<Guid> id)
         => from stopped in Stop(doc)
@@ -262,11 +262,10 @@ internal static class CameraRows {
             from nativeFrames in use(Calls.Of(() => room.Document.AnimationProperties))
                 .Map(static held => held.FrameCount).Bracket().OnMainThread
             let inherited = entry.Series
-            let minimum = authored is AnimationKind.Keyframes keys ? keys.Views.Count : 2
-            let sequence = new AnimationSequence(authored, int.Max(minimum, inherited.Map(static series => series.Count)
+            let sequence = new AnimationSequence(authored, int.Max(MinimumFrames(authored), inherited.Map(static series => series.Count)
                 .IfNone(nativeFrames > 1 ? nativeFrames : 96)), "", None, None, AnimationQuality.Rendered)
             let series = inherited.Map(value => value with { Sequence = sequence }).IfNone(() => new Series(sequence))
-            from saved in existing.IsSome ? ChangedMotion(room, entry, camera, series)
+            from saved in existing.IsSome ? ChangedMotion(room, entry, series, Some(camera))
                 : Validated(room.Document, entry, camera, series).Bind(_ => ViewRows.SavedCamera(room,
                     new ViewportTarget.Active(), Some(camera), Some(series)))
             select saved);
@@ -290,10 +289,13 @@ internal static class CameraRows {
             .Bind(answer => answer.Match(Some: IO.pure, None: () => IO.fail<T>(Errors.Cancelled)));
 
     private static IO<T> Choice<T>(RhinoDoc doc, string key, T initial, Seq<T> options, Func<T, Item<T>> face) where T : notnull
-        => Answer(doc, new Question<T>(Word(key), initial,
-            new Group<T>(ChoiceField<T, T>(key, static value => value, static (_, value) => value, options, face))) {
+        => Answer(doc, Choices(key, initial, options, face));
+
+    internal static Question<T> Choices<T>(string key, T initial, Seq<T> options, Func<T, Item<T>> face) where T : notnull
+        => new(Word(key), initial,
+            new Group<T>(ChoiceField<T, T>(key, static value => value, static (_, value) => value, options.Distinct(), face))) {
             Accept = Some(Word("Views.Apply")),
-        });
+        };
 
     private static Field<TState, T> ChoiceField<TState, T>(string key, Func<TState, T> read,
         Func<TState, T, TState> write, Seq<T> options, Func<T, Item<T>> face)
@@ -356,14 +358,17 @@ internal static class CameraRows {
             IO.lift(() => Fault.Unless(Viewports.SpaceIn(row.Viewport) == Space.Model && pick.Point.IsValid, RhinoReason.Invalid, pick.Point)
                 .Map(_ => pick.Point)));
 
-    private static IO<T> Picking<T>(RhinoDoc doc, IO<T> pick)
+    internal static IO<T> Picking<T>(RhinoDoc doc, IO<T> pick)
         => DarkroomState.PickingCamera(doc, MainLoop.Turn >> IO.lift(() => RhinoApp.SetFocusToMainWindow(doc)).OnMainThread >> pick);
 
     private static Seq<View> MotionRows(DarkroomState room, QueuedRender entry, Series series)
         => series.Sequence.Kind switch {
             AnimationKind.Keyframes keys => [
                 ViewRows.Setting(Word("Camera.Interpolation"), keys.Interpolation, toSeq(Enum.GetValues<CameraInterpolation>()),
-                    static kind => Word(kind == CameraInterpolation.Spline ? "Camera.InterpolationSpline" : "Camera.InterpolationPose"),
+                    static kind => Word(kind switch {
+                        CameraInterpolation.Spline => "Camera.InterpolationSpline",
+                        CameraInterpolation.RelativePose => "Camera.InterpolationPose",
+                    }),
                     kind => Start(room.Document, "Camera.Interpolation", ChangedKind(room, entry, keys with { Interpolation = kind }))),
                 .. KeyRows(room, entry, series, keys),
             ],
@@ -425,8 +430,11 @@ internal static class CameraRows {
             Option<(int First, int Last)> interval = schedule.Filter(_ => index > 0 && index < last)
                 .Map(frames => (First: frames[index - 1] + 1, Last: frames[index + 1] - 1)).Filter(bounds => bounds.First < bounds.Last);
             IO<Unit> Apply((Guid View, CameraPacing Departure, Option<double> Station) next) => Changed(At(stops, index, next));
-            IO<Unit> Move(int to) => Changed(At(At(stops, index, (stops[to].View, stops[to].Departure, cue.Station)),
-                to, (cue.View, cue.Departure, stops[to].Station)));
+            IO<Unit> Move(int to) => Changed(stops.Map((held, at) => (at == index, at == to) switch {
+                (true, false) => (stops[to].View, stops[to].Departure, held.Station),
+                (false, true) => (cue.View, cue.Departure, held.Station),
+                _ => held,
+            }));
             Seq<(Guid View, CameraPacing Departure, Option<double> Station)> remaining = stops.Take(index) + stops.Skip(index + 1);
             return new View.Opening(new View.Text(caption) { Role = TypeRole.Label, MaxLines = 1 },
                 new Lazy<View>(() => new View.Flex(PhysicalAxis.Vertical, [
@@ -473,13 +481,16 @@ internal static class CameraRows {
         Func<Guid, int, string> label = CueLabels(room, entry);
         return new(cues.Map(cue => new WidgetPart(new Primitive.Grip(cue.Eye) { Marker = Some(GripUserInterfaceObjectShape.Square) }) {
             Role = room.View.CameraFrame.Exists(frame => frame.Entry == entry.Id && frame.Frame == cue.Frame) ? WidgetRole.Caught : WidgetRole.Tick,
-            Input = new PartInput.Press(new StateEdit((_, _) => Navigate(room.Document, Sought(room.Document, entry, cue.Frame)))) {
-                Key = Some<Key>(new Key.Ordinal((uint)cue.Frame).Under(new Key.Named(nameof(KeyPlanCue)).Under(DarkroomInterface.KeyOf(entry.Id)))),
+            Input = new PartInput.Press(new StateEdit((_, _) => Seek(room.Document, entry, cue.Frame))) {
+                Key = Some(CueKey(entry, cue)),
             },
             Tooltip = label(cue.View, cue.Frame),
             Style = new WidgetStyle { Reveal = WidgetReveal.Always, PickboxRadius = 8d, OccludedOpacity = 0.7d },
         }));
     }
+
+    internal static Key CueKey(QueuedRender entry, KeyPlanCue cue)
+        => new Key.Ordinal((uint)cue.Frame).Under(new Key.Named(nameof(KeyPlanCue)).Under(DarkroomInterface.KeyOf(entry.Id)));
 
     private static string Pace(CameraPacing pacing) => Word(pacing switch {
         CameraPacing.Linear => "Camera.PaceLinear",
@@ -487,7 +498,6 @@ internal static class CameraRows {
         CameraPacing.EaseOut => "Camera.PaceOut",
         CameraPacing.EaseInOut => "Camera.PaceInOut",
         CameraPacing.Hold => "Camera.PaceHold",
-        _ => "Camera.PaceLinear",
     });
 
     private static View PathRow(DarkroomState room, QueuedRender entry, AnimationPath path, bool target, Func<AnimationPath, AnimationKind> kind) {
@@ -569,26 +579,26 @@ internal static class CameraRows {
         ]);
 
     private static IO<Unit> ChangedKind(DarkroomState room, QueuedRender entry, AnimationKind kind)
-        => from stopped in Stop(room.Document)
-           from series in IO.lift(entry.Series.ToFin(Fault.Of(DarkroomReason.NoAnimation, entry.Label)))
-           let minimum = kind is AnimationKind.Keyframes keys ? keys.Views.Count : 2
-           from camera in entry.Camera(room.Document)
-           from saved in ChangedMotion(room, entry, camera, series with { Sequence = series.Sequence with {
-               Kind = kind, Frames = int.Max(minimum, series.Count),
-           } })
-           select saved;
+        => IO.lift(entry.Series.ToFin(Fault.Of(DarkroomReason.NoAnimation, entry.Label)))
+            .Bind(series => ChangedMotion(room, entry, series with {
+                Sequence = series.Sequence with { Kind = kind, Frames = int.Max(MinimumFrames(kind), series.Count) },
+            }));
+
+    private static int MinimumFrames(AnimationKind kind)
+        => kind is AnimationKind.Keyframes keys ? keys.Views.Count : 2;
 
     private static IO<Unit> Validated(RhinoDoc doc, QueuedRender entry, CameraView camera, Series series)
         => from track in entry.Track(doc, series, camera)
            let checks = int.Min(track.Count, int.CreateChecked(double.Ceiling(Math.Tau / RhinoMath.DefaultAngleTolerance)))
            from valid in IO.lift(toSeq(Enumerable.Range(0, checks)).Traverse(index =>
-               track.Frame((int)((long)index * (track.Count - 1) / int.Max(1, checks - 1))).Map(static _ => unit)).As())
+               track.Frame((int)((long)index * (track.Count - 1) / int.Max(1, checks - 1))).Bind(entry.OutputCamera)).As())
            select unit;
 
-    private static IO<Unit> ChangedMotion(DarkroomState room, QueuedRender entry, CameraView opening, Series series)
+    private static IO<Unit> ChangedMotion(DarkroomState room, QueuedRender entry, Series series, Option<CameraView> current = default)
         => from stopped in Stop(room.Document)
            from original in ViewportSource(entry.View) && series.Opening.IsNone && series.Moves
                ? entry.SourceCamera(room.Document).Map(Some) : IO.pure(series.Opening)
+           from opening in current.Match(Some: IO.pure, None: () => entry.Camera(room.Document))
            let proposal = series with { Opening = original }
            from valid in Validated(room.Document, entry, opening, proposal)
            from saved in RenderQueue.Of(room.Document).Write(new Commit<RenderQueue>(Word("Camera.ChangeMotion"), queue =>
@@ -602,10 +612,10 @@ internal static class CameraRows {
     private sealed record Timing([property: Range(2, int.MaxValue)] int Frames, [property: Range(1d, 240d)] double Rate);
 
     private static Seq<View> TimingRows(DarkroomState room, QueuedRender entry, Series series) => [
-        Number(entry, "Camera.FrameCount", series.Count, Scale.Count.Within(series.Sequence.Kind is AnimationKind.Keyframes keys ? keys.Views.Count : 2, int.MaxValue),
-            count => Retimed(room, entry, series with { Sequence = series.Sequence with { Frames = count } })),
+        Number(entry, "Camera.FrameCount", series.Count, Scale.Count.Within(MinimumFrames(series.Sequence.Kind), int.MaxValue),
+            count => ChangedMotion(room, entry, series with { Sequence = series.Sequence with { Frames = count } })),
         Number(entry, "Camera.FrameRate", series.Rate, new Scale(new Notation.Number { Suffix = " fps" }).Within(1d, 240d),
-            rate => Retimed(room, entry, series with { Rate = rate })),
+            rate => ChangedMotion(room, entry, series with { Rate = rate })),
     ];
 
     internal static IO<Unit> Timed(DarkroomState room, QueuedRender entry, Series series)
@@ -613,16 +623,10 @@ internal static class CameraRows {
             from timing in Answer(room.Document, new Question<Timing>(Word("Camera.Timing"), new Timing(series.Count, series.Rate), Group.Derived<Timing>()) {
                 Accept = Some(Word("Views.Apply")),
             })
-            from changed in Retimed(room, entry, series with {
+            from changed in ChangedMotion(room, entry, series with {
                 Rate = timing.Rate, Sequence = series.Sequence with { Frames = timing.Frames },
             })
             select changed);
-
-    private static IO<Unit> Retimed(DarkroomState room, QueuedRender entry, Series series)
-        => from stopped in Stop(room.Document)
-           from camera in entry.Camera(room.Document)
-           from changed in ChangedMotion(room, entry, camera, series)
-           select changed;
 
     private static View Frame(DarkroomState room, QueuedRender entry, Series series, Option<CameraPlayback> preview) {
         bool playing = preview.IsSome;
@@ -632,8 +636,7 @@ internal static class CameraRows {
             .Map(frame => int.Clamp(frame, 0, frames - 1) + 1).IfNone(1);
         string caption = DarkroomWords.Write(LocalText.Culture, "Camera.FrameOf", ("frame", at), ("frames", frames));
         Bound<int> bound = new(new Key.Path([DarkroomInterface.KeyOf(entry.Id), new Key.Named("Camera.Frame")]), Word("Camera.Frame"), Some(at), edit =>
-            when(!playing && edit.Phase == EditPhase.Commit, Navigate(room.Document,
-                IO.lift(edit.Change(at)).Bind(frame => Sought(room.Document, entry, frame - 1)))).As()) {
+            when(!playing && edit.Phase == EditPhase.Commit, IO.lift(edit.Change(at)).Bind(frame => Seek(room.Document, entry, frame - 1))).As()) {
             Domain = new Domain<int>.Measured(Scale.Count.Within(1d, int.Max(2, frames))), Settable = !playing && frames > 1,
         };
         View head = series.Sequence.Kind is AnimationKind.Keyframes keys
@@ -644,10 +647,8 @@ internal static class CameraRows {
         return new View.Flex(PhysicalAxis.Vertical,
             head,
             new View.Flex(PhysicalAxis.Horizontal,
-                ViewRows.Button(Word("Camera.PreviousFrame"), !playing && at > 1 ? Some(Step(at - 2)) : None),
-                ViewRows.Button(Word("Camera.NextFrame"), !playing && at < frames ? Some(Step(at)) : None)) { Gap = Gap.Inner }) { Gap = Gap.Inner };
-
-        IO<Unit> Step(int frame) => Navigate(room.Document, Sought(room.Document, entry, frame));
+                ViewRows.Button(Word("Camera.PreviousFrame"), Conversions.Present(!playing && at > 1, Seek(room.Document, entry, at - 2))),
+                ViewRows.Button(Word("Camera.NextFrame"), Conversions.Present(!playing && at < frames, Seek(room.Document, entry, at)))) { Gap = Gap.Inner }) { Gap = Gap.Inner };
     }
 
     private static View KeyTimeline(DarkroomState room, QueuedRender entry, AnimationKind.Keyframes keys, int frames, Bound<int> playhead, bool playing) {
@@ -668,7 +669,7 @@ internal static class CameraRows {
                     Key = Identity(cue),
                     BoxSizing = new BoxSizing(new Sizing.Fixed(new Metric.Points(8f)), new Sizing.Fixed(new Metric.Points(12f))),
                     Behavior = Behavior.None with {
-                        Part = Conversions.Present<Part>(!playing, new Part.Press(_ => Navigate(room.Document, Sought(room.Document, entry, cue.Frame)))),
+                        Part = Conversions.Present<Part>(!playing, new Part.Press(_ => Seek(room.Document, entry, cue.Frame))),
                         Help = Some<View>(new View.Text(name) { Role = TypeRole.Note }),
                     },
                     Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = name },
@@ -689,8 +690,13 @@ internal static class CameraRows {
            from shown in CameraPlayer.Show(doc, new ViewportTarget.Active(), camera)
            from selected in DarkroomState.Write(doc, view => view with {
                Entry = Some(entry.Id), Moment = frame, CameraFrame = Some((entry.Id, frame)), ShowViewport = true,
+               PinnedPrints = view.Entry == Some(entry.Id) ? view.PinnedPrints : [],
+               PinnedGrade = view.PinnedGrade.Filter(_ => view.Entry == Some(entry.Id)),
            })
            select unit;
+
+    internal static IO<Unit> Seek(RhinoDoc doc, QueuedRender entry, int frame)
+        => Navigate(doc, Sought(doc, entry, frame));
 
     internal static IO<Unit> Navigate(RhinoDoc doc, IO<Unit> move)
         => IO.lift(() => {
@@ -734,13 +740,12 @@ internal static class CameraRows {
         CameraLoop.Once => "Camera.PlayOnce",
         CameraLoop.Repeat => "Camera.PlayRepeat",
         CameraLoop.PingPong => "Camera.PlayPingPong",
-        _ => "Camera.PlayOnce",
     });
 
     private static IO<Unit> Paused(RhinoDoc doc, QueuedRender entry, CameraPlayback lease)
         => from ended in StopPlayback(doc)
            from frame in lease.Presented.ValueIO
-           from shown in when(frame >= 0, Navigate(doc, Sought(doc, entry, frame))).As()
+           from shown in when(frame >= 0, Seek(doc, entry, frame)).As()
            select unit;
 
     private static IO<Unit> Play(DarkroomState room, QueuedRender entry, Series series)

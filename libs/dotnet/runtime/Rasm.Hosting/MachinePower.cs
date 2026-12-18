@@ -48,11 +48,12 @@ public closed partial record MachinePower {
 
     // --- [ACTIONS]
 
-    public IO<Unit> Run => RunWith(TimeProvider.System);
-
     public IO<Unit> RunWith(TimeProvider time)
         => this switch {
-            Sleep => Suspend(),
+            Sleep => OperatingSystem.IsMacOS() ? SuspendedDarwin()
+                : OperatingSystem.IsWindows() ? SuspendedWindows()
+                : OperatingSystem.IsLinux() ? RunCommand("systemctl", "suspend")
+                : IO.fail<Unit>(new HostingReason.Unsupported("System sleep")),
             ShutDown { Delay: var delay } => PowerOffAfter(time, delay),
         };
 
@@ -72,12 +73,6 @@ public closed partial record MachinePower {
                 AwakeScope.Display => "Display idle inhibition",
             }));
 
-    private static IO<Unit> Suspend()
-        => OperatingSystem.IsMacOS() ? SuspendedDarwin()
-            : OperatingSystem.IsWindows() ? SuspendedWindows()
-            : OperatingSystem.IsLinux() ? RunCommand("systemctl", "suspend")
-            : IO.fail<Unit>(new HostingReason.Unsupported("System sleep"));
-
     private static IO<Unit> PowerOff()
         => OperatingSystem.IsMacOS() ? RunCommand("osascript", "-e", """tell application "System Events" to shut down""")
             : OperatingSystem.IsWindows() ? RunCommand("shutdown", "/s", "/t", "0")
@@ -87,24 +82,17 @@ public closed partial record MachinePower {
     private static IO<Unit> PowerOffAfter(TimeProvider time, NodaTime.Duration delay)
         => IO.lift(guard<Error>(delay >= NodaTime.Duration.Zero,
                 () => new HostingReason.Invalid(nameof(ShutDown.Delay), string.Create(CultureInfo.InvariantCulture, $"must be non-negative ({delay})"))).ToFin())
-            >> Wait(time, delay)
+            >> IO.lift(time.GetTimestamp).Bind(started => Monad.recur(delay, remaining => remaining <= NodaTime.Duration.Zero
+                ? IO.pure(Next.Done<NodaTime.Duration, Unit>(unit))
+                : IO.liftAsync(environment => Task.Delay(
+                        TimeSpan.FromMilliseconds(double.Ceiling(NodaTime.Duration.Min(remaining, s_maxTimer).TotalMilliseconds)), time, environment.Token).ToUnit())
+                    .Map(_ => Next.Loop<NodaTime.Duration, Unit>(delay - time.GetElapsedTime(started).ToDuration()))).As())
             >> PowerOff();
-
-    private static IO<Unit> Wait(TimeProvider time, NodaTime.Duration delay)
-        => IO.lift(time.GetTimestamp).Bind(started => Monad.recur(delay, remaining => remaining <= NodaTime.Duration.Zero
-            ? IO.pure(Next.Done<NodaTime.Duration, Unit>(unit))
-            : IO.liftAsync(environment => Task.Delay(
-                    TimeSpan.FromMilliseconds(double.Ceiling(NodaTime.Duration.Min(remaining, s_maxTimer).TotalMilliseconds)), time, environment.Token).ToUnit())
-                .Map(_ => Next.Loop<NodaTime.Duration, Unit>(delay - time.GetElapsedTime(started).ToDuration()))).As());
 
     // --- [PROCESSES]
 
     private static IO<Unit> RunCommand(string command, params string[] arguments)
-        => WithChild<Unit>(new ProcessStartInfo(command, arguments) { CreateNoWindow = true, RedirectStandardError = true },
-            static async (process, stderr, environment) => {
-                await process.WaitForExitAsync(environment.Token).ConfigureAwait(false);
-                return Exited(process, await stderr.ConfigureAwait(false)).ThrowIfFail();
-            });
+        => WithChild(command, arguments, Exited);
 
     private static IO<T> Inhibited<T>(string reason, AwakeScope awake, IO<T> body) {
         string program = AppDomain.CurrentDomain.FriendlyName;
@@ -112,30 +100,48 @@ public closed partial record MachinePower {
             AwakeScope.System => ("systemd-inhibit", ["--what=sleep:idle", $"--who={program}", $"--why={reason}", "cat"]),
             AwakeScope.Display => ("gnome-session-inhibit", ["--inhibit=idle:suspend", $"--app-id={program}", $"--reason={reason}", "cat"]),
         };
-        ProcessStartInfo start = new(command.File, command.Arguments) { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
-        return WithChild<T>(start, async (process, stderr, environment) => await Ready(process, environment.Token).ConfigureAwait(false)
-            ? await WhileInhibited(process, stderr, body, environment).ConfigureAwait(false)
-            : await Lost<T>(process, stderr, environment.Token).ConfigureAwait(false));
+        return WithChild<T>(command.File, command.Arguments,
+            static (process, output) => Exited(process, output).Bind<T>(_ => new HostingReason.Unstarted(Command(process.StartInfo))),
+            async (process, environment) => await ReadyAsync(process, environment.Token).ConfigureAwait(false)
+                ? await WhileInhibitedAsync(process, body, environment).ConfigureAwait(false)
+                : unit);
     }
 
-    private static IO<T> WithChild<T>(ProcessStartInfo start, Func<Process, Task<string>, EnvIO, ValueTask<T>> action)
+    private static IO<T> WithChild<T>(string executable, string[] arguments, Func<Process, string, Fin<T>> exited, Func<Process, EnvIO, ValueTask<Either<Unit, T>>>? held = null)
         => IO.liftVAsync(async environment => {
+            ProcessStartInfo start = new(executable, arguments) {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardError = true,
+                RedirectStandardInput = held is not null,
+                RedirectStandardOutput = held is not null,
+            };
             using CancellationTokenSource reading = CancellationTokenSource.CreateLinkedTokenSource(environment.Token);
             using Process process = Start(start).ThrowIfFail();
-            Task<string> stderr = process.StandardError.ReadToEndAsync(reading.Token);
+            Task<string> completion = CollectAsync();
             try {
-                return await action(process, stderr, environment).ConfigureAwait(false);
+                Either<Unit, T> outcome = held is null ? unit : await held(process, environment).ConfigureAwait(false);
+                return outcome switch {
+                    Either<Unit, T>.Right completed => completed.Value,
+                    _ => exited(process, await completion.ConfigureAwait(false)).ThrowIfFail(),
+                };
             } finally {
                 try {
-                    await Reap(process).ConfigureAwait(false);
+                    await ReapAsync(process).ConfigureAwait(false);
                 } finally {
                     await reading.CancelAsync().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-                    await ((Task)stderr).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                    await ((Task)completion).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
                 }
+            }
+
+            async Task<string> CollectAsync() {
+                Task<string> stderr = process.StandardError.ReadToEndAsync(reading.Token);
+                await Task.WhenAll(process.WaitForExitAsync(reading.Token), stderr).ConfigureAwait(false);
+                return await stderr.ConfigureAwait(false);
             }
         });
 
-    private static async ValueTask<bool> Ready(Process process, CancellationToken token) {
+    private static async ValueTask<bool> ReadyAsync(Process process, CancellationToken token) {
         try {
             await process.StandardInput.WriteLineAsync(ReadOnlyMemory<char>.Empty, token).ConfigureAwait(false);
             return await process.StandardOutput.ReadLineAsync(token).ConfigureAwait(false) is "";
@@ -147,7 +153,7 @@ public closed partial record MachinePower {
         }
     }
 
-    private static async ValueTask<T> WhileInhibited<T>(Process process, Task<string> stderr, IO<T> body, EnvIO environment) {
+    private static async ValueTask<Either<Unit, T>> WhileInhibitedAsync<T>(Process process, IO<T> body, EnvIO environment) {
         using CancellationTokenSource lifetime = CancellationTokenSource.CreateLinkedTokenSource(environment.Token);
         using EnvIO scope = EnvIO.New(token: lifetime.Token, syncContext: environment.SyncContext);
         Task exited = process.WaitForExitAsync(lifetime.Token);
@@ -156,19 +162,13 @@ public closed partial record MachinePower {
             Task completed = await Task.WhenAny(work, exited).ConfigureAwait(false);
             return completed == work
                 ? await work.ConfigureAwait(false)
-                : await Lost<T>(process, stderr, environment.Token).ConfigureAwait(false);
+                : unit;
         } finally {
             await lifetime.CancelAsync().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             await Task.WhenAll(work, exited).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
 
         async Task<T> RunBodyAsync() => await body.RunAsync(scope).ConfigureAwait(false);
-    }
-
-    private static async ValueTask<T> Lost<T>(Process process, Task<string> stderr, CancellationToken token) {
-        await process.WaitForExitAsync(token).ConfigureAwait(false);
-        string output = await stderr.ConfigureAwait(false);
-        return Exited(process, output).Bind<T>(_ => new HostingReason.Unstarted(Command(process.StartInfo))).ThrowIfFail();
     }
 
     private static Fin<Process> Start(ProcessStartInfo command) {
@@ -187,10 +187,10 @@ public closed partial record MachinePower {
 
     private static string Command(ProcessStartInfo command) => string.Join(' ', command.ArgumentList.Prepend(command.FileName));
 
-    private static async ValueTask Reap(Process process) {
+    private static async ValueTask ReapAsync(Process process) {
         Fin<Unit> stopped = process.HasExited ? unit : Try.lift(() => process.Kill(entireProcessTree: true)).Run();
         _ = stopped.BindFail(error => process.HasExited ? unit : error).ThrowIfFail();
-        await process.WaitForExitAsync().ConfigureAwait(false);
+        await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
     }
 
     // --- [IOKIT]
@@ -292,16 +292,21 @@ public closed partial record MachinePower {
     private static IO<T> Requested<T>(string reason, AwakeScope scope, IO<T> body)
         => (from acquired in use(() => OpenRequest(reason), static held => held.Request.Dispose())
             from valid in guard<Error>(!acquired.Request.IsInvalid, () => new HostingReason.Refused(nameof(PowerCreateRequest), acquired.Status))
-            from value in Requested(acquired.Request, PowerRequestType.SystemRequired, scope is AwakeScope.Display
-                ? Requested(acquired.Request, PowerRequestType.DisplayRequired, body)
-                : body)
+            from value in Requested(acquired.Request, PowerRequestType.SystemRequired, scope switch {
+                AwakeScope.Display => Requested(acquired.Request, PowerRequestType.DisplayRequired, body),
+                AwakeScope.System => body,
+            })
             select value).Bracket();
 
     [SupportedOSPlatform("windows")]
-    private static unsafe (SafeFileHandle Request, int Status) OpenRequest(string reason) {
-        fixed (char* text = reason) {
-            SafeFileHandle request = PowerCreateRequest(new ReasonContext(PowerRequestContextVersion, PowerRequestContextSimpleString, (nint)text, 0, 0, 0));
+    private static (SafeFileHandle Request, int Status) OpenRequest(string reason) {
+        nint text = Marshal.StringToCoTaskMemUni(reason);
+        try {
+            ReasonContext context = new(PowerRequestContextVersion, PowerRequestContextSimpleString, text, 0, 0, 0);
+            SafeFileHandle request = PowerCreateRequest(in context);
             return (request, Marshal.GetLastPInvokeError());
+        } finally {
+            Marshal.FreeCoTaskMem(text);
         }
     }
 

@@ -24,27 +24,28 @@ from rasm.rendering.lighting.rigs import Arranged, Disk, PlacedLight, PlacedRig,
 
 from ...commands.invocations import Popup
 from ...commands.operators import Call, called, Done, Empty, Operator
-from ...data._ids.evaluation import evaluated_depsgraph
-from ...data._ids.images import lighting, Tag
-from ...data._ids.ownership import Mark, Ownership, released, retained, Saved
-from ...data._ids.store import Handle, IdName
-from ...data._lifecycle.events import updated
-from ...data._lifecycle.identity import Identity
-from ...data._lifecycle.registration import Acquisitions, Handler
-from ...data._rna.descriptors import converted_value, Descriptor, Value, written
-from ...data._rna.paths import RnaPath, rooted
-from ...data._rna.properties import choices, enum_choices, reconciling
-from ...data._rna.snapshots import assigned, Snapshot
+from ...data.ids.color import lighting
+from ...data.ids.evaluation import evaluated_depsgraph
+from ...data.ids.ids import Handle, IdName
+from ...data.ids.images import Tag
+from ...data.ids.ownership import Mark, Ownership, released, retained, Saved
+from ...data.lifecycle.events import updated
+from ...data.lifecycle.identity import Identity
+from ...data.lifecycle.registration import Acquisitions, DepsgraphHandler
+from ...data.rna.descriptors import converted_value, Descriptor, Value, written
+from ...data.rna.paths import RnaPath, rooted
+from ...data.rna.properties import choices, enum_choices, reconciling
+from ...data.rna.snapshots import assigned, Snapshot
 from ...nodes._content import Generated
-from ...settings._attachments import Attached, Attachment, Stored
+from ...settings.attachments import Attached, Attachment, Stored
 from ...ui._layout.members import Member
 from ...ui._layout.rows import FUNCTIONS, OperatorButton, Property
 from ...ui._layout.sections import Section
 from ...ui._layout.values import Store
 from ...ui._screens.areas import AreaQuery, Located
-from .._collections import created
-from .._objects import active_object, bound_corners, descendants, ObjectState, owned_object, reconciled, spawned, StackEntry
 from .._worlds import BackdropSource, reverted, swapped
+from ..collections import created
+from ..objects import active_object, bound_corners, descendants, ObjectState, owned_object, reconciled, spawned, StackEntry
 from .groups import light_group
 from .linking import LINK_STATE, linked, RECEIVERS
 
@@ -166,7 +167,7 @@ class _LightRig(msgspec.Struct, frozen=True, kw_only=True):
         Yields:
             Declarations held until extension unregisters.
         """
-        with identity.reports.deferred(_LightRig.replaced) as deferred:
+        with identity.scheduler.deferred(_LightRig.replaced) as deferred:
 
             def referenced(_: bpy.types.Scene, updates: tuple[bpy.types.DepsgraphUpdate, ...]) -> Outcome[None]:
                 touched = frozenset(block.original for update in updates if (block := update.id) is not None)
@@ -184,7 +185,7 @@ class _LightRig(msgspec.Struct, frozen=True, kw_only=True):
                 _LightRig.collection,
                 _LightRig.world,
                 _LightRig.reference,
-                Handler(handlers=bpy.app.handlers.depsgraph_update_post, body=partial(updated, (bpy.types.Image,), referenced)),
+                DepsgraphHandler(handlers=bpy.app.handlers.depsgraph_update_post, body=partial(updated, (bpy.types.Image,), referenced)),
                 self.section(),
                 self.references(),
             )

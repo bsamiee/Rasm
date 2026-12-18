@@ -130,18 +130,18 @@ struct Solving {
     gestures::Hold held;
     std::unique_ptr<gestures::Resolver> solver;
     std::uint64_t defined;
-    Pointer_position down;
+    ON_2dVector offset{ON_2dVector::ZeroVector};
     std::optional<ON_2dVector> axis{};
     std::optional<ON_3dPoint> grabbed{};
-    ON_2dVector offset{ON_2dVector::ZeroVector};
+    Pointer_position down;
     bool moved{};
     bool sampled{};
 };
 
 struct Stepping {
     gestures::Hold held;
-    unsigned int viewport;
     double steps{};
+    unsigned int viewport;
     bool moved{};
 };
 

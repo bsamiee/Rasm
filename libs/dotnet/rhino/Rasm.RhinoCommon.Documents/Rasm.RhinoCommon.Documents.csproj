@@ -60,6 +60,10 @@
         <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
     </ItemGroup>
 
+    <ItemGroup Label="Model Context Protocol">
+        <PackageReference Include="ModelContextProtocol.Core" />
+    </ItemGroup>
+
     <ItemGroup Label="Workspace Projects">
         <ProjectReference Include="../../collections/Rasm.Traversals/Rasm.Traversals.csproj" />
         <ProjectReference Include="../../data/Rasm.Data/Rasm.Data.csproj" />

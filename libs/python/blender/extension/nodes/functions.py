@@ -20,11 +20,11 @@ from typing_inspection.introspection import AnnotationSource, inspect_annotation
 
 from rasm.records import accumulated, content_hash, Fault, Outcome, paired, Reason, typed
 
-from ..data._ids.evaluation import evaluated_depsgraph
-from ..data._ids.ownership import tracked
-from ..data._lifecycle.identity import Identity, Key
-from ..data._lifecycle.reports import Refusal
-from ..data._rna.descriptors import written
+from ..data.ids.evaluation import evaluated_depsgraph
+from ..data.ids.ownership import tracked
+from ..data.lifecycle.identity import Identity, Key
+from ..data.rna.descriptors import written
+from ..errors import HostReason
 from ._desired import End, Graph, INPUTS, item_key, Link, Node, OUTPUTS, RESULT
 from ._graphs import Expr, group_input, math, menu, Scalar, Term, vector, where, widest, xyz
 from ._interfaces import Interface, InterfacePanel, Socket, StockInput
@@ -342,9 +342,9 @@ def sampled(identity: Identity, columns: Mapping[str, ArrayLike], *roots: Expr) 
             kind, member, _ = _STORED[_COLUMNS[1 if values.ndim == 1 else values.shape[1]]]
             found = option.of_optional(attributes.get(name)).default_with(lambda: attributes.new(name, kind, "POINT"))
             return (
-                catch(found.data.foreach_set, exception=TypeError)(member, values.ravel()).map_error(partial(Fault.of, Refusal.REFUSED, found))
+                catch(found.data.foreach_set, exception=TypeError)(member, values.ravel()).map_error(partial(Fault.of, HostReason.REFUSED, found))
                 if isinstance(found, _Attribute)
-                else Error(Fault.of(Refusal.REFUSED, found, found.data_type))
+                else Error(Fault.of(HostReason.REFUSED, found, found.data_type))
             )
 
         def column_read(points: bpy.types.PointCloud, name: str, socket_type: type[bpy.types.NodeSocket]) -> Outcome[NDArray[numpy.float32]]:
@@ -354,14 +354,14 @@ def sampled(identity: Identity, columns: Mapping[str, ArrayLike], *roots: Expr) 
             def read(attribute: _Attribute) -> Outcome[NDArray[numpy.float32]]:
                 return (
                     catch(attribute.data.foreach_get, exception=TypeError)(member, values)
-                    .map_error(partial(Fault.of, Refusal.REFUSED, attribute))
+                    .map_error(partial(Fault.of, HostReason.REFUSED, attribute))
                     .map(lambda _: values if width == 1 else values.reshape(count, width))
                 )
 
             return (
                 catch(lambda: points.attributes[name], exception=KeyError)()
                 .map_error(partial(Fault.of, Reason.ABSENT, points.attributes, member=name))
-                .bind(lambda found: read(found) if isinstance(found, _Attribute) else Error(Fault.of(Refusal.REFUSED, found, found.data_type)))
+                .bind(lambda found: read(found) if isinstance(found, _Attribute) else Error(Fault.of(HostReason.REFUSED, found, found.data_type)))
             )
 
         def geometry_read(tree: bpy.types.NodeTree) -> Outcome[tuple[NDArray[numpy.float32], ...]]:
@@ -369,7 +369,7 @@ def sampled(identity: Identity, columns: Mapping[str, ArrayLike], *roots: Expr) 
                 typed(bpy.types.NodesModifier, holder.modifiers, holder.modifiers.new("Field", "NODES"))
                 .bind(lambda modifier: written(modifier, ("node_group",), tree))
                 .bind(lambda _: evaluated_depsgraph(scene.view_layers[0]))
-                .bind(lambda depsgraph: catch(holder.evaluated_get(depsgraph).evaluated_geometry, exception=TypeError)().map_error(partial(Fault.of, Refusal.REFUSED, holder)))
+                .bind(lambda depsgraph: catch(holder.evaluated_get(depsgraph).evaluated_geometry, exception=TypeError)().map_error(partial(Fault.of, HostReason.REFUSED, holder)))
                 .bind(
                     lambda geometry: (
                         option

@@ -163,9 +163,9 @@ public closed record FieldValue<T> where T : notnull {
             => Samples.Choose(Domain<T>.Number).Filter(double.IsFinite)
                 .Fold((Low: double.PositiveInfinity, High: double.NegativeInfinity),
                     static (ends, value) => (double.Min(ends.Low, value), double.Max(ends.High, value))) switch {
-                (double.PositiveInfinity, _) => None,
-                var ends => Some(ends),
-            };
+                        (double.PositiveInfinity, _) => None,
+                        var ends => Some(ends),
+                    };
     }
 
     public sealed record Absent : FieldValue<T>;

@@ -14,13 +14,13 @@ import msgspec
 
 from rasm.records import accumulated, Fault, joined, Outcome, paired, Reason
 
-from ..data._ids.ownership import Mark, Ownership, Saved
-from ..data._lifecycle.identity import Identity, Key
-from ..data._lifecycle.registration import Acquisitions
-from ..data._lifecycle.reports import Refusal
-from ..data._rna.descriptors import differing, Value, written
-from ..data._rna.paths import rna_definition, RnaPath
-from ..data._rna.snapshots import assigned
+from ..data.ids.ownership import Mark, Ownership, Saved
+from ..data.lifecycle.identity import Identity, Key
+from ..data.lifecycle.registration import Acquisitions
+from ..data.rna.descriptors import differing, Value, written
+from ..data.rna.paths import rna_definition, RnaPath
+from ..data.rna.snapshots import assigned
+from ..errors import HostReason
 from ._addressing import InterfaceKeys, OwnedNodes
 from ._desired import Content, End, Graph, ItemContent, Link, Node
 from ._interface_changes import Declared, Placed, Restated, Withdrawn
@@ -105,7 +105,7 @@ class Removed(msgspec.Struct, frozen=True, kw_only=True):
                 answer = catch(keyed.interface.tree.links.remove, exception=RuntimeError)(link)
             case node:
                 answer = catch(keyed.interface.tree.nodes.remove, exception=RuntimeError)(node)
-        return answer.map_error(partial(Fault.of, Refusal.REFUSED, keyed.interface.tree))
+        return answer.map_error(partial(Fault.of, HostReason.REFUSED, keyed.interface.tree))
 
 
 class Added(msgspec.Struct, frozen=True, kw_only=True):

@@ -8,7 +8,7 @@ import PyOpenColorIO
 import pytest
 
 from rasm.imaging.color import processors
-from rasm.imaging.color.luts import corrections, cube_split, Lattice, Logarithmic, LutFormat, LutOutput, Rational, Spacing, Uniform
+from rasm.imaging.color.luts import corrections, cube_split, Lattice, Logarithmic, LutFormat, LutOutput, Rational, Shaper, Uniform
 from rasm.imaging.color.processors import converted
 from rasm.records import Reason
 from rasm.testing import refused, settled
@@ -40,9 +40,9 @@ def test_uniform_logarithmic_and_rational_shapers_satisfy_domain_laws() -> None:
 
 
 @pytest.mark.parametrize("spacing", [Uniform(), Uniform(low=-0.25, high=1.5), Logarithmic(low=-6.0, span=12.0), Rational()])
-def test_lattice_samples_and_transform_reproduce_node_values_exactly(spacing: Spacing) -> None:
+def test_lattice_samples_and_transform_reproduce_node_values_exactly(spacing: Shaper) -> None:
     """Sampling a lattice and feeding a linear transform through transform() recovers exact values at every node."""
-    lattice = Lattice(size=9, spacing=spacing)
+    lattice = Lattice(size=9, shaper=spacing)
     nodes = settled(lattice.samples())
     assert nodes.shape == (9, 81, 3)
 
@@ -72,7 +72,7 @@ def test_lut_output_written_exact_and_baked(tmp_path: pathlib.Path) -> None:
     clf_path = tmp_path / "exact.clf"
     cube_path = tmp_path / "baked.cube"
     assert settled(LutOutput(format=clf_fmt).written({clf_path: source})) == (clf_path,)
-    assert settled(LutOutput(format=cube_fmt, lattice=Some(Lattice(size=17, spacing=Uniform()))).written({cube_path: source})) == (cube_path,)
+    assert settled(LutOutput(format=cube_fmt, lattice=Some(Lattice(size=17))).written({cube_path: source})) == (cube_path,)
 
     config = PyOpenColorIO.Config.CreateRaw()
     paths = (clf_path, cube_path)
@@ -94,7 +94,7 @@ def test_cube_split_separates_prefix_from_3d_lut_and_suffix_equivalently() -> No
     assert maybe_cube is NOTHING
     numpy.testing.assert_allclose(settled(converted(config, prefix_only, probes)), settled(converted(config, linear_only, probes)), atol=1e-6)
 
-    lattice = Lattice(size=9, spacing=Uniform())
+    lattice = Lattice(size=9)
     nodes = settled(lattice.samples())
     curve = numpy.power(numpy.clip(nodes, 0.0, 1.0), 1.2).astype(numpy.float32)
     full = PyOpenColorIO.GroupTransform([

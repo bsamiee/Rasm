@@ -3,6 +3,8 @@ using Arches.Masonry;
 using Arches.Profiles;
 using Arches.Widgets;
 using CsCheck;
+using Rasm.RhinoCommon.Input;
+using Rasm.RhinoCommon.Viewport;
 using Xunit;
 
 namespace Arches.Tests;
@@ -117,7 +119,8 @@ public sealed class ArchTests {
                 Stones = true,
                 Plane = ArchPlane.CPlane,
                 Metres = conversion,
-                Ground = Some(new ArchGround(pick, Plane.WorldYZ, -Vector3d.XAxis)),
+                Ground = Some(new ArchGround(pick,
+                    new ViewFrame(new ViewportTarget.Active(), Plane.WorldYZ) { Direction = -Vector3d.XAxis }, None)),
             };
             Arch placed = ArchGuides.BothFeet.Written(placing.Begun.ThrowIfFail(), metres).ThrowIfFail().Arch;
             double half = metres / (2d * conversion);
@@ -180,7 +183,7 @@ public sealed class ArchTests {
             Ring = new ArchRing(700d, 2500d) { Joint = 12d, Foot = 980d, Count = 7 },
         };
         Placing again = first.Remembered(prior) with {
-            Ground = Some(new ArchGround(Point3d.Origin, Plane.WorldXY, -Vector3d.ZAxis)),
+            Ground = Some(new ArchGround(Point3d.Origin, new ViewFrame(new ViewportTarget.Active(), Plane.WorldXY) { Direction = -Vector3d.ZAxis }, None)),
             Metres = 1d,
         };
         ArchRing stone = ArchGuides.Span.Written(again.Begun.ThrowIfFail(), 8d).ThrowIfFail().Stone;

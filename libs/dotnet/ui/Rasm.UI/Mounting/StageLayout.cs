@@ -50,7 +50,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
 
     internal FocusOrder Order { get; private init; } = new([], []);
 
-    internal Seq<(Seq<Key> Path, ItemPicture.Live Picture, SKSizeI Size, SKRect Frame, SKRect Clip)> Pictured
+    internal Seq<(Seq<Key> Path, ItemPicture.Live Picture, SKSizeI Size, SKRect Frame, SKRect Clip)> Pictured(LivePicturePolicy policy)
         => (from frame in Frames
             from tree in Trees.Find(frame.Pane).ToSeq()
             let shownTree = Map.Sampled.Find(frame.Pane).IfNone(tree)
@@ -59,7 +59,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
                 ? HashMap<Seq<Key>, (SKRect Frame, SKRect Clip)>()
                 : toHashMap(shownTree.Pictured.Map(static item => (item.Path, (item.Frame, item.Clip))))
             from well in tree.Pictured
-            let pixels = well.Policy.ResolvePixels(well.Footprint, Stage.Scale, Some(well.Fit))
+            let pixels = policy.Resolved(well.Policy).ResolvePixels(well.Footprint, Stage.Scale, Some(well.Fit))
             where pixels is { Width: > 0, Height: > 0 }
             let liveGeometry = sampledWells.Find(well.Path).IfNone((well.Frame, well.Clip))
             select (well.Path, well.Picture, pixels,
@@ -92,44 +92,34 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
 
     internal Option<Seq<Key>> Resolved(Key key) => Trees.Values.ToSeq().Bind(static tree => tree.Index.Keys.ToSeq()).Find(key.Ends);
 
-    internal bool IsConservativelyVisible(Seq<Key> path) {
-        if (Stage.Activity == Activity.Hidden) return false;
-        if (path.Head.Case is not Key pane) return false;
-        if (Closing.ContainsKey(pane)) return true;
-        if (Openings.Open.Keys.Any(anchor => anchor.StartsWith(path))) return true;
-        if (Map.Frame(pane).Case is not PaneFrame targetFrame) return false;
-        SKRect stageBounds = Stage.Detached(targetFrame.Region).IfNone(Stage.Bounds);
-        PaneFrame shownFrame = Map.SampledFrames.Find(pane).IfNone(targetFrame);
+    internal bool IsConservativelyVisible(Seq<Key> path)
+        => Stage.Activity != Activity.Hidden && path.Head.Exists(pane => Closing.ContainsKey(pane)
+            || Openings.Open.Keys.Any(anchor => anchor.StartsWith(path))
+            || Map.Frame(pane).Exists(target =>
+                Trees.Find(pane).Exists(tree => VisibleIn(tree, target, path))
+                || Map.Sampled.Find(pane).Exists(tree => VisibleIn(tree, Map.SampledFrames.Find(pane).IfNone(target), path))));
 
-        bool VisibleIn(PaneTree tree, PaneFrame frame)
-            => (from layout in tree.Index.Find(path)
+    private bool VisibleIn(PaneTree tree, PaneFrame frame, Seq<Key> path) {
+        SKRect bounds = Stage.Detached(frame.Region).IfNone(Stage.Bounds);
+        return (from layout in tree.Index.Find(path)
                 from place in tree.Places.Find(path)
                 from extents in Damage.Extents(layout, place)
-                let staged = NodePlace.Absolute(extents, frame.Frame.Location)
-                select staged.IntersectsWith(stageBounds)
-                    || tree.Sampling.Exists(glass => glass.Reach.IntersectsWith(extents)
-                        && NodePlace.Absolute(glass.Bounds, frame.Frame.Location).IntersectsWith(stageBounds)))
-                .IfNone(false);
-
-        return Trees.Find(pane).Exists(tree => VisibleIn(tree, targetFrame))
-            || Map.Sampled.Find(pane).Exists(tree => VisibleIn(tree, shownFrame));
+                select extents).Exists(extents =>
+            NodePlace.Absolute(extents, frame.Frame.Location).IntersectsWith(bounds)
+            || tree.Sampling.Exists(glass => glass.Reach.IntersectsWith(extents)
+                && NodePlace.Absolute(glass.Bounds, frame.Frame.Location).IntersectsWith(bounds)));
     }
 
-    internal bool IsExitVisible(Seq<Key> path, Exit exit) {
-        if (Stage.Activity == Activity.Hidden) return false;
-        if (path.Head.Case is not Key pane) return false;
-        if (Closing.ContainsKey(pane)) return true;
-        if (Map.PresentedFrame(pane).Case is not PaneFrame frame) return false;
-        SKRect stageBounds = Stage.Detached(frame.Region).IfNone(Stage.Bounds);
-        return Damage.Extents(exit.Last, exit.Place)
-            .Exists(extents => NodePlace.Absolute(extents, frame.Frame.Location).IntersectsWith(stageBounds));
-    }
+    internal bool IsExitVisible(Seq<Key> path, Exit exit)
+        => Stage.Activity != Activity.Hidden && path.Head.Exists(pane => Closing.ContainsKey(pane)
+            || Map.PresentedFrame(pane).Exists(frame => Damage.Extents(exit.Last, exit.Place)
+                .Exists(extents => NodePlace.Absolute(extents, frame.Frame.Location)
+                    .IntersectsWith(Stage.Detached(frame.Region).IfNone(Stage.Bounds)))));
 
     private bool IsPaneVisible(PaneFrame frame, NodaTime.Duration now) {
-        if (Stage.Activity == Activity.Hidden) return false;
         SKRect stageBounds = Stage.Detached(frame.Region).IfNone(Stage.Bounds);
-        Tween sampled = Tweens.Pane(frame.Pane, new Tween(frame.Frame, Fraction.MaxValue), now);
-        return frame.Frame.IntersectsWith(stageBounds) || sampled.Bounds().IntersectsWith(stageBounds);
+        return Stage.Activity != Activity.Hidden && (frame.Frame.IntersectsWith(stageBounds)
+            || Tweens.Pane(frame.Pane, new Tween(frame.Frame, Fraction.MaxValue), now).Bounds().IntersectsWith(stageBounds));
     }
 
     private Option<(SKRect At, Option<Key> Region)> Located(Key key)
@@ -228,12 +218,12 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
         Option<PaneTree> prior = Trees.Find(content.Pane);
         Cascade root = Cascade.Root(Theme, Theme.Over(content.Tier, Beneath(frame)), content.Tier);
         LayoutPass pass = Pass(prior, content, frame.Frame.Width, live);
-        if (fitted.Case is ConcurrentDictionary<(Key Pane, float Width), LayoutNode> cache
-            && cache.TryGetValue((content.Pane, frame.Frame.Width), out LayoutNode? prebuilt)
-            && prebuilt.Cascade.Equals(root)) {
-            pass = pass with { Prior = pass.Prior.AddOrUpdateRange(prebuilt.Preorder.Map(static node => (node.Path, node))) };
-        }
-        return Reconciliation.Of(prior, content, root, frame.Frame.Size, pass, Pictures);
+        LayoutPass prepared = fitted.Bind(cache => cache.TryGetValue((content.Pane, frame.Frame.Width), out LayoutNode? prebuilt)
+                ? Some(prebuilt) : None)
+            .Filter(prebuilt => prebuilt.Cascade.Equals(root))
+            .Map(prebuilt => pass with { Prior = pass.Prior.AddOrUpdateRange(prebuilt.Preorder.Map(static node => (node.Path, node))) })
+            .IfNone(pass);
+        return Reconciliation.Of(prior, content, root, frame.Frame.Size, prepared, Pictures);
     }
 
     private LayoutPass Pass(Option<PaneTree> prior, PaneContent content, float width, HashSet<LiveState> live)

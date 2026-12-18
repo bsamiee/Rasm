@@ -587,7 +587,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
     private Fin<(Held Next, Dispatch Dispatch)> Pictured(Held prior, Held held, Dispatch output) {
         Mount mount = held.Mount;
         bool switched = prior.State.Layout.Tool != held.State.Layout.Tool;
-        HashMap<Seq<Key>, Well> laid = toHashMap(mount.Laid.Pictured.Map(at => {
+        HashMap<Seq<Key>, Well> laid = toHashMap(mount.Laid.Pictured(_policy).Map(at => {
             Well well = new(at.Picture, at.Size, at.Frame, at.Clip);
             Well next = switched ? well : held.Wells.Find(at.Path).Map(old => well with { Running = old.Running, Shown = old.Shown }).IfNone(well);
             return (at.Path, next.Current || !_pictures.ScopedTryGet(next.Key, out Lifetime<ImageSource>? image)

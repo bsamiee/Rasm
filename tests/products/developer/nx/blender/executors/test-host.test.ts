@@ -142,7 +142,7 @@ describe('benchmark smoke', () => {
 
         await expect(suites.run('bench', 'smoke')).resolves.toStrictEqual({ success: true });
 
-        const report = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ head: Suite, base: Schema.optionalKey(Suite) })))(readFileSync(join(workspace.root, '.artifacts/blender/marker-suite/bench/suite.json'), 'utf-8'));
+        const report = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ head: Suite, base: Schema.optionalKey(Suite) })))(readFileSync(join(workspace.root, '.artifacts/blender/marker-suite/bench/suite.json'), 'utf-8'));
 
         expect(report).not.toHaveProperty('base');
         expect(report.head.benchmarks.find(({ name }) => name === 'test_render')?.metrics).toHaveProperty('render_peak_bytes');

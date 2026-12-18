@@ -25,6 +25,10 @@
         <RuntimeEnvironmentVariable Include="MTL_DEBUG_LAYER;MTL_SHADER_VALIDATION;MTL_SHADER_VALIDATION_REPORT_TO_STDERR;MTL_SHADER_VALIDATION_ABORT_ON_FAULT" Value="1" />
     </ItemGroup>
 
+    <ItemGroup Label="Rhino Plug-In" Condition="@(ProjectReference->AnyHaveMetadataValue('ResolvePlugInBody', 'true'))">
+        <ProjectReferenceTargets Include="Build" Targets="GetPlugInBody" SkipNonexistentTargets="true" />
+    </ItemGroup>
+
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
     <Target Name="ReferencePlugInBody" BeforeTargets="ResolveAssemblyReferences" DependsOnTargets="ResolveProjectReferences" Condition="@(ProjectReference->AnyHaveMetadataValue('ResolvePlugInBody', 'true'))">

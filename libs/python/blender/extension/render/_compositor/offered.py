@@ -22,20 +22,20 @@ from rasm.records import accumulated, Fault, joined, Outcome, paired, Reason, ty
 
 from ...commands.invocations import Open
 from ...commands.operators import Answer, Call, Done, Empty, Operator, Placement, PopupKind, PopupTarget, Unchanged
-from ...data._ids.ownership import Mark, Ownership, retained
-from ...data._ids.store import Handle
-from ...data._lifecycle.events import updated
-from ...data._lifecycle.identity import Identity, Key
-from ...data._lifecycle.registration import Acquisitions, Declaration, Handler, Subscription
-from ...data._lifecycle.reports import Refusal
-from ...data._rna.descriptors import Descriptor, Value, written
-from ...data._rna.paths import rna_definition, rooted
-from ...data._rna.properties import Callbacks, choices, rebound
-from ...data._rna.snapshots import Snapshot
-from ...files._interchange import dropped_in, Interchange
+from ...data.ids.ids import Handle
+from ...data.ids.ownership import Mark, Ownership, retained
+from ...data.lifecycle.events import updated
+from ...data.lifecycle.identity import Identity, Key
+from ...data.lifecycle.registration import Acquisitions, Declaration, DepsgraphHandler, Subscription, UnitHandler
+from ...data.rna.descriptors import Descriptor, Value, written
+from ...data.rna.paths import rna_definition, rooted
+from ...data.rna.properties import Callbacks, choices, rebound
+from ...data.rna.snapshots import Snapshot
+from ...errors import HostReason
+from ...files.interchange import dropped_in, Interchange
 from ...nodes._desired import item_key
 from ...scene import cameras
-from ...settings._attachments import Stored
+from ...settings.attachments import Stored
 from ...ui._elements.menus import Append, Menu, Submenus
 from ...ui._layout.rows import Opens, OperatorButton
 from .._outputs.framing import FrameSize
@@ -273,7 +273,7 @@ class OfferedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             row = held.row
             return (
                 catch(scene.compositor_effects.remove, exception=RuntimeError)(held.entry)
-                .map_error(partial(Fault.of, Refusal.REFUSED, scene))
+                .map_error(partial(Fault.of, HostReason.REFUSED, scene))
                 .bind(lambda _: self.release(identity, scene, row) if next(row.entries(identity, scene), None) is None else Ok(None))
                 .bind(lambda _: accumulated(owner.removed(identity) for owner in row.ownerships))
                 .map(lambda _: None)
@@ -457,7 +457,7 @@ class OfferedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
             return handle.resolve().bind(update)
 
-        with identity.reports.deferred(refreshed) as defer:
+        with identity.scheduler.deferred(refreshed) as defer:
 
             def loaded() -> Outcome[None]:
                 return accumulated(
@@ -498,9 +498,9 @@ class OfferedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     Interchange(key=row.kind, title=Some(row.title), extensions=opened.extensions(), importing=Some(operator), drop=partial(dropped_in, spaces))
                     for row, opened, operator in self.opening
                 ),
-                Handler(handlers=bpy.app.handlers.load_post, body=loaded),
-                Handler(handlers=bpy.app.handlers.depsgraph_update_post, body=partial(updated, (bpy.types.Scene, bpy.types.Action, bpy.types.CompositorNodeTree, bpy.types.Image), edited)),
-                Handler(handlers=bpy.app.handlers.frame_change_post, body=lambda scene, graph: kept(scene, Some(graph.scene_eval)).map(lambda _: None)),
+                UnitHandler(handlers=bpy.app.handlers.load_post, body=loaded),
+                DepsgraphHandler(handlers=bpy.app.handlers.depsgraph_update_post, body=partial(updated, (bpy.types.Scene, bpy.types.Action, bpy.types.CompositorNodeTree, bpy.types.Image), edited)),
+                DepsgraphHandler(handlers=bpy.app.handlers.frame_change_post, body=lambda scene, graph: kept(scene, Some(graph.scene_eval)).map(lambda _: None)),
                 *(
                     Subscription(owner=owner, setting=setting, body=lambda: accumulated(map(kept, bpy.data.scenes)).map(lambda _: None))
                     for owner, setting in dict.fromkeys((*FRAMING.reads, *(read for row in self.rows for read in row.reads)))

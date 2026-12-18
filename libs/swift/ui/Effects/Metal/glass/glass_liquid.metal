@@ -163,9 +163,8 @@ struct Glass_drops {
             const float cover = scatter_disc(drop, offset, record.softness, pixel) * drop.share;
             return cover > held.cover ? Drop_hit{packed_float2(drop.site), drop.size, drop.gain, cover} : held;
         };
-        const Drop_hit selected = scatter_fold(placement, point, reach, pixel, read, Drop_hit{packed_float2(0.0F), 0.0F, 0.0F, 0.0F}, nearest);
         const half4 base = at.center();
-        const auto bent = [&] {
+        const auto bent = [&](const Drop_hit selected) __attribute__((always_inline)) -> half4 {
             const float2 radial = (point - float2(selected.site)) / metal::max(selected.size, pixel);
             const float dome = metal::fast::sqrt(metal::saturate(1.0F - metal::length_squared(radial)));
             const float3 normal(radial, dome);
@@ -180,7 +179,8 @@ struct Glass_drops {
             const float3 light = site.linear(site.colors[1]).rgb * selected.gain;
             return site.shown(metal::mix(site.linear(base), glass_reflected(rim, normal, record.reflection, light, fresnel), selected.cover));
         };
-        return selected.cover > 0.0F ? bent() : base;
+        const auto shown = [&](const Drop_hit selected) __attribute__((always_inline)) { return selected.cover > 0.0F ? bent(selected) : base; };
+        return scatter_fold(placement, point, reach, pixel, read, Drop_hit{}, nearest, shown);
     }
 };
 

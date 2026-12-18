@@ -35,7 +35,10 @@ internal static class ArchParts {
                     ? run with { Size = Some(size), Weight = run.Weight | Some(Font.FontWeight.Normal) }
                     : run));
             }),
-        }) with { Appearance = new HandlePaint.Paint(GuideDrawing.Active) { Feedback = (GuideDrawing.Active, GuideDrawing.Fault) } })
+        }) with {
+            Appearance = (handle.Appearance is HandlePaint.Directed { Axis.IsNone: true }
+                ? new HandlePaint.Paint(GuideDrawing.Active) : handle.Appearance) with { Feedback = (GuideDrawing.Active, GuideDrawing.Fault) },
+        })
             .Map(handle => ArchGuides.Incremented(state, handle)));
 
     private static Handle<ArchState, T> RingPart<T>(Property<ArchState, T> value, Func<Bound<T>, Arch, RingSection, WidgetState<ArchState>, Seq<Handle>> placed) where T : notnull
@@ -244,8 +247,9 @@ internal static class ArchParts {
         Handles.InSight(ArchGuides.DepthGuides(arch, section).Map(guide =>
             Handles.Along(depth, guide.Ray, guide.Scale).Arrowed(new Plane(guide.Corner, arch.Inward))
                 .Gripped(static grip => grip with { Rank = 2, Style = grip.Style with { PickboxRadius = 13d, Reveal = WidgetReveal.Near(130d) } })))) with {
-        Matched = Matches(static (_, other) => Caught(other.Span.Start, other.Deep(other.Ring.Map(static ring => ring.Depth).IfNone(0d)) * other.Span.Start, 3d)),
-        Follows = static state => state.Depth < 0d ? "on the other side" : new Readout(),
+        Matched = Matches(static (_, other) => Caught(other.Span.Start,
+            other.Deep(other.Ring.Map(static ring => ring.Depth).IfNone(0d), belowSpringing: true) * other.Span.Start, 3d)),
+        Follows = static state => state.Arch.OutwardDepth != state.Placed.OutwardDepth ? "on the other side" : new Readout(),
     };
 
     private static Handle<ArchState, double> Jambed(Expression<Func<ArchRing, double>> member, Func<ArchRing, double> opposite, Func<ArchSpan, Point3d> foot, double side) {

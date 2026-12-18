@@ -45,7 +45,6 @@ class IdLifetime(IntEnum):
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-ID_MANIFEST_MAX_EXPANSION: Final = 1032
 ID_MANIFEST_ATTRIBUTES: Final = frozenset({"openexr:compressedidmanifest", "idmanifest"})
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -94,13 +93,14 @@ class IdManifest(msgspec.Struct, frozen=True, kw_only=True):
             return Error(Fault.of(ImagingReason.CORRUPT_IMAGE, subject, "compressed IDManifest shorter than 8-byte header"))
         (uncompressed_size,) = struct.unpack_from("<Q", data, 0)
         compressed = data[8:]
-        if uncompressed_size == 0 or uncompressed_size > len(compressed) * ID_MANIFEST_MAX_EXPANSION:
+        if uncompressed_size == 0 or uncompressed_size > len(compressed) * 1032:
             return Error(Fault.of(ImagingReason.CORRUPT_IMAGE, subject, f"implausible uncompressed IDManifest size {uncompressed_size}"))
         try:
-            payload = zlib.decompress(compressed)
+            stream = zlib.decompressobj()
+            payload = stream.decompress(compressed, uncompressed_size + 1)
         except zlib.error as error:
             return Error(Fault.of(ImagingReason.CORRUPT_IMAGE, subject, error))
-        if len(payload) != uncompressed_size:
+        if not stream.eof or len(payload) != uncompressed_size:
             return Error(Fault.of(ImagingReason.CORRUPT_IMAGE, subject, f"decompressed IDManifest length {len(payload)} != declared {uncompressed_size}"))
         try:
             groups = parse_id_manifest(payload)
@@ -109,7 +109,7 @@ class IdManifest(msgspec.Struct, frozen=True, kw_only=True):
         return Ok(cls(groups=groups))
 
     @classmethod
-    def found(cls, file: Multilayer, *, part: int = 0) -> Outcome[Option[Self]]:
+    def found(cls, file: "Multilayer", *, part: int = 0) -> Outcome[Option[Self]]:
         """Reads and decodes an OpenEXR `IDManifest` from `file.parts[part].extra_attribs` when present.
 
         Returns:
@@ -570,16 +570,7 @@ def parse_id_manifest(data: bytes) -> tuple[ChannelGroupManifest, ...]:
                     raise ValueError(message)
                 values.append(strings[mapping[string_index]])
             entries[identifier] = tuple(values)
-        groups.append(
-            ChannelGroupManifest(
-                channels=channels,
-                components=components,
-                lifetime=lifetime,
-                hash_scheme=hash_scheme,
-                encoding_scheme=encoding_scheme,
-                entries=MappingProxyType(entries),
-            )
-        )
+        groups.append(ChannelGroupManifest(channels=channels, components=components, lifetime=lifetime, hash_scheme=hash_scheme, encoding_scheme=encoding_scheme, entries=MappingProxyType(entries)))
     return tuple(groups)
 
 

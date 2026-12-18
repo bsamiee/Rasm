@@ -81,8 +81,8 @@ public:
         std::ranges::for_each(current, [&event](const auto& held) { held.notify(event); });
     }
 
-    auto answer(const rhino_event& event) const noexcept -> bool {
-        return registration().transform([&event](const auto& held) { return held.ask(event).has_value(); }).value_or(false) && active();
+    auto answer(const rhino_event& event, std::span<const std::int32_t> ballot) const noexcept -> std::optional<std::span<const std::int32_t>> {
+        return registration().and_then([&](const auto& held) { return held.ask(event) && active() ? std::optional{ballot} : std::nullopt; });
     }
 
 private:
@@ -246,10 +246,10 @@ auto Watcher::deliver_to(const std::shared_ptr<const Listeners>& listeners, rhin
         origin.and_then([&](rhino_headless_flags source) { return bracket && !recipients(*listeners, kind, source, Delivery::inline_only).empty() ? std::optional{source} : std::nullopt; });
     const auto delivery = origin && bracket ? Delivery::posted_only : Delivery::all;
     const bool post = !origin || !recipients(*listeners, kind, *origin, delivery).empty();
-    Notice notice{.listeners = listeners, .event = std::move(event), .kind = kind, .origin = origin, .delivery = delivery};
-    const auto posted = post && !inline_origin ? std::optional{std::ref(notice)} : std::nullopt;
-    std::ranges::for_each(posted, [](Notice& held) static { Queue::post(std::move(held)); });
-    std::ranges::for_each(inline_origin, [&](rhino_headless_flags source) { Queue::send(std::move(notice), source, post); });
+    auto pending = post || inline_origin ? std::optional{Notice{.listeners = listeners, .event = std::move(event), .kind = kind, .origin = origin, .delivery = delivery}} : std::nullopt;
+    std::ranges::for_each(pending, [&](Notice& notice) {
+        return inline_origin ? Queue::send(std::move(notice), *inline_origin, post) : Queue::post(std::move(notice));
+    });
 }
 
 auto Watcher::vote(std::span<const std::int32_t> layers, const Event& event) -> std::optional<std::vector<std::int32_t>> {
@@ -266,8 +266,7 @@ auto Watcher::vote(std::span<const std::int32_t> layers, const Event& event) -> 
             const auto offered = event.encode(rhino_event_kind_delete_layer_check, ballot);
             std::ranges::for_each(voters, [&](const auto& row) {
                 std::ranges::copy(layers, ballot.begin());
-                const auto accepted = row->answer(offered) ? std::optional{std::span{ballot}} : std::nullopt;
-                std::ranges::for_each(accepted, [&](std::span<const std::int32_t> changes) {
+                std::ranges::for_each(row->answer(offered, ballot), [&](std::span<const std::int32_t> changes) {
                     auto& retained = kept ? *kept : kept.emplace(std::from_range, layers);
                     std::ranges::transform(std::views::zip(layers, changes, retained), retained.begin(), [](const auto& positions) static {
                         const auto [original, vote, prior] = positions;
@@ -387,7 +386,7 @@ auto Watchers::continue_main_loop() -> std::expected<rhino_handle, values::Rhino
 auto Watchers::release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> {
     const bool looping = handle.pool == loops_.serial();
     return values::all(values::require(looping || handle.pool == subscriptions_.serial(), values::Rhino_error::mismatched), values::require_main_thread()).and_then([&] {
-        return looping ? loops_.remove(handle) : subscriptions_.take(handle).transform([](Binding&& bound) static noexcept { bound.release(); });
+        return looping ? loops_.remove(handle) : subscriptions_.take(handle).transform(&Binding::release);
     });
 }
 

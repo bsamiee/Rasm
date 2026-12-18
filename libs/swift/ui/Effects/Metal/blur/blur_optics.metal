@@ -232,21 +232,17 @@ struct Diffraction {
         const device float4* const profile = at.site.items<float4>();
         const float4 center = sample(at.site.position, 1.0F)[0];
         const float3 direct = bright_light(center.rgb, record.threshold * center.a, 0.0F);
-        const auto gather_spoke = [=](const float2 axis, const float3 initial) -> float3 {
-            const auto step = [&](const auto& self, const uint index, const float3 sum) -> float3 {
-                const float4 energy = profile[index];
-                const float4 light = sample(at.site.position + energy.w * axis, 1.0F)[0];
-                const float3 exposed = bright_light(light.rgb, record.threshold * light.a, 0.0F);
-                const float3 next = metal::fma(exposed - direct, energy.rgb, sum);
-                return index + 1U < record.taps ? self(self, index + 1U, next) : next;
-            };
-            return step(step, 0U, initial);
-        };
-        const auto gather = [&](const auto& self, const uint ray, const float3 sum) -> float3 {
-            return ray < record.rays ? self(self, ray + 1U, gather_spoke(profile[record.taps + ray].xy, sum)) : sum;
+        const auto gather = [&](const auto& self, const uint ray, const uint tap, const float2 axis, const float3 sum) -> float3 {
+            const float4 energy = profile[tap];
+            const float4 light = sample(at.site.position + energy.w * axis, 1.0F)[0];
+            const float3 exposed = bright_light(light.rgb, record.threshold * light.a, 0.0F);
+            const float3 next = metal::fma(exposed - direct, energy.rgb, sum);
+            const bool advanced = tap + 1U == record.taps;
+            const uint spoke = ray + uint(advanced);
+            return spoke < record.rays ? self(self, spoke, advanced ? 0U : tap + 1U, advanced ? profile[record.taps + spoke].xy : axis, next) : next;
         };
         const auto starred = [&] {
-            const float3 halo = gather(gather, 0U, float3(0.0F));
+            const float3 halo = gather(gather, 0U, 0U, profile[record.taps].xy, float3(0.0F));
             return displayed(at, float4(center.a > 0.0F ? center.rgb + halo : float3(0.0F), center.a));
         };
         return record.taps > 0U && record.rays > 0U ? starred() : at.center();

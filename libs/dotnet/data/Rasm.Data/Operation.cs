@@ -40,6 +40,12 @@ public sealed record Operation<T> : K<Operation, T> {
 
     public Operation<TOut> Map<TOut>(Func<T, TOut> map) => Operation.Map(map, this).As();
 
+    public Operation<TResult> MapFin<TResult>(Func<T, Fin<TResult>> map)
+        => new(Replay, () => {
+            Func<StoreInterpreter, Option<Scope>, Option<ExecutionPolicy>, Fin<IO<IO<T>>>> plan = _prepare();
+            return (target, scope, policy) => plan(target, scope, policy).Then(value => IO.lift(map(value)));
+        });
+
     public Operation<T> In(Scope scope)
         => new(
             (Replay, scope) is (Replay.Transactional, Scope.ReadTransaction or Scope.WriteTransaction) ? Replay.Atomic : Replay,

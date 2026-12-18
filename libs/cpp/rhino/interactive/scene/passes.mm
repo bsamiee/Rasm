@@ -176,13 +176,13 @@ private:
                 const auto distance = [&](std::uint32_t index) {
                     const ON_3dPoint point = model * reader.cache(index).bounds.Center();
                     const double depth = point.IsValid() ? ON_DotProduct(direction, ON_3dVector{point}) : 0.0;
-                    return std::pair{std::isfinite(depth) ? -depth : 0.0, index};
+                    return Surface_depth{.distance = std::isfinite(depth) ? -depth : 0.0, .primitive = index};
                 };
                 auto& ordered = evaluation_.get().surface_order;
                 ordered.clear();
                 ordered.append_range(strokes | std::views::transform(distance));
                 std::ranges::sort(ordered);
-                std::ranges::for_each(ordered, [&](const auto& entry) { paint(entry.second); });
+                std::ranges::for_each(ordered, paint, &Surface_depth::primitive);
             };
             const double transparency = with_opacity(look.fill, look.opacity).FractionAlpha();
             strokes.size() > 1U && transparency > 0.0 && transparency < 1.0 && std::ranges::all_of(strokes, face_only)
@@ -297,11 +297,10 @@ auto draw(List& list, Scene& state, CRhinoDisplayPipeline& pipeline, const Selec
             sight(list, evaluation, pipeline);
             const Frame& frame = *evaluation.frame;
             declutter(state, list, evaluation, pipeline);
-            auto selected = indices_of(parts_of(list, selection))
-                            | std::views::transform([&](std::uint32_t part) { return Reader{list, evaluation, part}; })
-                            | std::views::filter([&selection](const Reader& reader) { return is_selected(reader, selection); });
             const auto departed = evaluation.complete ? std::expected<void, values::Rhino_error>{} : paint_departures(list, state, pipeline, selection, frame);
-            const auto painted = paint_parts(state, list, evaluation, frame, pipeline, selected);
+            const auto painted = paint_parts(state, list, evaluation, frame, pipeline,
+                indices_of(parts_of(list, selection)) | std::views::transform([&](std::uint32_t part) { return Reader{list, evaluation, part}; })
+                    | std::views::filter([&selection](const Reader& reader) { return is_selected(reader, selection); }));
             const auto result = departed ? painted : departed;
             with_depth(pipeline, Occlusion::front, [&] { draw_labels(list, evaluation, pipeline, selection, frame.at); });
             std::ranges::for_each(animated_window(list, evaluation, pipeline), [&](CRhinoView& window) {

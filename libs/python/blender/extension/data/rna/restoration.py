@@ -11,13 +11,12 @@ from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records import accumulated, Fault, Outcome, paired, Reason
+from rasm.records import accumulated, Fault, Outcome, Owner, paired, Reason, revert, transfer, Tree
 
 from ...errors import HostReason
 from .descriptors import converted_value, Descriptor, sequenced, Value, written
 from .paths import Native, NativeOwner, rna, RnaPath, Struct, struct_at
 from .snapshots import Applied, applied_tree, Capture, is_compound, referenced
-from .trees import Owner, revert, transfer, Tree
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

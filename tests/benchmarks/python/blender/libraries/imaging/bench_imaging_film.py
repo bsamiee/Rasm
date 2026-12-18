@@ -56,7 +56,7 @@ def test_film_developed_subnormal(benchmark: BenchmarkFixture, height: int, widt
 @pytest.mark.parametrize("edge", _EDGES)
 def test_film_transform(benchmark: BenchmarkFixture, edge: int) -> None:
     """Measures the tetrahedral table baked from development over a logarithmic lattice of each edge, which reproduces development at its nodes."""
-    film = Film(lattice=Lattice(size=edge, spacing=Logarithmic()))
+    film = Film(lattice=Lattice(size=edge, shaper=Logarithmic()))
     run: Callable[[], PyOpenColorIO.GroupTransform] = lambda: settled(film.transform())
     nodes = settled(film.lattice.samples())
     evaluated = settled(converted(PyOpenColorIO.Config.CreateRaw(), benchmark(run), nodes))

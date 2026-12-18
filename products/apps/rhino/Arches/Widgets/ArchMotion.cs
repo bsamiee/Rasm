@@ -38,20 +38,17 @@ internal static class ArchMotion {
         };
 
     public static Widget Proposed(Arch before, Arch after, Scalar progress) {
-        if (before == after)
-            return Widget.Empty;
-
         Scalar share = progress.Max(0d).Min(1d);
         bool aligned = before.Shape != after.Shape && before.Span == after.Span && before.Row == after.Row && before.Up == after.Up;
         Scalar arrived = aligned ? share * share : share;
         WidgetStyle proposed = s_active with { OccludedOpacity = 0.72d };
-        Widget witness = aligned ? ProfileTrace(before, after, share, proposed) : Widget.Empty;
-        return ArchParts.Contour(before, s_trace with { Opacity = Some(0.56d * share) }).While(share)
-            + witness
-            + ArchParts.Preview(after,
-                proposed with { Opacity = Some(arrived) },
-                proposed with { Width = Some<Scalar>(1d), Opacity = Some(0.68d * arrived) },
-                proposed with { Width = Some<Scalar>(1d), Dash = (3d, 3d), Opacity = Some(0.37d * arrived) }).While(arrived);
+        return before == after ? Widget.Empty
+            : ArchParts.Contour(before, s_trace with { Opacity = Some(0.56d * share) }).While(share)
+                + (aligned ? ProfileTrace(before, after, share, proposed) : Widget.Empty)
+                + ArchParts.Preview(after,
+                    proposed with { Opacity = Some(arrived) },
+                    proposed with { Width = Some<Scalar>(1d), Opacity = Some(0.68d * arrived) },
+                    proposed with { Width = Some<Scalar>(1d), Dash = (3d, 3d), Opacity = Some(0.37d * arrived) }).While(arrived);
     }
 
     private static Widget ProfileTrace(Arch before, Arch after, Scalar share, WidgetStyle style) {
@@ -78,7 +75,7 @@ internal static class ArchMotion {
         static Point3d Top(ArchState state) => state.Arch.Top;
         static Point3d Edge(ArchState state) => state.Arch.Section.Map(section => state.Arch.At(section.Outer(1d, section.Ring.KeyProjection))).IfNone(state.Arch.Top);
         static Point3d End(ArchState state) => state.Arch.Stood[^1].Span.End;
-        static Point3d Back(ArchState state) => state.Arch.Deep(state.Depth) * state.Arch.Span.End;
+        static Point3d Back(ArchState state) => state.Arch.Deep(state.Depth, belowSpringing: true) * state.Arch.Span.End;
         static Point3d Arm(ArchState state) => state.Arch.Span.At(0.95d);
         static bool Apart(double from, double to) => double.Abs(from - to) > RhinoMath.ZeroTolerance;
         bool left = before.Arch.Span.Start.DistanceTo(after.Arch.Span.Start) > before.Arch.Span.End.DistanceTo(after.Arch.Span.End);
@@ -97,9 +94,9 @@ internal static class ArchMotion {
                 static state => state.Arch.Facing.PointAt(state.Span / 2d + state.Stone.Foot, 0d)),
             (static (a, b) => a.Bays != b.Bays, "Bays", static state => state.Bays.ToString(CultureInfo.CurrentCulture), End),
             (static (a, b) => a.Pier != b.Pier, "Pier", static state => Readout.Length(state.Pier), End),
-            (static (a, b) => a.Depth != b.Depth, "Depth", static state => Readout.Length(state.Depth), Back),
+            (static (a, b) => a.Depth != b.Depth || a.Arch.OutwardDepth != b.Arch.OutwardDepth, "Depth", static state => Readout.Length(state.Depth), Back),
             (static (a, b) => a.Stone.LeftJamb != b.Stone.LeftJamb, "Splay", static state => Readout.Angle(state.Stone.LeftJamb),
-                static state => state.Arch.Deep(state.Depth) * state.Arch.Span.Start),
+                static state => state.Arch.Deep(state.Depth, belowSpringing: true) * state.Arch.Span.Start),
             (static (a, b) => a.Stone.RightJamb != b.Stone.RightJamb, "Splay", static state => Readout.Angle(state.Stone.RightJamb), Back),
             (static (a, b) => a.Stone.Slope != b.Stone.Slope, "Abutment", static state => Readout.Angle(state.Stone.Slope), Arm),
             (static (a, b) => a.Stone.Keystone != b.Stone.Keystone || a.Stone.KeyProjection != b.Stone.KeyProjection, "Keystone",
@@ -198,10 +195,11 @@ internal static class ArchMotion {
         Point3d At(double radians) => plane.PointAt(radius * double.Cos(radians), radius * double.Sin(radians));
         Interval extent = new(low - margin, high + margin);
         Rail sweep = Rail.Along(new Arc(new Circle(plane, radius), extent)) with { From = extent.T0, To = extent.T1 };
-        string kind = axis.IsParallelTo(originalFrame.XAxis) != 0 ? "Tilt" : axis.IsParallelTo(Vector3d.ZAxis) != 0 ? "Turn" : "Rotate";
-        double repeat = kind == "Turn"
-            ? double.Ieee754Remainder(moved.Span.Heading - before.Span.Heading, double.Tau)
-            : kind == "Tilt" ? moved.Span.Tilt.IfNone(0d) - before.Span.Tilt.IfNone(0d) : double.Abs(turn);
+        (string kind, double repeat) = (axis.IsParallelTo(originalFrame.XAxis), axis.IsParallelTo(Vector3d.ZAxis)) switch {
+            (not 0, _) => ("Tilt", moved.Span.Tilt.IfNone(0d) - before.Span.Tilt.IfNone(0d)),
+            (_, not 0) => ("Turn", double.Ieee754Remainder(moved.Span.Heading - before.Span.Heading, double.Tau)),
+            _ => ("Rotate", double.Abs(turn)),
+        };
         Point3d end = At(turn);
         Point2d centerScreen = viewport.WorldToClient(pivot);
         Point2d endScreen = viewport.WorldToClient(end);
@@ -230,8 +228,7 @@ internal static class ArchMotion {
             return double.Abs(alignment) < parallel || double.Abs(nearby.YAxis * frame.YAxis) < parallel
                 || double.Abs(delta * frame.YAxis) > tolerances.Absolute || double.Abs(delta * frame.ZAxis) > tolerances.Absolute
                 ? None : Gap(bay, other, frame, delta * frame.XAxis >= 0d, alignment > 0d);
-        })).Fold(Option<(Point3d Start, Point3d End, double Distance)>.None, static (nearest, next) =>
-            nearest.Exists(pair => pair.Distance <= next.Distance) ? nearest : Some(next)).Map(pair => {
+        })).Map(Some).DefaultIfEmpty(None).MinBy(static pair => pair.Map(static gap => gap.Distance).IfNone(double.PositiveInfinity)).Map(pair => {
                 bool overlap = pair.Distance < -tolerances.Absolute;
                 WidgetStyle style = overlap ? s_ink with { Stroke = Some<WidgetPaint>(GuideDrawing.Fault) } : s_ink;
                 Readout readout = double.Abs(pair.Distance) <= tolerances.Absolute ? "Bearings meet"

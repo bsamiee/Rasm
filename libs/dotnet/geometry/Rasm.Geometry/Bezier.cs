@@ -169,7 +169,7 @@ public sealed partial class HermiteSpline {
     private static Fin<Seq<(Vector3D<double> Start, Vector3D<double> StartControl, Vector3D<double> EndControl, Vector3D<double> End)>> ValidatedSpans(
         Seq<(Vector3D<double> Start, Vector3D<double> StartControl, Vector3D<double> EndControl, Vector3D<double> End)> spans)
         => spans.ForAll(static span => span.Start.IsFinite && span.StartControl.IsFinite && span.EndControl.IsFinite && span.End.IsFinite)
-            ? Fin.Succ(spans)
+            ? spans
             : spans.Map(static (span, index) => guard<Error>(
                 span.Start.IsFinite && span.StartControl.IsFinite && span.EndControl.IsFinite && span.End.IsFinite,
                     () => new GeometryError.Range<(Vector3D<double>, Vector3D<double>, Vector3D<double>, Vector3D<double>)>(span, index)).ToFin())
@@ -645,13 +645,13 @@ file static class Basis {
     }
 
     public static void FillDerivative(double t, int degree, Span<double> weights) {
+        using SpanOwner<double> rented = degree > 32 ? SpanOwner<double>.Allocate(degree) : SpanOwner<double>.Empty;
         switch (degree) {
             case 1:
                 weights[0] = -1d;
                 weights[1] = 1d;
                 return;
             default:
-                using SpanOwner<double> rented = degree > 32 ? SpanOwner<double>.Allocate(degree) : SpanOwner<double>.Empty;
                 Span<double> lower = degree > 32 ? rented.Span : stackalloc double[degree];
                 Fill(t, degree - 1, lower);
                 weights[0] = -degree * lower[0];

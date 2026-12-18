@@ -294,7 +294,7 @@ internal sealed class CommandScope {
             PixelPass pass => Image(pass),
             MPSImage image => IO.pure(image),
             Fin<PixelTable> table => IO.lift(table).Bind(Table),
-            Lut3D lattice => Table(lattice, TexturePool.Digest(lattice), Encoder.Textures.Uploaded),
+            Lut3D lattice => Table(lattice, lattice.Digest, Encoder.Textures.Uploaded),
             Lut1D curve => Table(curve, TexturePool.Digest(curve), Encoder.Textures.Uploaded),
         };
 

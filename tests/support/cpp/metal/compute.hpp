@@ -405,13 +405,13 @@ private:
     template <Readback T>
     static auto readback(std::size_t byte_count, std::invocable<std::span<std::byte>> auto copy) -> std::expected<std::vector<T>, Compute_error> {
         const auto count = byte_count / sizeof(T);
-        const auto copy_elements = [&] {
+        const auto copy_elements = [&] -> std::expected<std::vector<T>, Compute_error> {
             std::vector<T> output(count);
             std::invoke(std::move(copy), std::as_writable_bytes(std::span{output}));
-            return output;
+            return std::expected<std::vector<T>, Compute_error>{std::move(output)};
         };
         return byte_count % sizeof(T) == 0U && count != 0U && count <= std::vector<T>{}.max_size()
-                 ? std::expected<std::vector<T>, Compute_error>{copy_elements()}
+                 ? copy_elements()
                  : failure(Compute_failure::readback, "Output byte count cannot be represented as complete elements");
     }
 

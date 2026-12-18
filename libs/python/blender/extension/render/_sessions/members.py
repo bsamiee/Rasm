@@ -15,16 +15,16 @@ import msgspec
 from rasm.records import accumulated, Fault, Outcome, Reason, Reparametrized, transfer
 
 from ...commands.operators import Answer, answered, Call, Done, Empty, tallied, Unchanged
-from ...data._ids.ownership import Mark, Ownership, Saved
-from ...data._lifecycle.identity import Identity, Key
-from ...data._lifecycle.reports import Refusal
-from ...data._rna.descriptors import Descriptor, Value
-from ...data._rna.paths import RnaPath, rooted
-from ...data._rna.properties import enum_choices
-from ...data._rna.restoration import BeforeAfter
-from ...data._rna.snapshots import Applied, assigned, Snapshot, SNAPSHOT_DECODER
-from ...settings._attachments import Attached, Recovery
-from ...settings._presets import Preset
+from ...data.ids.ownership import Mark, Ownership, Saved
+from ...data.lifecycle.identity import Identity, Key
+from ...data.rna.descriptors import Descriptor, Value
+from ...data.rna.paths import RnaPath, rooted
+from ...data.rna.properties import enum_choices
+from ...data.rna.restoration import BeforeAfter
+from ...data.rna.snapshots import Applied, assigned, Snapshot, SNAPSHOT_DECODER
+from ...errors import HostReason
+from ...settings.attachments import Attached, Recovery
+from ...settings.presets import Preset
 from .._view_layers.passes import layer_of, used
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -224,9 +224,9 @@ def removed(owner: bpy.types.Scene | tuple[bpy.types.Scene, bpy.types.ViewLayer]
     """Removes a member scene, or a view layer from its scene."""
     match owner:
         case bpy.types.Scene() as scene:
-            return catch(bpy.data.scenes.remove, exception=RuntimeError)(scene).map_error(partial(Fault.of, Refusal.REFUSED, scene))
+            return catch(bpy.data.scenes.remove, exception=RuntimeError)(scene).map_error(partial(Fault.of, HostReason.REFUSED, scene))
         case (scene, layer):
-            return catch(scene.view_layers.remove, exception=RuntimeError)(layer).map_error(partial(Fault.of, Refusal.REFUSED, layer))
+            return catch(scene.view_layers.remove, exception=RuntimeError)(layer).map_error(partial(Fault.of, HostReason.REFUSED, layer))
 
 
 def added(members: Members, source: bpy.types.Scene, name: str) -> Outcome[bpy.types.Scene]:

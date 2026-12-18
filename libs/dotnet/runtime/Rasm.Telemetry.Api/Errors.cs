@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.Globalization;
-using Rasm.Telemetry;
 
 namespace Rasm.Telemetry.Api;
 

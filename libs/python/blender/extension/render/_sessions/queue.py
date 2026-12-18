@@ -19,12 +19,13 @@ from rasm.rendering.batch.supervision import LocalMachine, Program, Run, RunComm
 
 from ...commands.invocations import Popup
 from ...commands.operators import BoundBody, Call, called, confirmed, Done, Empty, Operator
-from ...data._lifecycle.identity import Identity, Key
-from ...data._lifecycle.registration import Acquisitions, CliCommand, Declaration, Startup
-from ...data._rna.paths import rooted
-from ...data._rna.snapshots import assigned
-from ...files._sessions import Pack, Packing, saved
-from ...settings._attachments import TextRecord
+from ...data.lifecycle.identity import Identity, Key
+from ...data.lifecycle.registration import Acquisitions, CliCommand, Declaration, Startup
+from ...data.rna.paths import rooted
+from ...data.rna.snapshots import assigned
+from ...files.packing import Pack, Packing
+from ...files.sessions import saved
+from ...settings.attachments import TextRecord
 from ...ui._elements.panels import Preference
 from ...ui._layout import rows
 from ...ui._layout.rows import FUNCTIONS, Label
@@ -149,7 +150,7 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
             ).default_with(lambda: () if held.refused else ((bpy.app.translations.pgettext_iface("Preparing"), 0.0),))
 
         runs = (
-            identity.reports
+            identity.telemetry
             .settled(self.preference.read(identity))
             .map(lambda preferences: tuple(row for held in QUEUES[identity].observed.to_list() for row in work(held, preferences.stale)))
             .default_value(())
@@ -230,8 +231,8 @@ def dispatch(dispatcher: Dispatcher, call: Call[Dispatch]) -> Outcome[Done]:
             .bind(lambda _: saved(Path(bpy.data.filepath), bpy.ops.wm.save_mainfile))
             .bind(lambda source: spawned(dispatcher.host.argv(RunCommand.PREPARE, PrepareArguments(plan=stem, target=preferences.target), Some(str(source))), detached=True))
             .map(partial(dispatcher.state.started, stem))
-            .map(lambda _: identity.reports.logger.info("Plan sent", plan=stem, jobs=len(plan.scopes)))
-            .map(lambda _: Done(notes=(("INFO", f"{len(plan.scopes)} jobs preparing, logs in {identity.reports.logs}"),)))
+            .map(lambda _: identity.telemetry.logger.info("Plan sent", plan=stem, jobs=len(plan.scopes)))
+            .map(lambda _: Done(notes=(("INFO", f"{len(plan.scopes)} jobs preparing, logs in {identity.telemetry.logs}"),)))
         )
 
     return joined(
@@ -276,7 +277,7 @@ def open_log(dispatcher: Dispatcher, call: Call[Empty]) -> Outcome[Done]:
             .bind(lambda held: held.sent)
             .bind(lambda record: record.local(dispatcher.host))
             .map(lambda run: dispatcher.host.path(run.stem, RunFile.LOG))
-            .default_value(call.identity.reports.logs)
+            .default_value(call.identity.telemetry.logs)
         )
         return called(bpy.ops.wm.path_open, {"filepath": str(log)}).map(lambda _: Done())
 
@@ -303,7 +304,7 @@ def pack(dispatcher: Dispatcher, call: Call[Empty]) -> Outcome[Done]:
         return pack.bind(lambda held: accumulated(Error((found,)) for found in held.skipped).map(lambda _: None))
 
     def started(target: Path) -> Outcome[Done]:
-        return Packing.started(target, Path(bpy.data.filepath).parent, finished).bind(call.identity.reports.queued).map(lambda _: Done(notes=(("INFO", f"Packing into {target}"),)))
+        return Packing.started(target, Path(bpy.data.filepath).parent, finished).bind(call.identity.scheduler.queued).map(lambda _: Done(notes=(("INFO", f"Packing into {target}"),)))
 
     return (
         rooted(bpy.types.Scene, call.context)

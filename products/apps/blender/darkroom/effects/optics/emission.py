@@ -15,7 +15,7 @@ from rasm.blender.data import Identity, Key, Value
 from rasm.blender.nodes import decoded, Expr, Interface, InterfacePanel, item_key, math, MenuItem, MenuItems, menus, mixed, Ramp, sampled, Scalar, Socket, StockInput, vector, W
 from rasm.blender.render import chosen, GraphInputs, luminance, path_key, Step
 from rasm.imaging.color import colorimetry
-from rasm.imaging.color.processors import Stops
+from rasm.imaging.color.processors import rgb, Stops
 from rasm.records import accumulated, Case, Outcome
 
 from .bases import cased
@@ -150,7 +150,7 @@ def spectrum(identity: Identity, request: Spectrum, tones: NDArray[numpy.float64
             gradient = Expr(kind=bpy.types.ShaderNodeValToRGB, inputs=(("Fac", W),), content=Some(ramp), socket="Color", socket_type=bpy.types.NodeSocketColor)
             return sampled(identity, {"w": tones}, gradient).map(lambda values: values[0][:, :3].astype(numpy.float64))
         case Incandescence(cool=cool, hot=hot):
-            return colorimetry.rgb(config, PyOpenColorIO.ROLE_SCENE_LINEAR, colorimetry.blackbody((1.0 - tones) * cool + tones * hot))
+            return rgb(config, PyOpenColorIO.ROLE_SCENE_LINEAR, colorimetry.blackbody((1.0 - tones) * cool + tones * hot))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

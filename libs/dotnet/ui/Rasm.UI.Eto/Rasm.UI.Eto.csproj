@@ -22,7 +22,7 @@
 
     <ItemGroup Label="Rhino SDK"> <!-- Rhino loads its signed Eto and NuGet's Eto is unsigned, so compiling against NuGet's leaves a Rhino project two Eto assemblies -->
         <PackageReference Include="RhinoCommon" ExcludeAssets="all" GeneratePathProperty="true" PrivateAssets="all" />
-        <Reference Include="$(PkgRhinoCommon)/lib/net8.0/Eto.dll" Private="false" />
+        <Reference Include="$(PkgRhinoCommon)/lib/net8.0/Eto.dll" Private="false" Condition="'$(PkgRhinoCommon)' != ''" />
     </ItemGroup>
 
     <ItemGroup Label="Platform References">

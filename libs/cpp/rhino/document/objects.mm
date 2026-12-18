@@ -240,12 +240,12 @@ auto install_captives(CRhinoDoc& doc, const CRhinoMorphControl& original, std::u
         std::ranges::for_each(installed, [&](Staged_captive& entry) { values::contain([&] { return swap(entry.id, entry.installed, entry.rollback, true); }); });
     });
     const auto install = [&](Staged_captive& entry) {
-        const auto installed = swap(entry.id, entry.original, entry.replacement, false);
-        entry.installed = installed.transform(&CRhinoObject::RuntimeSerialNumber).value_or(0U);
-        return installed.has_value();
+        return values::present(swap(entry.id, entry.original, entry.replacement, false), values::Rhino_error::declined).transform([&entry](const CRhinoObject& installed) {
+            entry.installed = installed.RuntimeSerialNumber();
+        });
     };
     return install_control(original, std::move(control), [&](CRhinoMorphControl& staged) {
-        return std::ranges::all_of(captives, install) && replace_object(doc, id, serial, staged, false);
+        return values::each(captives, install).and_then([&] { return values::require(replace_object(doc, id, serial, staged, false), values::Rhino_error::declined); }).has_value();
     }).transform([&undo](const CRhinoMorphControl&) { undo.set_active(false); });
 }
 
@@ -256,8 +256,9 @@ auto capture(const CRhinoMorphControl& original, const ON_MorphControl& resting,
         .and_then([&] {
             return values::build_from(
                 [&original](std::unique_ptr<CRhinoMorphControl> control, std::vector<Staged_captive> staged, CRhinoDoc& doc) {
-                    const bool captured = std::ranges::all_of(staged, [&control](const Staged_captive& entry) { return RhinoCaptureObject(control.get(), entry.replacement.get()); });
-                    return values::require(captured, values::Rhino_error::declined).and_then([&] { return install_captives(doc, original, std::move(control), staged); });
+                    return values::each(staged,
+                        [&control](const Staged_captive& entry) { return values::require(RhinoCaptureObject(control.get(), entry.replacement.get()), values::Rhino_error::declined); })
+                        .and_then([&] { return install_captives(doc, original, std::move(control), staged); });
                 },
                 staged_control(original, resting),
                 values::traverse(joining,

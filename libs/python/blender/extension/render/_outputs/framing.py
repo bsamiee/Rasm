@@ -18,16 +18,16 @@ from rasm.imaging.geometry.frames import Raster, Region
 from rasm.records import accumulated, Case, Fault, joined, NonNegative, Outcome, paired, Reason
 
 from ...commands.operators import Answer, answered, Call, Empty, Operator
-from ...data._lifecycle.identity import Identity, Key
-from ...data._lifecycle.registration import Acquisitions, Handler, Registrable
-from ...data._lifecycle.reports import Refusal
-from ...data._rna.conditions import Count, Setting
-from ...data._rna.descriptors import Descriptor, Value
-from ...data._rna.paths import RnaPath, rooted
-from ...data._rna.restoration import BeforeAfter
-from ...data._rna.snapshots import assigned, Snapshot
+from ...data.lifecycle.identity import Identity, Key
+from ...data.lifecycle.registration import Acquisitions, Registrable, UnitHandler
+from ...data.rna.conditions import Count, Setting
+from ...data.rna.descriptors import Descriptor, Value
+from ...data.rna.paths import RnaPath, rooted
+from ...data.rna.restoration import BeforeAfter
+from ...data.rna.snapshots import assigned, Snapshot
+from ...errors import HostReason
 from ...scene.cameras import render_cameras, widened
-from ...settings._attachments import Attached, Attachment, Recovery, Stored
+from ...settings.attachments import Attached, Attachment, Recovery, Stored
 from ...ui._elements.menus import Append
 from ...ui._layout.rows import Label
 
@@ -283,7 +283,7 @@ class Framed(msgspec.Struct, frozen=True, kw_only=True):
                 option
                 .of_optional(scene.camera)
                 .bind(lambda camera: projected(camera, scene))
-                .to_result_with(partial(Fault.of, Refusal.REQUIRED, "selection in front of scene camera"))
+                .to_result_with(partial(Fault.of, HostReason.REQUIRED, "selection in front of scene camera"))
                 .bind(lambda region: self.bordered(scene, region))
             )
         )
@@ -338,7 +338,7 @@ class FrameSize(msgspec.Struct, frozen=True, kw_only=True):
         return (
             camera_border,
             selection_border,
-            Append(target=RENDER_PT_format, rows=(Label(text=lambda context: identity.reports.settled(self.bound(identity)).bind(lambda framed: framed.caption(context)).to_list()),)),
+            Append(target=RENDER_PT_format, rows=(Label(text=lambda context: identity.telemetry.settled(self.bound(identity)).bind(lambda framed: framed.caption(context)).to_list()),)),
             Append(
                 target=RENDER_PT_frame_range,
                 rows=(
@@ -353,7 +353,7 @@ class FrameSize(msgspec.Struct, frozen=True, kw_only=True):
                     ),
                 ),
             ),
-            Handler(
+            UnitHandler(
                 handlers=bpy.app.handlers.load_post,
                 body=lambda: self.bound(identity).bind(lambda framed: accumulated(framed.recovery.reverted(scene) for scene in bpy.data.scenes).map(lambda _: None)),
             ),

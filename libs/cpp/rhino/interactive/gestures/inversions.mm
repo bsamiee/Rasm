@@ -119,13 +119,12 @@ auto solve_turn(const Solving& solving, const ON_Xform& target) -> void {
         return solved ? std::optional{std::array{-roll, -pitch, -yaw}} : std::nullopt;
     };
     std::ranges::for_each(angles(), [&](const std::array<double, 3>& euler) {
-        constexpr double half_turn = std::numbers::pi;
         const auto axes = solving.frame().axes();
         const auto residual = [&](const std::array<double, 3>& candidate, std::size_t axis) {
             const auto found = std::ranges::find(axes, axis);
             const auto index = static_cast<std::size_t>(std::ranges::distance(axes.begin(), found));
             const double reference = found == axes.end() ? 0.0 : motion_value_of(solving.reader, solving.motion, index, solving.current[index]);
-            return std::remainder(candidate[axis] - reference, 2.0 * half_turn);
+            return std::remainder(candidate[axis] - reference, 2.0 * std::numbers::pi);
         };
         const auto error = [&](const std::array<double, 3>& candidate) {
             return std::ranges::fold_left(std::views::indices(candidate.size()), 0.0, [&](double total, std::size_t axis) {
@@ -133,7 +132,7 @@ auto solve_turn(const Solving& solving, const ON_Xform& target) -> void {
                 return std::fma(distance, distance, total);
             });
         };
-        const std::array alternate{euler[0] + half_turn, half_turn - euler[1], euler[2] + half_turn};
+        const std::array alternate{euler[0] + std::numbers::pi, std::numbers::pi - euler[1], euler[2] + std::numbers::pi};
         const auto& nearest = error(alternate) < error(euler) ? alternate : euler;
         solve_axes(solving, [&](std::size_t index, std::size_t axis) {
             return value_of(solving, index, motion_value_of(solving.reader, solving.motion, index, solving.current[index]) + residual(nearest, axis));

@@ -104,7 +104,7 @@ internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<Queue
     public static IO<QueueJob> Read(FilePath path) => FilePublication.Read(path, Codec).Bind(found => IO.lift(found.ToFin(Fault.Of(DarkroomReason.Missing, path))));
 
     internal HashMap<Guid, EncodedBytes> GradesAt(Option<QueueProgress> checkpoint)
-        => checkpoint.Match(Some: progress => Grades + progress.Grades, None: () => Grades);
+        => checkpoint.Fold(Grades, static (grades, progress) => grades.AddOrUpdateRange(progress.Grades.Pairs));
 
     internal Fin<EffectChain> Grade(QueuedRender entry, LookLibrary looks, EffectChain stack, Option<QueueProgress> checkpoint = default)
         => (checkpoint.Bind(progress => progress.Grades.Find(entry.Id)) || Grades.Find(entry.Id))
@@ -253,7 +253,7 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedTake> en
                 Fail: error => Some(QueueChecks.Refusal(Checked.Document, row.Row.Entry, row.Row.Index, error))))));
 
     internal static IO<Fin<T>> Capture<T>(IO<T> work)
-        => work.Map(Fin.Succ) | @catch(static error => !(error.Is(Errors.Cancelled) || DataReason.Fenced.IsCauseOf(error)
+        => work.Map(Fin.Succ) | @catch(static error => !(error.Is(Errors.Cancelled) || error.IsCancellation || DataReason.Fenced.IsCauseOf(error)
             || error.Only(RhinoReason.Exited) || error.HasException<ObjectDisposedException>() || error.HasException<OutOfMemoryException>()),
             static error => IO.pure(Fin.Fail<T>(error)));
 

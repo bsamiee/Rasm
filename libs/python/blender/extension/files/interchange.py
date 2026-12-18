@@ -15,14 +15,13 @@ from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records import accumulated, Fault, files_copied, Outcome, paired, Reason
+from rasm.records import accumulated, Fault, files_copied, Outcome, paired, Reason, label
 
 from ..commands.operators import called, Operation, Operator, Setting
 from ..data.ids.ownership import retained, tracked
 from ..data.lifecycle.identity import Identity, Key
 from ..data.lifecycle.registration import Acquisitions
 from ..data.rna.descriptors import Descriptor, Value
-from ..data.rna.history import label
 from ..data.rna.paths import rna_definition, subclass
 from ..data.rna.properties import length_scale
 from ..data.rna.snapshots import assigned

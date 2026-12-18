@@ -54,7 +54,7 @@ class Case(msgspec.Struct, frozen=True, kw_only=True, tag_field="kind", tag=True
 class Retention(msgspec.Struct, frozen=True, kw_only=True):
     """History capacity in entries and the interval within which a new entry merges into the nearest past."""
 
-    capacity: int = 10
+    capacity: Annotated[int, msgspec.Meta(ge=0)] = 10
     interval: datetime.timedelta = datetime.timedelta(seconds=5)
 
 
@@ -111,6 +111,11 @@ def words(name: str, /) -> tuple[str, ...]:
     return tuple(match.group() for match in re.finditer(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+", name))
 
 
+def label(name: str, /) -> str:
+    """Formats a name as title-cased words and preserves acronyms."""
+    return " ".join(word if word.isupper() else word.capitalize() for word in words(name))
+
+
 # --- [LENSES]
 
 
@@ -164,5 +169,6 @@ __all__ = [
     "Unit",
     "amended",
     "focused",
+    "label",
     "words",
 ]

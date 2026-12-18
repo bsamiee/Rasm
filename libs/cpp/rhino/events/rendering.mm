@@ -421,7 +421,7 @@ private:
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto rendering_watcher() -> std::shared_ptr<Watcher> {
-    [[clang::no_destroy]] static constinit values::Unfair_lock gate{};
+    [[clang::no_destroy]] static constinit const values::Unfair_lock gate{};
     [[clang::no_destroy]] static constinit std::weak_ptr<Rendering_watcher> current{};
     return gate.run([] -> std::shared_ptr<Watcher> {
         auto held = current.lock();
@@ -435,7 +435,7 @@ auto rendering_watcher() -> std::shared_ptr<Watcher> {
 }
 
 auto render_window_watcher(const ON_UUID& subject) -> std::expected<std::shared_ptr<Watcher>, values::Rhino_error> {
-    [[clang::no_destroy]] static constinit values::Unfair_lock gate{};
+    [[clang::no_destroy]] static constinit const values::Unfair_lock gate{};
     [[clang::no_destroy]] static std::map<ON_UUID, std::weak_ptr<Watcher>, std::remove_cv_t<decltype(values::uuid_less)>> windows{};
     return render::require_rdk(values::Rhino_error::missing)
         .and_then([&subject] { return values::require(::RhRdkFindRenderWindow(subject) != nullptr, values::Rhino_error::missing); })

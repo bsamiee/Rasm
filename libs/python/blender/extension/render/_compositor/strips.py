@@ -18,15 +18,15 @@ from rasm.records import accumulated, Fault, joined, Outcome, Reason
 
 from ...commands.invocations import Popup
 from ...commands.operators import Answer, Call, Done, Operator, Placement, PopupKind, PopupTarget
-from ...data._ids.ownership import retained
-from ...data._lifecycle.identity import Identity, Key
-from ...data._lifecycle.registration import Acquisitions
-from ...data._lifecycle.reports import Refusal
-from ...data._rna.conditions import AllOf, Present, Setting
-from ...data._rna.descriptors import Descriptor, written
-from ...data._rna.paths import id_data, rna, RnaPath, rooted, Struct, struct_at
-from ...data._rna.properties import Callbacks, choices, EnumItem
-from ...files._assets import AssetMark, published
+from ...data.ids.ownership import retained
+from ...data.lifecycle.identity import Identity, Key
+from ...data.lifecycle.registration import Acquisitions
+from ...data.rna.conditions import AllOf, Present, Setting
+from ...data.rna.descriptors import Descriptor, written
+from ...data.rna.paths import id_data, rna, RnaPath, rooted, Struct, struct_at
+from ...data.rna.properties import Callbacks, choices, EnumItem
+from ...errors import HostReason
+from ...files.assets import AssetMark, published
 from ...nodes.changes import made
 from ...ui._elements.menus import Append, Dropdown, Menu
 from ...ui._layout.rows import Layout, Opens, operator_button
@@ -103,7 +103,7 @@ class Strips(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             .of_optional(context)
             .bind(lambda context: struct_at(context, Strips.active.owner, bpy.types.SequenceEditor))
             .bind(lambda struct: id_data(bpy.types.Scene, struct))
-            .bind(identity.reports.reported(self.rows.standalone))
+            .bind(identity.telemetry.reported(self.rows.standalone))
             .map(lambda rows: choices((row.kind, row.title, row.description) for row in rows))
             .default_value(())
         )
@@ -126,7 +126,7 @@ class Strips(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             .to_result_with(partial(Fault.of, Reason.ABSENT, context.workspace, member=rna(_ACTIVE[1:])))
             .bind(self.rows.standalone)
         )
-        identity.reports.faulted(rows.bind(lambda found: accumulated(operator_button(layout, identity, Placement(self.placing, {"kind": row.kind}), {"text": row.title}) for row in found)))
+        identity.telemetry.faulted(rows.bind(lambda found: accumulated(operator_button(layout, identity, Placement(self.placing, {"kind": row.kind}), {"text": row.title}) for row in found)))
 
     def add_strip_effect(self, call: Call[StripChoice]) -> Outcome[Answer]:
         """Run chosen effect on active strip as a modifier or a strip over it."""
@@ -155,7 +155,7 @@ class Strips(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     called(PyOpenColorIO.GetCurrentConfig, effect.kind)
                     .bind(lambda config: effect.grouped(call.identity, scene, Entry(record=record), config))
                     .bind(lambda group: made(msgspec.structs.replace(group, key=f"{group.key}_{_STRIP}"), call.identity, of=Some(scene)))
-                    .bind(lambda group: catch(held, exception=RuntimeError)().map_error(partial(Fault.of, Refusal.REFUSED, strip)).bind(lambda holder: written(holder, ("node_group",), group)))
+                    .bind(lambda group: catch(held, exception=RuntimeError)().map_error(partial(Fault.of, HostReason.REFUSED, strip)).bind(lambda holder: written(holder, ("node_group",), group)))
                 )
                 return retained(placed, rollback).map(lambda _: Done(notes=(("INFO", f"Added {effect.title} to {strip.name}"),)))
 

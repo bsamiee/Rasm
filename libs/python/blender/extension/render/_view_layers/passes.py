@@ -16,15 +16,15 @@ import msgspec
 from rasm.records import accumulated, Fault, Outcome, paired, Reason
 
 from ...commands.operators import Answer, called, tallied, Unchanged
-from ...data._ids.ownership import retained
-from ...data._lifecycle.identity import Identity
-from ...data._lifecycle.reports import Refusal
-from ...data._rna.conditions import Condition, Setting
-from ...data._rna.descriptors import Descriptor, written
-from ...data._rna.paths import id_data, rooted, Struct
+from ...data.ids.ownership import retained
+from ...data.lifecycle.identity import Identity
+from ...data.rna.conditions import Condition, Setting
+from ...data.rna.descriptors import Descriptor, written
+from ...data.rna.paths import id_data, rooted, Struct
+from ...errors import HostReason
 from ...nodes._trees import nested, socket_at
 from ...scene._materials import stored, Utility
-from ...settings._presets import Preset
+from ...settings.presets import Preset
 from ...ui._layout.values import Listing
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -335,7 +335,7 @@ def synced(scene: bpy.types.Scene, identity: Identity) -> Outcome[None]:
             aov = option.of_optional(held.get(name)).default_with(added)
             return retained(
                 paired(written(aov, ("name",), name), written(aov, ("type",), kind))
-                .filter_with(lambda _: aov.name == name and aov.is_valid, lambda _: Fault.of(Refusal.TAKEN, name, member=aov.name))
+                .filter_with(lambda _: aov.name == name and aov.is_valid, lambda _: Fault.of(HostReason.TAKEN, name, member=aov.name))
                 .map(lambda _: None),
                 rollback,
             )

@@ -137,7 +137,7 @@ public static class Grips {
 
     public static Grips<Seq<Factor>> Divisions(PhysicalAxis along)
         => Listed(
-            static (Seq<Factor> weights) => Edges(weights),
+            static (Seq<Factor> weights) => TrackPartition.FromWidths(weights.Map(static weight => (float)weight)).Edges.Tail.Init,
             edge => along.With(s_middle, edge),
             (_, to) => Some(along.Of(to)),
             static (weights, edges) => Weighed(edges, weights.Sum(static weight => (double)(float)weight)),
@@ -181,12 +181,6 @@ public static class Grips {
             : None;
 
     // --- [DIVISIONS]
-
-    private static Seq<float> Edges(Seq<Factor> weights) {
-        Seq<double> shares = weights.Map(static weight => (double)(float)weight).Strict();
-        double total = shares.Sum(static weight => weight);
-        return shares.Scan(0d, static (sum, weight) => sum + weight).Tail.Init.Map(at => (float)(at / total));
-    }
 
     private static Option<Seq<Factor>> Weighed(Seq<float> edges, double total)
         => toSeq(0f.Cons(edges).Add(1f).Window(2, pair => Factor.Validated((float)((pair[1] - pair[0]) * total)))).Traverse(static weight => weight).As().ToOption();

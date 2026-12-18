@@ -18,10 +18,10 @@ struct Sample {
 
 struct Stroke_fragment {
     float4 position [[position]];
-    float2 local [[center_no_perspective]];
     float3 first [[flat]];
     float3 last [[flat]];
     float4 cuts [[flat]];
+    float2 local [[center_no_perspective]];
     float2 depths [[flat]];
     float2 alongs [[flat]];
     float span [[flat]];
@@ -120,10 +120,10 @@ static inline auto sample_stops(const device Gradient_stop* const stops, const u
     const float2 offset = ((tail ? axis : -axis) + normal * side) * reach;
     return Stroke_fragment{
         anchor.clip + float4(offset / uniforms.port * anchor.clip.w, 0.0F, 0.0F),
-        float2(tail ? span + reach : -reach, side * reach),
         float3(start.coord),
         float3(finish.coord),
         float4(opening, closing),
+        float2(tail ? span + reach : -reach, side * reach),
         float2(start.clip.w, finish.clip.w),
         float2(start.along, finish.along),
         span,

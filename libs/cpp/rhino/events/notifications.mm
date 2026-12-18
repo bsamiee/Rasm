@@ -88,7 +88,7 @@ public:
 
 template <typename Notification, rhino_event_kind Kind, const ON_UUID*... Identity>
 auto notification(const ON_UUID& product) -> std::shared_ptr<Watcher> {
-    [[clang::no_destroy]] static constinit values::Unfair_lock gate{};
+    [[clang::no_destroy]] static constinit const values::Unfair_lock gate{};
     [[clang::no_destroy]] static std::map<ON_UUID, std::weak_ptr<Watcher>, std::remove_cv_t<decltype(values::uuid_less)>> products{};
     return gate.run([&product] {
         std::erase_if(products, [](const auto& entry) static { return entry.second.expired(); });

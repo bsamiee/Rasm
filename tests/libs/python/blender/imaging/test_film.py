@@ -84,7 +84,7 @@ def test_film_black_point_and_saturation_shift_shadow_and_chroma_as_expected() -
 
 def test_film_transform_tetrahedral_lut_matches_direct_development() -> None:
     """Baked tetrahedral LUT matches direct Film.developed at lattice nodes and across interior samples."""
-    film = Film(lattice=Lattice(spacing=Logarithmic()))
+    film = Film(lattice=Lattice(shaper=Logarithmic()))
     transform = settled(film.transform())
     config = PyOpenColorIO.Config.CreateRaw()
 

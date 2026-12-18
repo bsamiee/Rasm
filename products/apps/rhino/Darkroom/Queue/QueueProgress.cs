@@ -107,6 +107,7 @@ internal sealed record RunReading(Option<WorkItem<QueueJob, QueueProgress>> Work
     public Option<HashSet<Guid>> Retrying { get; init; }
 
     public Seq<Guid> Kept { get; init; }
+    internal HashSet<Guid> AvailablePrints { get; init; }
     internal long PlannedFrames { get; init; }
     internal long PlannedBytes { get; init; }
 
@@ -155,9 +156,7 @@ internal sealed record RunReading(Option<WorkItem<QueueJob, QueueProgress>> Work
     public Fin<EffectChain> Grade(QueuedRender entry, LookLibrary looks, EffectChain stack)
         => Work.Match(Some: item => item.Data.Grade(entry, looks, stack, item.Checkpoint), None: () => entry.Stack(looks, stack));
 
-    public bool HasKept(Guid entry) => Kept.Contains(entry) && TakeOf(entry).Exists(take => !take.Frames.IsEmpty
-        && Work.Bind(static work => work.Checkpoint).Bind(progress => progress.Generations.Find(entry))
-            .Exists(known => take.CompletedPositions.Exists(position => known.ContainsKey(position.To()))));
+    public bool HasKept(Guid entry) => AvailablePrints.Contains(entry);
 
     public HashMap<Guid, HashMap<int, KeptGeneration>> Committed => Work.Bind(static item => item.Checkpoint.Map(progress => progress.Committed(item.Data.Entries))).IfNone([]);
 
@@ -167,7 +166,7 @@ internal sealed record RunReading(Option<WorkItem<QueueJob, QueueProgress>> Work
 
     public bool CanRetry(Guid entry)
         => Work.Exists(item => item.Status switch {
-            WorkStatus.Leased => Skipped(entry).IsSome && Retrying.IsSome,
+            WorkStatus.Leased => Skipped(entry).IsSome && Retrying.Exists(requested => !requested.Contains(entry)),
             WorkStatus.Completed => Skipped(entry).IsSome || TakeOf(entry).Exists(static take => !take.Frames.IsEmpty) && !HasKept(entry),
             WorkStatus.Cancelled or WorkStatus.DeadLettered => Takes.Find(entry)
                 .Exists(held => held.Take.Exists(take => take.Pending.IsNone && take.Frames.Count < held.Entry.Frames)),
@@ -374,18 +373,16 @@ internal static class KeptFrames {
     internal static IO<(Option<KeptGeneration> Current, Option<KeptGeneration> Previous)> Pair(
         Guid entry, int moment, Option<KeptGeneration> pin = default)
         => Scanned(folder => {
-            var pair = Rows(folder, entry, Some(moment)).Where(row => pin.ForAll(kept => row.Generation < kept.Generation)).Aggregate(
-                (Current: Option<(SequenceNumber Moment, long Generation, FolderPath Folder)>.None,
-                    Previous: Option<(SequenceNumber Moment, long Generation, FolderPath Folder)>.None),
-                static (ranks, candidate) => ranks.Current.ForAll(current => candidate.Generation > current.Generation)
-                    ? (Some(candidate), ranks.Current)
-                    : ranks.Previous.ForAll(previous => candidate.Generation > previous.Generation) ? (ranks.Current, Some(candidate)) : ranks);
-            return (pin || pair.Current.Map(row => Reference(entry, row.Moment, row.Generation, row.Folder)),
-                (pin.IsSome ? pair.Current : pair.Previous).Map(row => Reference(entry, row.Moment, row.Generation, row.Folder)));
+            Seq<KeptGeneration> newest = toSeq(Frames(folder, entry, moment, pin).Take(2)).Strict();
+            return (pin || newest.Head, newest.At(pin.IsSome ? 0 : 1));
         });
 
+    private static IEnumerable<KeptGeneration> Frames(FolderPath folder, Guid entry, int moment, Option<KeptGeneration> before = default)
+        => Rows(folder, entry, Some(moment)).Where(row => before.ForAll(kept => row.Generation < kept.Generation))
+            .OrderByDescending(static row => row.Generation).Select(row => Reference(entry, row.Moment, row.Generation, row.Folder));
+
     internal static IO<Option<KeptGeneration>> At(Guid entry, int moment, KeptSlot? slot = default)
-        => Pair(entry, moment).Map(pair => slot == KeptSlot.Previous ? pair.Previous : pair.Current);
+        => Scanned(folder => Optional(Frames(folder, entry, moment).ElementAtOrDefault((slot ?? KeptSlot.Current).Index)));
 
     internal static IO<Seq<KeptGeneration>> Index(Guid entry, KeptSlot? slot = default)
         => Scanned(folder => toSeq(Rows(folder, entry).GroupBy(static row => row.Moment)
@@ -405,7 +402,12 @@ internal static class KeptFrames {
     }
 
     private static IO<Option<FilePath>> Located(Guid entry, int moment, KeptSize size, KeptSlot? slot = default)
-        => At(entry, moment, slot).Bind(found => found.Traverse(kept => Located(kept, size)).As().Map(static file => file.Flatten()));
+        => Scanned(folder => Optional(Frames(folder, entry, moment).ElementAtOrDefault((slot ?? KeptSlot.Current).Index))
+            .Bind(kept => Located(folder, kept, size)));
+
+    internal static IO<HashSet<Guid>> Available(HashMap<Guid, HashMap<int, KeptGeneration>> prints)
+        => prints.IsEmpty ? IO.pure(HashSet<Guid>()) : Scanned(folder => toHashSet(prints
+            .Filter((_, frames) => frames.Values.Any(frame => Located(folder, frame, KeptSize.Print).IsSome)).Keys));
 
     internal static IO<Option<GradedFrame>> Find(RhinoDoc doc, KeptGeneration kept, KeptSize size)
         => Read(doc, Located(kept, size));

@@ -12,13 +12,13 @@ import msgspec
 
 from rasm.records import accumulated, Outcome
 
-from ...data._lifecycle.identity import Identity
-from ...data._lifecycle.registration import Declaration
-from ...data._rna.conditions import Scoped
-from ...data._rna.descriptors import Descriptor
-from ...data._rna.paths import Native, RnaPath, Struct
-from ...data._rna.snapshots import Snapshot
-from ...settings._attachments import Attachment
+from ...data.lifecycle.identity import Identity
+from ...data.lifecycle.registration import Declaration
+from ...data.rna.conditions import Scoped
+from ...data.rna.descriptors import Descriptor
+from ...data.rna.paths import Native, RnaPath, Struct
+from ...data.rna.snapshots import Snapshot
+from ...settings.attachments import Attachment
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -167,7 +167,7 @@ def bound(
 
     def drawn(held: tuple[ResolvedMember | Member[type[Struct]], ...], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
         """Draws over present owners, logging every refusal."""
-        current = identity.reports.settled(accumulated(resolved_at(each, holder, context) for each in held))
+        current = identity.telemetry.settled(accumulated(resolved_at(each, holder, context) for each in held))
         located = current.map(lambda found: tuple(member for each in found for member in each.to_list()))
         seq.iter(lambda found: place(found, layout, holder, context))(located.filter(lambda found: len(found) == len(held)).to_list())
 

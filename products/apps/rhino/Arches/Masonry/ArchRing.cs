@@ -391,13 +391,17 @@ internal sealed class RingSection {
         return new(floor > haunch.Imaginary ? double.Lerp(Strokes.Foot.Real, haunch.Real, floor / haunch.Imaginary) : haunch.Real, floor);
     }
 
-    public Seq<Complex> Outline(double floor) {
-        Seq<Complex> back = Middle.Filter(stone => Raised(stone) > 0d).Map(stone => {
+    public Seq<(double From, double To, double Raised)> RoofParts
+        => Middle.Filter(stone => Raised(stone) > 0d).Map(stone => {
             (double from, double to) = Stones[stone];
-            return Extrados(0d, from) + Extrados(from, to, Raised(stone)) + Extrados(to, 2d);
-        }).IfNone(() => Extrados(0d, 2d));
+            return Seq((From: 0d, To: from, Raised: 0d), (From: from, To: to, Raised: Raised(stone)), (From: to, To: 2d, Raised: 0d));
+        }).IfNone([(0d, 2d, 0d)]);
+
+    public Seq<Complex> Roof => RoofParts.Bind(part => Extrados(part.From, part.To, part.Raised)).Strict();
+
+    public Seq<Complex> Outline(double floor) {
         Seq<Complex> jamb = floor < 0d ? [JambAt(floor), new(Strokes.Foot.Real, floor)] : [];
-        return (Profile.Line.Sampled() + jamb.Rev().Map(static at => -Complex.Conjugate(at)) + back.Rev() + jamb + Strokes.Foot).Strict();
+        return (Profile.Line.Sampled() + jamb.Rev().Map(static at => -Complex.Conjugate(at)) + Roof.Rev() + jamb + Strokes.Foot).Strict();
     }
 
     public Seq<Seq<Complex>> Faces => _stoneFaces.Value;

@@ -16,9 +16,9 @@ import msgspec
 
 from rasm.records import accumulated, ContentHash, Outcome
 
-from ...data._lifecycle.events import updated
-from ...data._lifecycle.identity import Identity
-from ...data._lifecycle.registration import Acquisitions, Declaration, Handler, Resource, Timer
+from ...data.lifecycle.events import updated
+from ...data.lifecycle.identity import Identity
+from ...data.lifecycle.registration import Acquisitions, Declaration, DepsgraphHandler, Resource, SceneHandler, Timer, UnitHandler
 from ...ui._elements.panels import Preference
 from .._outputs.results import INTERMEDIATES
 
@@ -219,7 +219,7 @@ class Latest[K: Hashable, R, V]:
         ids: tuple[type[bpy.types.ID], ...] = (bpy.types.ID,),
     ) -> Generator[Acquisitions]:
         """Scopes dependency invalidation and file, undo, and redo resets, queueing notices outside preview renders."""
-        with identity.reports.deferred(lambda: notify().map(lambda _: NOTHING)) as later:
+        with identity.scheduler.deferred(lambda: notify().map(lambda _: NOTHING)) as later:
 
             def cleared(predicate: Callable[[R], bool]) -> Outcome[None]:
                 match resource[identity].cleared(predicate):
@@ -232,8 +232,8 @@ class Latest[K: Hashable, R, V]:
             yield (
                 resource,
                 INTERMEDIATES,
-                *(Handler(handlers=handlers, body=lambda: cleared(lambda _request: True)) for handlers in (bpy.app.handlers.load_post, bpy.app.handlers.undo_post, bpy.app.handlers.redo_post)),
-                Handler(
+                *(UnitHandler(handlers=handlers, body=lambda: cleared(lambda _request: True)) for handlers in (bpy.app.handlers.load_post, bpy.app.handlers.undo_post, bpy.app.handlers.redo_post)),
+                DepsgraphHandler(
                     handlers=bpy.app.handlers.depsgraph_update_post,
                     body=partial(updated, ids, lambda scene, _updates: Ok(None) if INTERMEDIATES[identity] else cleared(lambda request: stale(request, scene))),
                 ),
@@ -314,7 +314,7 @@ class PreviewQueue(msgspec.Struct, frozen=True, kw_only=True):
             case bpy.types.WindowManager(is_interface_locked=False) as manager, bpy.types.Scene() as scene:
                 image, slot = scene.render_image, backlog.slots.get(scene.session_uid)
                 shifted = image is not None and slot is not None and image.render_slots.active_index != slot
-                identity.reports.faulted(Ok(None) if shifted else stepped(manager))
+                identity.telemetry.faulted(Ok(None) if shifted else stepped(manager))
             case _:
                 pass
         return Ok(Some(self.interval))
@@ -331,7 +331,7 @@ class PreviewQueue(msgspec.Struct, frozen=True, kw_only=True):
                     BACKLOG[identity].slots[scene.session_uid] = image.render_slots.active_index
             return Ok(None)
 
-        yield (BACKLOG, INTERMEDIATES, self.preference, Timer(body=partial(self.ticked, identity)), Handler(handlers=bpy.app.handlers.render_complete, body=completed))
+        yield (BACKLOG, INTERMEDIATES, self.preference, Timer(body=partial(self.ticked, identity)), SceneHandler(handlers=bpy.app.handlers.render_complete, body=completed))
 
 
 class PreviewFeed(msgspec.Struct, frozen=True, kw_only=True):

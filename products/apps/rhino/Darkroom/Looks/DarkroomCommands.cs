@@ -175,9 +175,7 @@ internal static class DarkroomCommands {
     // --- [PROMPTS]
 
     private static IO<Unit> Worked(CommandRun run, string prompt, params Seq<(string Verb, IO<Unit> Work)> commands)
-        => (Selected(run.Document, DarkroomWords.Write(LocalText.Culture, prompt),
-                commands.Map<Command<Option<IO<Unit>>>>(choice => Row.Change<Option<IO<Unit>>>(choice.Verb, _ => Some(choice.Work))))
-                .Flatten()
+        => (Selected(run.Document, DarkroomWords.Write(LocalText.Culture, prompt), commands).Flatten()
             | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled),
                 error => IO.lift(() => DarkroomWords.Refusal(error, RhinoQuantities.Of(run.Document), LocalText.Culture)).OnMainThread
                     .Bind(CommandRun.Tell) >> IO.fail<Unit>(error)))
@@ -188,23 +186,21 @@ internal static class DarkroomCommands {
             ? IO.fail<T>(Error.New(DarkroomWords.Write(LocalText.Culture, "Command.Empty")))
             : IO.lift(() => Choices(items, named)).Bind(commands => Selected(doc, DarkroomWords.Write(LocalText.Culture, prompt), commands));
 
-    private static Seq<Command<Option<T>>> Choices<T>(Seq<T> items, Func<T, string> named) where T : notnull {
+    private static Seq<(string Name, T Item)> Choices<T>(Seq<T> items, Func<T, string> named) where T : notnull {
         Seq<(T Item, string Name, Option<string> Word)> labels = items.Map(item => {
             string name = named(item);
             return (item, name, ScriptValue.Word(name).ToOption().Map(static word => word.English));
         }).Strict();
         bool distinct = labels.Choose(static label => label.Word).ToImmutableHashSet(StringComparer.OrdinalIgnoreCase).Count == labels.Count;
-        return labels.Map<Command<Option<T>>>((label, index) => Row.Change<Option<T>>(
+        return labels.Map((label, index) => (
             label.Word.Filter(_ => distinct).IfNone(() => DarkroomWords.Write(LocalText.Culture, "Command.Select", ("name", label.Name), ("position", index + 1))),
-            _ => Some(label.Item)));
+            label.Item));
     }
 
-    private static IO<T> Selected<T>(RhinoDoc doc, string prompt, Seq<Command<Option<T>>> commands) where T : notnull
-        => new Stages<Option<T>, T>(None, _ => Menu<StageStep<Option<T>, T>>(prompt)) {
-            Commands = commands,
-            Changed = static (state, commit) => IO.lift(commit.Change(state).Bind(chosen => chosen.ToFin(Errors.Cancelled)))
-                .Map(static StageStep<Option<T>, T> (chosen) => new StageStep<Option<T>, T>.Done(chosen)),
-        }.Ask(doc);
+    private static IO<T> Selected<T>(RhinoDoc doc, string prompt, Seq<(string Name, T Item)> choices) where T : notnull
+        => (Menu<T>(prompt) with {
+            Options = Some(PromptOptions.Choose(choices.Map(static row => (row.Name, (Func<RhinoDoc, IO<T>>)(_ => IO.pure(row.Item)))))),
+        }).Ask(doc);
 
     private static Prompt<T> Menu<T>(string prompt)
         => Prompt.Of(prompt, new ValueRequest<Unit>(new Domain<Unit>.Any()), static _ => IO.fail<T>(Errors.Cancelled)) with {

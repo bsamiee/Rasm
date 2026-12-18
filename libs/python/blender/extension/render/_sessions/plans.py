@@ -24,15 +24,15 @@ from rasm.rendering.batch.supervision import cleared, HostCommands, LocalMachine
 from rasm.rendering.batch.targets import JobFile, Renderon, Target
 from rasm.rendering.outputs import NumberKey, Output, TextKey
 
-from ...data._lifecycle.identity import Identity
-from ...data._lifecycle.registration import Resource
-from ...data._lifecycle.reports import Refusal
-from ...data._rna.conditions import Setting
-from ...data._rna.descriptors import Descriptor
-from ...data._rna.paths import rooted
-from ...data._rna.properties import case_choices, enum_choices
-from ...data._rna.snapshots import Snapshot
-from ...settings._attachments import Attached
+from ...data.lifecycle.identity import Identity
+from ...data.lifecycle.registration import Resource
+from ...data.rna.conditions import Setting
+from ...data.rna.descriptors import Descriptor
+from ...data.rna.paths import rooted
+from ...data.rna.properties import case_choices, enum_choices
+from ...data.rna.snapshots import Snapshot
+from ...errors import HostReason
+from ...settings.attachments import Attached
 from ...ui._elements.panels import Preference
 from .._outputs.framing import Framed
 from .._outputs.paths import OutputPath
@@ -290,14 +290,14 @@ class Dispatcher(msgspec.Struct, frozen=True):
     def host(self) -> HostCommands:
         """Run commands of the running binary over the extension's `runs` folder, each run log written under the extension's log settings by the program this process records as."""
         return HostCommands(
-            binary=bpy.app.binary_path, folder=str(self.identity.folder / "runs"), commands={command: self.identity.identifier(command) for command in RunCommand}, logs=self.identity.reports.handler
+            binary=bpy.app.binary_path, folder=str(self.identity.folder / "runs"), commands={command: self.identity.identifier(command) for command in RunCommand}, logs=self.identity.telemetry.handler
         )
 
     @staticmethod
     def connected() -> Outcome[None]:
         """Requires `bpy.app.online_access`, set by preferences and `--offline-mode`."""
         online = Setting(descriptor=Descriptor(root=bpy.types.Preferences, owner=("system",), prop=bpy.types.PreferencesSystem.bl_rna.properties["use_online_access"]))
-        return Ok(None) if bpy.app.online_access else Error(Fault.of(Refusal.REQUIRED, online.message))
+        return Ok(None) if bpy.app.online_access else Error(Fault.of(HostReason.REQUIRED, online.message))
 
     @staticmethod
     def posted(listener: Outcome[Listener], notice: Notice) -> Outcome[None]:
@@ -395,7 +395,7 @@ class Dispatcher(msgspec.Struct, frozen=True):
                 )
             )
             state.observed = current
-            seq.iter(self.identity.reports.logged)(Fault.of(Refusal.REFUSED, RunCommand.PREPARE, " ".join(messages)) for messages in fresh.map(lambda now: now.refused).filter(bool).to_list())
+            seq.iter(self.identity.telemetry.logged)(Fault.of(HostReason.REFUSED, RunCommand.PREPARE, " ".join(messages)) for messages in fresh.map(lambda now: now.refused).filter(bool).to_list())
             ended = current.bind(lambda held: held.progress).bind(lambda pair: option.of_optional(pair[0].ending))
             pending = (
                 current
@@ -417,7 +417,7 @@ class Dispatcher(msgspec.Struct, frozen=True):
 
     def tick(self) -> float | None:
         """Host timer body refreshing the observation each second, stopping once no dispatched run is pending."""
-        return 1.0 if self.identity.reports.reported(self.ticked)().default_value(value=False) else None
+        return 1.0 if self.identity.telemetry.reported(self.ticked)().default_value(value=False) else None
 
     def watched(self) -> Outcome[None]:
         """Observes a dispatched run until nothing it dispatched is pending, the session state holding the one timer."""
@@ -454,7 +454,7 @@ def templated(path: OutputPath, scope: JobScope, scene: bpy.types.Scene, frames:
     )
     return paired(
         accumulated(path.literal(layer, output, NOTHING, frames.start) for layer in layers for output in Output),
-        accumulated(Error(Fault.of(Refusal.REQUIRED, f"{{{field}}} in output template to name one file per {field}")) for field in varied),
+        accumulated(Error(Fault.of(HostReason.REQUIRED, f"{{{field}}} in output template to name one file per {field}")) for field in varied),
     ).map(lambda _: None)
 
 

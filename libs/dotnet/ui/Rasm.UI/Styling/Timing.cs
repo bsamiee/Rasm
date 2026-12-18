@@ -207,43 +207,28 @@ public sealed partial class Easing {
     private (Polynomial Across, Polynomial Up)[] Orders
         => field ??= [.. SuperEnumerable.Generate((Across: Cubic(X1, X2), Up: Cubic(Y1, Y2)), static held => (held.Across.Differentiate(), held.Up.Differentiate())).Take(4)];
 
-    public Option<(double Progress, double Slope)> At(Fraction time)
-        => ((double)(float)time, Orders[0]) switch {
-            ( <= 0d, var (across, up)) when across.Equals(up) => Some((0d, 1d)),
-            ( >= 1d, var (across, up)) when across.Equals(up) => Some((1d, 1d)),
-            (var at, var (across, up)) when across.Equals(up) => Some((at, 1d)),
-            ( <= 0d, _) => Some((0d, Slope(0d))),
-            ( >= 1d, _) => Some((1d, Slope(1d))),
-            (var at, var (across, up)) => Invert(across, at) switch {
-                var s => Some((up.Evaluate(s), Slope(s))),
-            },
-        };
+    public Option<(double Progress, double Slope)> At(Fraction time) {
+        double at = (float)time;
+        (Polynomial across, Polynomial up) = Orders[0];
+        return across.Equals(up) ? Some((at, 1d)) : Curved(at is <= 0d or >= 1d ? at : Invert(across, at));
 
-    private static double Invert(Polynomial across, double target)
-        => Brent.TryFindRoot(s => across.Evaluate(s) - target, 0d, 1d, Precision.DoublePrecision, maxIterations: 100, out double root)
-            && double.Abs(across.Evaluate(root) - target) <= 1e-12
-            ? root
-            : Bisect(across, target);
-
-    private static double Bisect(Polynomial across, double target) {
-        double low = 0d;
-        double high = 1d;
-        for (int i = 0; i < 64; i++) {
-            double mid = 0.5d * (low + high);
-            if (across.Evaluate(mid) < target) low = mid;
-            else high = mid;
+        Option<(double Progress, double Slope)> Curved(double parameter) {
+            double slope = toSeq(from order in Orders.Skip(1)
+                                 let run = order.Across.Evaluate(parameter)
+                                 let rise = order.Up.Evaluate(parameter)
+                                 where double.Abs(run) > 1e-12 || double.Abs(rise) > 1e-12
+                                 select double.Abs(run) <= 1e-12 ? double.CopySign(double.PositiveInfinity, rise) : rise / run)
+                .Head.IfNone(0d);
+            return Some((at is <= 0d or >= 1d ? at : up.Evaluate(parameter), slope));
         }
-        return 0.5d * (low + high);
     }
 
-    private double Slope(double s) {
-        foreach ((Polynomial across, Polynomial up) in Orders.Skip(1)) {
-            double run = across.Evaluate(s);
-            double rise = up.Evaluate(s);
-            if (double.Abs(run) > 1e-12 || double.Abs(rise) > 1e-12)
-                return double.Abs(run) <= 1e-12 ? double.CopySign(double.PositiveInfinity, rise) : rise / run;
-        }
-        return 0d;
+    private static double Invert(Polynomial across, double target) {
+        double Residual(double value) => across.Evaluate(value) - target;
+        return Brent.TryFindRoot(Residual, 0d, 1d, Precision.DoublePrecision, maxIterations: 100, out double root)
+            && double.Abs(Residual(root)) <= 1e-12
+            ? root
+            : Bisection.FindRoot(Residual, 0d, 1d, Precision.DoublePrecision, maxIterations: 100);
     }
 
     private static Polynomial Cubic(double first, double second) => new(0d, 3d * first, 3d * (second - 2d * first), 1d + 3d * (first - second));

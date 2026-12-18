@@ -19,15 +19,15 @@ from rasm.records import Fault, Outcome, Retention
 from rasm.rendering.lighting.solar import SunPosition
 
 from ..commands.operators import Answer, Call, Done, Empty, Operator, Unchanged
-from ..data._ids.ownership import kept_block, Ownership, Saved
-from ..data._ids.store import Handle
-from ..data._lifecycle.identity import Identity, Key
-from ..data._lifecycle.registration import Acquisitions
-from ..data._lifecycle.reports import Refusal
-from ..data._rna.descriptors import Descriptor, Value, written
-from ..data._rna.paths import RnaPath, rooted
-from ..data._rna.properties import choices, reconciling, redeclared
-from ..data._rna.snapshots import assigned
+from ..data.ids.ids import Handle
+from ..data.ids.ownership import kept_block, Ownership, Saved
+from ..data.lifecycle.identity import Identity, Key
+from ..data.lifecycle.registration import Acquisitions
+from ..data.rna.descriptors import Descriptor, Value, written
+from ..data.rna.paths import RnaPath, rooted
+from ..data.rna.properties import choices, reconciling, redeclared
+from ..data.rna.snapshots import assigned
+from ..errors import HostReason
 from ..nodes import functions
 from ..nodes._addressing import owned
 from ..nodes._content import Loaded
@@ -35,7 +35,7 @@ from ..nodes._desired import Graph, item_key, Members
 from ..nodes._graphs import Expr, mixed, Term
 from ..nodes._trees import emptied, tree_of
 from ..nodes.changes import reconciled
-from ..settings._attachments import Attached, Attachment
+from ..settings.attachments import Attached, Attachment
 from ..ui._layout.members import Member
 from ..ui._layout.rows import OperatorButton, Property
 from ..ui._layout.sections import Section
@@ -239,7 +239,7 @@ def swapped(row: Ownership[bpy.types.World], values: Mapping[RnaPath, Value], sc
             .map(lambda world: displayed(attached, world))
             .default_with(
                 lambda: kept_block(
-                    catch(bpy.data.worlds.new, exception=RuntimeError)(f"{scene.name} {bpy.path.display_name(row.key)}").map_error(partial(Fault.of, Refusal.REFUSED, row.key)), emptied
+                    catch(bpy.data.worlds.new, exception=RuntimeError)(f"{scene.name} {bpy.path.display_name(row.key)}").map_error(partial(Fault.of, HostReason.REFUSED, row.key)), emptied
                 ).bind(lambda world: row.owned(identity, world, of=predecessor, filled=lambda world: displayed(attached, world), scope=scope))
             )
         )

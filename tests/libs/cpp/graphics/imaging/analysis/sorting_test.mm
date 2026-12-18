@@ -118,8 +118,8 @@ TEST_CASE("Row sorting orders each span by seam phase then key, holds gaps, and 
             const auto offset = row * width;
             const auto whole_row = channel != 0;
             const auto lane = static_cast<std::size_t>(whole_row ? (channel < 0 ? -channel : channel) - 1 : 0);
-            const auto group = [&](std::size_t left, std::size_t right) { return whole_row || (keys[left][1] != 0 && keys[right][1] != 0); };
-            const auto ordered = [&](auto segment) {
+            const auto group = [&](std::size_t left, std::size_t right) { return whole_row || (keys[left][1] > 0.0F && keys[right][1] > 0.0F); };
+            const auto ordered = [&](auto segment) -> std::vector<std::size_t> {
                 auto order = segment | std::ranges::to<std::vector>();
                 std::ranges::stable_sort(order, {}, [&](std::size_t pixel) {
                     const auto& key = keys[pixel];

@@ -17,7 +17,7 @@
         </PropertyGroup>
     </Target>
 
-    <Target Name="RenameSqliteNative" AfterTargets="ResolvePackageAssets" BeforeTargets="SelectPlugInNatives;GenerateBuildDependencyFile" DependsOnTargets="ResolveSqliteWindowsLibrary"
+    <Target Name="RenameSqliteNative" AfterTargets="ResolvePackageAssets" BeforeTargets="SelectPlugInRuntimeAssets;GenerateBuildDependencyFile" DependsOnTargets="ResolveSqliteWindowsLibrary"
             Condition="'$(CopyLocalLockFileAssemblies)' == 'true' and @(PackageDependencies->AnyHaveMetadataValue('Identity', 'SQLite'))">
         <ItemGroup>
             <_SqliteRuntimeTarget Include="@(RuntimeTargetsCopyLocalItems)" Condition="'%(NuGetPackageId)' == 'SQLite' and '%(Filename)%(Extension)' == 'e_sqlite3.dll'" Renamed="$(IntermediateOutputPath)sqlite/%(RuntimeIdentifier)/$(_SqliteWindowsLibrary)" />

@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Numerics;
 using Darkroom.Looks;
-using Darkroom.Output;
 using Darkroom.Queue;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
@@ -104,16 +103,16 @@ internal static class EffectRows {
             Key = None,
             Arrangement = new Arrangement.List(),
             Groups = [new Group<DarkroomState>([
-                Tone(LightPoint.Light with { Name = DarkroomWords.Write(culture, "Picture.Light") }, ToneScope.ExposureScale),
-                Tone(LightPoint.Kelvin with { Name = DarkroomWords.Write(culture, "Picture.Warmth") }, KelvinScale),
+                Tone(LightPoint.Light with { Name = DarkroomWords.Write(culture, "Picture.Light") }, ToneScope.ExposureScale, pictured: true),
+                Tone(LightPoint.Kelvin with { Name = DarkroomWords.Write(culture, "Picture.Warmth") }, KelvinScale, pictured: true),
                 Tone(s_contrast with { Name = DarkroomWords.Write(culture, "Picture.Contrast") }, static domain => Measured(domain, Scale.Percent) with {
                     Notation = Scale.Percent.Notation, Step = Scale.Percent.Step,
-                }),
+                }, pictured: true),
                 .. advanced ? Seq<Row<DarkroomState>>(
-                    SecondaryTone(LightPoint.Tint with { Name = DarkroomWords.Write(culture, "Picture.Tint") }),
-                    SecondaryTone(LightPoint.Base<ContrastGrade, float>(Effect.Setting(static (ContrastGrade grade) => grade.Pivot))),
-                    SecondaryTone(LightPoint.Base<ContrastGrade, float>(Effect.Setting(static (ContrastGrade grade) => grade.Vibrance))),
-                    SecondaryTone(LightPoint.Base<ContrastGrade, float>(Effect.Setting(static (ContrastGrade grade) => grade.Saturation)))) : [],
+                    Tone(LightPoint.Tint with { Name = DarkroomWords.Write(culture, "Picture.Tint") }),
+                    Tone(LightPoint.Base<ContrastGrade, float>(Effect.Setting(static (ContrastGrade grade) => grade.Pivot))),
+                    Tone(LightPoint.Base<ContrastGrade, float>(Effect.Setting(static (ContrastGrade grade) => grade.Vibrance))),
+                    Tone(LightPoint.Base<ContrastGrade, float>(Effect.Setting(static (ContrastGrade grade) => grade.Saturation)))) : [],
             ])],
         };
         View tone = new View.Flex(PhysicalAxis.Vertical, [
@@ -161,8 +160,9 @@ internal static class EffectRows {
             bool available = room.Picture.Frame.IsSome && missing.IsEmpty;
             bool comparable = available && !room.Walking;
             bool emphasized = near || effect.Kind.Scale == EffectScale.Fine;
+            Option<string> formation = Formation(effect, culture);
             string note = DarkroomWords.FilmCaption(effect, reach, emphasized, culture);
-            Seq<View> plate = room.Picture.Frame.Filter(_ => available).Map<View>(frame => new EffectPlate(
+            Seq<View> plate = room.Picture.Frame.Filter(_ => available && formation.IsNone).Map<View>(frame => new EffectPlate(
                 new View.Flex(PhysicalAxis.Vertical,
                     new View.Text(DarkroomWords.Write(culture, "Picture.EffectDifference")) { Role = TypeRole.Label },
                     new View.Text(note) { Role = TypeRole.Note }) { Gap = Gap.Inner },
@@ -250,18 +250,12 @@ internal static class EffectRows {
         View History(string label, Option<Icon> icon, Func<RhinoDoc, IO<Unit>> run)
             => Form.Button(Row.Run<DarkroomState>(label, state => run(state.Document)) with { Icon = icon, Name = None, Help = label }, form.State);
 
-        Field<DarkroomState, T> Tone<T>(Property<DarkroomState, T> property, Func<Domain<T>, Scale> scale) where T : notnull, INumber<T>
-            => WithSamples(property with { Domain = state => new Domain<T>.Measured(scale(property.Domain(state))) }, room.Picture.Frame.IsSome) with {
-                Arrangement = new Arrangement.List(),
-                Control = new FieldForm<T>.Drawn(bound => Track(bound, proof: room.Picture.Frame.IsSome, neutral: bound.Default.Map(double.CreateChecked))),
+        Field<DarkroomState, T> Tone<T>(Property<DarkroomState, T> property, Func<Domain<T>, Scale>? scale = null, bool pictured = false) where T : notnull
+            => WithSamples(scale is null ? property : property with { Domain = state => new Domain<T>.Measured(scale(property.Domain(state))) },
+                pictured && room.Picture.Frame.IsSome) with {
+                Arrangement = new Arrangement.List(), Control = new FieldForm<T>.Drawn(bound => Track(bound, proof: pictured && room.Picture.Frame.IsSome)),
             };
     }
-
-    private static Field<DarkroomState, T> SecondaryTone<T>(Property<DarkroomState, T> property) where T : notnull, INumber<T>
-        => new(property) {
-            Arrangement = new Arrangement.List(),
-            Control = new FieldForm<T>.Drawn(static bound => Track(bound, neutral: bound.Default.Map(double.CreateChecked))),
-        };
 
     private static Scale Measured<T>(Domain<T> domain, Scale fallback) where T : notnull
         => domain is Domain<T>.Measured measured ? measured.Scale : fallback;
@@ -343,7 +337,7 @@ internal static class EffectRows {
         Lengths = [(StyleLength.Inset, Gap.Inset), (StyleLength.Radius, new Metric.Points(4f))],
     })]);
 
-    private static Bar<T> Track<T>(Bound<T> bound, bool proof = false, Option<double> neutral = default, Option<View> label = default) where T : notnull {
+    private static Bar<T> Track<T>(Bound<T> bound, bool proof = false, Option<View> label = default) where T : notnull {
         float height = proof ? 26f : 15f;
         float inset = proof ? 0f : 4f / height;
         AxisRange band = AxisRange.Validated(inset, 1f - inset).ThrowIfFail();
@@ -353,7 +347,7 @@ internal static class EffectRows {
         return new Bar<T>(bound) {
             Key = bound.Key,
             Spoken = Accessible.Derived with { LabelledBy = caption.Key || Some(bound.Key.Caption()) },
-            Neutral = neutral,
+            Neutral = bound.Default.Bind(static value => Domain.Number(value)),
             Band = band,
             Thumb = new BoxSizing(DarkroomInterface.Fixed(2f), DarkroomInterface.Fixed(height)),
             Behind = [new View.Mark(new Figure.Region { Second = band }) { Style = new(s_bed) }],
@@ -584,6 +578,7 @@ internal static class EffectRows {
                     new View.Text(effect.Kind.Name) { Role = TypeRole.Label }) {
                     Key = EffectNameKey(effect),
                     Align = UnitPoint.Leading,
+                    Gap = Gap.Inner,
                     Style = new(None) { Opacity = ink },
                     Behavior = Behavior.None with { Part = new Part.Press(_ => ToggleSettings(effect)), Help = new View.Text(disclosure) },
                     Spoken = Accessible.Derived with { Role = AccessRole.Disclosure, Expanded = open, Label = effect.Kind.Name },
@@ -650,12 +645,17 @@ internal static class EffectRows {
     internal sealed record Exploded(DarkroomState Room, Form<DarkroomState> Panel) : View.Component {
         private static readonly StyleRole s_dot = new();
 
-        private static Key Identity(LayerKey layer)
-            => layer switch {
-                LayerKey.Effect effect => DarkroomInterface.KeyOf(effect.Id),
-                LayerKey.Channel channel => DarkroomInterface.KeyOf(channel.Source.Id).Under(new Key.Named(nameof(LayerKey.Channel))),
-                LayerKey.Raw or LayerKey.Beauty or LayerKey.Stage or LayerKey.Matte => DarkroomInterface.Picture,
+        private closed record Layer {
+            internal sealed record Film(Effect Effect) : Layer;
+            internal sealed record Channel(GuideRole Guide) : Layer;
+            internal sealed record Render : Layer;
+
+            internal Key Identity => this switch {
+                Film { Effect.Id: var id } => DarkroomInterface.KeyOf(id),
+                Channel channel => DarkroomInterface.KeyOf(channel.Guide.Channel.Id).Under(new Key.Named(nameof(Channel))),
+                Render => DarkroomInterface.Picture,
             };
+        }
 
         public override View Drawn(Context context) {
             Snapshot<DarkroomState> snapshot = Panel.State;
@@ -663,14 +663,12 @@ internal static class EffectRows {
             string name = Room.LookHeading(culture);
             EffectChain stack = Room.Stack;
             Seq<Effect> effects = Visible(stack).Strict();
-            Seq<(GuideRole Role, RenderChannel Source)> guides = Room.Picture.Frame.Map(frame => {
-                HashSet<RenderChannel> present = toHashSet(frame.Channels);
-                return toSeq(GuideRole.Items).Map(role => (Role: role, Source: (RenderChannel)role.Channel)).Filter(row => present.Contains(row.Source)).Strict();
-            }).IfNone([]);
+            Seq<GuideRole> guides = Room.Picture.Frame.Map(frame => toSeq(GuideRole.Items)
+                .Filter(role => frame.Channels.Contains(role.Channel))).IfNone([]);
             Key key = new Key.Named(nameof(Exploded));
-            Seq<LayerKey> layers = effects.Map<LayerKey>(static effect => new LayerKey.Effect(effect.Id)) + Seq<LayerKey>(new LayerKey.Raw())
-                + guides.Map<LayerKey>(static guide => new LayerKey.Channel(guide.Source));
-            Bound<Seq<LayerKey>> rows = new(key, name, Some(layers), static _ => unitIO) { Format = snapshot.Format };
+            Seq<Layer> layers = [.. effects.Map<Layer>(static effect => new Layer.Film(effect)), new Layer.Render(),
+                .. guides.Map<Layer>(static guide => new Layer.Channel(guide))];
+            Bound<Seq<Layer>> rows = new(key, name, Some(layers), static _ => unitIO) { Format = snapshot.Format };
             PictureCache cache = PictureCache.Of(Room.Document);
             HashSet<Key> hidden = Room.View.Held<PictureTool.Layers>().Map(static tool => tool.Hidden).IfNone([]);
             Option<RenderChannel> channelHeld = Room.View.Held<PictureTool.Layers>().Bind(static tool => tool.Channel);
@@ -678,7 +676,7 @@ internal static class EffectRows {
             bool light = !context.Theme.Dark;
             Fin<EffectChain> baseline = EffectChain.Validated(stack.Effects.Filter(stack.IsBase));
             Option<PicturePreview> sourceProof = baseline.ToOption().Map<PicturePreview>(static grade => new PicturePreview.Chain(grade));
-            View proofs = new CollectionView<LayerKey>(rows, Face, Identity) {
+            View proofs = new CollectionView<Layer>(rows, Face, static layer => layer.Identity) {
                 Key = key,
                 Arrangement = new Arrangement.List { Height = Sizing.Fill },
                 BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Fill),
@@ -686,12 +684,11 @@ internal static class EffectRows {
                 Ordered = false,
                 Removable = false,
                 Pictures = Panel.Pictures,
-                Activated = Some<Func<LayerKey, IO<Unit>>>(layer => layer switch {
-                    LayerKey.Effect effect => Edit(effect.Id),
-                    _ when hidden.Contains(Identity(layer)) => unitIO,
-                    LayerKey.Channel channel => InspectChannel(channel.Source),
-                    LayerKey.Raw => InspectProof(sourceProof),
-                    LayerKey.Beauty or LayerKey.Matte or LayerKey.Stage => unitIO,
+                Activated = Some<Func<Layer, IO<Unit>>>(layer => layer switch {
+                    Layer.Film { Effect.Id: var id } => Edit(id),
+                    Layer.Channel channel when !hidden.Contains(layer.Identity) => InspectChannel(channel.Guide.Channel),
+                    Layer.Render when !hidden.Contains(layer.Identity) => InspectProof(sourceProof),
+                    Layer.Channel or Layer.Render => unitIO,
                 }),
             };
             View title = new View.Flex(PhysicalAxis.Vertical,
@@ -704,38 +701,43 @@ internal static class EffectRows {
                 new View.Flex(PhysicalAxis.Horizontal, title, done) { Align = UnitPoint.Center, Gap = Gap.Inner }.Stretched(PhysicalAxis.Horizontal),
                 proofs) { Gap = Gap.Group }.Grown();
 
-            Item<LayerKey> Face(LayerKey layer) {
-                Key id = Identity(layer);
+            Item<Layer> Face(Layer layer) {
+                Key id = layer.Identity;
                 bool visible = !hidden.Contains(id);
                 bool near = snapshot.Hovered.Exists(hover => hover.Within(id));
-                return (layer is LayerKey.Effect film ? stack.Find(film.Id) : None).Match(
-                    Some: effect => {
-                        Option<PicturePreview> difference = Some<PicturePreview>(new PicturePreview.Layer(effect.Id, LayerProof.Difference));
-                        bool chosen = Room.View.Preview == difference;
-                        bool emphasized = chosen || effect.Kind.Scale == EffectScale.Fine;
-                        Option<string> missing = MissingNote(MissingGuides(Room, effect), culture);
-                        string note = missing.IfNone(() => Formation(effect, culture).Filter(_ => visible && effect.On && !chosen)
-                            .IfNone(() => effect.Kind.Strength.Filter(_ => visible && effect.On && !chosen)
-                            .Map(main => DisplayedStrength(effect, main).Value.Said(effect, snapshot.Format))
-                            .IfNone(() => visible ? DarkroomWords.FilmCaption(effect, Room.Picture.Reaches.Find(effect.Id), emphasized, culture)
-                                : DarkroomWords.Write(culture, "Layers.ProofHidden"))));
-                        return Plate(layer, effect.Kind.Name, Some(note),
-                            missing.IsNone ? Some<ItemPicture>(Film.Pictured(Room, effect, emphasized, light)) : None, visible, effect.On, near,
-                            chosen, Conversions.Present(missing.IsNone && Room.Picture.Frame.IsSome, InspectProof(difference)));
-                    },
-                    None: () => layer is LayerKey.Channel channel
-                        ? Plate(layer, guides.Find(guide => guide.Source == channel.Source).Map(guide => GuideName(guide.Role, culture))
-                            .IfNone(() => layer.Title(stack, culture)), None, Room.Picture.Frame.Map<ItemPicture>(frame =>
-                                new ItemPicture.Live((frame, Room.Picture.Revision, channel), size => RenderPicture.Channel(frame, channel.Source, size))),
-                            visible, true, near, channelHeld == Some(channel.Source), Some(InspectChannel(channel.Source))) with {
+                return layer switch {
+                    Layer.Film { Effect: var effect } => EffectProof(effect),
+                    Layer.Channel { Guide: var guide } => Plate(layer, GuideName(guide, culture), None, Room.Picture.Frame.Map<ItemPicture>(frame =>
+                        new ItemPicture.Live((frame, Room.Picture.Revision, guide), size => RenderPicture.Channel(frame, guide.Channel, size))),
+                        visible, true, near, channelHeld == Some((RenderChannel)guide.Channel), Some(InspectChannel(guide.Channel))) with {
                             Section = DarkroomWords.Write(culture, "Layers.CapturedChannels"),
-                        }
-                        : Plate(layer, layer.Title(stack, culture),
+                        },
+                    Layer.Render => Plate(layer, DarkroomWords.Write(culture, "Files.Layer.Render"),
                         Room.Chosen.Filter(entry => entry.Id == Room.Picture.SourceId).Bind(_ => RenderTiming(Room, culture))
                             || Some(DarkroomWords.Write(culture, "Layers.Base")),
                         Room.Picture.Frame.Map<ItemPicture>(_ => new ItemPicture.Live((Room.Picture.SourceId, Room.Picture.Revision, sourceProof),
                             size => RenderPicture.Frame(cache, Room, baseline, None, size))), visible, true, near,
-                        sourceProof.IsSome && Room.View.Preview == sourceProof, sourceProof.Map(_ => InspectProof(sourceProof))));
+                        sourceProof.IsSome && Room.View.Preview == sourceProof, sourceProof.Map(_ => InspectProof(sourceProof))),
+                };
+
+                Item<Layer> EffectProof(Effect effect) {
+                    Option<string> formation = Formation(effect, culture);
+                    Option<string> missing = MissingNote(MissingGuides(Room, effect), culture);
+                    Option<PicturePreview> proof = Some<PicturePreview>(new PicturePreview.Layer(effect.Id,
+                        formation.IsSome ? LayerProof.Enabled : LayerProof.Difference));
+                    bool chosen = Room.View.Preview == proof;
+                    bool emphasized = chosen || effect.Kind.Scale == EffectScale.Fine;
+                    Option<ItemPicture> image = Room.Picture.Frame.Filter(_ => missing.IsNone).Map<ItemPicture>(frame => formation.IsSome
+                        ? new ItemPicture.Live((frame, Room.Picture.Revision, stack, effect.Id), size =>
+                            RenderPicture.Frame(cache, Room, stack.Applied(new EffectEdit.Replace(effect with { On = true })), None, size))
+                        : Film.Pictured(Room, effect, emphasized, light));
+                    string note = (missing || formation || effect.Kind.Strength.Filter(_ => visible && effect.On && !chosen)
+                            .Map(main => DisplayedStrength(effect, main).Value.Said(effect, snapshot.Format)))
+                        .IfNone(() => visible ? DarkroomWords.FilmCaption(effect, Room.Picture.Reaches.Find(effect.Id), emphasized, culture)
+                            : DarkroomWords.Write(culture, "Layers.ProofHidden"));
+                    return Plate(layer, effect.Kind.Name, Some(note), image, visible, effect.On, near, chosen,
+                        Conversions.Present(image.IsSome, InspectProof(proof)));
+                }
             }
 
             IO<Unit> Edit(Guid effect) => DarkroomState.Write(Room.Document, view => view with {
@@ -750,19 +752,19 @@ internal static class EffectRows {
                 Tool = Some<PictureTool>(tool with { Channel = None }), Preview = view.Preview == proof ? None : proof,
             }).IfNone(view));
 
-            Item<LayerKey> Plate(LayerKey layer, string label, Option<string> note, Option<ItemPicture> picture, bool shown, bool enabled, bool near,
+            Item<Layer> Plate(Layer layer, string label, Option<string> note, Option<ItemPicture> picture, bool shown, bool enabled, bool near,
                 bool selected, Option<IO<Unit>> inspection) {
-                Key id = Identity(layer);
+                Key id = layer.Identity;
                 string show = DarkroomWords.Write(culture, shown ? "Layers.Hide" : "Layers.Show", ("layer", label));
                 string inspect = DarkroomWords.Write(culture, selected ? "Layers.LeaveInspection" : "Layers.Inspect", ("layer", label));
                 Bound<bool> visibility = new(new Key.Named(nameof(PictureTool.Layers.Hidden)).Under(id), show, Some(shown),
                     edit => IO.lift(edit.Change(shown)).Bind(display => DarkroomState.Write(Room.Document, view =>
                         view.Held<PictureTool.Layers>().Map(tool => view with { Tool = Some<PictureTool>(tool with {
                             Hidden = display ? tool.Hidden.Remove(id) : tool.Hidden.Add(id),
-                            Channel = tool.Channel.Filter(channel => display || layer is not LayerKey.Channel hiddenChannel || hiddenChannel.Source != channel),
+                            Channel = tool.Channel.Filter(channel => display || layer is not Layer.Channel hiddenChannel || hiddenChannel.Guide.Channel != channel),
                         }), Preview = view.Preview.Filter(current => display || ((layer, current) switch {
-                            (LayerKey.Raw, PicturePreview.Chain) => false,
-                            (LayerKey.Effect effect, PicturePreview.Layer held) => effect.Id != held.Id,
+                            (Layer.Render, PicturePreview.Chain) => false,
+                            (Layer.Film { Effect.Id: var effect }, PicturePreview.Layer held) => effect != held.Id,
                             _ => true,
                         })) }).IfNone(view)))) { Settable = picture.IsSome };
                 return new(label) {
@@ -775,10 +777,10 @@ internal static class EffectRows {
                 };
             }
 
-            Option<View> Open(LayerKey layer, string label)
+            Option<View> Open(Layer layer, string label)
                 => layer switch {
-                    LayerKey.Effect effect => Some(Button(DarkroomWords.Write(culture, "Layers.Edit", ("layer", label)), "Grading", Edit(effect.Id))),
-                    LayerKey.Channel or LayerKey.Raw or LayerKey.Beauty or LayerKey.Matte or LayerKey.Stage => None,
+                    Layer.Film { Effect.Id: var id } => Some(Button(DarkroomWords.Write(culture, "Layers.Edit", ("layer", label)), "Grading", Edit(id))),
+                    Layer.Channel or Layer.Render => None,
                 };
 
             View Button(string label, string icon, IO<Unit> run)
@@ -816,7 +818,9 @@ internal static class EffectRows {
 
     private static View Comparison(DarkroomState room, Effect effect, CultureInfo culture) {
         Seq<View> choices = Seq((Mode: LayerProof.Enabled, Message: "Picture.With"), (Mode: LayerProof.Bypassed, Message: "Picture.Without"),
-            (Mode: LayerProof.Difference, Message: "Picture.Difference")).Map<View>(row => ProofControl(room, effect, row.Mode, DarkroomWords.Write(culture, row.Message))).Strict();
+            (Mode: LayerProof.Difference, Message: "Picture.Difference"))
+            .Filter(row => row.Mode != LayerProof.Difference || effect is not Effect<ImageFormation>)
+            .Map<View>(row => ProofControl(room, effect, row.Mode, DarkroomWords.Write(culture, row.Message))).Strict();
         return new View.Fitted(new View.Flex(PhysicalAxis.Horizontal, choices) { Gap = Gap.Inset },
             new View.Flex(PhysicalAxis.Vertical, choices) { Gap = Gap.Inner });
     }

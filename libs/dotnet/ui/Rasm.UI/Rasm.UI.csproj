@@ -94,6 +94,6 @@
     </ItemGroup>
 
     <ItemGroup Label="Messages">
-        <EmbeddedResource Include="messages/*.json" LogicalName="messages/%(Filename)%(Extension)" />
+        <EmbeddedResource Include="messages/*.json" LogicalName="messages/%(Filename)%(Extension)" WithCulture="false" />
     </ItemGroup>
 </Project>

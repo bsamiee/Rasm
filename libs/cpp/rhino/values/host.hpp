@@ -71,37 +71,26 @@ private:
 
 inline constexpr unsigned int text_unrecoverable_errors = 1U | 2U;
 
-inline auto text_error_policy() noexcept -> const ON_UnicodeErrorParameters& { return ON_UnicodeErrorParameters::MaskErrors; }
-
 inline auto view_of(const ON_wString& text [[clang::lifetimebound]]) -> std::wstring_view { return std::wstring_view{text.Array(), text.UnsignedLength()}; }
-
-template <typename Unit>
-auto safe_text_chunk(std::span<const Unit> remaining, std::size_t limit) noexcept -> std::size_t {
-    const auto cap = std::max<std::size_t>(limit, 1UZ);
-    const auto bound = std::min(remaining.size(), cap);
-    return sizeof(Unit) == sizeof(ON__UINT16) && bound > 1U && bound == cap && remaining.size() > cap
-           && ON_IsValidUTF16SurrogatePair(static_cast<unsigned int>(std::bit_cast<std::make_unsigned_t<Unit>>(remaining[bound - 1U])),
-               static_cast<unsigned int>(std::bit_cast<std::make_unsigned_t<Unit>>(remaining[bound])))
-        ? bound - 1U
-        : bound;
-}
-
-template <typename Unit, typename State, std::invocable<State, std::span<const Unit>> Step>
-auto fold_text_chunks(std::span<const Unit> input, std::size_t limit, State seed, Step step) -> std::expected<State, Rhino_error> {
-    std::expected<State, Rhino_error> outcome{std::move(seed)};
-    for (auto remaining = input; outcome && !remaining.empty();) {
-        const auto length = safe_text_chunk(remaining, limit);
-        outcome = std::invoke(step, std::move(*outcome), remaining.first(length));
-        remaining = remaining.subspan(length);
-    }
-    return outcome;
-}
 
 template <auto Convert, typename To, typename From, typename Allocate>
 auto transcode_text(std::span<const From> input, std::size_t max_output, Allocate allocate) {
-    constexpr std::size_t expansion = std::max<std::size_t>(1UZ, sizeof(From) / sizeof(To));
-    constexpr std::size_t chunk_limit = static_cast<std::size_t>(std::numeric_limits<int>::max()) / expansion;
-    const auto& [_, mask, replacement] = text_error_policy();
+    constexpr std::size_t expansion = std::max(sizeof(From), sizeof(To)) / sizeof(To);
+    constexpr std::size_t stride = static_cast<std::size_t>(std::numeric_limits<int>::max()) / expansion - 1UZ;
+    const auto boundary = [input](std::size_t index) {
+        const auto at = std::min(input.size(), index * stride);
+        return at > 0UZ && at < input.size() && ON_IsValidUTF16SurrogatePair(input[at - 1UZ], input[at]) ? at - 1UZ : at;
+    };
+    const auto chunks = std::views::indices(input.size() / stride + (input.size() % stride != 0UZ)) | std::views::transform([input, boundary](std::size_t index) {
+        const auto start = boundary(index);
+        return input.subspan(start, boundary(index + 1UZ) - start);
+    });
+    const auto fold = [&chunks](auto step) {
+        return std::ranges::fold_left(chunks, std::expected<std::size_t, Rhino_error>{0UZ}, [&step](auto count, auto chunk) {
+            return count.and_then([&](std::size_t offset) { return std::invoke(step, offset, chunk); });
+        });
+    };
+    const auto& [_, mask, replacement] = ON_UnicodeErrorParameters::MaskErrors;
     const auto convert_chunk = [mask, replacement](std::span<const From> chunk, std::span<To> target) -> std::expected<std::size_t, Rhino_error> {
         const auto capacity = static_cast<int>(std::min<std::size_t>(target.size(), static_cast<std::size_t>(std::numeric_limits<int>::max())));
         unsigned int status{};
@@ -117,9 +106,9 @@ auto transcode_text(std::span<const From> input, std::size_t max_output, Allocat
             return filled(std::size_t{}, Rhino_error::out_of_range, [total, needed, max_output](std::size_t& sum) { return !ckd_add(&sum, total, needed) && sum <= max_output; });
         });
     };
-    return fold_text_chunks(input, chunk_limit, 0UZ, measure).and_then([&](std::size_t total) {
+    return fold(measure).and_then([&](std::size_t total) {
         return std::invoke(allocate, total, [&](std::span<To> buffer) {
-            return fold_text_chunks(input, chunk_limit, 0UZ, [&](std::size_t written, std::span<const From> chunk) {
+            return fold([&](std::size_t written, std::span<const From> chunk) {
                 return convert_chunk(chunk, buffer.subspan(written)).transform([written](std::size_t produced) { return written + produced; });
             }).and_then([total](std::size_t written) { return require(written == total, Rhino_error::failed); });
         });
@@ -133,8 +122,9 @@ public:
     auto try_units(std::wstring_view text) [[clang::lifetimebound]] -> std::expected<std::span<const std::uint16_t>, Rhino_error> {
         static_assert(std::same_as<ON__UINT16, std::uint16_t>);
         constexpr std::size_t max_units = static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max()) / sizeof(ON__UINT16);
-        return transcode_text<&ON_ConvertWideCharToUTF16, ON__UINT16>(
-            std::span{text}, max_units, [this](std::size_t total, auto write) -> std::expected<std::span<const std::uint16_t>, Rhino_error> {
+        const auto points = text | std::views::transform([](wchar_t unit) static { return std::bit_cast<ON__UINT32>(unit); }) | std::ranges::to<std::vector>();
+        return transcode_text<&ON_ConvertUTF32ToUTF16, ON__UINT16>(
+            std::span{points}, max_units, [this](std::size_t total, auto write) -> std::expected<std::span<const std::uint16_t>, Rhino_error> {
                 const auto fill = [&] {
                     const auto buffer = std::views::counted(std::pmr::polymorphic_allocator<>{&units_}.allocate_object<ON__UINT16>(total), static_cast<std::ptrdiff_t>(total));
                     return std::invoke(write, buffer).transform([buffer] -> std::span<const std::uint16_t> { return buffer; });

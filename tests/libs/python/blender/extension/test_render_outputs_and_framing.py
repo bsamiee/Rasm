@@ -11,7 +11,8 @@ import PyOpenColorIO
 import pytest
 
 from rasm.blender import render
-from rasm.blender.data import Identity, Refusal
+from rasm.blender.data import Identity
+from rasm.blender.errors import HostReason
 from rasm.blender_host.plugin import Registered
 from rasm.imaging.files.buffers import Depth
 from rasm.imaging.files.images import ImageFile, Storage
@@ -137,7 +138,7 @@ def test_output_path_composition_versioning_and_node_paths(registered: Registere
     assert "Depth" in depth
     assert "Normal" in normal
 
-    refused(render.OutputPath.of(outputs, scene, (render_output_dir.as_posix(), render_output_dir), NOTHING, day), Refusal.REQUIRED)
+    refused(render.OutputPath.of(outputs, scene, (render_output_dir.as_posix(), render_output_dir), NOTHING, day), HostReason.REQUIRED)
 
 
 @pytest.mark.parametrize(

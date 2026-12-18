@@ -31,13 +31,13 @@ from rasm.imaging.geometry.lenses import Optics
 from rasm.records import accumulated, committed, Fault, Outcome, paired, Reason
 from rasm.rendering.outputs import Output
 
-from ...data._ids.store import Handle
-from ...data._lifecycle.identity import Identity
-from ...data._lifecycle.registration import Acquisitions, Declaration, DISPATCHERS, Handler, Resource
-from ...data._lifecycle.reports import Refusal
-from ...data._rna.descriptors import assign, Descriptor
-from ...data._rna.paths import root_in
-from ...data._rna.snapshots import Snapshot
+from ...data.ids.ids import Handle
+from ...data.lifecycle.identity import Identity
+from ...data.lifecycle.registration import Acquisitions, Declaration, DISPATCHERS, Resource, SceneHandler
+from ...data.rna.descriptors import assign, Descriptor
+from ...data.rna.paths import root_in
+from ...data.rna.snapshots import Snapshot
+from ...errors import HostReason
 from ...scene.cameras import render_views
 from .._color.spaces import flow, viewed
 from .formats import EXR, OutputFormat, storage_depth
@@ -207,8 +207,8 @@ class _Job(msgspec.Struct, frozen=True, kw_only=True):
                 selection.callback(setattr, image.render_slots, "active", prior)
                 return (
                     assign(image.render_slots, "active", slot)
-                    .map_error(partial(Fault.of, Refusal.REFUSED, image.render_slots))
-                    .bind(lambda _: committed(path, lambda stage: catch(image.save_render, exception=RuntimeError)(str(stage), scene=scene).map_error(partial(Fault.of, Refusal.REFUSED, image))))
+                    .map_error(partial(Fault.of, HostReason.REFUSED, image.render_slots))
+                    .bind(lambda _: committed(path, lambda stage: catch(image.save_render, exception=RuntimeError)(str(stage), scene=scene).map_error(partial(Fault.of, HostReason.REFUSED, image))))
                     .map(lambda _: path)
                 )
 
@@ -353,7 +353,7 @@ class Finishing(msgspec.Struct, frozen=True, kw_only=True):
             service.finishers.append(self)
             scope.callback(service.finishers.remove, self)
             yield (
-                Handler(
+                SceneHandler(
                     handlers=bpy.app.handlers.render_post,
                     body=lambda scene: (
                         self.files(scene, scene.frame_current, identity, Some(job.animation)).bind(lambda files: self.windowed(scene, files, identity))
@@ -499,7 +499,7 @@ def _origins(identity: Identity) -> Generator[_RenderOrigins]:
                 pass
             case _:
                 return Ok(None)
-        files = job.files.to_result_with(lambda: Fault.of(Refusal.REQUIRED, f"owned native write receipt for {scene!r}")).bind(lambda provider: provider(scene))
+        files = job.files.to_result_with(lambda: Fault.of(HostReason.REQUIRED, f"owned native write receipt for {scene!r}")).bind(lambda provider: provider(scene))
         finished = files.bind(lambda receipts: service.finished(scene, receipts, identity))
         service.pending[scene.session_uid] = msgspec.structs.replace(job, written=Some((files, finished)))
         return finished
@@ -549,7 +549,7 @@ def _origins(identity: Identity) -> Generator[_RenderOrigins]:
 
     with ExitStack() as lifetime:
         lifetime.callback(service.renewed)
-        deferred = lifetime.enter_context(identity.reports.deferred(consumed))
+        deferred = lifetime.enter_context(identity.scheduler.deferred(consumed))
         hooks = (
             (bpy.app.handlers.render_init, opened),
             (bpy.app.handlers.render_post, captured),
@@ -561,7 +561,7 @@ def _origins(identity: Identity) -> Generator[_RenderOrigins]:
         def acquire(hook: AbstractContextManager[Outcome[None]]) -> None:
             lifetime.enter_context(hook)
 
-        seq.iter(acquire)(Handler(handlers=handlers, body=body).held(identity) for handlers, body in hooks)
+        seq.iter(acquire)(SceneHandler(handlers=handlers, body=body).held(identity) for handlers, body in hooks)
         yield service
 
 
@@ -586,7 +586,7 @@ def animation_files(scene: bpy.types.Scene) -> Outcome[tuple[Written, ...]]:
     return accumulated(
         catch(render.frame_path, exception=RuntimeError)(frame=scene.frame_current, view=view.default_value(""))
         .map(lambda path: (Path(path), view))
-        .map_error(partial(Fault.of, Refusal.REFUSED, render))
+        .map_error(partial(Fault.of, HostReason.REFUSED, render))
         for view in views
     ).map(lambda paths: Written.scene(scene, paths))
 
@@ -652,7 +652,7 @@ def _combined_part(file: Multilayer, config: PyOpenColorIO.Config, selection: Ca
             case (found,):
                 return file.image(found, ("R", "G", "B", "A"), config)
             case (first, *rest):
-                return Error(Fault.of(Refusal.REQUIRED, f"camera view for {owner}.{COMBINED} in {file.path}", tuple(views[found.part] for found in (first, *rest))))
+                return Error(Fault.of(HostReason.REQUIRED, f"camera view for {owner}.{COMBINED} in {file.path}", tuple(views[found.part] for found in (first, *rest))))
             case _:
                 return Error(Fault.of(Reason.ABSENT, file.path, member=f"{owner}.{COMBINED}" + view.map(lambda name: f" ({name})").default_value("")))
 

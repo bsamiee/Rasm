@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Numerics;
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Helpers;
@@ -39,10 +40,16 @@ public closed record DisplayMapping {
         PixelExtent extent = frame.Extent.Fitted(bound);
         return this switch {
             Color image => IO.pure(Picture(image, frame, extent)),
-            _ => from display in PixelFrame.Filled(extent, s_signal, into => IO.lift(() =>
-                 ParallelHelper.For2D(..extent.Height, ..extent.Width, new Raster(frame, extent, Signal(frame), into))))
-                 select PixelPass.Of(display),
+            Distance distance => Rasterized(DistanceSignal(distance, frame)),
+            Normal => Rasterized(static sample => NormalSignal(sample.AsVector3())),
+            Coordinates coordinates => Rasterized(PositionSignal(coordinates, frame)),
+            Scalar scalar => Rasterized(ScalarSignal(scalar, frame)),
+            Identifiers => Rasterized(static sample => Identity(sample.X)),
         };
+
+        IO<PixelPass> Rasterized(Func<Vector4, Vector4> map)
+            => PixelFrame.Filled(extent, s_signal, canvas => IO.lift(() =>
+                ParallelHelper.For2D(..extent.Height, ..extent.Width, new Raster(frame, extent, map, canvas)))).Map(PixelPass.Of);
     }
 
     private static PixelPass Picture(Color image, PixelFrame frame, PixelExtent extent) {
@@ -57,15 +64,6 @@ public closed record DisplayMapping {
 
     private static PixelPass Extent(PixelPass pass, PixelExtent source, PixelExtent target)
         => source == target ? pass : new PixelPass.Filtered(pass, new ImageFilter.Scale(target, Sampling.Lanczos));
-
-    private Func<Vector4, Vector4> Signal(PixelFrame frame) => this switch {
-        Color => throw new InvalidOperationException(),
-        Distance distance => DistanceSignal(distance, frame),
-        Normal => static sample => NormalSignal(sample.AsVector3()),
-        Coordinates coordinates => PositionSignal(coordinates, frame),
-        Scalar scalar => ScalarSignal(scalar, frame),
-        Identifiers => static sample => Identity(sample.X),
-    };
 
     private static Vector4 NormalSignal(Vector3 normal)
         => Finite(normal) && normal != Vector3.Zero

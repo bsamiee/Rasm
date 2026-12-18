@@ -1,15 +1,17 @@
 using System.Buffers;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Formats.Cbor;
 using System.Globalization;
+using System.IO.Hashing;
 using System.IO.Pipelines;
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
+using CommunityToolkit.HighPerformance;
 using Nerdbank.MessagePack;
 using NodaTime;
 using NodaTime.Serialization.SystemTextJson;
@@ -46,73 +48,96 @@ public sealed partial class CodecKind {
     public static readonly CodecKind Cbor = new("cbor");
 }
 
-public sealed record EncodedBytes(CodecKind Kind, ReadOnlyMemory<byte> Bytes);
+public sealed record EncodedBytes(CodecKind Kind, ReadOnlyMemory<byte> Bytes) {
+    public bool Equals([NotNullWhen(true)] EncodedBytes? other) => other is not null && Kind == other.Kind && Bytes.Span.SequenceEqual(other.Bytes.Span);
+
+    public override int GetHashCode() => HashCode.Combine(Kind, XxHash3.HashToUInt64(Bytes.Span));
+}
 
 public closed record StoreCodec<T> {
-    public sealed record Json(JsonTypeInfo<T> Info) : StoreCodec<T>;
+    public sealed record Json(JsonTypeInfo<T> Info) : StoreCodec<T> {
+        internal LanguageExt.Unit WriteTo(T value, IBufferWriter<byte> writer) {
+            using Stream stream = writer.AsStream();
+            JsonSerializer.Serialize(stream, value, Info);
+            return unit;
+        }
+
+        internal Fin<T> Decoded(ReadOnlySequence<byte> data) => Required(data.IsSingleSegment ? JsonSerializer.Deserialize(data.FirstSpan, Info) : Streamed(data));
+
+        internal async ValueTask<Fin<T>> ReadAsync(PipeReader reader, CancellationToken token)
+            => Required(await JsonSerializer.DeserializeAsync(reader, Info, token).ConfigureAwait(false));
+
+        private T? Streamed(ReadOnlySequence<byte> data) {
+            using Stream stream = data.AsStream();
+            return JsonSerializer.Deserialize(stream, Info);
+        }
+    }
 
     public sealed record MsgPack(Option<MessagePackSerializer> Serializer = default, Option<ITypeShapeProvider> Shapes = default) : StoreCodec<T> {
         private static readonly Lazy<ITypeShape<T>> s_shape = new(static () => TypeShapeResolver.ResolveDynamic<T>() ?? StoreCodec.Shapes.GetTypeShapeOrThrow<T>());
 
         private ITypeShape<T> Shape => Shapes.Match(Some: static provider => provider.GetTypeShapeOrThrow<T>(), None: static () => s_shape.Value);
 
-        private MessagePackSerializer Resolved(ITypeShape<T> shape) => Serializer.IfNone(() => StoreCodec.MessagePack(shape));
+        private MessagePackSerializer Resolved => Serializer.IfNone(static () => StoreCodec.MessagePack());
 
-        internal byte[] Encoded(T value) {
-            ITypeShape<T> shape = Shape;
-            return Resolved(shape).Serialize(in value, shape, CancellationToken.None);
-        }
+        internal byte[] Encoded(T value) => Resolved.Serialize(in value, Shape, Resolved.StartingContext.CancellationToken);
 
         internal LanguageExt.Unit WriteTo(T value, IBufferWriter<byte> writer) {
-            ITypeShape<T> shape = Shape;
-            Resolved(shape).Serialize(writer, in value, shape, CancellationToken.None);
+            Resolved.Serialize(writer, in value, Shape, Resolved.StartingContext.CancellationToken);
             return unit;
         }
 
-        internal IO<LanguageExt.Unit> WritePipe(T value, PipeWriter writer)
-            => IO.liftVAsync(async env => {
-                ITypeShape<T> shape = Shape;
-                await Resolved(shape).SerializeAsync(writer, value, shape, env.Token).ConfigureAwait(false);
-                _ = await writer.FlushAsync(env.Token).ConfigureAwait(false);
-                return unit;
-            });
+        internal ValueTask WriteAsync(T value, PipeWriter writer, CancellationToken token) => Resolved.SerializeAsync(writer, value, Shape, token);
 
         internal Fin<T> Decoded(in ReadOnlySequence<byte> data) {
             MessagePackReader reader = new(in data);
-            ITypeShape<T> shape = Shape;
-            T? value = Resolved(shape).Deserialize(ref reader, shape, CancellationToken.None);
-            return reader.End
-                ? Required(value)
-                : Fault.Of(DataReason.Unreadable, (Codec: Kind, Value: typeof(T), Trailing: data.Length - reader.Consumed));
+            T? value = Resolved.Deserialize(ref reader, Shape, Resolved.StartingContext);
+            return reader.End ? Required(value) : Trailing(data.Length - reader.Consumed);
         }
 
-        internal IO<T?> ReadPipe(PipeReader reader)
-            => IO.liftVAsync(env => {
-                ITypeShape<T> shape = Shape;
-                return Resolved(shape).DeserializeAsync(reader, shape, env.Token);
-            });
+        internal async ValueTask<Fin<T>> ReadAsync(PipeReader reader, CancellationToken token) {
+            T? value = await Resolved.DeserializeAsync(reader, Shape, token).ConfigureAwait(false);
+            ReadResult rest = await reader.ReadAtLeastAsync(1, token).ConfigureAwait(false);
+            long trailing = rest.Buffer.Length;
+            reader.AdvanceTo(rest.Buffer.Start);
+            return (rest.IsCanceled, rest.IsCompleted, trailing) switch {
+                (true, _, _) => Errors.Cancelled,
+                (false, true, 0) => Required(value),
+                _ => Trailing(trailing),
+            };
+        }
     }
 
-    public sealed record Cbor(Func<CborWriter, T, LanguageExt.Unit> WriteItem, Func<CborReader, Fin<T>> ReadItem) : StoreCodec<T> {
-        internal byte[] Encoded(T value) {
-            CborWriter writer = new(CborConformanceMode.Canonical);
-            _ = Write(writer, value);
-            return writer.Encode();
-        }
+    public sealed record Cbor(
+        Func<CborWriter, T, LanguageExt.Unit> WriteItem,
+        Func<CborReader, Fin<T>> ReadItem,
+        CborConformanceMode Conformance = CborConformanceMode.Canonical) : StoreCodec<T> {
+        internal byte[] Encoded(T value) => Written(value).Encode();
 
         internal LanguageExt.Unit WriteTo(T value, IBufferWriter<byte> writer) {
-            CborWriter cbor = new(CborConformanceMode.Canonical);
-            _ = WriteItem(cbor, value);
-            int written = cbor.Encode(writer.GetSpan(cbor.BytesWritten));
-            writer.Advance(written);
+            CborWriter cbor = Written(value);
+            writer.Advance(cbor.Encode(writer.GetSpan(cbor.BytesWritten)));
             return unit;
         }
 
         internal Fin<T> Decoded(ReadOnlyMemory<byte> data) {
-            CborReader reader = new(data, CborConformanceMode.Canonical);
-            return ReadItem(reader).Bind(value => reader.BytesRemaining is 0 && reader.CurrentDepth is 0
+            CborReader reader = new(data, Conformance);
+            return ReadItem(reader).Bind(value => reader is { BytesRemaining: 0, CurrentDepth: 0 }
                 ? Required(value)
                 : Fault.Of(DataReason.Unreadable, (Codec: Kind, Value: typeof(T), Trailing: reader.BytesRemaining, Depth: reader.CurrentDepth)));
+        }
+
+        internal async ValueTask<Fin<T>> ReadAsync(PipeReader reader, CancellationToken token) {
+            MemoryStream owned = new();
+            await using ConfiguredAsyncDisposable disposal = owned.ConfigureAwait(false);
+            await reader.CopyToAsync(owned, token).ConfigureAwait(false);
+            return Decoded(owned.GetBuffer().AsMemory(0, (int)owned.Length));
+        }
+
+        private CborWriter Written(T value) {
+            CborWriter writer = new(Conformance, convertIndefiniteLengthEncodings: true);
+            _ = WriteItem(writer, value);
+            return writer;
         }
     }
 
@@ -126,107 +151,74 @@ public closed record StoreCodec<T> {
         };
 
     public Fin<EncodedBytes> Encode(T value)
-        => value is null
-            ? Fault.Of(DataReason.Invalid, (Codec: Kind, Value: typeof(T)))
-            : Try.lift(EncodedBytes () => new(Kind, this switch {
-                Json { Info: var info } => JsonSerializer.SerializeToUtf8Bytes(value, info),
-                MsgPack pack => pack.Encoded(value),
-                Cbor cbor => cbor.Encoded(value),
-            }))
-                .Run()
-                .MapFail(error => Fault.Of(DataReason.Invalid, (Codec: Kind, Value: typeof(T)), inner: error));
+        => Guarded(DataReason.Invalid, () => Present(value).Map(held => new EncodedBytes(Kind, this switch {
+            Json { Info: var info } => JsonSerializer.SerializeToUtf8Bytes(held, info),
+            MsgPack pack => pack.Encoded(held),
+            Cbor cbor => cbor.Encoded(held),
+        })));
 
-    public Fin<LanguageExt.Unit> Encode(T value, IBufferWriter<byte> writer) {
-        return value is null
-            ? Fault.Of(DataReason.Invalid, (Codec: Kind, Value: typeof(T)))
-            : Try.lift(() => this switch {
-                Json { Info: var info } => WriteJson(info),
-                MsgPack pack => pack.WriteTo(value, writer),
-                Cbor cbor => cbor.WriteTo(value, writer),
-            })
-                .Run()
-                .MapFail(error => Fault.Of(DataReason.Invalid, (Codec: Kind, Value: typeof(T)), inner: error));
-
-        LanguageExt.Unit WriteJson(JsonTypeInfo<T> info) {
-            using Utf8JsonWriter json = new(writer);
-            JsonSerializer.Serialize(json, value, info);
-            json.Flush();
-            return unit;
-        }
-    }
+    public Fin<LanguageExt.Unit> Encode(T value, IBufferWriter<byte> writer)
+        => Guarded(DataReason.Invalid, () => Present(value).Map(held => this switch {
+            Json json => json.WriteTo(held, writer),
+            MsgPack pack => pack.WriteTo(held, writer),
+            Cbor cbor => cbor.WriteTo(held, writer),
+        }));
 
     public IO<LanguageExt.Unit> Write(T value, PipeWriter writer)
-        => value is null
-            ? IO.fail<LanguageExt.Unit>(Fault.Of(DataReason.Invalid, (Codec: Kind, Value: typeof(T))))
-            : this switch {
-                MsgPack pack => pack.WritePipe(value, writer)
-                    .MapFail(error => DataReason.IsCancelled(error) || error.HasException<IOException>()
-                        ? error
-                        : Fault.Of(DataReason.Invalid, (Codec: Kind, Value: typeof(T)), inner: error)),
-                Json or Cbor => IO.lift(Encode(value, writer))
-                    .Bind(_ => IO.liftVAsync(async env => {
-                        _ = await writer.FlushAsync(env.Token).ConfigureAwait(false);
-                        return unit;
-                    })),
-            };
+        => IO.lift(Present(value))
+            .Bind(held => this switch {
+                Json { Info: var info } => IO.liftAsync(env => JsonSerializer.SerializeAsync(writer, held, info, env.Token).ToUnit()),
+                MsgPack pack => IO.liftVAsync(env => pack.WriteAsync(held, writer, env.Token).ToUnit()).Bind(_ => Flushed(writer)),
+                Cbor cbor => IO.lift(() => cbor.WriteTo(held, writer)).Bind(_ => Flushed(writer)),
+            })
+            .MapFail(error => Classified(DataReason.Invalid, error));
 
-    public Fin<T> Decode(EncodedBytes bytes) => Decode(bytes.Kind, new ReadOnlySequence<byte>(bytes.Bytes));
+    private static IO<LanguageExt.Unit> Flushed(PipeWriter writer)
+        => IO.liftVAsync(env => writer.FlushAsync(env.Token)).Bind(static result => result.IsCanceled ? IO.fail<LanguageExt.Unit>(Errors.Cancelled) : IO.pure(unit));
 
-    public Fin<T> Decode(CodecKind kind, in ReadOnlySequence<byte> bytes) {
-        ReadOnlySequence<byte> data = bytes;
-        return Fault.Unless(kind == Kind, DataReason.Unreadable, (Codec: Kind, Bytes: kind))
-            .Bind(_ => Try.lift(Fin<T> () => this switch {
-                Json { Info: var info } => ReadJson(in data, info),
-                MsgPack pack => pack.Decoded(in data),
-                Cbor cbor => cbor.Decoded(data.IsSingleSegment ? data.First : data.ToArray()),
-            }).Run())
-            .MapFail(error => error.IsExceptional ? Fault.Of(DataReason.Unreadable, (Codec: Kind, Value: typeof(T)), inner: error) : error);
+    public Fin<T> Decode(EncodedBytes bytes) => Decoding(bytes.Kind, new ReadOnlySequence<byte>(bytes.Bytes), static data => data.First);
 
-        Fin<T> ReadJson(in ReadOnlySequence<byte> sequence, JsonTypeInfo<T> info) {
-            if (sequence.IsSingleSegment)
-                return Required(JsonSerializer.Deserialize(sequence.FirstSpan, info));
-
-            Utf8JsonReader reader = new(sequence);
-            T? value = JsonSerializer.Deserialize(ref reader, info);
-            return !reader.Read()
-                ? Required(value)
-                : Fault.Of(DataReason.Unreadable, (Codec: Kind, Value: typeof(T), Trailing: sequence.Length - reader.BytesConsumed));
-        }
-    }
+    public Fin<T> Decode(CodecKind kind, in ReadOnlySequence<byte> bytes) => Decoding(kind, bytes, static data => data.ToArray());
 
     public IO<T> Read(CodecKind kind, PipeReader reader)
-        => IO.lift(Fault.Unless(kind == Kind, DataReason.Unreadable, (Codec: Kind, Bytes: kind)))
-            .Bind(_ => this switch {
-                Json { Info: var info } => IO.liftVAsync(async env =>
-                        await JsonSerializer.DeserializeAsync(reader.AsStream(leaveOpen: true), info, env.Token).ConfigureAwait(false))
-                    .Bind(value => IO.lift(Required(value))),
-                MsgPack pack => pack.ReadPipe(reader).Bind(value => IO.lift(Required(value))),
-                Cbor => IO.liftVAsync(async env => {
-                    while (true) {
-                        ReadResult result = await reader.ReadAsync(env.Token).ConfigureAwait(false);
-                        if (result.IsCompleted) {
-                            Fin<T> decoded = Decode(kind, result.Buffer);
-                            reader.AdvanceTo(result.Buffer.End);
-                            return decoded.ThrowIfFail();
-                        }
+        => IO.lift(Accepted(kind))
+            .Bind(_ => IO.liftVAsync(env => this switch {
+                Json json => json.ReadAsync(reader, env.Token),
+                MsgPack pack => pack.ReadAsync(reader, env.Token),
+                Cbor cbor => cbor.ReadAsync(reader, env.Token),
+            }))
+            .Bind(static decoded => IO.lift(decoded))
+            .MapFail(error => Classified(DataReason.Unreadable, error));
 
-                        reader.AdvanceTo(result.Buffer.Start, result.Buffer.End);
-                    }
-                }),
-            })
-            .MapFail(error => error is Fault<DataReason>
-                || DataReason.IsCancelled(error)
-                || (error.HasException<IOException>() && !error.HasException<EndOfStreamException>())
-                ? error
-                : Fault.Of(DataReason.Unreadable, (Codec: Kind, Value: typeof(T)), inner: error));
+    internal Fin<T> Required(T? value) => value is null ? Fault.Of(DataReason.Unreadable, (Codec: Kind, Value: typeof(T))) : value;
 
-    internal Fin<T> Required(T? value) => Optional(value).ToFin(Fault.Of(DataReason.Unreadable, (Codec: Kind, Value: typeof(T))));
+    internal Fault<DataReason> Trailing(long count) => Fault.Of(DataReason.Unreadable, (Codec: Kind, Value: typeof(T), Trailing: count));
+
+    private Fin<T> Decoding(CodecKind kind, ReadOnlySequence<byte> data, Func<ReadOnlySequence<byte>, ReadOnlyMemory<byte>> owned)
+        => Accepted(kind).Bind(_ => Guarded(DataReason.Unreadable, () => this switch {
+            Json json => json.Decoded(data),
+            MsgPack pack => pack.Decoded(in data),
+            Cbor cbor => cbor.Decoded(owned(data)),
+        }));
+
+    private Fin<LanguageExt.Unit> Accepted(CodecKind kind) => Fault.Unless(kind == Kind, DataReason.Unreadable, (Codec: Kind, Bytes: kind));
+
+    private Fin<T> Present(T value) => value is null ? Fault.Of(DataReason.Invalid, (Codec: Kind, Value: typeof(T))) : value;
+
+    private Fin<TResult> Guarded<TResult>(DataReason reason, Func<Fin<TResult>> body) => Try.lift(body).Run().MapFail(error => Classified(reason, error));
+
+    private Error Classified(DataReason reason, Error error)
+        => DataReason.Any(error, static _ => true)
+            || DataReason.IsCancelled(error)
+            || (error.HasException<IOException>() && !error.HasException<EndOfStreamException>())
+            ? error
+            : Fault.Of(reason, (Codec: Kind, Value: typeof(T)), inner: error);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class StoreCodec {
-    internal static ImmutableArray<IMessagePackConverterFactory> BuiltInFactories { get; } = [CollectionConverterFactory.Instance, KeyedConverterFactory.Instance];
+    internal static ImmutableArray<IMessagePackConverterFactory> BuiltInFactories { get; } = [MarshaledConverterFactory.Derived];
 
     private static readonly MessagePackSerializer s_messagePack = new() { ConverterFactories = BuiltInFactories };
 
@@ -245,7 +237,7 @@ public static class StoreCodec {
             Converters = { new JsonStringEnumConverter(), new ThinktectureJsonConverterFactory(), new AbbreviatedQuantityConverter(new QuantityValueDecimalNotationConverter()) },
         }.ConfigureForNodaTime(DateTimeZoneProviders.Tzdb);
 
-    public static MessagePackSerializer MessagePack(ITypeShape root, params ReadOnlySpan<IMessagePackConverterFactory> extra)
+    public static MessagePackSerializer MessagePack(params ReadOnlySpan<IMessagePackConverterFactory> extra)
         => extra.IsEmpty
             ? s_messagePack
             : s_messagePack with { ConverterFactories = [.. extra, .. BuiltInFactories] };
@@ -254,7 +246,7 @@ public static class StoreCodec {
         where TValue : IObjectFactory<TValue, TKey, TError>, IConvertible<TKey>
         where TKey : notnull
         where TError : class, IValidationError<TError>
-        => new ExplicitKeyedConverterFactory<TValue, TKey, TError>();
+        => MarshaledConverterFactory.Of(typeof(TValue), [typeof(TValue), typeof(TKey), typeof(TError)]);
 
 #if NET11_0_OR_GREATER
     public static StoreCodec<T> Json<T>(JsonSerializerOptions options) => options.GetTypeInfo<T>();
@@ -266,28 +258,15 @@ public static class StoreCodec {
 
     internal static TDelegate Closed<TDelegate>(MethodInfo family, Type[] arguments) where TDelegate : Delegate => family.MakeGenericMethod(arguments).CreateDelegate<TDelegate>();
 
-    internal static Option<Type[]> KeyedBy(Type type) {
-        Seq<Type[]> factories = toSeq(type.GetInterfaces())
+    internal static Option<Type[]> KeyedBy(Type type)
+        => KeyedBy(type, toSeq(type.GetInterfaces())
             .Filter(face => face.IsGenericType
                 && face.GetGenericTypeDefinition() == typeof(IObjectFactory<,,>)
                 && face.GenericTypeArguments[0] == type
                 && !face.GenericTypeArguments[1].IsByRefLike
                 && typeof(IConvertible<>).MakeGenericType(face.GenericTypeArguments[1]).IsAssignableFrom(type))
             .Map(static face => face.GenericTypeArguments)
-            .Strict();
-        if (factories.IsEmpty)
-            return None;
-
-        Option<Type[]> declared = toSeq(type.GetCustomAttributes<ObjectFactoryAttribute>(inherit: false))
-            .Filter(static attribute => !attribute.Type.IsByRefLike && attribute.UseForSerialization is not SerializationFrameworks.None)
-            .Choose(attribute => factories.Find(arguments => arguments[1] == attribute.Type))
-            .Head;
-        Option<Type[]> keyed = toSeq(type.GetInterfaces())
-            .Filter(static face => face.IsGenericType && face.GetGenericTypeDefinition() == typeof(IKeyedObject<>) && !face.GenericTypeArguments[0].IsByRefLike)
-            .Choose(face => factories.Find(arguments => arguments[1] == face.GenericTypeArguments[0]))
-            .Head;
-        return declared || keyed || factories.Head;
-    }
+            .Strict());
 
     internal static TValue FromKey<TValue, TKey, TError>(TKey key)
         where TValue : IObjectFactory<TValue, TKey, TError>, IConvertible<TKey> where TKey : notnull where TError : class, IValidationError<TError>
@@ -295,6 +274,19 @@ public static class StoreCodec {
             (null, { } held) => held,
             (var refusal, _) => throw new FormatException(string.Create(CultureInfo.InvariantCulture, $"{typeof(TValue).Name} refuses {key}: {refusal}")),
         };
+
+    private static Option<Type[]> KeyedBy(Type type, Seq<Type[]> factories)
+        => factories.IsEmpty
+            ? None
+            : toSeq(type.GetCustomAttributes<ObjectFactoryAttribute>(inherit: false))
+                  .Filter(static attribute => !attribute.Type.IsByRefLike && attribute.UseForSerialization is not SerializationFrameworks.None)
+                  .Choose(attribute => factories.Find(arguments => arguments[1] == attribute.Type))
+                  .Head
+              || toSeq(type.GetInterfaces())
+                  .Filter(static face => face.IsGenericType && face.GetGenericTypeDefinition() == typeof(IKeyedObject<>) && !face.GenericTypeArguments[0].IsByRefLike)
+                  .Choose(face => factories.Find(arguments => arguments[1] == face.GenericTypeArguments[0]))
+                  .Head
+              || factories.Head;
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -407,382 +399,57 @@ public sealed class HashMapMarshaler<TKey, TValue> : IMarshaler<HashMap<TKey, TV
 [GenerateShapeFor<ChangeNotice>]
 internal sealed partial class StoreShapes;
 
-file delegate TCollection SpanBuilder<TItem, out TCollection>(ReadOnlySpan<TItem> items);
+file sealed class MarshaledConverter<T, TSurrogate>(IMarshaler<T, TSurrogate> marshaler, ITypeShape<TSurrogate> shape, ConverterContext converters) : MessagePackConverter<T> {
+    private readonly MessagePackConverter<TSurrogate> _surrogate = converters.GetConverter(shape);
 
-file static class CollectionIo {
-    internal static ITypeShape<T> ShapeFor<T>(ITypeShapeProvider provider) => provider.GetTypeShape<T>() ?? StoreCodec.Shapes.GetTypeShapeOrThrow<T>();
+    public override T? Read(ref MessagePackReader reader, SerializationContext context) => marshaler.Unmarshal(_surrogate.Read(ref reader, context));
 
-    internal static TCollection ReadArray<TItem, TCollection>(
-        ref MessagePackReader reader,
-        SerializationContext context,
-        MessagePackConverter<TItem?> elementConverter,
-        TCollection empty,
-        SpanBuilder<TItem?, TCollection> build) {
-        if (reader.TryReadNil())
-            return empty;
+    public override void Write(ref MessagePackWriter writer, in T? value, SerializationContext context) => _surrogate.Write(ref writer, marshaler.Marshal(value), context);
 
-        context.DepthStep();
-        int count = reader.ReadArrayHeader();
-        if (count is 0)
-            return empty;
-
-        int maxPrealloc = context.Security.MaxCollectionPreallocation;
-        if (count <= maxPrealloc) {
-            TItem?[] rented = ArrayPool<TItem?>.Shared.Rent(count);
-            try {
-                for (int i = 0; i < count; i++) {
-                    context.CancellationToken.ThrowIfCancellationRequested();
-                    rented[i] = elementConverter.Read(ref reader, context);
-                }
-
-                return build(rented.AsSpan(0, count));
-            } finally {
-                ArrayPool<TItem?>.Shared.Return(rented, RuntimeHelpers.IsReferenceOrContainsReferences<TItem?>());
-            }
-        }
-
-        List<TItem?> items = new(maxPrealloc);
-        for (int i = 0; i < count; i++) {
-            context.CancellationToken.ThrowIfCancellationRequested();
-            items.Add(elementConverter.Read(ref reader, context));
-        }
-
-        return build(CollectionsMarshal.AsSpan(items));
-    }
-
-    internal static TMap ReadMap<TKey, TValue, TMap>(
-        ref MessagePackReader reader,
-        SerializationContext context,
-        MessagePackConverter<TKey> keyConverter,
-        MessagePackConverter<TValue?> valueConverter,
-        TMap empty,
-        SpanBuilder<(TKey, TValue?), TMap> build) {
-        if (reader.TryReadNil())
-            return empty;
-
-        context.DepthStep();
-        int count = reader.ReadMapHeader();
-        if (count is 0)
-            return empty;
-
-        int maxPrealloc = context.Security.MaxCollectionPreallocation;
-        if (count <= maxPrealloc) {
-            (TKey, TValue?)[] rented = ArrayPool<(TKey, TValue?)>.Shared.Rent(count);
-            try {
-                for (int i = 0; i < count; i++) {
-                    context.CancellationToken.ThrowIfCancellationRequested();
-                    TKey key = keyConverter.Read(ref reader, context) is { } held
-                        ? held
-                        : throw new FormatException($"Map key {typeof(TKey).Name} received nil");
-                    rented[i] = (key, valueConverter.Read(ref reader, context));
-                }
-
-                return build(rented.AsSpan(0, count));
-            } finally {
-                ArrayPool<(TKey, TValue?)>.Shared.Return(rented, RuntimeHelpers.IsReferenceOrContainsReferences<(TKey, TValue?)>());
-            }
-        }
-
-        List<(TKey, TValue?)> items = new(maxPrealloc);
-        for (int i = 0; i < count; i++) {
-            context.CancellationToken.ThrowIfCancellationRequested();
-            TKey key = keyConverter.Read(ref reader, context) is { } held
-                ? held
-                : throw new FormatException($"Map key {typeof(TKey).Name} received nil");
-            items.Add((key, valueConverter.Read(ref reader, context)));
-        }
-
-        return build(CollectionsMarshal.AsSpan(items));
-    }
+    public override JsonObject? GetJsonSchema(JsonSchemaContext context, ITypeShape typeShape) => context.GetJsonSchema(shape);
 }
 
-file sealed class CollectionConverterFactory : IMessagePackConverterFactory {
-    private static readonly FrozenDictionary<Type, MethodInfo> s_families = new Dictionary<Type, MethodInfo> {
-        [typeof(Option<>)] = StoreCodec.Family(CreateOption<object>),
-        [typeof(Seq<>)] = StoreCodec.Family(CreateSeq<object>),
-        [typeof(Lst<>)] = StoreCodec.Family(CreateLst<object>),
-        [typeof(Arr<>)] = StoreCodec.Family(CreateArr<object>),
-        [typeof(Set<>)] = StoreCodec.Family(CreateSet<object>),
-        [typeof(LanguageExt.HashSet<>)] = StoreCodec.Family(CreateHashSet<object>),
-        [typeof(Map<,>)] = StoreCodec.Family(CreateMap<object, object>),
-        [typeof(HashMap<,>)] = StoreCodec.Family(CreateHashMap<object, object>),
-    }.ToFrozenDictionary();
+file sealed class MarshaledConverterFactory(Func<Type, ITypeShape?, Option<Type>> derive) : IMessagePackConverterFactory {
+    private static readonly MethodInfo s_family = StoreCodec.Family(Marshaled<InstantMarshaler, Instant, Int128>);
 
-    internal static CollectionConverterFactory Instance { get; } = new();
+    private static readonly FrozenDictionary<Type, Type> s_extensions = toSeq(typeof(StoreCodec).Assembly.GetCustomAttributes<TypeShapeExtensionAttribute>())
+        .Choose(static extension => Optional(extension.Marshaler).Map(marshaler => (extension.Target, Marshaler: marshaler)))
+        .ToFrozenDictionary(static extension => extension.Target, static extension => extension.Marshaler);
+
+    internal static MarshaledConverterFactory Derived { get; } = new(static (type, shape) => Extension(type)
+        || (shape is null or ISurrogateTypeShape ? None : StoreCodec.KeyedBy(type).Map(Keyed)));
+
+    internal static MarshaledConverterFactory Of(Type target, Type[] keyed) => new((type, _) => type == target ? Some(Keyed(keyed)) : None);
 
     public MessagePackConverter? CreateConverter(Type type, ITypeShape? shape, in ConverterContext context)
-        => type.IsGenericType && s_families.TryGetValue(type.GetGenericTypeDefinition(), out MethodInfo? family)
-            ? StoreCodec.Closed<Func<ITypeShapeProvider, ConverterContext, MessagePackConverter>>(family, type.GenericTypeArguments)(
-                context.TypeShapeProvider ?? StoreCodec.Shapes,
-                context)
-            : null;
+        => Created(derive(type, shape), context.TypeShapeProvider ?? StoreCodec.Shapes, context);
 
-    private static MessagePackConverter CreateOption<T>(ITypeShapeProvider provider, ConverterContext context) {
-        ITypeShape<T> shape = CollectionIo.ShapeFor<T>(provider);
-        return new OptionConverter<T>(context.GetConverter(shape), shape);
-    }
+    private static MessagePackConverter? Created(Option<Type> marshaler, ITypeShapeProvider provider, ConverterContext context)
+        => marshaler.Bind(Closing).Match<MessagePackConverter?>(
+            Some: arguments => StoreCodec.Closed<Func<ITypeShapeProvider, ConverterContext, MessagePackConverter>>(s_family, arguments)(provider, context),
+            None: static () => null);
 
-    private static MessagePackConverter CreateSeq<T>(ITypeShapeProvider provider, ConverterContext context) {
-        ITypeShape<T?> shape = CollectionIo.ShapeFor<T?>(provider);
-        return new SeqConverter<T>(context.GetConverter(shape), shape);
-    }
+    private static MarshaledConverter<T, TSurrogate> Marshaled<TMarshaler, T, TSurrogate>(ITypeShapeProvider provider, ConverterContext context)
+        where TMarshaler : IMarshaler<T, TSurrogate>, new()
+        => new(new TMarshaler(), provider.GetTypeShape<TSurrogate>() ?? StoreCodec.Shapes.GetTypeShapeOrThrow<TSurrogate>(), context);
 
-    private static MessagePackConverter CreateLst<T>(ITypeShapeProvider provider, ConverterContext context) {
-        ITypeShape<T?> shape = CollectionIo.ShapeFor<T?>(provider);
-        return new LstConverter<T>(context.GetConverter(shape), shape);
-    }
+    private static Option<Type[]> Closing(Type marshaler)
+        => toSeq(marshaler.GetInterfaces())
+            .Find(static face => face.IsConstructedGenericType && face.GetGenericTypeDefinition() == typeof(IMarshaler<,>))
+            .Map(Type[] (face) => [marshaler, .. face.GenericTypeArguments]);
 
-    private static MessagePackConverter CreateArr<T>(ITypeShapeProvider provider, ConverterContext context) {
-        ITypeShape<T?> shape = CollectionIo.ShapeFor<T?>(provider);
-        return new ArrConverter<T>(context.GetConverter(shape), shape);
-    }
+    private static Option<Type> Extension(Type type)
+        => s_extensions.TryGetValue(type.IsConstructedGenericType ? type.GetGenericTypeDefinition() : type, out Type? marshaler)
+            ? Some(marshaler.IsGenericTypeDefinition ? marshaler.MakeGenericType(type.GenericTypeArguments) : marshaler)
+            : None;
 
-    private static MessagePackConverter CreateSet<T>(ITypeShapeProvider provider, ConverterContext context) {
-        ITypeShape<T?> shape = CollectionIo.ShapeFor<T?>(provider);
-        return new SetConverter<T>(context.GetConverter(shape), shape);
-    }
-
-    private static MessagePackConverter CreateHashSet<T>(ITypeShapeProvider provider, ConverterContext context) {
-        ITypeShape<T?> shape = CollectionIo.ShapeFor<T?>(provider);
-        return new HashSetConverter<T>(context.GetConverter(shape), shape);
-    }
-
-    private static MessagePackConverter CreateMap<TKey, TValue>(ITypeShapeProvider provider, ConverterContext context) {
-        ITypeShape<TKey> keyShape = CollectionIo.ShapeFor<TKey>(provider);
-        ITypeShape<TValue?> valueShape = CollectionIo.ShapeFor<TValue?>(provider);
-        return new MapConverter<TKey, TValue>(context.GetConverter(keyShape), context.GetConverter(valueShape), valueShape);
-    }
-
-    private static MessagePackConverter CreateHashMap<TKey, TValue>(ITypeShapeProvider provider, ConverterContext context) {
-        ITypeShape<TKey> keyShape = CollectionIo.ShapeFor<TKey>(provider);
-        ITypeShape<TValue?> valueShape = CollectionIo.ShapeFor<TValue?>(provider);
-        return new HashMapConverter<TKey, TValue>(context.GetConverter(keyShape), context.GetConverter(valueShape), valueShape);
-    }
-}
-
-file sealed class OptionConverter<T>(MessagePackConverter<T> elementConverter, ITypeShape<T> elementShape) : MessagePackConverter<Option<T>> {
-    public override Option<T> Read(ref MessagePackReader reader, SerializationContext context) {
-        if (reader.TryReadNil())
-            return None;
-
-        context.DepthStep();
-        int count = reader.ReadArrayHeader();
-        return count switch {
-            0 => None,
-            1 => elementConverter.Read(ref reader, context) is { } item
-                ? Some(item)
-                : throw new FormatException($"Option<{typeof(T).Name}> received null element"),
-            _ => throw new FormatException(string.Create(CultureInfo.InvariantCulture, $"Option<{typeof(T).Name}> expects 0 or 1 element, got {count}")),
-        };
-    }
-
-    public override void Write(ref MessagePackWriter writer, in Option<T> value, SerializationContext context) {
-        if (value.IsNone) {
-            writer.WriteArrayHeader(0);
-            return;
-        }
-
-        context.DepthStep();
-        writer.WriteArrayHeader(1);
-        T? item = value.ValueUnsafe();
-        elementConverter.Write(ref writer, in item, context);
-    }
-
-    public override JsonObject? GetJsonSchema(JsonSchemaContext context, ITypeShape typeShape)
-        => new() {
-            ["type"] = "array",
-            ["items"] = context.GetJsonSchema(elementShape),
-            ["minItems"] = 0,
-            ["maxItems"] = 1,
-        };
-}
-
-file sealed class SeqConverter<T>(MessagePackConverter<T?> elementConverter, ITypeShape<T?> elementShape) : MessagePackConverter<Seq<T?>> {
-    public override Seq<T?> Read(ref MessagePackReader reader, SerializationContext context)
-        => CollectionIo.ReadArray<T, Seq<T?>>(ref reader, context, elementConverter, Seq<T?>.Empty, LanguageExt.Seq.createRange);
-
-    public override void Write(ref MessagePackWriter writer, in Seq<T?> value, SerializationContext context) {
-        context.DepthStep();
-        ReadOnlySpan<T?> items = value.AsSpan();
-        writer.WriteArrayHeader(items.Length);
-        for (int i = 0; i < items.Length; i++)
-            elementConverter.Write(ref writer, in items[i], context);
-    }
-
-    public override JsonObject? GetJsonSchema(JsonSchemaContext context, ITypeShape typeShape)
-        => new() { ["type"] = "array", ["items"] = context.GetJsonSchema(elementShape) };
-}
-
-file sealed class LstConverter<T>(MessagePackConverter<T?> elementConverter, ITypeShape<T?> elementShape) : MessagePackConverter<Lst<T?>> {
-    public override Lst<T?> Read(ref MessagePackReader reader, SerializationContext context)
-        => CollectionIo.ReadArray<T, Lst<T?>>(ref reader, context, elementConverter, Lst<T?>.Empty, LanguageExt.List.createRange);
-
-    public override void Write(ref MessagePackWriter writer, in Lst<T?> value, SerializationContext context) {
-        context.DepthStep();
-        writer.WriteArrayHeader(value.Count);
-        foreach (T? item in value)
-            elementConverter.Write(ref writer, in item, context);
-    }
-
-    public override JsonObject? GetJsonSchema(JsonSchemaContext context, ITypeShape typeShape)
-        => new() { ["type"] = "array", ["items"] = context.GetJsonSchema(elementShape) };
-}
-
-file sealed class ArrConverter<T>(MessagePackConverter<T?> elementConverter, ITypeShape<T?> elementShape) : MessagePackConverter<Arr<T?>> {
-    public override Arr<T?> Read(ref MessagePackReader reader, SerializationContext context)
-        => CollectionIo.ReadArray<T, Arr<T?>>(ref reader, context, elementConverter, Arr<T?>.Empty, LanguageExt.Arr.create);
-
-    public override void Write(ref MessagePackWriter writer, in Arr<T?> value, SerializationContext context) {
-        context.DepthStep();
-        ReadOnlySpan<T?> items = value.AsSpan();
-        writer.WriteArrayHeader(items.Length);
-        for (int i = 0; i < items.Length; i++)
-            elementConverter.Write(ref writer, in items[i], context);
-    }
-
-    public override JsonObject? GetJsonSchema(JsonSchemaContext context, ITypeShape typeShape)
-        => new() { ["type"] = "array", ["items"] = context.GetJsonSchema(elementShape) };
-}
-
-file sealed class SetConverter<T>(MessagePackConverter<T?> elementConverter, ITypeShape<T?> elementShape) : MessagePackConverter<Set<T?>> {
-    public override Set<T?> Read(ref MessagePackReader reader, SerializationContext context)
-        => CollectionIo.ReadArray<T, Set<T?>>(ref reader, context, elementConverter, Set<T?>.Empty, LanguageExt.Set.createRange);
-
-    public override void Write(ref MessagePackWriter writer, in Set<T?> value, SerializationContext context) {
-        context.DepthStep();
-        writer.WriteArrayHeader(value.Count);
-        foreach (T? item in value)
-            elementConverter.Write(ref writer, in item, context);
-    }
-
-    public override JsonObject? GetJsonSchema(JsonSchemaContext context, ITypeShape typeShape)
-        => new() { ["type"] = "array", ["items"] = context.GetJsonSchema(elementShape) };
-}
-
-file sealed class HashSetConverter<T>(MessagePackConverter<T?> elementConverter, ITypeShape<T?> elementShape) : MessagePackConverter<LanguageExt.HashSet<T?>> {
-    public override LanguageExt.HashSet<T?> Read(ref MessagePackReader reader, SerializationContext context)
-        => CollectionIo.ReadArray<T, LanguageExt.HashSet<T?>>(ref reader, context, elementConverter, LanguageExt.HashSet<T?>.Empty, LanguageExt.HashSet.createRange);
-
-    public override void Write(ref MessagePackWriter writer, in LanguageExt.HashSet<T?> value, SerializationContext context) {
-        context.DepthStep();
-        writer.WriteArrayHeader(value.Count);
-        foreach (T? item in value)
-            elementConverter.Write(ref writer, in item, context);
-    }
-
-    public override JsonObject? GetJsonSchema(JsonSchemaContext context, ITypeShape typeShape)
-        => new() { ["type"] = "array", ["items"] = context.GetJsonSchema(elementShape) };
-}
-
-file sealed class MapConverter<TKey, TValue>(
-    MessagePackConverter<TKey> keyConverter,
-    MessagePackConverter<TValue?> valueConverter,
-    ITypeShape<TValue?> valueShape) : MessagePackConverter<Map<TKey, TValue?>> {
-    public override Map<TKey, TValue?> Read(ref MessagePackReader reader, SerializationContext context)
-        => CollectionIo.ReadMap<TKey, TValue, Map<TKey, TValue?>>(ref reader, context, keyConverter, valueConverter, Map<TKey, TValue?>.Empty, LanguageExt.Map.createRange);
-
-    public override void Write(ref MessagePackWriter writer, in Map<TKey, TValue?> value, SerializationContext context) {
-        context.DepthStep();
-        writer.WriteMapHeader(value.Count);
-        foreach ((TKey key, TValue? item) in value) {
-            TKey? held = key;
-            keyConverter.Write(ref writer, in held, context);
-            valueConverter.Write(ref writer, in item, context);
-        }
-    }
-
-    public override JsonObject? GetJsonSchema(JsonSchemaContext context, ITypeShape typeShape)
-        => new() { ["type"] = "object", ["additionalProperties"] = context.GetJsonSchema(valueShape) };
-}
-
-file sealed class HashMapConverter<TKey, TValue>(
-    MessagePackConverter<TKey> keyConverter,
-    MessagePackConverter<TValue?> valueConverter,
-    ITypeShape<TValue?> valueShape) : MessagePackConverter<HashMap<TKey, TValue?>> {
-    public override HashMap<TKey, TValue?> Read(ref MessagePackReader reader, SerializationContext context)
-        => CollectionIo.ReadMap<TKey, TValue, HashMap<TKey, TValue?>>(ref reader, context, keyConverter, valueConverter, HashMap<TKey, TValue?>.Empty, LanguageExt.HashMap.createRange);
-
-    public override void Write(ref MessagePackWriter writer, in HashMap<TKey, TValue?> value, SerializationContext context) {
-        context.DepthStep();
-        writer.WriteMapHeader(value.Count);
-        foreach ((TKey key, TValue? item) in value) {
-            TKey? held = key;
-            keyConverter.Write(ref writer, in held, context);
-            valueConverter.Write(ref writer, in item, context);
-        }
-    }
-
-    public override JsonObject? GetJsonSchema(JsonSchemaContext context, ITypeShape typeShape)
-        => new() { ["type"] = "object", ["additionalProperties"] = context.GetJsonSchema(valueShape) };
-}
-
-file sealed class KeyedConverter<TValue, TKey, TError>(MessagePackConverter<TKey> keyConverter, ITypeShape<TKey> keyShape) : MessagePackConverter<TValue>
-    where TValue : IObjectFactory<TValue, TKey, TError>, IConvertible<TKey>
-    where TKey : notnull
-    where TError : class, IValidationError<TError> {
-    public override TValue? Read(ref MessagePackReader reader, SerializationContext context) {
-        if (reader.TryReadNil())
-            return typeof(TValue).IsValueType ? throw new FormatException($"{typeof(TValue).Name} received nil") : default;
-
-        context.DepthStep();
-        return keyConverter.Read(ref reader, context) is { } key
-            ? StoreCodec.FromKey<TValue, TKey, TError>(key)
-            : typeof(TValue).IsValueType ? throw new FormatException($"{typeof(TValue).Name} received nil") : default;
-    }
-
-    public override void Write(ref MessagePackWriter writer, in TValue? value, SerializationContext context) {
-        if (value is null) {
-            writer.WriteNil();
-            return;
-        }
-
-        context.DepthStep();
-        TKey? key = value.ToValue();
-        keyConverter.Write(ref writer, in key, context);
-    }
-
-    public override JsonObject? GetJsonSchema(JsonSchemaContext context, ITypeShape typeShape) => context.GetJsonSchema(keyShape);
-}
-
-file sealed class KeyedConverterFactory : IMessagePackConverterFactory {
-    private static readonly MethodInfo s_key = StoreCodec.Family(CreateKeyed<Revision, string, Fault<DataReason>>);
-
-    internal static KeyedConverterFactory Instance { get; } = new();
-
-    public MessagePackConverter? CreateConverter(Type type, ITypeShape? shape, in ConverterContext context) {
-        if (shape is null or ISurrogateTypeShape)
-            return null;
-
-        ITypeShapeProvider provider = context.TypeShapeProvider ?? StoreCodec.Shapes;
-        ConverterContext current = context;
-        return StoreCodec.KeyedBy(type)
-            .Map(arguments => StoreCodec.Closed<Func<ITypeShapeProvider, ConverterContext, MessagePackConverter>>(s_key, arguments)(provider, current))
-            .ValueUnsafe();
-    }
-
-    private static MessagePackConverter CreateKeyed<TValue, TKey, TError>(ITypeShapeProvider provider, ConverterContext context)
-        where TValue : IObjectFactory<TValue, TKey, TError>, IConvertible<TKey>
-        where TKey : notnull
-        where TError : class, IValidationError<TError> {
-        ITypeShape<TKey> keyShape = CollectionIo.ShapeFor<TKey>(provider);
-        return new KeyedConverter<TValue, TKey, TError>(context.GetConverter(keyShape), keyShape);
-    }
-}
-
-file sealed class ExplicitKeyedConverterFactory<TValue, TKey, TError> : IMessagePackConverterFactory
-    where TValue : IObjectFactory<TValue, TKey, TError>, IConvertible<TKey>
-    where TKey : notnull
-    where TError : class, IValidationError<TError> {
-    public MessagePackConverter? CreateConverter(Type type, ITypeShape? shape, in ConverterContext context) {
-        if (type != typeof(TValue))
-            return null;
-
-        ITypeShape<TKey> keyShape = CollectionIo.ShapeFor<TKey>(context.TypeShapeProvider ?? StoreCodec.Shapes);
-        return new KeyedConverter<TValue, TKey, TError>(context.GetConverter(keyShape), keyShape);
-    }
+    private static Type Keyed(Type[] arguments)
+        => (arguments is [{ IsValueType: false }, { IsValueType: true }, _] ? typeof(NullableKeyMarshaler<,,>) : typeof(KeyMarshaler<,,>)).MakeGenericType(arguments);
 }
 
 file sealed class LanguageExtJson : IJsonTypeInfoResolver {
+    private static readonly MethodInfo s_patch = StoreCodec.Family(Patched<object>);
+
     private static readonly FrozenDictionary<Type, MethodInfo> s_families = new Dictionary<Type, MethodInfo> {
         [typeof(Option<>)] = StoreCodec.Family(Optional<object>),
         [typeof(Seq<>)] = StoreCodec.Family(Sequence<object>),
@@ -797,9 +464,17 @@ file sealed class LanguageExtJson : IJsonTypeInfoResolver {
     internal static LanguageExtJson Instance { get; } = new();
 
     public JsonTypeInfo? GetTypeInfo(Type type, JsonSerializerOptions options)
-        => type.IsGenericType && s_families.TryGetValue(type.GetGenericTypeDefinition(), out MethodInfo? family)
-            ? StoreCodec.Closed<Func<JsonSerializerOptions, JsonTypeInfo>>(family, type.GenericTypeArguments)(options)
-            : null;
+        => type switch {
+            { IsConstructedGenericType: true, GenericTypeArguments: [{ IsConstructedGenericType: true } inner] }
+                when type.GetGenericTypeDefinition() == typeof(Option<>) && inner.GetGenericTypeDefinition() == typeof(Option<>)
+                => StoreCodec.Closed<Func<JsonSerializerOptions, JsonTypeInfo>>(s_patch, inner.GenericTypeArguments)(options),
+            { IsConstructedGenericType: true } when s_families.TryGetValue(type.GetGenericTypeDefinition(), out MethodInfo? family)
+                => StoreCodec.Closed<Func<JsonSerializerOptions, JsonTypeInfo>>(family, type.GenericTypeArguments)(options),
+            _ => null,
+        };
+
+    private static JsonTypeInfo<Option<Option<TItem>>> Patched<TItem>(JsonSerializerOptions options)
+        => JsonMetadataServices.CreateValueInfo<Option<Option<TItem>>>(options, new OptionPatchJson<TItem>());
 
     private static JsonTypeInfo<Option<TItem>> Optional<TItem>(JsonSerializerOptions options) => JsonMetadataServices.CreateValueInfo<Option<TItem>>(options, new OptionJson<TItem>());
 
@@ -822,28 +497,29 @@ file sealed class LanguageExtJson : IJsonTypeInfoResolver {
 }
 
 file sealed class OptionJson<T> : JsonConverter<Option<T>> {
-    private static readonly bool s_nested = typeof(T).IsGenericType && typeof(T).GetGenericTypeDefinition() == typeof(Option<>);
-
     public override Option<T> Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
-        => reader.TokenType switch {
-            JsonTokenType.Null => None,
-            JsonTokenType.StartArray when s_nested => ReadPatch(ref reader, options),
-            _ when s_nested => throw new JsonException($"Option<{typeof(T).Name}> expects null or a singleton array"),
-            _ => Optional(JsonSerializer.Deserialize<T>(ref reader, options)),
-        };
+        => reader.TokenType is JsonTokenType.Null ? None : Optional(JsonSerializer.Deserialize<T>(ref reader, options));
 
     public override void Write(Utf8JsonWriter writer, Option<T> value, JsonSerializerOptions options)
-        => value.Match(Some: held => {
-            if (s_nested)
-                writer.WriteStartArray();
-            JsonSerializer.Serialize(writer, held, options);
-            if (s_nested)
-                writer.WriteEndArray();
-        }, None: writer.WriteNullValue);
+        => value.Match(Some: held => JsonSerializer.Serialize(writer, held, options), None: writer.WriteNullValue);
+}
 
-    private static Option<T> ReadPatch(ref Utf8JsonReader reader, JsonSerializerOptions options)
-        => reader.Read() && reader.TokenType is not JsonTokenType.EndArray
-            && JsonSerializer.Deserialize<T>(ref reader, options) is { } item && reader.Read() && reader.TokenType is JsonTokenType.EndArray
-            ? Some(item)
-            : throw new JsonException($"Option<{typeof(T).Name}> expects a singleton array");
+file sealed class OptionPatchJson<T> : JsonConverter<Option<Option<T>>> {
+    public override Option<Option<T>> Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        => reader.TokenType switch {
+            JsonTokenType.Null => None,
+            JsonTokenType.StartArray when reader.Read() && reader.TokenType is not JsonTokenType.EndArray
+                && JsonSerializer.Deserialize<Option<T>>(ref reader, options) is var item
+                && reader.Read() && reader.TokenType is JsonTokenType.EndArray => Some(item),
+            _ => throw new JsonException($"Option<Option<{typeof(T).Name}>> expects null or a singleton array"),
+        };
+
+    public override void Write(Utf8JsonWriter writer, Option<Option<T>> value, JsonSerializerOptions options)
+        => value.Match(
+            Some: held => {
+                writer.WriteStartArray();
+                JsonSerializer.Serialize(writer, held, options);
+                writer.WriteEndArray();
+            },
+            None: writer.WriteNullValue);
 }

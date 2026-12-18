@@ -6,6 +6,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -315,20 +316,30 @@ auto meshed_form(const ON_Brep& source, const ON_MeshParameters& parameters) -> 
 }
 
 auto topology_strokes(std::ranges::input_range auto&& curves) -> Primitive_cache {
-    auto strokes = std::ranges::fold_left(curves, std::vector<Stroke>{}, [](std::vector<Stroke> prior, auto curve) static {
-        curve ? prior.push_back(Stroke{.curve = std::move(curve)}) : static_cast<void>(0);
-        return prior;
-    });
-    return {.strokes = std::move(strokes)};
+    const auto stroke = [](auto curve) static { return curve ? std::optional{Stroke{.curve = std::move(curve)}} : std::nullopt; };
+    return {.strokes = curves | std::views::transform(stroke) | std::views::join | std::views::as_rvalue | std::ranges::to<std::vector>()};
+}
+
+auto shows_edge(rhino_geometry_display display, std::invocable auto boundary, std::invocable auto feature) -> bool {
+    switch (display) {
+    case rhino_geometry_display_boundary:
+        return std::invoke(boundary);
+    case rhino_geometry_display_features:
+        return std::invoke(feature);
+    case rhino_geometry_display_default:
+    case rhino_geometry_display_faces:
+    case rhino_geometry_display_edges:
+    case rhino_geometry_display_silhouette:
+        return true;
+    }
+    std::unreachable();
 }
 
 auto brep_edges(const ON_Brep& brep, const rhino_geometry_primitive& geometry) -> Primitive_cache {
-    auto edges = brep.m_E | std::views::filter([&](const ON_BrepEdge& edge) {
-        return geometry.display == rhino_geometry_display_boundary   ? edge.m_ti.Count() == 1
-               : geometry.display == rhino_geometry_display_features ? !edge.IsSmoothManifoldEdge(geometry.feature_angle)
-                                                                     : true;
-    });
-    return topology_strokes(edges | std::views::transform([](const ON_BrepEdge& edge) static { return std::unique_ptr<ON_Curve>{edge.DuplicateCurve()}; }));
+    const auto shown = [&](const ON_BrepEdge& edge) {
+        return shows_edge(geometry.display, [&] { return edge.m_ti.Count() == 1; }, [&] { return !edge.IsSmoothManifoldEdge(geometry.feature_angle); });
+    };
+    return topology_strokes(brep.m_E | std::views::filter(shown) | std::views::transform([](const ON_BrepEdge& edge) static { return std::unique_ptr<ON_Curve>{edge.DuplicateCurve()}; }));
 }
 
 auto mesh_edges(const ON_Mesh& mesh, const rhino_geometry_primitive& geometry) -> Primitive_cache {
@@ -352,21 +363,24 @@ auto mesh_edges(const ON_Mesh& mesh, const rhino_geometry_primitive& geometry) -
                 })
                 .value_or(true);
         };
-        return geometry.display == rhino_geometry_display_boundary ? edge.m_topf_count == 1 : features ? edge.m_topf_count != 2 || !topology.IsWeldedEdge(index) || crease() : true;
+        return shows_edge(geometry.display, [&] { return edge.m_topf_count == 1; }, [&] { return edge.m_topf_count != 2 || !topology.IsWeldedEdge(index) || crease(); });
     };
     return topology_strokes(
         std::views::indices(topology.TopEdgeCount()) | std::views::filter(exposed) | std::views::transform([&](int index) { return std::make_unique<ON_LineCurve>(topology.TopEdgeLine(index)); }));
 }
 
 auto subd_edges(const ON_SubD& subd, rhino_geometry_display display) -> Primitive_cache {
-    ON_SubDEdgeIterator iterator = subd.EdgeIterator();
     const auto shown = [display](const ON_SubDEdge& held) {
-        return display == rhino_geometry_display_boundary ? held.FaceCount() == 1U : display == rhino_geometry_display_features ? held.FaceCount() != 2U || held.IsCrease() || held.IsSharp() : true;
+        return shows_edge(display, [&] { return held.FaceCount() == 1U; }, [&] { return held.FaceCount() != 2U || held.IsCrease() || held.IsSharp(); });
     };
-    auto strokes = std::ranges::fold_left(std::views::indices(subd.EdgeCount()), std::vector<Stroke>{}, [&](std::vector<Stroke> prior, unsigned int) {
-        const auto* edge = iterator++;
-        std::unique_ptr<ON_Curve> curve{edge != nullptr && shown(*edge) ? edge->EdgeSurfaceCurve(true) : nullptr};
-        curve ? prior.push_back(Stroke{.curve = std::move(curve)}) : static_cast<void>(0);
+    auto [_, strokes] = std::ranges::fold_left(std::views::indices(subd.EdgeCount()), std::pair{subd.EdgeIterator(), std::vector<Stroke>{}}, [&](auto prior, unsigned int) {
+        auto& [cursor, collected] = prior;
+        const auto edge = values::borrowed(cursor++);
+        const auto build = [&] {
+            std::unique_ptr<ON_Curve> curve{edge->EdgeSurfaceCurve(true)};
+            curve ? collected.push_back(Stroke{.curve = std::move(curve)}) : static_cast<void>(0);
+        };
+        edge && shown(*edge) ? build() : static_cast<void>(0);
         return prior;
     });
     return {.strokes = std::move(strokes)};

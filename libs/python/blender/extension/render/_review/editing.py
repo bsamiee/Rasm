@@ -22,14 +22,14 @@ from rasm.records import accumulated, content_hash, Fault, joined, Outcome, Reas
 
 from ...commands.invocations import Popup
 from ...commands.operators import Answer, Call, Done, Empty, Invoke, Operator, Placement, Unchanged
-from ...data._ids.images import Tag
-from ...data._lifecycle.identity import Identity
-from ...data._lifecycle.registration import Acquisitions, Declaration
-from ...data._rna.descriptors import written
-from ...data._rna.paths import rooted
-from ...data._rna.properties import annotated, enum_choices
+from ...data.ids.images import Tag
+from ...data.lifecycle.identity import Identity
+from ...data.lifecycle.registration import Acquisitions, Declaration
+from ...data.rna.descriptors import written
+from ...data.rna.paths import rooted
+from ...data.rna.properties import annotated, enum_choices
 from ...nodes._content import Generated
-from ...settings._attachments import Attached
+from ...settings.attachments import Attached
 from ...ui._drawing.handlers import HandlerRefresh
 from ...ui._elements.gizmos import Gizmo, GizmoGroup
 from ...ui._images.views import displayed_aspect, framed, FrameRegion, HANDLE
@@ -145,7 +145,7 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 case Wide(field_of_view=field_of_view):
                     return f"View spans {math.degrees(field_of_view):.0f} degrees"
                 case Clipped(patches=patches):
-                    names = tuple(chart.checker.data)
+                    names = chart.checker.patches
                     return f"Patches {', '.join(names[index] for index in patches)} leave image"
 
         def kept(image: bpy.types.Image, record: PlacedChart, chart: Attached[ChartImage], file: ImageFile) -> Outcome[Answer]:

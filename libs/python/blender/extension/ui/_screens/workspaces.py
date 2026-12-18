@@ -14,13 +14,13 @@ import msgspec
 from rasm.records import accumulated, Fault, Outcome, Reason
 
 from ...commands.operators import called, Operation
-from ...data._ids.ownership import kept_block, Ownership, Saved
-from ...data._ids.store import Handle
-from ...data._lifecycle.identity import Identity, Key
-from ...data._lifecycle.registration import Acquisitions, Startup
-from ...data._lifecycle.reports import Refusal
-from ...data._rna.descriptors import written
-from ...files._libraries import blocks_loaded
+from ...data.ids.ids import Handle
+from ...data.ids.ownership import kept_block, Ownership, Saved
+from ...data.lifecycle.identity import Identity, Key
+from ...data.lifecycle.registration import Acquisitions, Startup
+from ...data.rna.descriptors import written
+from ...errors import HostReason
+from ...files.libraries import blocks_loaded
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -107,7 +107,7 @@ class WorkspaceSetup(msgspec.Struct, frozen=True, kw_only=True):
             """Names the copy and writes declared object mode and scene pin."""
             return (
                 catch(workspace.rename, exception=RuntimeError)(self.name, mode="NEVER")
-                .map_error(partial(Fault.of, Refusal.REFUSED, workspace))
+                .map_error(partial(Fault.of, HostReason.REFUSED, workspace))
                 .bind(
                     lambda _: accumulated((
                         *(written(workspace, ("object_mode",), mode) for mode in self.mode.to_list()),

@@ -10,7 +10,7 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 import pytest
 
-from rasm.imaging.color import colorimetry
+from rasm.imaging.color import colorimetry, processors
 from rasm.imaging.color.colorimetry import WhitePoint
 from rasm.records import Reason
 from rasm.testing import refused, settled
@@ -90,21 +90,21 @@ def test_coordinates_produce_exact_xy_and_nan_for_nonpositive_sum() -> None:
 )
 def test_chromaticities_match_published_cie_primaries_and_d65_white(ocio_config: PyOpenColorIO.Config, space: str, expected_xy: list[list[float]]) -> None:
     """Measured primaries and white of standard display spaces agree with published CIE xy coordinates."""
-    xy = settled(colorimetry.chromaticities(ocio_config, space))
+    xy = settled(processors.chromaticities(ocio_config, space))
     numpy.testing.assert_allclose(xy, expected_xy, atol=2e-4)
 
 
 def test_rgb_and_matching_preserve_unit_integrals_and_refuse_singular_basis(ocio_config: PyOpenColorIO.Config) -> None:
     """Spectral matching columns integrate to one; singular bases fail and zero spectra refuse INVALID."""
     obs = colorimetry.observer()[:, 1:]
-    weights = settled(colorimetry.matching(ocio_config, "lin_rec709_scene", obs))
+    weights = settled(processors.matching(ocio_config, "lin_rec709_scene", obs))
     numpy.testing.assert_allclose(weights.sum(axis=0), [1.0, 1.0, 1.0], atol=1e-12)
 
     d65 = numpy.asarray(colour.xy_to_XYZ([0.3127, 0.3290]), dtype=numpy.float64)[None, :]
-    neutral = settled(colorimetry.rgb(ocio_config, "lin_rec709_scene", d65))
+    neutral = settled(processors.rgb(ocio_config, "lin_rec709_scene", d65))
     numpy.testing.assert_allclose(neutral[0], [1.0, 1.0, 1.0], atol=5e-4)
 
-    assert len(refused(colorimetry.matching(ocio_config, "lin_rec709_scene", numpy.zeros((5, 3), dtype=numpy.float64)), Reason.INVALID)) == 1
+    assert len(refused(processors.matching(ocio_config, "lin_rec709_scene", numpy.zeros((5, 3), dtype=numpy.float64)), Reason.INVALID)) == 1
 
     singular_config = PyOpenColorIO.Config()
     singular_config.setVersion(2, 0)
@@ -113,17 +113,17 @@ def test_rgb_and_matching_preserve_unit_integrals_and_refuse_singular_basis(ocio
     singular_config.addColorSpace(interchange)
     singular_config.addColorSpace(singular)
     singular_config.setRole(PyOpenColorIO.ROLE_INTERCHANGE_DISPLAY, "CIE-XYZ-D65")
-    assert len(refused(colorimetry.rgb(singular_config, "Singular", d65), Reason.FAILED)) == 1
+    assert len(refused(processors.rgb(singular_config, "Singular", d65), Reason.FAILED)) == 1
 
 
 def test_bradford_adaptation_satisfies_identity_white_mapping_inverse_and_scale_invariance() -> None:
     """Bradford adaptation maps source white to target white, is scale-invariant, and inverts exactly."""
     d50 = numpy.asarray(colour.xy_to_XYZ([0.34567, 0.35850]), dtype=numpy.float64)
     d65 = numpy.asarray(colour.xy_to_XYZ([0.31270, 0.32900]), dtype=numpy.float64)
-    numpy.testing.assert_allclose(colorimetry.adaptation(d65, d65), numpy.eye(3), atol=1e-12)
-    forward = colorimetry.adaptation(d50, d65)
-    backward = colorimetry.adaptation(d65, d50)
+    numpy.testing.assert_allclose(colorimetry.bradford_matrix(d65, d65), numpy.eye(3), atol=1e-12)
+    forward = colorimetry.bradford_matrix(d50, d65)
+    backward = colorimetry.bradford_matrix(d65, d50)
     numpy.testing.assert_allclose(forward @ d50, d65, atol=1e-12)
     numpy.testing.assert_allclose(backward @ forward, numpy.eye(3), atol=1e-12)
-    numpy.testing.assert_allclose(colorimetry.adaptation(d50 * 4.2, d65 * 0.3), forward, atol=1e-12)
+    numpy.testing.assert_allclose(colorimetry.bradford_matrix(d50 * 4.2, d65 * 0.3), forward, atol=1e-12)
     assert math.isfinite(float(numpy.linalg.det(forward)))

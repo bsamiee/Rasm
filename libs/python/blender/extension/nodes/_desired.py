@@ -19,11 +19,11 @@ import msgspec.structs
 
 from rasm.records import accumulated, Fault, Outcome, Reason, words
 
-from ..data._lifecycle.identity import Identity, Key
-from ..data._lifecycle.reports import Refusal
-from ..data._rna.descriptors import differing, Value, written
-from ..data._rna.paths import RnaPath
-from ..data._rna.properties import titled
+from ..data.lifecycle.identity import Identity, Key
+from ..data.rna.descriptors import differing, Value, written
+from ..data.rna.paths import RnaPath
+from ..data.rna.properties import titled
+from ..errors import HostReason
 from ._trees import GraphTree, matched_items, ordered_items
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -150,7 +150,7 @@ class MenuItems(ItemContent, frozen=True, kw_only=True):
         names = {identifier: item.name for identifier, item in inventory.items()}
         selected = next((index for index, item in enumerate(self.items) if item == self.selected), None)
         answers: list[Outcome[object]] = []
-        refused = partial(Fault.of, Refusal.REFUSED, switch)
+        refused = partial(Fault.of, HostReason.REFUSED, switch)
 
         def retain(wanted: MenuItem, retained: str | None, /) -> tuple[str, dict[str, str]]:
             item = switch.enum_items[names[retained]] if retained is not None else switch.enum_items.new(wanted.name)
@@ -331,7 +331,7 @@ class Graph(Membered, frozen=True, kw_only=True):
         claims: defaultdict[Key, list[Node | FrameNode]] = defaultdict(list)
         seq.iter(lambda row: row[0].append(row[1]))((distinct, item) for part in held for key, item in part.nodes.items() for distinct in (claims[key],) if item not in distinct)
         return accumulated(
-            Ok((key, first)) if not rest else Error(Fault.of(Refusal.REFUSED, f"Graph.nodes[{key!r}]", ValueError(f"{len(rest) + 1} different nodes share key {key!r}")))
+            Ok((key, first)) if not rest else Error(Fault.of(HostReason.REFUSED, f"Graph.nodes[{key!r}]", ValueError(f"{len(rest) + 1} different nodes share key {key!r}")))
             for key, (first, *rest) in claims.items()
         ).map(
             lambda nodes: cls(

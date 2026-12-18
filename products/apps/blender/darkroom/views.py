@@ -13,6 +13,7 @@ from rasm.blender.commands import Answer, Call, Done, Empty, Operator, Unchanged
 from rasm.blender.data import enum_choices, Identity, Resource, RnaPath, Struct, Value, written
 from rasm.blender.scene import viewport_camera
 from rasm.blender.ui import EditorState, Layout, Located, OperatorButton
+from rasm.blender.ui._layout.rows import FUNCTIONS
 from rasm.records import Fault, Outcome, Reason
 
 
@@ -141,7 +142,7 @@ def _styles(layout: bpy.types.UILayout) -> bpy.types.UILayout:
 
 
 styles: Final = Layout(
-    rows=(OperatorButton(target=set_view_style, function=bpy.types.UILayout.bl_rna.functions["operator_enum"], keywords={"property": "style"}),), container=Some(_styles), prerequisites=(_STYLES,)
+    rows=(OperatorButton(target=set_view_style, function=FUNCTIONS["operator_enum"], keywords={"property": "style"}),), container=Some(_styles), prerequisites=(_STYLES,)
 )
 camera_controls: Final = Layout(builder=Some(lambda identity: Ok((partial(_camera_controls, identity),))), prerequisites=(render_from_viewport_camera,))
 

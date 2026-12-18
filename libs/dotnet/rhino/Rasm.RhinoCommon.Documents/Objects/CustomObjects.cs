@@ -42,13 +42,19 @@ public sealed record CustomObjectDefinition<T>(
     private const string PartCount = nameof(PartCount);
     private const string PartIndex = nameof(PartIndex);
     private const string Movement = nameof(Movement);
+    private const string TransformRefusal = nameof(TransformRefusal);
 
     public bool HasState(RhinoObject owner) => Stored(owner.Geometry).Exists(static stored => Count(stored) > 0);
 
+    public bool IsDetached(RhinoObject owner) => Stored(owner.Geometry).Exists(static stored => stored.ContainsKey(TransformRefusal));
+
     public Fin<T> State(RhinoObject owner) {
         GeometryBase geometry = owner.Geometry;
-        return Stored(geometry).Filter(static stored => Count(stored) > 0).ToFin(Fault.Of(RhinoReason.Missing, Codec.Name)).Bind(stored =>
-            Fault.Unless(Current(geometry, stored) && Intact(owner, stored), RhinoReason.Mismatched, owner.Id).Bind(_ => Decoded(stored)));
+        return from stored in Stored(geometry).Filter(static stored => Count(stored) > 0).ToFin(Fault.Of(RhinoReason.Missing, Codec.Name))
+               from editable in Fault.Unless(!stored.TryGetString(TransformRefusal, out string reason), RhinoReason.Unsupported, (owner.Id, reason))
+               from current in Fault.Unless(Current(geometry, stored) && Intact(owner, stored), RhinoReason.Mismatched, owner.Id)
+               from state in Decoded(stored)
+               select state;
     }
 
     public Seq<Guid> ObjectIds(RhinoObject owner)
@@ -102,7 +108,7 @@ public sealed record CustomObjectDefinition<T>(
     private static int Stamp(GeometryBase geometry) => unchecked((int)geometry.DataCRC(0));
 
     private static bool Current(GeometryBase geometry, ArchivableDictionary stored)
-        => !stored.TryGetInteger(GeometryStamp, out int stamp) || stamp == Stamp(geometry);
+        => !stored.ContainsKey(TransformRefusal) && (!stored.TryGetInteger(GeometryStamp, out int stamp) || stamp == Stamp(geometry));
 
     private string GroupName(Guid owner) => $"{Codec.Name} {owner:N}";
 
@@ -223,19 +229,22 @@ public sealed record CustomObjectDefinition<T>(
     // --- [CALLBACKS]
 
     internal Unit Moved(RhinoObject owner, Either<Transform, SpaceMorph> change)
-        => Stored(owner.Geometry).Filter(stored => Count(stored) == 0 || stored.Version == Codec.Version).Iter(stored => {
+        => Stored(owner.Geometry).Filter(stored => !stored.ContainsKey(TransformRefusal) && (Count(stored) == 0 || stored.Version == Codec.Version)).Iter(stored => {
             Fin<ArchivableDictionary> next = change.Match(
                 Left: transform => Count(stored) == 0 ? stored.Clone() : Decoded(stored).Bind(state => Transformed(state, transform)).Bind(Codec.ToDictionary),
                 Right: morph => Morphed.Filter(_ => Count(stored) == 1).ToFin(Fault.Of(RhinoReason.Unsupported, morph))
                     .Bind(move => Decoded(stored).Bind(state => move(state, morph))).Bind(Codec.ToDictionary));
             Transform prior = Track(stored);
             Transform movement = change.Match(Left: transform => transform * prior, Right: _ => prior);
-            next.Match(
-                Succ: encoded => Write(owner.Geometry, encoded, Count(stored), Index(stored), movement),
-                Fail: error => {
-                    ignore(owner.Geometry.UserDictionary.Remove(Codec.Name));
-                    return Count(stored) > 0 ? Session.Failed(error) : unit;
-                }).IfFail(static error => Session.Failed(error));
+            next.Bind(encoded => Write(owner.Geometry, encoded, Count(stored), Index(stored), movement)).IfFail(error => {
+                ArchivableDictionary detached = stored.Clone();
+                Fault.Unless(detached.Set(TransformRefusal, error.Message) && owner.Geometry.UserDictionary.Set(Codec.Name, detached),
+                    RhinoReason.Unwritable, owner.Id).IfFail(static failure => Session.Failed(failure));
+                return (Count(stored) > 0
+                    ? ignore(IO.lift(() => RhinoApp.WriteLine(
+                        $"The transform changed the {Description.Singular} beyond its editable definition. Undo the transform to restore parametric editing.")).RunSafe())
+                    : unit).Return(Session.Failed(error));
+            });
         });
 
     internal string Named(bool plural) => plural ? Description.Plural : Description.Singular;
@@ -249,7 +258,7 @@ public sealed record CustomObjectDefinition<T>(
 
     internal Unit Duplicated(RhinoObject owner, RhinoObject source) {
         GeometryBase geometry = source.Geometry;
-        return Stored(geometry).Iter(stored => ignore(Current(geometry, stored)
+        return Stored(geometry).Iter(stored => ignore(stored.ContainsKey(TransformRefusal) || Current(geometry, stored)
             ? owner.Geometry.UserDictionary.Set(Codec.Name, stored.Clone())
             : owner.Geometry.UserDictionary.Remove(Codec.Name)));
     }

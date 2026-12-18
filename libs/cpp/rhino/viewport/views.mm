@@ -119,7 +119,7 @@ auto match_perspective(std::uint32_t serial, std::span<const rhino_point> world,
 
 // --- [CAPTURES]
 
-auto capture(std::uint32_t document, const CRhinoViewport& source, const ON_Viewport& camera, const CDisplayPipelineAttributes& attributes,
+auto capture(CRhinoDoc& document, const CRhinoViewport& source, const ON_Viewport& camera, const CDisplayPipelineAttributes& attributes,
     std::optional<const rhino_frame_mask&> mask, const rhino_rows& receiver)
     -> std::expected<void, values::Rhino_error> {
     const auto size = camera.ScreenPortSize();
@@ -145,17 +145,19 @@ auto capture(std::uint32_t document, const CRhinoViewport& source, const ON_View
                     const std::unique_ptr<CRhinoDisplayPipeline> pipeline{same ? parent->ClonePipeline(target) : CreateDisplayPipeline(&requested)};
                     return values::present(pipeline.get(), values::Rhino_error::missing).and_then([&](CRhinoDisplayPipeline& drawing) {
                         const auto window = values::borrowed(source.ParentView()).or_else([&] {
-                            return values::borrowed(CRhinoDetailViewObject::Cast(CRhinoObject::FromId(document, source.ViewportId())))
+                            return values::borrowed(CRhinoDetailViewObject::Cast(CRhinoObject::FromId(document.RuntimeSerialNumber(), source.ViewportId())))
                                 .and_then([](const CRhinoDetailViewObject& detail) static { return values::borrowed(static_cast<CRhinoView*>(detail.ParentPageView())); });
                         });
                         const bool ready = same || (window && drawing.SetRenderTarget(*window));
-                        const auto attached = target.DisplayPipeline() == &drawing ? std::addressof(drawing) : target.AttachPipeline(&drawing);
+                        drawing.SetGeometrySource(&document);
+                        const auto* attached = target.DisplayPipeline() == &drawing ? std::addressof(drawing) : target.AttachPipeline(&drawing);
                         const auto detach = boost::scope::make_scope_exit([&target] noexcept { values::contain([&target] { target.AttachPipeline(nullptr); }); });
                         std::ranges::for_each(parent, [&drawing](const CRhinoDisplayPipeline& shown) { drawing.SetDpiScale(shown.DpiScale()); });
                         CDisplayPipelineAttributes style{attributes};
                         style.m_bDisableConduits = true;
                         style.m_bIgnoreHighlights = true;
-                        return values::require(ready && (attached == nullptr || attached == &drawing) && drawing.GetRhinoVP() == &target && drawing.ClassId() == &requested,
+                        return values::require(ready && drawing.GeometrySource() == &document && (attached == nullptr || attached == &drawing)
+                                && drawing.GetRhinoVP() == &target && drawing.ClassId() == &requested,
                             values::Rhino_error::mismatched).and_then([&] {
                                 return values::require(drawing.Engine(true) != nullptr, values::Rhino_error::unsupported);
                             }).and_then([&] {
@@ -174,15 +176,13 @@ auto capture(std::uint32_t document, const CRhinoViewport& source, const ON_View
         });
 }
 
-auto capture_viewport(std::uint32_t document, ON_UUID viewport) -> std::expected<std::reference_wrapper<const CRhinoViewport>, values::Rhino_error> {
-    return values::document_of(document).and_then([&](const CRhinoDoc& doc) {
-        return values::present(doc.ViewportFromId(viewport), values::Rhino_error::missing).or_else([&](values::Rhino_error) {
-            return values::present(static_cast<const CRhinoViewport*>(CRhinoViewport::FromViewportId(viewport)), values::Rhino_error::missing)
-                .and_then([&](const CRhinoViewport& found) {
-                    return values::require(found.DocumentRuntimeSerialNumber() == document && found.ParentView() != nullptr, values::Rhino_error::mismatched)
-                        .transform([&] { return std::cref(found); });
-                });
-        });
+auto capture_viewport(const CRhinoDoc& doc, ON_UUID viewport) -> std::expected<std::reference_wrapper<const CRhinoViewport>, values::Rhino_error> {
+    return values::present(doc.ViewportFromId(viewport), values::Rhino_error::missing).or_else([&](values::Rhino_error) {
+        return values::present(static_cast<const CRhinoViewport*>(CRhinoViewport::FromViewportId(viewport)), values::Rhino_error::missing)
+            .and_then([&](const CRhinoViewport& found) {
+                return values::require(found.DocumentRuntimeSerialNumber() == doc.RuntimeSerialNumber() && found.ParentView() != nullptr, values::Rhino_error::mismatched)
+                    .transform([&] { return std::cref(found); });
+            });
     });
 }
 
@@ -294,16 +294,18 @@ extern "C" rhino_status rhino_viewport_capture_image(
     return values::boundary(
         [=](const ON_Viewport& camera, const rhino_rows& receiver) {
             return values::require_main_thread()
-                .and_then([=] { return capture_viewport(document, std::bit_cast<ON_UUID>(viewport)); })
-                .and_then([&](const CRhinoViewport& source) {
+                .and_then([document] { return values::document_of(document); })
+                .and_then([&](CRhinoDoc& doc) {
+                    return capture_viewport(doc, std::bit_cast<ON_UUID>(viewport)).and_then([&](const CRhinoViewport& source) {
                     return (draft == nullptr
                                        ? values::display_attributes_of(mode)
                                        : values::present(static_cast<const CDisplayPipelineAttributes*>(static_cast<const DisplayAttrsMgrListDesc*>(draft)->m_pAttrs), values::Rhino_error::missing))
                         .and_then([&](const CDisplayPipelineAttributes& style) {
                             return values::require(ON_UuidIsNil(style.RealtimeDisplayId()) && style.Id() != CRhinoDisplayAttrsMgr::RaytracedModeId(), values::Rhino_error::unsupported).and_then([&] {
-                                return capture(document, source, camera, style, values::borrowed(mask), receiver);
+                                return capture(doc, source, camera, style, values::borrowed(mask), receiver);
                             });
                         });
+                    });
                 });
         },
         values::borrowed(static_cast<const ON_Viewport*>(projection)),

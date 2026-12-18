@@ -15,12 +15,12 @@ import msgspec
 from rasm.records import accumulated, Fault, Outcome
 
 from ...commands.operators import called
-from ...data._ids.ownership import Mark, Ownership, Saved, tracked
-from ...data._lifecycle.identity import Identity
-from ...data._lifecycle.registration import Resource
-from ...data._lifecycle.reports import Refusal
-from ...data._rna.conditions import Condition, Setting
-from ...data._rna.descriptors import Descriptor, written
+from ...data.ids.ownership import Mark, Ownership, Saved, tracked
+from ...data.lifecycle.identity import Identity
+from ...data.lifecycle.registration import Resource
+from ...data.rna.conditions import Condition, Setting
+from ...data.rna.descriptors import Descriptor, written
+from ...errors import HostReason
 from ...nodes import functions
 from ...nodes._graphs import Expr, group_input
 from ...nodes._interfaces import Interface
@@ -100,7 +100,7 @@ def added_entry(
     Returns:
         `Ok` of the entry, `refused` when the host refuses the entry, and faults of its group, enable, and move writes.
     """
-    created = catch(scene.compositor_effects.new, exception=RuntimeError)(name.default_value(group.name)).map_error(partial(Fault.of, Refusal.REFUSED, scene.compositor_effects))
+    created = catch(scene.compositor_effects.new, exception=RuntimeError)(name.default_value(group.name)).map_error(partial(Fault.of, HostReason.REFUSED, scene.compositor_effects))
     return tracked(scope, scene.compositor_effects.remove, created).bind(
         lambda entry: (
             accumulated((written(entry, ("node_group",), group), *(enabled.descriptor.write(entry, enabled in enables) for enabled in Enabled)))

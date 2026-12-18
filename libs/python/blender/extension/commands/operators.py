@@ -15,13 +15,12 @@ from expression import Error, NOTHING, Nothing, Ok, Option, option, Some, try_do
 from expression.collections import seq
 import msgspec
 
-from rasm.records import accumulated, Fault, Outcome, Reason
+from rasm.records import accumulated, Fault, Outcome, Reason, label
 
 from ..data.lifecycle.identity import Identity, Key
 from ..data.lifecycle.registration import acquired_rows, Acquisitions, Declaration, Tier
 from ..data.rna.conditions import Condition, polled
 from ..data.rna.descriptors import Scalar, Value
-from ..data.rna.history import label
 from ..data.rna.paths import rna, rna_definition, RnaPath, Struct
 from ..data.rna.properties import annotated, Callbacks, declaring, hosted_annotations, rebound
 from ..data.rna.snapshots import Applied, assigned

@@ -235,7 +235,7 @@ public closed record FootprintPolicy {
         };
 
         (double cappedW, double cappedH) = Cap(Cap((quantizedW, quantizedH), IntrinsicLimit), Budget);
-        return new SKSizeI(int.Max(1, (int)double.Ceiling(cappedW)), int.Max(1, (int)double.Ceiling(cappedH)));
+        return new SKSizeI(int.Max(1, int.CreateSaturating(double.Ceiling(cappedW))), int.Max(1, int.CreateSaturating(double.Ceiling(cappedH))));
     }
 
     public SKSize LogicalFootprint(SKSize targetPoints, float scale, Option<ImageFit> fit = default, Option<SKSizeI> sourcePixels = default) {
@@ -261,6 +261,7 @@ public closed record FootprintPolicy {
             double next = double.Ceiling(bucket * growth / step) * step;
             bucket = next > bucket ? next : bucket + step;
         }
+
         double factor = bucket / major;
         return (width * factor, height * factor);
     }

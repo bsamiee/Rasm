@@ -128,19 +128,14 @@ internal readonly record struct TransformValue(Decomposition Affine, Vector3 Per
     internal SKMatrix SKMatrix => ((SKMatrix44)Matrix).Matrix;
 
     public Option<TransformValue> Toward(TransformValue to, float progress) {
-        if (!float.IsFinite(progress)) return None;
         bool projective = Projective || to.Projective;
-        if (projective && Determinant(SKMatrix) * Determinant(to.SKMatrix) <= 0f)
-            return None;
-
-        return Affine.Toward(to.Affine, progress).Bind(affine => {
-            Vector3 persp = projective ? Vector3.Lerp(Perspective, to.Perspective, progress) : Vector3.UnitZ;
-            TransformValue next = new(affine, persp, projective);
-            SKMatrix sampled = next.SKMatrix;
-            return Finite(sampled) && float.Abs(sampled.Persp2) > SingularFloor && sampled.IsInvertible
-                ? Some(next)
-                : None;
-        });
+        Vector3 perspective = Perspective;
+        return projective && Determinant(SKMatrix) * Determinant(to.SKMatrix) <= 0f ? None
+            : from affine in Affine.Toward(to.Affine, progress)
+              let next = new TransformValue(affine, projective ? Vector3.Lerp(perspective, to.Perspective, progress) : Vector3.UnitZ, projective)
+              let sampled = next.SKMatrix
+              where Finite(sampled) && float.Abs(sampled.Persp2) > SingularFloor && sampled.IsInvertible
+              select next;
     }
 
     public float Distance(TransformValue to)
@@ -332,7 +327,7 @@ internal sealed record Tweens {
             Transforms = Transforms.Filter((path, _) => stage.IsConservativelyVisible(path)),
             Planes = Planes.Filter((path, _) => stage.IsConservativelyVisible(path)),
             Figures = Figures.Filter((path, _) => stage.IsConservativelyVisible(path)),
-            Leaving = Leaving.Filter((path, exit) => stage.IsExitVisible(path, exit)),
+            Leaving = Leaving.Filter(stage.IsExitVisible),
         };
 
     internal Tweens Moved(Key pane, Tween from, Tween to, TimingCurve curve, NodaTime.Duration now)

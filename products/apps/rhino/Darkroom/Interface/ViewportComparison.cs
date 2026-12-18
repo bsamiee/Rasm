@@ -15,7 +15,7 @@ namespace Darkroom.Interface;
 internal sealed record ComparisonPage(Guid Session, int Index) {
     internal const int Length = 6;
 
-    internal static int Count(int items) => int.Max(1, (items + Length - 1) / Length);
+    internal static int Count(int items) => items <= 0 ? 1 : (items - 1) / Length + 1;
 
     internal static int Clamped(int page, int pages) => int.Clamp(page, 0, pages - 1);
 
@@ -46,11 +46,12 @@ internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, 
     internal long Appearance(ViewportStyleChoice choice) => Changes.Find(choice.Id).IfNone(0L);
 
     internal static IO<Unit> Open(DarkroomState room)
-        => (from closed in DarkroomState.Write(room.Document, view => (room with { View = view }).ShutWall().Tooled(None).View)
-            from opened in IO.lift(Guid.CreateVersion7)
+        => (from opened in IO.lift(Guid.CreateVersion7)
             from comparison in Read(room.Document, Some(opened))
-            from shown in DarkroomState.Write(room.Document, view => view with { ViewportComparison = Some(comparison) })
-            select unit).OnMainThread;
+            from shown in DarkroomState.Write(room.Document, view => (room with { View = view }).ShutWall().Tooled(None).View with {
+                ViewportComparison = Some(comparison),
+            })
+            select shown).OnMainThread;
 
     internal static IO<ViewportComparison> Read(RhinoDoc doc, Option<Guid> session = default)
         => (from owner in IO.lift(static () => Conversions.Identified(typeof(DarkroomPlugIn).Assembly))
@@ -85,47 +86,50 @@ internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, 
             from current in CurrentOf(doc, Target)
             let ids = events.Filter(static change => change.Viewport.IsNone).Map(static change => change.Mode).Distinct().Strict()
             from catalog in ids.IsEmpty && current.Mode.Id == Current.Id ? IO.pure(Styles) : Listed(Owner, current.Mode.Id, Session.IsSome)
-            from updated in DarkroomState.Write(doc, view => view.ViewportComparison.Filter(held => held.Session == Session)
+            from updated in DarkroomState.Write(doc, view => view.ViewportComparison.Filter(Owns)
                 .Map(held => held.Refreshed(current.Mode, catalog, ids)).Filter(next => view.ViewportComparison != Some(next))
                 .Map(next => view with { ViewportComparison = Some(next) }).IfNone(view))
             select unit).As().OnMainThread | @catch(static error => error.Only(RhinoReason.Missing), _ => Cancel(doc));
 
     private ViewportComparison Refreshed(ViewportStyleChoice current, Seq<ViewportStyleChoice> catalog, Seq<Guid> modes) {
         HashSet<Guid> changed = toHashSet(modes);
-        HashMap<Guid, long> changes = current.Cons(catalog).Filter(choice => changed.Contains(choice.Id)
+        HashMap<Guid, long> changes = Changes.AddOrUpdateRange(current.Cons(catalog).Filter(choice => changed.Contains(choice.Id)
                 || choice.Style.Exists(style => style.Basis != Some(DisplayModeBasis.Factory) && changed.Contains(style.Base)))
-            .Fold(Changes, static (held, choice) => held.AddOrUpdate(choice.Id, held.Find(choice.Id).IfNone(0L) + 1L));
+            .Map(choice => (choice.Id, Appearance(choice) + 1L)));
         ViewportComparison refreshed = this with { Current = current, Styles = catalog, Changes = changes };
         return refreshed with { Page = ComparisonPage.Clamped(Page, refreshed.PageCount) };
     }
 
     internal IO<Unit> Cancel(RhinoDoc doc)
-        => DarkroomState.Write(doc, view => view.ViewportComparison.Exists(held => held.Session == Session)
+        => DarkroomState.Write(doc, view => view.ViewportComparison.Exists(Owns)
             ? view with { ViewportComparison = None } : view);
+
+    private bool Owns(ViewportComparison held) => held.Session == Session && held.ViewportId == ViewportId;
 
     internal IO<Unit> Apply(DarkroomState room, ViewportStyleChoice choice) {
         RhinoDoc doc = room.Document;
-        Option<ViewportComparison> expected = Session.IsSome ? Some(this) : room.View.ViewportComparison;
-        return (from before in Ready(exact: true)
-                from restored in when(Session.IsNone, DarkroomState.Write(doc, view => view.ViewportComparison == expected
-                    ? view with { Tool = None, Preview = None } : view)).As()
-                from mode in choice.Registered(Owner)
-                from selected in Viewports.Edit(doc, new ViewportSet.One(Target), viewport =>
-                    from stillReady in Ready(exact: false)
-                    from current in use(Calls.Of(() => viewport.DisplayMode)).Map(static display => display.Id).Bracket()
-                    from known in IO.lift(guard<Error>(Session.IsNone || current == Current.Id, () => Errors.Cancelled).ToFin())
-                    from displayed in DisplayModes.Select(viewport, mode)
-                    select unit, new Redraw.AllViews())
-                from shown in DarkroomState.Write(doc, view => view.ViewportComparison.Map(static held => held.Session) == expected.Map(static held => held.Session)
-                    ? view with { ViewportComparison = None, ShowViewport = true } : view)
-                select shown).OnMainThread | @catch(static error => error.Is(Errors.Cancelled), static _ => unitIO);
-
-        IO<Unit> Ready(bool exact)
+        bool OwnsPage(Option<ViewportComparison> current) => Session.IsSome
+            ? current.Exists(held => Owns(held) && held.Page == Page)
+            : current == room.View.ViewportComparison;
+        IO<Unit> Ready()
             => from view in DarkroomState.ViewOf(doc).Read
                let current = view.Head.Bind(static held => held.ViewportComparison)
-               let same = exact || Session.IsNone ? current == expected : current.Exists(held => held.Session == Session
-                   && held.Page == Page && held.Current.Id == Current.Id && held.Choices.Exists(candidate => candidate.Id == choice.Id))
+               let same = OwnsPage(current) && (Session.IsNone || current.Exists(held => held.Current.Id == Current.Id
+                   && held.Choices.Contains(choice) && held.Appearance(choice) == Appearance(choice)))
                from active in IO.lift(() => guard<Error>(same && doc.Views.ActiveView?.ActiveViewportID == ViewportId, () => Errors.Cancelled).ToFin())
                select unit;
+
+        return (from before in Ready()
+                from mode in choice.Registered(Owner)
+                from selected in Viewports.Edit(doc, new ViewportSet.One(Target), viewport =>
+                    from stillReady in Ready()
+                    from current in use(Calls.Of(() => viewport.DisplayMode)).Map(static display => display.Id).Bracket()
+                    from known in IO.lift(guard<Error>(current == Current.Id, () => Errors.Cancelled).ToFin())
+                    from displayed in DisplayModes.Select(viewport, mode)
+                    select unit, new Redraw.AllViews())
+                from shown in DarkroomState.Write(doc, view => OwnsPage(view.ViewportComparison) ? view with {
+                    ViewportComparison = None, ShowViewport = true, Tool = None, Preview = None,
+                } : view)
+                select shown).OnMainThread | @catch(static error => error.Is(Errors.Cancelled), static _ => unitIO);
     }
 }

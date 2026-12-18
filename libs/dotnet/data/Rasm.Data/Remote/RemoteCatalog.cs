@@ -90,43 +90,22 @@ public sealed class RemoteCatalog {
             (_, notice) => new Frame.Noticed(notice).Written(output, sending)
                 .Map(static heard => heard ? Reduced.Continue(value: true) : Reduced.Done(value: false))));
 
-    private static Fin<IO<IO<Reply>>> Wrapped<T>(Fin<IO<IO<T>>> plan, Func<T, Reply> wrap) => plan.Map(stage => stage.Map(read => read.Map(wrap)));
-
     private static Operation<Reply> Lift(Fin<Operation<Reply>> planned) => planned.IfFail(static error => new Operation<Reply>(Replay.Idempotent, (_, _, _) => error));
-
-    private static Operation<Reply> Encoded<T>(Operation<T> op, Func<T, Fin<Reply>> encode)
-        => new(op.Replay, (target, scope, policy) => op.Plan(target, scope, policy).Then(value => IO.lift(encode(value))));
-
-    private static Operation<Reply> Leased(Command.Lease lease) {
-        Operation<Reply> claim = Fault
-            .Unless(lease.Count >= 1 && lease.Duration > NodaTime.Duration.Zero, DataReason.Invalid, (lease.Queue, lease.Count, Lease: lease.Duration))
-            .Writing(Replay.Atomic, (target, _) => Wrapped(
-                target.Lease(lease.Queue, lease.Worker, lease.Duration, lease.Count, lease.Partition),
-                static leases => new Reply.Leases(leases)));
-        return new(Replay.Atomic, (target, scope, policy) => scope.IsNone && target.Capabilities.HasFlag(StoreCapabilities.WriteTransaction)
-            ? claim.In(new Scope.WriteTransaction()).Plan(target, scope, policy)
-            : claim.Plan(target, scope, policy));
-    }
 
     private Operation<Reply> Typed(Command command, string type, Func<Entry, Operation<Reply>> run)
         => Lift(_entries.Find(type).ToFin(Fault.Of(DataReason.Unsupported, (Command: command.GetType(), Type: type))).Map(run));
 
     private Operation<Reply> Planned(Command command)
         => command switch {
-            Command.GetDocument get => new Operation<Reply>(
-                Replay.Idempotent,
-                (target, _, _) => Wrapped(target.GetDocument(get.Collection, get.Key), static doc => new Reply.Document(doc))),
+            Command.GetDocument get => Document.Get(get.Collection, get.Key).Map<Reply>(static doc => new Reply.Document(doc)),
             Command.PutDocument put => Document.Put(put.Collection, put.Key, put.Content, put.When, put.Version)
                 .Map<Reply>(static revision => new Reply.Revised(revision)),
             Command.DeleteDocument delete => Document.Delete(delete.Collection, delete.Key, delete.When)
                 .Map<Reply>(static deleted => new Reply.Flag(deleted)),
             Command.ListDocuments list => Document.List(list.Collection, Some(list.Page)).Map<Reply>(static docs => new Reply.Documents(docs)),
-            Command.ListDocumentValues list => Page.Listed(Some(list.Page), (target, page) => target.ListDocumentValues(list.Collection, page))
-                .Map<Reply>(static docs => new Reply.DocumentValues(docs)),
-            Command.GetValue get => new Operation<Reply>(
-                Replay.Idempotent,
-                (target, _, _) => Wrapped(target.GetValue(get.Keyspace, get.Key), static entry => new Reply.Entry(entry))),
-            Command.SetValue set => KeyValue.Set(set.Keyspace, set.Key, () => set.Value, set.When, set.Expiry)
+            Command.ListDocumentValues list => Document.ListValues(list.Collection, Some(list.Page)).Map<Reply>(static docs => new Reply.DocumentValues(docs)),
+            Command.GetValue get => KeyValue.Get(get.Keyspace, get.Key).Map<Reply>(static entry => new Reply.Entry(entry)),
+            Command.SetValue set => KeyValue.Set(set.Keyspace, set.Key, set.Value, set.When, set.Expiry)
                 .Map<Reply>(static revision => new Reply.Revised(revision)),
             Command.RemoveValue remove => KeyValue.Remove(remove.Keyspace, remove.Key, remove.When).Map<Reply>(static removed => new Reply.Flag(removed)),
             Command.ScanValues scan => KeyValue.Scan(scan.Keyspace, Some(scan.Page)).Map<Reply>(static keys => new Reply.Strings(keys)),
@@ -138,37 +117,12 @@ public sealed class RemoteCatalog {
             Command.Maintain maintain => Maintenance.Run(maintain.Mode, maintain.Retention).Map<Reply>(static steps => new Reply.MaintenanceSteps(steps)),
             Command.AppendEvents append => Typed(command, append.Type, entry => entry.Plan(append)),
             Command.ReadEvents read => Typed(command, read.Type, entry => entry.Plan(read)),
-            Command.Enqueue enqueue => Fault
-                .Unless(
-                    enqueue.MaxAttempts >= 1
-                        && enqueue.Delay.ForAll(static span => span >= NodaTime.Duration.Zero)
-                        && enqueue.Dedupe.ForAll(static held => !string.IsNullOrEmpty(held.Key) && held.For.ForAll(static span => span >= NodaTime.Duration.Zero)),
-                    DataReason.Invalid,
-                    (enqueue.Queue, enqueue.MaxAttempts, enqueue.Delay, enqueue.Dedupe))
-                .Writing(enqueue.Dedupe.IsSome ? Replay.Idempotent : Replay.Atomic, (target, _) => Wrapped(
-                    target.Enqueue(enqueue.Queue, enqueue.Partition, enqueue.Data, enqueue.Priority, enqueue.MaxAttempts, enqueue.Delay, enqueue.Dedupe),
-                    static work => new Reply.Work(work))),
-            Command.Lease lease => Leased(lease),
-            Command.UpdateLease update => Fault
-                .Unless(
-                    update.Action switch {
-                        LeaseAction.Renew { Extension: var extension } => extension > NodaTime.Duration.Zero,
-                        LeaseAction.Checkpoint => true,
-                        LeaseAction.Finish { Outcome: WorkOutcome.Retry { Delay: var delay } } => delay >= NodaTime.Duration.Zero,
-                        LeaseAction.Finish { Outcome: WorkOutcome.Complete or WorkOutcome.DeadLetter or WorkOutcome.Cancel } => true,
-                    },
-                    DataReason.Invalid,
-                    (update.Queue, update.Id, update.Action))
-                .Writing(update.Action.IsIdempotent ? Replay.Idempotent : Replay.Atomic, (target, _) => Wrapped(
-                    target.UpdateLease(update.Queue, update.Id, update.Token, update.Action),
-                    static outcome => new Reply.LeaseStatus(outcome))),
+            Command.Enqueue enqueue => Work.Enqueue(enqueue.Queue, enqueue.Partition, enqueue.Data, enqueue.MaxAttempts, enqueue.Priority, enqueue.Delay, enqueue.Dedupe)
+                .Map<Reply>(static work => new Reply.Work(work)),
+            Command.Lease lease => Work.Lease<Reply>(lease.Queue, lease.Worker, lease.Duration, lease.Count, lease.Partition, static held => new Reply.Leases(held)),
+            Command.UpdateLease update => Work.Update(update.Queue, update.Id, update.Token, update.Action).Map<Reply>(static outcome => new Reply.LeaseStatus(outcome)),
             Command.Release release => Work.Release(release.Queue, release.Id, release.Action).Map<Reply>(static released => new Reply.Flag(released)),
-            Command.Inspect inspect => Fault
-                .Unless(
-                    inspect.Where.Limit.ForAll(static limit => limit >= 1) && inspect.Where.StaleAfter.ForAll(static span => span >= NodaTime.Duration.Zero),
-                    DataReason.Invalid,
-                    (inspect.Queue, inspect.Where))
-                .Reading((target, _) => Wrapped(target.Inspect(inspect.Queue, inspect.Where), static items => new Reply.WorkItems(items))),
+            Command.Inspect inspect => Work.Inspect<Reply>(inspect.Queue, inspect.Where, static items => new Reply.WorkItems(items)),
             Command.HeadBlob head => Blob.Head(head.Key).Map<Reply>(static found => new Reply.Blobs(found.ToSeq())),
             Command.WriteBlob write => Blob.Write(write.Target, new BlobSource.Bytes(write.Data), Some(write.Headers), write.When)
                 .Map<Reply>(static file => new Reply.File(file)),
@@ -217,9 +171,8 @@ public sealed class RemoteCatalog {
             => Lift((
                     select.Where.Traverse(static filter => filter.Bind<T>()).As(),
                     select.Order.Traverse(Order).As())
-                .Apply((bound, ordered) => Encoded(
-                    Tables.Select(bound, ordered, select.Limit),
-                    rows => rows.Traverse(Codec.Encode).As().Map<Reply>(static encoded => new Reply.Encoded(encoded))))
+                .Apply((bound, ordered) => Tables.Select(bound, ordered, select.Limit)
+                    .MapFin(rows => rows.Traverse(Codec.Encode).As().Map<Reply>(static encoded => new Reply.Encoded(encoded))))
                 .As());
 
         internal override Operation<Reply> Plan(Command.WriteRows write) => Lift(write.Rows.Traverse(Codec.Decode).As().Map(decoded => Tables.Write(write.Mode, decoded).Map(Count)));
@@ -236,14 +189,12 @@ public sealed class RemoteCatalog {
                 .Map(decoded => Events.Append(append.Stream, decoded, append.When, append.Tags).Map<Reply>(static receipt => new Reply.Receipt(receipt))));
 
         internal override Operation<Reply> Plan(Command.ReadEvents read)
-            => Encoded(
-                Events.Read<T>(read.Stream, read.Tags, read.FromSequence, read.Limit),
-                events => events.Traverse(recorded => Reply.Convert(recorded, Codec.Encode)).As().Map<Reply>(static encoded => new Reply.Events(encoded)));
+            => Events.Read<T>(read.Stream, read.Tags, read.FromSequence, read.Limit)
+                .MapFin(events => events.Traverse(recorded => Reply.Convert(recorded, Codec.Encode)).As().Map<Reply>(static encoded => new Reply.Events(encoded)));
 
         internal override Operation<Reply> Plan(Command.QueryIndex query)
-            => Lift(query.Filter.Traverse(static held => held.Bind<T>()).As().Map(bound => Encoded(
-                SearchIndex.Query(query.Mode, query.Limit, bound),
-                hits => hits.Traverse(hit => Reply.Convert(hit, Codec.Encode)).As().Map<Reply>(static encoded => new Reply.Hits(encoded)))));
+            => Lift(query.Filter.Traverse(static held => held.Bind<T>()).As().Map(bound => SearchIndex.Query(query.Mode, query.Limit, bound)
+                .MapFin(hits => hits.Traverse(hit => Reply.Convert(hit, Codec.Encode)).As().Map<Reply>(static encoded => new Reply.Hits(encoded)))));
 
         internal override Operation<Reply> Plan(Command.RebuildIndex rebuild) => SearchIndex.Rebuild<T>().Map<Reply>(static _ => new Reply.Void());
 

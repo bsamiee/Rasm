@@ -25,9 +25,9 @@ from typing_extensions import TypeForm
 
 from rasm.records import Fault, Outcome, Reason, typed
 
-from ...data._lifecycle.registration import Resource
-from ...data._lifecycle.reports import Refusal
-from ...data._rna.descriptors import Descriptor
+from ...data.lifecycle.registration import Resource
+from ...data.rna.descriptors import Descriptor
+from ...errors import HostReason
 from .._resources.theme import Checker, CLEAR, Color, display_color, Metrics, overlaps, Theme
 from .._screens.areas import Located, region_in
 from .._screens.projection import CameraProjection
@@ -398,7 +398,7 @@ class Offscreen(msgspec.Struct, frozen=True, kw_only=True):
                 color, depth = gpu.types.GPUTexture(size, format=self.format), gpu.types.GPUTexture(size, format="DEPTH32F_STENCIL8")
                 buffer = gpu.types.GPUFrameBuffer(depth_slot=depth, color_slots=color)
             except (TypeError, RuntimeError) as error:
-                return Error(Fault.of(Refusal.REFUSED, type(self), error))
+                return Error(Fault.of(HostReason.REFUSED, type(self), error))
             with buffer.bind():  # type: ignore[func-returns-value]  # ty: ignore[invalid-context-manager]
                 with pixels.drawn(), Canvas.depth_tested("NONE"):
                     buffer.clear(color=CLEAR, depth=1.0)
@@ -407,7 +407,7 @@ class Offscreen(msgspec.Struct, frozen=True, kw_only=True):
                     draw(pixels)
                 return captured(pixels.extent)
 
-        return catch(gpu.init, exception=SystemError)().map_error(partial(Fault.of, Refusal.REFUSED, "gpu.init")).bind(painted)
+        return catch(gpu.init, exception=SystemError)().map_error(partial(Fault.of, HostReason.REFUSED, "gpu.init")).bind(painted)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -555,7 +555,7 @@ def viewport_texture(
                 overlay.show_overlays = draw_overlays
             return (
                 catch(buffer.draw_view3d, exception=RuntimeError)(scene, view_layer, editor, region, view, projection.matrix, do_color_management=do_color_management, draw_background=draw_background)
-                .map_error(partial(Fault.of, Refusal.REFUSED, "gpu.types.GPUOffScreen.draw_view3d"))
+                .map_error(partial(Fault.of, HostReason.REFUSED, "gpu.types.GPUOffScreen.draw_view3d"))
                 .map(lambda _: buffer.texture_color)
             )
 
@@ -585,7 +585,7 @@ def captured(rect: Rect) -> Outcome[NDArray[numpy.float32]]:
     return (
         catch(gpu.state.active_framebuffer_get().read_color, exception=ValueError)(x, y, width, height, 4, 0, "FLOAT")
         .map(lambda read: numpy.ascontiguousarray(numpy.asarray(read, numpy.float32)[::-1]))
-        .map_error(partial(Fault.of, Refusal.REFUSED, "gpu.types.GPUFrameBuffer.read_color"))
+        .map_error(partial(Fault.of, HostReason.REFUSED, "gpu.types.GPUFrameBuffer.read_color"))
     )
 
 

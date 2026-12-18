@@ -463,7 +463,7 @@ extern "C" rhino_status rhino_depth_read(void* pipeline, int32_t frame_height, r
 
 extern "C" rhino_status rhino_depth_view_read(uint32_t document, rhino_uuid viewport, const rhino_region* _Nullable region, bool color, rhino_rows frames) noexcept {
     return values::boundary(
-        [=](const rhino_rows& receiver) {
+        [region, viewport, document, color](const rhino_rows& receiver) {
             return values::require_main_thread()
                 .and_then([=] { return values::present(CRhinoViewport::FromViewportId(std::bit_cast<ON_UUID>(viewport)), values::Rhino_error::missing); })
                 .and_then([&](CRhinoViewport& shown) {

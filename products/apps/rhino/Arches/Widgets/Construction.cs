@@ -81,12 +81,11 @@ internal static class Construction {
         Option<Line> plumb = aids.Bind(grid => grid.Lattice(arch.Span.Frame.YAxis));
         Scalar free = Scalar.Held(KeyModifiers.Option).Max(increments.Enabled || plumb.IsSome ? 0d : 1d - Scalar.Held(KeyModifiers.Shift));
         Readout mode = plumb.Map(line => Readout.Of($"Grid {Readout.Length(line.Length)}")).IfNone(() =>
-            increments.PartsOfSpan ? "Parts of span" : "Metre increments");
+            increments.PartsOfSpan ? "Parts of span" : "Document increments");
         Readout precision = ((Readout)"Free").Shown(free) + mode.Shown(1d - free);
         Handle placed = crown with {
             Baseline = Some<Func<Scalar, ScalarPoint>>(at => ScalarPoint.On(beside, side * (edge + 29d * unit), at * factor)),
             Follows = follows + "  ·  " + precision,
-            Graduations = increments.Lengths(held),
         };
         Option<(Property<ArchState, double> Span, double Anchor)> spanEdit = ArchGuides.Feet.Map(static (end, index) => (end.Span, end.Heading, Anchor: 0.5d * index))
             .Rev().Find(end => state.Holds(end.Span) || state.Holds(end.Heading)).Map(static end => (end.Span, end.Anchor));
@@ -143,7 +142,7 @@ internal static class Construction {
         double span = arch.Length;
         Rhino.Geometry.Plane plane = arch.Facing;
         double sign = double.CopySign(1d, arch.Rise);
-        Seq<Graduation> divisions = increments.Lengths(state.Value);
+        Seq<Graduation> divisions = increments.Lengths(state.Units, span);
         Primitive.Ruler Lines(Primitive.Path path, Point3d start, Point3d zero, Vector3d dir, double pace, double length, Interval across, Bound snap) {
             Option<Line> lattice = aids.Bind(visible => visible.Lattice(dir));
             double offset = lattice.Match(line => line.ClosestParameter(start) * line.Length * pace, () => (start - zero) * dir * pace);
@@ -337,7 +336,6 @@ internal static class Construction {
                         return Marked(pull, arch, along, paint(arc.Center)) with {
                             Follows = Readout.Of($"Rise  {Readout.Length(double.Abs(arch.Rise))}"),
                             Baseline = Some<Func<Scalar, ScalarPoint>>(at => ScalarPoint.On(plane, at, 21d * unit)),
-                            Graduations = Graduation.Linear(state.Units),
                         };
                     });
                 }).IfNone([]);

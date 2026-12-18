@@ -244,10 +244,10 @@ auto bend_face(const ON_BrepFace& face, std::span<const rhino_bend_constraint> r
             .transform([&] { constraints.Append(held); });
     };
     const auto hold_boundary = [&] {
-        auto boundary = staged.m_T | std::views::filter([&](const ON_BrepTrim& trim) {
+        const auto boundary = [&](const ON_BrepTrim& trim) {
             return trim.Face() == &bent && (trim.m_type == ON_BrepTrim::boundary || trim.m_type == ON_BrepTrim::mated) && !trims.contains(trim.m_trim_index) && !sides.contains(trim.m_iso);
-        });
-        return values::each(boundary, [&](const ON_BrepTrim& trim) {
+        };
+        return values::each(staged.m_T | std::views::filter(boundary), [&](const ON_BrepTrim& trim) {
             ON_BendFaceConstraint held{};
             const auto edge = values::borrowed(trim.Edge());
             return values::require(edge && held.SetCurveConstraint(&trim, &*edge, tolerance), values::Rhino_error::invalid).transform([&] {

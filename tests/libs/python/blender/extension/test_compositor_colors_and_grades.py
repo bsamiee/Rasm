@@ -15,7 +15,7 @@ from rasm.blender.data import Identity
 from rasm.blender.nodes import column, Expr, rgba, sampled, xyz
 from rasm.blender.render import CompositorRecord, curved, from_ycc, grades, GraphInputs, hsy, logarithmic, matrixed, Mix, nonnegative, preserved, ycc
 from rasm.blender_host.pixels import assert_pixels_close
-from rasm.imaging.color.luts import Lattice, Uniform
+from rasm.imaging.color.luts import Lattice
 from rasm.imaging.color.processors import converted, lin_to_log
 from rasm.records import Outcome
 from rasm.testing import settled
@@ -72,7 +72,7 @@ class _LutGrade(CompositorRecord, frozen=True, kw_only=True):
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
         cdl_tx = PyOpenColorIO.CDLTransform(slope=[1.15, 0.95, 1.05], offset=[0.02, -0.01, 0.01], power=[1.05, 0.98, 1.02], sat=1.1)
-        return grades.latticed("lut_probe", "LutProbe", shell.config, cdl_tx, Lattice(size=17, spacing=Uniform()), shell.color)
+        return grades.latticed("lut_probe", "LutProbe", shell.config, cdl_tx, Lattice(size=17), shell.color)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

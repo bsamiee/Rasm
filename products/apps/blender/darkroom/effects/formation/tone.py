@@ -287,7 +287,7 @@ class Tony(CompositorRecord, frozen=True, kw_only=True):
             return (
                 processor(config, transform)
                 .bind(lambda built: stage(PyOpenColorIO.Lut3DTransform, built.createGroupTransform()))
-                .bind(lambda table: latticed(item_key(Tony), "Tony McMapface", config, transform, Lattice(size=table.getGridSize(), spacing=Logarithmic(low=low, span=high - low)), shell.color))
+                .bind(lambda table: latticed(item_key(Tony), "Tony McMapface", config, transform, Lattice(size=table.getGridSize(), shaper=Logarithmic(low=low, span=high - low)), shell.color))
             )
 
         def sampled(config: PyOpenColorIO.Config) -> Outcome[Expr]:

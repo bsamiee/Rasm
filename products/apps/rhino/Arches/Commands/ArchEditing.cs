@@ -58,25 +58,22 @@ internal static class ArchEditing {
         "Value to change", s_editable, static run => from ids in s_arches.Ask(run.Document)
             from selected in Selected(run.Document, ids)
             select ArchState.Selected(run.Document, ids.Head),
-        static (run, source) => [
-            new Operation<ArchState>(_ => Along(run, source)) { Name = AlongCurve },
-            new Update<ArchState>(static state => state.Arch.Rowed(state.Arch.Row with { Rail = None })
-                .Bind(state.Fitted)) { Name = Straight, Shown = static state => state.Arch.Row.Rail.IsSome },
-        ])) {
+        static (run, source) => RowOptions(run.Document, commit => run.Commit(commit.Name, source.Write(commit)) >> CommandRun.Tell(commit.Name)))) {
         Presentation = new("ArchEdit") { Caption = "Edit", Help = "Edit arches by typing their values", Icon = ArchesPlugIn.Icon("Edit") },
     };
 
-    internal static IO<ArchRail> Rail(RhinoDoc doc)
-        => Prompt.Of("Curve the bays stand along", new ObjectRequest(ObjectType.Curve) {
-            Filter = Some<GetObjectGeometryFilter>(static (found, _, _) => Owner(found).IsNone), PreSelect = false, DeselectAllBeforePostSelect = false,
-            UnselectObjectsOnExit = true,
-        }, static picks => Scopes.Acquired(Calls.Of(() => picks[0].Curve())).Bind(curve => IO.lift(() => ArchRail.Of(curve))).Bracket()).Ask(doc);
-
-    private static IO<Unit> Along(CommandRun run, StateSource<ArchState> source) {
-        const string label = "Bays along a curve";
-        return Rail(run.Document).Bind(rail => run.Commit(label, source.Write(new Commit<ArchState>(label,
-                state => state.Arch.Rowed(state.Arch.Row with { Rail = Some(rail) }).Bind(state.Fitted)))) >> CommandRun.Tell(label);
-    }
+    internal static Seq<Command<ArchState>> RowOptions(RhinoDoc doc, Func<Commit<ArchState>, IO<Unit>> written) => [
+        new Operation<ArchState>(_ => Prompt.Of("Curve the bays stand along", new ObjectRequest(ObjectType.Curve) {
+            Filter = Some<GetObjectGeometryFilter>(static (found, _, _) => Owner(found).IsNone), PreSelect = false,
+            DeselectAllBeforePostSelect = false, UnselectObjectsOnExit = true,
+        }, static picks => Scopes.Acquired(Calls.Of(() => picks[0].Curve())).Bind(curve => IO.lift(() => ArchRail.Of(curve))).Bracket()).Ask(doc)
+            .Bind(rail => written(new Commit<ArchState>("Bays along a curve", state => state.Arch.Rowed(state.Arch.Row with { Rail = Some(rail) }).Bind(state.Fitted))))) {
+            Name = AlongCurve,
+        },
+        new Update<ArchState>(static state => state.Arch.Rowed(state.Arch.Row with { Rail = None }).Bind(state.Fitted)) {
+            Name = Straight, Shown = static state => state.Arch.Row.Rail.IsSome,
+        },
+    ];
 
     public static CommandDefinition Thrust { get; } = new("ArchThrust", new CommandInput.Document(static run =>
         from selected in s_arches.Ask(run.Document)

@@ -135,17 +135,17 @@ auto guide_object(CRhinoGetObject& getter, const rhino_getter_guide& guide) -> s
 // --- [SNAPS]
 
 struct Snap_edge {
-    rhino_object_component reference;
     double parameter;
     int trim;
+    rhino_object_component reference;
 };
 
-auto edge_of(const CRhinoObjRef& reference, const ON_BrepEdge* edge, double parameter, const ON_BrepTrim* trim) -> std::optional<Snap_edge> {
-    return values::borrowed(edge).transform([&](const ON_BrepEdge& held) {
+auto edge_of(const CRhinoObjRef& reference, std::optional<const ON_BrepEdge&> edge, double parameter, std::optional<const ON_BrepTrim&> trim) -> std::optional<Snap_edge> {
+    return edge.transform([&](const ON_BrepEdge& held) {
         return Snap_edge{
-            .reference = {.object = values::component_of(reference).object, .component = std::bit_cast<rhino_component_index>(held.ComponentIndex())},
             .parameter = parameter,
-            .trim = trim == nullptr ? -1 : trim->m_trim_index
+            .trim = trim.transform(&ON_BrepTrim::m_trim_index).value_or(-1),
+            .reference = {.object = values::component_of(reference).object, .component = std::bit_cast<rhino_component_index>(held.ComponentIndex())}
         };
     });
 }
@@ -154,7 +154,9 @@ auto snap_of(const CRhinoSnapEvent& event, const ON_3dPoint& resolved, std::opti
     -> std::expected<rhino_snap, values::Rhino_error> {
     const auto line = [](const ON_Line& held) { return rhino_line{.from = std::bit_cast<rhino_point>(held.from), .to = std::bit_cast<rhino_point>(held.to)}; };
     const bool snapped = event.m_snap_mode != CRhinoAppSettings::os_none || event.m_bInferred || event.m_bConstructionPointSnap;
-    const auto edge = accepted.or_else([&] { return snapped ? edge_of(event.m_objref, event.m_objref.Edge(), event.m_snap_t, event.m_objref.Trim()) : std::nullopt; });
+    const auto edge = accepted.or_else([&] {
+        return snapped ? edge_of(event.m_objref, values::borrowed(event.m_objref.Edge()), event.m_snap_t, values::borrowed(event.m_objref.Trim())) : std::nullopt;
+    });
     return values::require(snapped || locked || edge || elevator, values::Rhino_error::declined).transform([&] {
         return rhino_snap{
             .point = std::bit_cast<rhino_point>(snapped ? event.m_snap___point : ON_3dPoint::UnsetPoint),
@@ -196,8 +198,8 @@ auto snap_of(CRhinoGetPoint& getter, const ON_3dPoint& resolved) -> std::expecte
         CRhinoObjRef reference;
         double parameter = ON_UNSET_VALUE;
         const ON_BrepTrim* trim{};
-        const auto* edge = getter.PointOnObject(reference) != 0 ? getter.PointOnEdge(&parameter, trim) : nullptr;
-        return edge_of(reference, edge, parameter, trim);
+        const auto edge = getter.PointOnObject(reference) != 0 ? values::borrowed(getter.PointOnEdge(&parameter, trim)) : std::nullopt;
+        return edge_of(reference, edge, parameter, values::borrowed(trim));
     };
     return snap_of(getter.SnapEvent(), resolved, locked, Defined_drag::elevator_of(getter), getter.Result() == CRhinoGet::point ? accepted() : std::nullopt);
 }

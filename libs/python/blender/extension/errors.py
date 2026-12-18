@@ -18,6 +18,7 @@ class HostReason(StrEnum):
 
     UNREGISTERED = "Registration of {subject} refused"
     REFUSED = "{subject} refused edit"
+    REQUIRED = "Requires {subject}"
     TAKEN = "{subject} is taken at {member}"
     CANCELLED = "{subject} cancelled"
     LOCKED = "{subject} is locked"
@@ -31,7 +32,7 @@ def report_level(fault: Fault, /) -> "rna_enums.WmReportItems":
     match fault.reason:
         case Reason.OUTSIDE | Reason.INVALID | Reason.ABSENT | HostReason.TAKEN:
             return "ERROR_INVALID_INPUT"
-        case Reason.UNMET | HostReason.LOCKED:
+        case Reason.UNMET | HostReason.LOCKED | HostReason.REQUIRED:
             return "ERROR_INVALID_CONTEXT"
         case _:
             return "ERROR"

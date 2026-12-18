@@ -32,6 +32,19 @@ auto clipped_vertex(const float4 position, const float2 point, constant Present_
     return {position, oriented(point, uniforms), {metal::dot(float2(along.y, -along.x), point - start), edges.x, edges.y, edges.z, edges.w}};
 }
 
+auto inside(const float2 point, constant Present_uniforms& uniforms) -> bool {
+    const float4 bounds = float4(uniforms.clip);
+    const float2 start = float2(uniforms.half_plane.start);
+    const float2 along = float2(uniforms.half_plane.end) - start;
+    return metal::all(point >= bounds.xy && point < bounds.zw)
+        && (metal::all(along == 0.0F) || metal::dot(float2(along.y, -along.x), point - start) > 0.0F);
+}
+
+auto discarded() -> float4 {
+    metal::discard_fragment();
+    return float4(0.0F);
+}
+
 auto sampled_image(const float2 at, const metal::texture2d<float> source, constant Present_uniforms& uniforms) -> float4 {
     constexpr metal::sampler linear(metal::filter::linear, metal::address::clamp_to_edge);
     const auto sample = [&] {
@@ -101,7 +114,7 @@ auto sampled_color(const float2 at, const metal::texture2d<float> source, consta
     return clipped_vertex(float4(metal::fma(corner, float2(2.0F, -2.0F), float2(-1.0F, 1.0F)), 0.0F, 1.0F), corner, uniforms);
 }
 
-[[vertex]] Present_vertex present_projected_vertex(
+[[vertex]] Present_sample present_projected_vertex(
     constant Present_projected_uniforms& uniforms [[buffer(0)]], metal::texture2d<float, metal::access::read> depth [[texture(0)]], const uint id [[vertex_id]]) {
     const uint cell = id / 6U;
     const uint2 grid = uniforms.worn != 0U ? uint2(uniforms.columns, uniforms.rows) : uint2(1U);
@@ -124,7 +137,7 @@ auto sampled_color(const float2 at, const metal::texture2d<float> source, consta
         const float3 world = world_point(uniforms.camera, point * extent_of(uniforms.camera.lens), distance);
         return transform(uniforms.world_to_clip) * float4(world, 1.0F);
     };
-    return clipped_vertex(metal::isfinite(distance) ? projected() : float4(NAN), point, uniforms.presentation);
+    return {metal::isfinite(distance) ? projected() : float4(NAN), point};
 }
 
 [[fragment]] float4 present_fragment(const Present_sample in [[stage_in]], const metal::texture2d<float> source [[texture(0)]], constant Present_uniforms& uniforms [[buffer(0)]]) {
@@ -133,7 +146,8 @@ auto sampled_color(const float2 at, const metal::texture2d<float> source, consta
 
 [[fragment]] float4 present_projected_fragment(
     const Present_sample in [[stage_in]], const metal::texture2d<float> source [[texture(0)]], constant Present_projected_uniforms& uniforms [[buffer(0)]]) {
-    return sampled_image(in.at, source, uniforms.presentation);
+    const constant Present_uniforms& presentation = uniforms.presentation;
+    return inside(in.at, presentation) ? sampled_image(oriented(in.at, presentation), source, presentation) : discarded();
 }
 
 [[fragment]] float4 present_color_fragment(const Present_sample in [[stage_in]], const metal::texture2d<float> source [[texture(0)]],
@@ -143,7 +157,8 @@ auto sampled_color(const float2 at, const metal::texture2d<float> source, consta
 
 [[fragment]] float4 present_projected_color_fragment(const Present_sample in [[stage_in]], const metal::texture2d<float> source [[texture(0)]],
     constant Present_projected_uniforms& uniforms [[buffer(0)]], constant Present_color& color [[buffer(1)]]) {
-    return sampled_color(in.at, source, uniforms.presentation, color);
+    const constant Present_uniforms& presentation = uniforms.presentation;
+    return inside(in.at, presentation) ? sampled_color(oriented(in.at, presentation), source, presentation, color) : discarded();
 }
 
 [[kernel]] void present_copy(

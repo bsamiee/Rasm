@@ -17,14 +17,14 @@ from rasm.records import accumulated, Fault, Outcome, Reason, transfer
 from rasm.rendering.outputs import Output
 
 from ...commands.operators import answered
-from ...data._lifecycle.identity import Identity, Key
-from ...data._lifecycle.reports import Refusal
-from ...data._rna.descriptors import converted_value, Descriptor, differing, Value
-from ...data._rna.paths import rna_definition, RnaPath, rooted, Struct
-from ...data._rna.snapshots import assigned, Snapshot, SNAPSHOT_DECODER
+from ...data.lifecycle.identity import Identity, Key
+from ...data.rna.descriptors import converted_value, Descriptor, differing, Value
+from ...data.rna.paths import rna_definition, RnaPath, rooted, Struct
+from ...data.rna.snapshots import assigned, Snapshot, SNAPSHOT_DECODER
+from ...errors import HostReason
 from ...nodes._desired import ItemContent, member_paths
 from ...nodes._trees import matched_items, nested, ordered_items
-from ...settings._presets import Preset
+from ...settings.presets import Preset
 from ...ui._layout.values import Listing
 from .._color.spaces import DisplaySettings, Settings, ViewSettings
 
@@ -246,7 +246,7 @@ class FileItems(ItemContent, frozen=True, kw_only=True):
                 output[identity.identifier(self._key)] = kept
 
             committed_items = catch(catch(catch(catch(committed, exception=KeyError), exception=RuntimeError), exception=TypeError), exception=ValueError)()
-            return accumulated((*answers, committed_items.map_error(partial(Fault.of, Refusal.REFUSED, output)))).map(lambda _: None)
+            return accumulated((*answers, committed_items.map_error(partial(Fault.of, HostReason.REFUSED, output)))).map(lambda _: None)
 
         return _output(live).bind(written)
 

@@ -13,7 +13,7 @@ from itertools import chain, starmap
 from pathlib import Path
 import sys
 from threading import Event
-from types import MappingProxyType
+from types import MappingProxyType, new_class
 from typing import ClassVar, Final, NoReturn, override, Protocol, runtime_checkable, TypeIs
 
 import bpy
@@ -518,17 +518,17 @@ class Registration:
                             .map(lambda band: pairs.setdefault((band, cls), False))
                             .map(lambda _: None)
                         )
+                    case (Tier() as band, acquisition):
+                        pairs.setdefault((band, acquisition), False)
+                        return Ok(None)
                     case _ if row in declarations:
                         return Ok(None)
-                    case _AppHandler() | Subscription() | Timer() as event:
+                    case SceneHandler() | DepsgraphHandler() | FileHandlerHook() | ImportHandler() | UnitHandler() | Subscription() | Timer() as event:
                         answer = lambda: ((event.tier, event.held(identity)),)
                     case Gathering() as gathering:
                         answer = lambda: gathering.gathered(identity, tuple(declarations))
                     case Registrable() as registrable:
                         answer = partial(registrable.acquisitions, identity)
-                    case _:
-                        pairs.setdefault(row, False)
-                        return Ok(None)
                 return _each(built, _prerequisites(row)).bind(lambda _: _each(opened, _EAGER)).bind(lambda _: declared(row, answer())).bind(partial(_each, built)).bind(lambda _: _each(opened, _EAGER))
 
             stack.callback(merged)
@@ -652,11 +652,11 @@ def _prepared_class(identity: Identity, cls: type, registry: dict[type[bpy.types
             target: type = cls
         else:
             derived_name = scoped_group_name(identity, cls)
-            target = type(derived_name, (cls,), {"__annotations__": hosted_annotations(cls, remap=registry)})
+            target = new_class(derived_name, (cls,), exec_body=lambda namespace: namespace.update(__annotations__=hosted_annotations(cls, remap=registry)))
         if not _is_registrable(target):
             return NOTHING
         return Some((target, named))
-    target = type(named, (cls,), {"__annotations__": hosted_annotations(cls, remap=registry)}) if needs_hosting(cls) else cls
+    target = new_class(named, (cls,), exec_body=lambda namespace: namespace.update(__annotations__=hosted_annotations(cls, remap=registry))) if issubclass(cls, bpy.types.bpy_struct) and needs_hosting(cls) else cls
     return Some((target, named)) if _is_registrable(target) else NOTHING
 
 
@@ -684,7 +684,7 @@ def _registered(identity: Identity, stack: ExitStack, registry: dict[type[bpy.ty
                 registry[cls] = target
                 registry[target] = target
                 for base in cls.__bases__:
-                    if isinstance(base, type) and issubclass(base, bpy.types.PropertyGroup) and base is not bpy.types.PropertyGroup:
+                    if issubclass(base, bpy.types.PropertyGroup) and base is not bpy.types.PropertyGroup:
                         registry.setdefault(base, target)
             return Ok(None)
         case Classes(build=build):

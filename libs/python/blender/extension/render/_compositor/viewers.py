@@ -18,13 +18,13 @@ from rasm.imaging.geometry.frames import Region
 from rasm.records import accumulated, Fault, joined, Outcome, Reason
 
 from ...commands import operators
-from ...data._ids.ownership import Mark, retained, tracked
-from ...data._ids.store import Handle
-from ...data._lifecycle.identity import Identity
-from ...data._lifecycle.registration import Acquisitions, Resource
-from ...data._rna.conditions import Condition, Job
-from ...data._rna.descriptors import written
-from ...data._rna.paths import rna_definition, rooted, Struct
+from ...data.ids.ids import Handle
+from ...data.ids.ownership import Mark, retained, tracked
+from ...data.lifecycle.identity import Identity
+from ...data.lifecycle.registration import Acquisitions, Resource
+from ...data.rna.conditions import Condition, Job
+from ...data.rna.descriptors import written
+from ...data.rna.paths import rna_definition, rooted, Struct
 from ...nodes._addressing import OwnedNodes
 from ...nodes._desired import End, INPUTS, OUTPUTS
 from ...nodes._trees import created, endpoints, linked_sockets, links_of, socket_at
@@ -91,7 +91,7 @@ class _ViewerRead(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True
     @contextmanager
     def held(self, identity: Identity) -> Generator[_Reads]:
         """Keeps captured files deliverable while the declaration is acquired."""
-        with identity.reports.deferred(partial(self.delivered, identity)) as deferred:
+        with identity.scheduler.deferred(partial(self.delivered, identity)) as deferred:
             yield dict[Handle[bpy.types.Scene], _PendingRead](), deferred
 
     def entering(
@@ -270,7 +270,7 @@ class Viewers(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             case bpy.types.SceneCompositorEffect() as entry:
                 line = layout.row(align=True)
                 viewed = (operator_button(line, identity, operators.Placement(self.viewing, {"name": entry.name, "node": end.node, "socket": end.socket}), {"text": text}) for text, end in self.ends)
-                identity.reports.faulted(accumulated((*viewed, operator_button(line, identity, operators.Placement(self.clearing, {"name": entry.name}), {"text": "Clear"}))))
+                identity.telemetry.faulted(accumulated((*viewed, operator_button(line, identity, operators.Placement(self.clearing, {"name": entry.name}), {"text": "Clear"}))))
             case _:
                 pass
 

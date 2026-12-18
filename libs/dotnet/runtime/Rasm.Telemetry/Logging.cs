@@ -1,12 +1,10 @@
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
-using System.Runtime.InteropServices;
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
-using Microsoft.Win32.SafeHandles;
 using NLog.Config;
 using NLog.Extensions.Logging;
 using NLog.Layouts;
@@ -31,54 +29,6 @@ public sealed partial class LogTargetKind {
 public abstract partial record LogDestination {
     public sealed record File(string Path, long ArchiveAboveSize, FileArchivePeriod ArchiveEvery, int MaxArchiveFiles) : LogDestination;
     public sealed record StandardError : LogDestination;
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-internal sealed partial class DarwinFileTarget : AtomicFileTarget {
-    protected override Stream CreateFileStream(string filePath, int bufferSize)
-        => OperatingSystem.IsMacOS() && ConcurrentWrites && KeepFileOpen && !ReplaceFileContentsOnEachWrite
-            ? AppendStream.At(filePath)
-            : base.CreateFileStream(filePath, bufferSize);
-
-    private sealed partial class AppendStream : FileStream {
-        private readonly SafeFileHandle _handle;
-
-        private AppendStream(SafeFileHandle handle) : base(handle, FileAccess.Write, bufferSize: 1) => _handle = handle;
-
-        public static AppendStream At(string path) {
-            using SafeFileHandle created = File.OpenHandle(path, FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
-            return Open(path, WriteOnly | Append | CloseOnExec) switch {
-                < 0 => throw new IOException($"{path}: {Marshal.GetPInvokeErrorMessage(Marshal.GetLastPInvokeError())}"),
-                var descriptor => new AppendStream(new SafeFileHandle(descriptor, ownsHandle: true)),
-            };
-        }
-
-        public override void Write(byte[] buffer, int offset, int count) => Write(buffer.AsSpan(offset, count));
-
-        public override void Write(ReadOnlySpan<byte> buffer) => ignore(buffer.IsEmpty ? unit : WriteFully(buffer));
-
-        private Unit WriteFully(ReadOnlySpan<byte> buffer)
-            => Appended(_handle, buffer, (nuint)buffer.Length) switch {
-                var written when written == buffer.Length => unit,
-                < 0 => Marshal.GetLastPInvokeError() switch {
-                    Interrupted => WriteFully(buffer),
-                    var error => throw new IOException(Marshal.GetPInvokeErrorMessage(error)),
-                },
-                _ => throw new IOException("The log record could not be appended in full"),
-            };
-
-        private const int WriteOnly = 1;
-        private const int Append = 1 << 3;
-        private const int CloseOnExec = 1 << 24;
-        private const int Interrupted = 4;
-
-        [LibraryImport("libc", EntryPoint = "open", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
-        private static partial int Open(string path, int flags);
-
-        [LibraryImport("libc", EntryPoint = "write", SetLastError = true)]
-        private static partial nint Appended(SafeFileHandle handle, ReadOnlySpan<byte> buffer, nuint count);
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -164,7 +114,7 @@ public static class Logging {
                     LoggingConfiguration configuration = new(factory);
                     Target target = destination.Switch<Layout, Target>(
                         Record(attributes),
-                        file: static (layout, file) => new DarwinFileTarget {
+                        file: static (layout, file) => new AtomicFileTarget {
                             FileName = Layout.FromLiteral(file.Path),
                             ArchiveAboveSize = file.ArchiveAboveSize,
                             ArchiveEvery = file.ArchiveEvery,

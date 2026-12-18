@@ -19,6 +19,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <stdlib.h>
 #include <utility>
 
 #include "bench/ledger.h"
@@ -88,7 +89,7 @@ private:
     int value_{errno};
 };
 
-#define BENCH_OBJC_BINDING(symbol, counter) Objc_binding{.entry = &import_##symbol, .counter = &bench::Objc_traffic::counter},
+#define BENCH_OBJC_BINDING(symbol, event) Objc_binding{.entry = &import_##symbol, .counter = &bench::Objc_traffic::event},
 constexpr std::array objc_bindings{BENCH_OBJC_IMPORTS(BENCH_OBJC_BINDING)};
 #undef BENCH_OBJC_BINDING
 
@@ -237,6 +238,8 @@ auto bench::Resize_event::released(std::uintptr_t original, std::size_t requeste
 }
 
 // --- [READING] -------------------------------------------------------------------------
+
+auto bench::interposer_address() noexcept -> const void* _Nullable { return dlsym(RTLD_DEFAULT, "bench_apple_interposer_anchor"); }
 
 auto bench::trace_hooked() noexcept -> bool {
     const auto held = std::atomic_ref{malloc_logger}.load(std::memory_order_acquire);

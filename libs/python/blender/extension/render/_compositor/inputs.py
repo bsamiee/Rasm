@@ -19,19 +19,19 @@ from rasm.imaging.color.processors import called, processor
 from rasm.imaging.geometry.frames import Raster, Region
 from rasm.records import accumulated, combined, Fault, joined, Outcome, Owner, Reason, Tree, typed
 
-from ...data._lifecycle.events import updated
-from ...data._lifecycle.identity import Identity, Key
-from ...data._lifecycle.registration import Acquisitions, Handler, Resource, Startup
-from ...data._rna.descriptors import converted_value, Descriptor, Value, written
-from ...data._rna.paths import Native, rna, RnaPath, Struct, struct_at
-from ...data._rna.properties import length_scale
-from ...data._rna.snapshots import Snapshot
+from ...data.lifecycle.events import updated
+from ...data.lifecycle.identity import Identity, Key
+from ...data.lifecycle.registration import Acquisitions, DepsgraphHandler, Resource, Startup
+from ...data.rna.descriptors import converted_value, Descriptor, Value, written
+from ...data.rna.paths import Native, rna, RnaPath, Struct, struct_at
+from ...data.rna.properties import length_scale
+from ...data.rna.snapshots import Snapshot
 from ...nodes._addressing import interface_sockets, InterfaceKeys
 from ...nodes._desired import Choice, item_key, MenuItem
 from ...nodes._graphs import Expr, group_input, math, menu, Term, vector, xyz
 from ...nodes._interfaces import InterfacePanel, Socket
 from ...scene import cameras
-from ...settings._attachments import Stored
+from ...settings.attachments import Stored
 from .._outputs.framing import FrameSize, Framing
 from .coordinates import FrameSpace, PixelGrid
 
@@ -242,7 +242,7 @@ class _WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         with ExitStack() as scope:
 
             def built(stamp: Stored[str]) -> Acquisitions:
-                later = scope.enter_context(identity.reports.deferred(lambda: recolored(stamp)))
+                later = scope.enter_context(identity.scheduler.deferred(lambda: recolored(stamp)))
 
                 def seeded() -> Outcome[None]:
                     self.previous[identity].name = bpy.data.colorspace.working_space
@@ -252,7 +252,7 @@ class _WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                     target = bpy.data.colorspace.working_space
                     return start(stamp, scene, target).map(lambda source: None if source == target else later())
 
-                return (self.previous, Startup(body=seeded), Handler(handlers=bpy.app.handlers.depsgraph_update_post, body=partial(updated, (bpy.types.ID,), checked)))
+                return (self.previous, Startup(body=seeded), DepsgraphHandler(handlers=bpy.app.handlers.depsgraph_update_post, body=partial(updated, (bpy.types.ID,), checked)))
 
             yield built(Stored.keyed(identity, "working_space", msgspec.msgpack.Decoder(str)))
 

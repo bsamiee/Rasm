@@ -13,10 +13,10 @@ from expression.extra.result import catch
 
 from rasm.records import Fault, Outcome, reached, Reason, typed
 
-from ..data._ids.store import embedded_tree
-from ..data._lifecycle.reports import Refusal
-from ..data._rna.descriptors import converted_value, written
-from ..data._rna.paths import id_data, rna_definition, struct_at
+from ..data.ids.ids import embedded_tree
+from ..data.rna.descriptors import converted_value, written
+from ..data.rna.paths import id_data, rna_definition, struct_at
+from ..errors import HostReason
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -147,7 +147,7 @@ def interface_of(tree: bpy.types.NodeTree, /) -> bpy.types.NodeTreeInterface:
 
 def new_group[T: bpy.types.NodeTree](kind: type[T], name: str, /) -> Outcome[T]:
     """Creates empty node group of a tree class, `refused` fault for a class the host refuses."""
-    refused = partial(Fault.of, Refusal.REFUSED, bpy.data.node_groups)
+    refused = partial(Fault.of, HostReason.REFUSED, bpy.data.node_groups)
     identifier = rna_definition(kind).identifier
     return (
         converted_value(identifier, Literal["GeometryNodeTree", "CompositorNodeTree", "ShaderNodeTree", "TextureNodeTree"], bpy.data.node_groups)
@@ -208,14 +208,14 @@ def created[N: bpy.types.Node](tree: bpy.types.NodeTree, kind: type[N]) -> Outco
                 tree.nodes.remove(made)
                 return Error(Fault.of(Reason.OUTSIDE, tree.nodes, replaced, member=identifier))
 
-    return catch(tree.nodes.new, exception=RuntimeError)(identifier).map_error(partial(Fault.of, Refusal.REFUSED, tree.nodes)).bind(narrowed)
+    return catch(tree.nodes.new, exception=RuntimeError)(identifier).map_error(partial(Fault.of, HostReason.REFUSED, tree.nodes)).bind(narrowed)
 
 
 def group_set(node: bpy.types.Node, group: bpy.types.NodeTree) -> Outcome[None]:
     """Points group node at group, `refused` fault for group containing node's tree."""
     match id_data(bpy.types.NodeTree, node).filter(group.contains_tree):
         case Some(host):
-            return Error(Fault.of(Refusal.REFUSED, f"{node!r}.node_tree", ValueError(f"{group.name} contains {host.name}")))
+            return Error(Fault.of(HostReason.REFUSED, f"{node!r}.node_tree", ValueError(f"{group.name} contains {host.name}")))
         case _:
             return written(node, ("node_tree",), group).map(lambda _: None)
 
@@ -242,12 +242,12 @@ def linked_sockets(
                 return Ok(link)
             case bpy.types.NodeLink():
                 tree.links.remove(link)
-                return Error(Fault.of(Refusal.REFUSED, tree.links, ValueError(f"Link from {source!r} to {target!r} is invalid")))
+                return Error(Fault.of(HostReason.REFUSED, tree.links, ValueError(f"Link from {source!r} to {target!r} is invalid")))
             case None:
                 return Error(Fault.of(Reason.ABSENT, tree.links, member=(source, target)))
 
     linked: Outcome[bpy.types.NodeLink | None] = catch(tree.links.new, exception=RuntimeError)(source, target, verify_limits=verify_limits, handle_dynamic_sockets=handle_dynamic_sockets).map_error(
-        partial(Fault.of, Refusal.REFUSED, tree.links)
+        partial(Fault.of, HostReason.REFUSED, tree.links)
     )
     return linked.bind(answered)
 
@@ -266,7 +266,7 @@ def ordered(socket: bpy.types.NodeSocket, desired: tuple[bpy.types.NodeLink, ...
 
     swaps = tuple(swap(index, wanted) for index, wanted in enumerate(desired) if live[index] != wanted)
     return reduce(
-        lambda done, pair: done.bind(lambda _: catch(pair[0].swap_multi_input_sort_id, exception=RuntimeError)(pair[1]).map_error(partial(Fault.of, Refusal.REFUSED, pair[0]))), swaps, Ok(None)
+        lambda done, pair: done.bind(lambda _: catch(pair[0].swap_multi_input_sort_id, exception=RuntimeError)(pair[1]).map_error(partial(Fault.of, HostReason.REFUSED, pair[0]))), swaps, Ok(None)
     )
 
 

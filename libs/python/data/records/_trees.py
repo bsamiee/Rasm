@@ -3,7 +3,7 @@
 from collections import defaultdict, deque
 from collections.abc import Callable, Collection, Hashable, Iterable, Mapping
 from difflib import SequenceMatcher
-from functools import reduce
+from functools import cached_property, reduce
 from itertools import chain, groupby
 from operator import eq
 from types import MappingProxyType
@@ -20,13 +20,13 @@ type Edit[V, K: Hashable, N: Hashable] = Inserted[V, K, N] | Deleted[V, K, N] | 
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
-class Owner[V, K: Hashable, N: Hashable](msgspec.Struct, frozen=True, kw_only=True):
+class Owner[V, K: Hashable, N: Hashable](msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Owner value rows, any hashable name a JSON array encodes, with ordered child keys."""
 
     rows: tuple[tuple[N, V], ...] = ()
     children: tuple[K, ...] = ()
 
-    @property
+    @cached_property
     def values(self) -> Mapping[N, V]:
         """Values by name."""
         return MappingProxyType(dict(self.rows))
@@ -39,13 +39,13 @@ class Place[K: Hashable](msgspec.Struct, frozen=True, kw_only=True):
     index: int
 
 
-class Tree[V, K: Hashable, N: Hashable](msgspec.Struct, frozen=True, kw_only=True):
+class Tree[V, K: Hashable, N: Hashable](msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Owners by stable key, ordered under parents."""
 
     roots: tuple[K, ...]
     rows: tuple[tuple[K, Owner[V, K, N]], ...]
 
-    @property
+    @cached_property
     def owners(self) -> Mapping[K, Owner[V, K, N]]:
         """Owners by key."""
         return MappingProxyType(dict(self.rows))

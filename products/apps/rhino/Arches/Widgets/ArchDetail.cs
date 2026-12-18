@@ -14,6 +14,7 @@ using Rasm.UI.Editing.Quantities;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
+using Rhino.Geometry.Intersect;
 using SkiaSharp;
 
 namespace Arches.Widgets;
@@ -54,7 +55,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
             Siting = new DetailSiting {
                 Reserved = Reserved,
                 Outlines = State.Beside.Add(State.Arch).Bind(static arch => arch.Stood).Map(static bay => bay.Contour),
-                KeepClear = widget.PointerIn(Viewport.Id).ToSeq(),
+                KeepClear = [Viewport.WorldToClient(source)],
                 Toward = Some(new Vector2d(0d, 1d)),
             },
             CaptionPlacement = DetailCaption.Above,
@@ -95,9 +96,10 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
         bool foreshortened = Foreshortened(pixels);
         bool left = Active(widget, ArchParts.Left.Value);
         bool depth = Active(widget, ArchGuides.Depth);
-        Point2d Cursor() => widget.PointerIn(Viewport.Id).IfNone(() => Viewport.WorldToClient(State.Arch.Top));
-        bool StartsAt(Point2d cursor) => cursor.DistanceTo(Viewport.WorldToClient(State.Arch.Span.Start)) < cursor.DistanceTo(Viewport.WorldToClient(State.Arch.Span.End));
         bool row = Active(widget, ArchGuides.Bays) || Active(widget, ArchGuides.Pier);
+        Point2d Cursor() => (widget.Held || depth || row ? widget.PointerIn(Viewport.Id) : None)
+            .IfNone(() => Viewport.WorldToClient(State.Arch.Top));
+        bool StartsAt(Point2d cursor) => cursor.DistanceTo(Viewport.WorldToClient(State.Arch.Span.Start)) < cursor.DistanceTo(Viewport.WorldToClient(State.Arch.Span.End));
         bool sectioned = Active(widget, ArchGuides.Ring) || Active(widget, ArchGuides.Foot);
         bool stone = (widget.Inspecting || widget.Held || ArchParts.HoveredStone(widget.Hovered).IsNone)
             && Seq<Property<ArchState>>(ArchGuides.KeyProjection, ArchGuides.KeyWidth, ArchGuides.Count, ArchGuides.Joint, ArchGuides.Ring, ArchGuides.Foot)
@@ -105,7 +107,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
         Option<(int Bay, int Bed)> plotBed = widget.Inspecting ? ThrustDrawing.SelectedBed(widget.Hovered, State.Owner)
             | (State.Thrust && !widget.Held ? ArchParts.HoveredBed(widget).Map(static bed => (0, bed)) : None) : None;
         return (Plan: left || depth || Active(widget, ArchParts.Right.Value), Full: widget.Inspecting || foreshortened) switch {
-            (true, _) when widget.Held || widget.Inspecting => Plan(widget, left || (depth && StartsAt(Cursor())) ? -1d : 1d, depth, Cursor()),
+            (true, _) when widget.Held || widget.Inspecting => JambPlan(),
             (true, _) => Widget.Empty,
             _ when plotBed.IsSome => (from picked in plotBed
                                       from bay in State.Arch.Stood.At(picked.Bay)
@@ -123,6 +125,11 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
                 stone ? State.Arch.Section.Map(section => Selected(widget, section, Cursor())) : None),
             _ => Widget.Empty,
         };
+
+        Widget JambPlan() {
+            Point2d pointer = Cursor();
+            return Plan(widget, left || (depth && StartsAt(pointer)) ? -1d : 1d, depth, pointer);
+        }
     }
 
     // --- [ORTHOGRAPHIC]
@@ -306,21 +313,23 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
             _ => section.Across(NearestStation(section, Project, cursor)),
         };
         double gap = Project(first).DistanceTo(Project(second)) / Dpi;
-        if (!widget.Held && !widget.Inspecting && !orthographic && gap is not (< 26d and >= 0.25d))
-            return Widget.Empty;
+        return widget.Held || widget.Inspecting || orthographic || gap is < 26d and >= 0.25d ? Enlarged() : Widget.Empty;
 
-        double radius = double.Min(Radius, 104d);
-        bool whole = block || key && Complex.Abs(first - second) <= ArchProfile.Tolerance;
-        Seq<Complex> subject = whole && !joint ? inner + outer.Rev()
-            : joint && k > 0 ? [first, second, section.StoneEnds(k - 1).End.Extrados, outer[0]]
-            : [first, second];
-        Complex middle = subject.Fold(Complex.Zero, static (total, at) => total + at) / subject.Count;
-        Complex center = whole ? Load.Region(subject, 1d).Map(static load => load.At).IfFail(middle) : middle;
-        double reach = radius * (whole ? 0.76d : 0.55d);
-        Point3d focus = State.Arch.At(center);
-        Seq<Point3d> fit = State.Arch.At(subject);
-        return (orthographic ? DetailProjection.Fit(State.Arch.Facing, focus, fit, reach)
-            : DetailProjection.Fit(Viewport, focus, fit, reach, new Interval(whole ? 1d : 1.25d, joint ? 36d : 12d), State.Arch.At(inner[0]))).Map(projection => {
+        Widget Enlarged() {
+            double radius = double.Min(Radius, 104d);
+            bool whole = block || key && Complex.Abs(first - second) <= ArchProfile.Tolerance;
+            Seq<Complex> subject = (whole, joint && k > 0) switch {
+                (true, false) => inner + outer.Rev(),
+                (_, true) => [first, second, section.StoneEnds(k - 1).End.Extrados, outer[0]],
+                _ => [first, second],
+            };
+            Point3d focus = State.Arch.At((whole ? Load.Region(subject, 1d).ToOption().Map(static load => load.At) : None)
+                .IfNone(() => new Complex(subject.Average(static at => at.Real), subject.Average(static at => at.Imaginary))));
+            Seq<Point3d> fit = State.Arch.At(subject);
+            double reach = radius * (whole ? 0.76d : 0.55d);
+            return (orthographic ? DetailProjection.Fit(State.Arch.Facing, focus, fit, reach)
+                : DetailProjection.Fit(Viewport, focus, fit, reach, new Interval(whole ? 1d : 1.25d, joint ? 36d : 12d), State.Arch.At(inner[0])))
+                .Map(projection => {
                 Point2d Face(Complex point) => projection.Project(State.Arch.At(point));
                 Option<Primitive.Inset.Model> model = State.Owner != Guid.Empty && State.Arch == State.Placed
                     ? Some(projection.Model(radius) with { Objects = [State.Owner] })
@@ -345,17 +354,16 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
                     _ => "Ring section",
                 };
                 return Drawn(widget, State.Arch.At(second), radius, title, projection.PointsPerUnit, context + marks, model);
-            }).IfNone(Widget.Empty);
+                }).IfNone(Widget.Empty);
+        }
     }
 
     private static double NearestStation(RingSection section, Func<Complex, Point2d> project, Point2d cursor) {
-        Seq<(double Station, Point2d At)> lip = section.Stations.Zip(section.Sections, (station, joint) => (station, project(joint.Extrados))).Strict();
-        return lip.Zip(lip.Tail, (start, end) => {
-            Vector2d edge = end.At - start.At;
-            double squared = edge.SquareLength;
-            double share = squared > 0d ? double.Clamp(((cursor - start.At) * edge) / squared, 0d, 1d) : 0d;
-            return (Station: double.Lerp(start.Station, end.Station, share), Distance: cursor.DistanceTo(start.At + share * edge));
-        }).MinBy(static sample => sample.Distance).Station;
+        static Point3d Screen(Point2d at) => new(at.X, at.Y, 0d);
+        Polyline lip = new(section.Sections.Map(joint => Screen(project(joint.Extrados))));
+        double parameter = lip.ClosestParameter(Screen(cursor));
+        int start = int.Clamp((int)parameter, 0, lip.Count - 1);
+        return double.Lerp(section.Stations[start], section.Stations[int.Min(start + 1, lip.Count - 1)], parameter - start);
     }
 
     private Seq<DetailMark> Keyed(DocumentUnits units, RingSection section, int k, Func<Complex, Point2d> face, Complex first, Complex tip, double radius) {
@@ -520,24 +528,13 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
     }
 
     private static Option<(double At, BedPressure Pressure, Option<JointThrust> Exact)> Crossing(Standing standing, Joint bed) {
-        double length = Complex.Abs(bed.Span);
-        Option<double> Crossed(Complex start, Complex end) {
-            Complex ray = end - start;
-            double cross = (Complex.Conjugate(bed.Span) * ray).Imaginary;
-            if (double.Abs(cross) <= ArchProfile.Tolerance * length * Complex.Abs(ray))
-                return None;
-
-            Complex from = start - bed.Intrados;
-            double along = -(Complex.Conjugate(bed.Span) * from).Imaginary / cross;
-            return along >= -ArchProfile.Tolerance && along <= 1d + ArchProfile.Tolerance
-                ? Some((Complex.Conjugate(from) * ray).Imaginary / cross).Filter(double.IsFinite)
-                : None;
-        }
-
+        static Point3d Point(Complex point) => new(point.Real, point.Imaginary, 0d);
+        Line bedLine = new(Point(bed.Intrados), Point(bed.Extrados));
         return standing.Traces.Bind(span => span.Points.Zip(span.Points.Tail)
-            .Choose(pair => Crossed(pair.First, pair.Second).Map(at => (At: at, span.Pressure, Exact: Option<JointThrust>.None))))
-            .Fold(Option<(double At, BedPressure Pressure, Option<JointThrust> Exact)>.None, static (best, next) =>
-                best.Exists(held => double.Abs(held.At - 0.5d) <= double.Abs(next.At - 0.5d)) ? best : Some(next));
+            .Choose(pair => Intersection.LineLine(bedLine, new Line(Point(pair.First), Point(pair.Second)), out double at, out double station)
+                && double.IsFinite(at) && station is >= -ArchProfile.Tolerance and <= 1d + ArchProfile.Tolerance
+                    ? Some((At: at, span.Pressure, Exact: Option<JointThrust>.None)) : None))
+            .Map(Some).DefaultIfEmpty(None).MinBy(static row => row.Map(static held => double.Abs(held.At - 0.5d)).IfNone(double.PositiveInfinity));
     }
 
     private Widget ForceDetail(WidgetState<ArchState> widget, Arch bay, RingSection section, int bayIndex, Standing standing, Standing.Bed selected) {

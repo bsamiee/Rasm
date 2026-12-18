@@ -172,12 +172,12 @@ def renamed(block: bpy.types.ID, name: str, /, *, mode: RenameMode = "NEVER") ->
 
 def is_linked_packed(block: bpy.types.ID, /) -> bool:
     """Returns whether an ID is a linked-and-packed library data-block (`ID.is_linked_packed`)."""
-    return bool(block.is_linked_packed)
+    return block.is_linked_packed
 
 
 def deep_hash(block: bpy.types.ID, /) -> bytes:
     """Returns the Blender 5.4 deep structural hash bytes of an ID (`ID.deep_hash`)."""
-    return bytes(block.deep_hash)
+    return block.deep_hash
 
 
 def pack_linked_hierarchy(root: bpy.types.ID, /) -> Outcome[bpy.types.ID]:

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using QuikGraph.Collections;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -68,85 +69,27 @@ public sealed record MeshFieldTopology(
 
     public static MeshFieldTopology Of(Mesh mesh) {
         int vertices = mesh.TopologyVertices.Count;
-        int edges = mesh.TopologyEdges.Count;
         int faces = mesh.Faces.Count;
-        int[] parents = [.. Enumerable.Range(0, faces)];
+        int[][] adjacent = [.. Enumerable.Range(0, mesh.TopologyEdges.Count).Select(edge => mesh.TopologyEdges.GetConnectedFaces(edge) ?? [])];
+        int[] fans = [.. Enumerable.Range(0, vertices).Select(vertex => {
+            int[][] incident = [.. (mesh.TopologyVertices.ConnectedEdges(vertex) ?? [])
+                .Where(edge => (uint)edge < (uint)adjacent.Length).Select(edge => adjacent[edge])];
+            return CountComponents(incident, incident.SelectMany(static attached => attached).Distinct());
+        })];
+        int naked = adjacent.Count(static attached => attached.Length is 1);
+        int nonManifold = adjacent.Count(static attached => attached.Length > 2);
+        int isolated = fans.Count(static fan => fan is 0);
+        int activeEdges = adjacent.Count(static attached => attached.Length > 0);
+        return new(vertices, adjacent.Length, faces, naked, nonManifold, fans.Count(static fan => fan > 1), isolated,
+            CountComponents(adjacent, Enumerable.Range(0, faces)), vertices - isolated - activeEdges + faces);
+    }
 
-        int Root(int index) {
-            int root = index;
-            while (parents[root] != root) root = parents[root];
-            int cursor = index;
-            while (parents[cursor] != root) {
-                int next = parents[cursor];
-                parents[cursor] = root;
-                cursor = next;
-            }
-            return root;
-        }
-
-        int nakedEdges = 0;
-        int nonManifoldEdges = 0;
-        int activeEdges = 0;
-        int[][] edgeFaces = new int[edges][];
-        for (int index = 0; index < edges; index++) {
-            int[] attached = mesh.TopologyEdges.GetConnectedFaces(index);
-            edgeFaces[index] = attached;
-            if (attached.Length is 0) continue;
-            activeEdges++;
-            if (attached.Length is 1) nakedEdges++;
-            else if (attached.Length > 2) nonManifoldEdges++;
-            int first = Root(attached[0]);
-            for (int side = 1; side < attached.Length; side++) {
-                int other = Root(attached[side]);
-                if (other != first) parents[other] = first;
-            }
-        }
-
-        int activeVertices = 0;
-        int isolatedVertices = 0;
-        int nonManifoldVertices = 0;
-        List<int> incidentFaces = [];
-        List<int> queue = [];
-        for (int index = 0; index < vertices; index++) {
-            int connected = mesh.TopologyVertices.ConnectedEdgesCount(index);
-            incidentFaces.Clear();
-            for (int slot = 0; slot < connected; slot++) {
-                int edgeIndex = mesh.TopologyVertices.ConnectedEdge(index, slot);
-                if (edgeIndex < 0 || edgeIndex >= edges) continue;
-                int[] attached = edgeFaces[edgeIndex];
-                foreach (int faceIndex in attached)
-                    if (!incidentFaces.Contains(faceIndex)) incidentFaces.Add(faceIndex);
-            }
-            if (incidentFaces.Count is 0) {
-                isolatedVertices++;
-                continue;
-            }
-            activeVertices++;
-            bool[] visited = new bool[incidentFaces.Count];
-            queue.Clear();
-            visited[0] = true;
-            queue.Add(incidentFaces[0]);
-            for (int cursor = 0; cursor < queue.Count; cursor++) {
-                int current = queue[cursor];
-                for (int slot = 0; slot < connected; slot++) {
-                    int edgeIndex = mesh.TopologyVertices.ConnectedEdge(index, slot);
-                    if (edgeIndex < 0 || edgeIndex >= edges) continue;
-                    int[] attached = edgeFaces[edgeIndex];
-                    if (Array.IndexOf(attached, current) < 0) continue;
-                    foreach (int neighbor in attached) {
-                        int position = incidentFaces.IndexOf(neighbor);
-                        if (position >= 0 && !visited[position]) {
-                            visited[position] = true;
-                            queue.Add(neighbor);
-                        }
-                    }
-                }
-            }
-            if (queue.Count < incidentFaces.Count) nonManifoldVertices++;
-        }
-
-        int components = Enumerable.Range(0, faces).Count(index => Root(index) == index);
-        return new(vertices, edges, faces, nakedEdges, nonManifoldEdges, nonManifoldVertices, isolatedVertices, components, activeVertices - activeEdges + faces);
+    private static int CountComponents(int[][] edges, IEnumerable<int> faces) {
+        ForestDisjointSet<int> connected = new();
+        toSeq(faces).Iter(connected.MakeSet);
+        toSeq(edges.SelectMany(static attached => attached.Skip(1).Select(face => (First: attached[0], Other: face))))
+            .Iter(pair => ignore(connected.Union(pair.First, pair.Other)));
+        return connected.SetCount;
     }
 }
 

@@ -138,7 +138,7 @@ def blue_noise_tpdf() -> NDArray[numpy.float32]:
     """Returns a cached read-only `(256, 256, 3)` triangular-PDF blue-noise tile on `[-1, 1]` from OpenImageIO."""
     raw = numpy.asarray(OpenImageIO.ImageBufAlgo.bluenoise_image().get_pixels(OpenImageIO.FLOAT), dtype=numpy.float32)[..., :3]
     centered = 2.0 * raw - 1.0
-    tile = numpy.copysign(1.0 - numpy.sqrt(numpy.maximum(numpy.float32(0.0), 1.0 - numpy.abs(centered))), centered).astype(numpy.float32)
+    tile = numpy.asarray(numpy.copysign(1.0 - numpy.sqrt(numpy.maximum(numpy.float32(0.0), 1.0 - numpy.abs(centered))), centered), dtype=numpy.float32)
     tile.setflags(write=False)
     return tile
 
@@ -277,21 +277,4 @@ def applied(operation: PyOpenColorIO.CPUProcessor | Callable[[NDArray[numpy.floa
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = [
-    "Coded",
-    "Coding",
-    "Depth",
-    "Frozen",
-    "IntegerDepth",
-    "applied",
-    "associated",
-    "checked",
-    "fitted",
-    "located",
-    "pixels",
-    "premultiplied",
-    "rescaled",
-    "resized",
-    "rgba",
-    "unassociated",
-]
+__all__ = ["Coded", "Coding", "Depth", "Frozen", "IntegerDepth", "applied", "associated", "checked", "fitted", "located", "pixels", "premultiplied", "rescaled", "resized", "rgba", "unassociated"]

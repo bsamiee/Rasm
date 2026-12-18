@@ -262,7 +262,7 @@ internal static class ArchMenu {
             => (Macro.Of(command, steps) with { FromMenu = true }).Run(state.Document);
         Fin<ArchState> Stones(ArchState held) => ArchGuides.Ring.Written(held, stone ? 0d : held.Stone.Crown * held.Metres);
         Fin<ArchState> Key(ArchState held) => ArchGuides.Keystone.Written(held, !keyed);
-        Fin<ArchState> Pin(ArchState held) => held with { Thrust = !held.Thrust };
+        Fin<ArchState> Pin(ArchState held) => held with { Thrust = !current.Thrust };
         Option<string> Requires(string message) => stone ? None : Some(message);
         WidgetStyle style = Lettered(s_ink, size, selected: false);
         bool placed = current.Owner != Guid.Empty;
@@ -285,7 +285,7 @@ internal static class ArchMenu {
         Option<string> split = Conversions.Present(state.Targets.Exists(static held => held.Arch.Ring.IsNone), "Every selected arch needs a stone ring");
         Seq<StripTile> document = !placed ? [] : [
             Action(new Key.Named(WallOpening.Definition.EnglishName), cut ? "Restore wall" : "Cut opening",
-                cut ? "Remove this opening and show the original wall" : "Cut a wall with this arch", None,
+                cut ? "Remove this opening and keep other cuts" : "Cut a wall with this arch", None,
                 Run(WallOpening.For(state.Document, current.Owner, restore: cut)), _ => GuideDrawing.Plan(current.Arch)),
             Action(new Key.Named(ArchEditing.Stones.EnglishName), keep ? "Copy stones" : "Split stones",
                 keep ? "Make numbered stone solids and keep the arches that cut the wall" : "Make each stone a solid, numbered from the left foot", split,

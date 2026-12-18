@@ -482,10 +482,11 @@ template <template <bool> class Effect>
     const device half4* const colors [[buffer(2)]],
     const device shader_limit* const limit [[buffer(3)]],
     const uint2 pixel [[thread_position_in_grid]]) {
-    const Site at = texture_color_site(pixel, uint2(output.get_width(), output.get_height()), source, image, frame, colors, payload_of<Effect<false>>(record));
+    const uint2 extent(output.get_width(), output.get_height());
     const bool sampled = is_function_constant_defined(sampled_field) && sampled_field;
     output.write(
-        sampled ? applied<Effect<true>>(at, record, frame.size, mask, limit, int(sizeof(shader_limit))) : applied<Effect<false>>(at, record, frame.size, mask, limit, int(sizeof(shader_limit))),
+        sampled ? image_applied<Effect<true>>(pixel, extent, source, image, mask, frame, record, colors, limit, 0)
+                : image_applied<Effect<false>>(pixel, extent, source, image, mask, frame, record, colors, limit, 0),
         pixel);
 }
 

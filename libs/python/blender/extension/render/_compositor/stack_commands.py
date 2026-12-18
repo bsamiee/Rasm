@@ -14,13 +14,13 @@ import msgspec
 from rasm.records import accumulated, Fault, joined, Outcome, Reason, typed
 
 from ...commands.operators import Answer, Call, Done, Empty, Unchanged
-from ...data._ids.images import loaded, Tag
-from ...data._ids.ownership import Mark, released, retained, tracked
-from ...data._lifecycle.identity import Key
-from ...data._lifecycle.reports import Refusal
-from ...data._rna.descriptors import converted_value, written
-from ...data._rna.paths import rooted, subclass
-from ...data._rna.snapshots import Snapshot
+from ...data.ids.images import loaded, Tag
+from ...data.ids.ownership import Mark, released, retained, tracked
+from ...data.lifecycle.identity import Key
+from ...data.rna.descriptors import converted_value, written
+from ...data.rna.paths import rooted, subclass
+from ...data.rna.snapshots import Snapshot
+from ...errors import HostReason
 from ...nodes._addressing import owned
 from ...nodes._desired import item_key
 from ...nodes._trees import created, group_set
@@ -89,7 +89,7 @@ def remove_stack(stacking: LayerStackService, call: Call[Empty]) -> Outcome[Answ
     def remove(scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, tree: bpy.types.NodeTree) -> Outcome[Done]:
         return (
             catch(scene.compositor_effects.remove, exception=RuntimeError)(entry)
-            .map_error(partial(Fault.of, Refusal.REFUSED, tree.name))
+            .map_error(partial(Fault.of, HostReason.REFUSED, tree.name))
             .bind(lambda _: released((tree,) if tree.users == int(tree.use_fake_user) else ()))
             .map(lambda _: Done())
         )
@@ -158,7 +158,7 @@ def add_render_pass_layer(stacking: LayerStackService, call: Call[PassSourced]) 
 def add_recombined_layer(stacking: LayerStackService, call: Call[RecombinedSourced]) -> Outcome[Answer]:
     """Add beauty from view layer light."""
     layer, picked = call.properties.layer, call.properties.recombination
-    recombination = catch(msgspec.convert, exception=msgspec.ValidationError)({"kind": picked}, Recombination.__value__).map_error(partial(Fault.of, Refusal.REFUSED, picked))
+    recombination = catch(msgspec.convert, exception=msgspec.ValidationError)({"kind": picked}, Recombination.__value__).map_error(partial(Fault.of, HostReason.REFUSED, picked))
     return recombination.bind(lambda chosen: _inserted(stacking, call.context, (partial(_sourced, layer, Recombined(layer=layer, recombination=chosen)),))).map(lambda _: Done())
 
 

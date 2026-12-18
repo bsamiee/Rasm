@@ -14,10 +14,8 @@ extern "C" {
 #define BENCH_TRACE_NOEXCEPT
 #endif
 
-#if defined(__APPLE__) || defined(__linux__)
-void bench_register_interposer(const void* _Nonnull marker) BENCH_TRACE_NOEXCEPT;
-#endif
 #ifdef __linux__
+void bench_register_interposer(const void* _Nonnull marker) BENCH_TRACE_NOEXCEPT;
 [[nodiscard]] uint64_t bench_trace_interval(void) BENCH_TRACE_NOEXCEPT;
 void bench_moved(uint64_t interval, void* _Nullable taken, size_t released) BENCH_TRACE_NOEXCEPT;
 void bench_trace_contended(uint64_t interval) BENCH_TRACE_NOEXCEPT;
@@ -44,9 +42,9 @@ void bench_trace_contended(uint64_t interval) BENCH_TRACE_NOEXCEPT;
 #include <optional>
 
 #ifdef __APPLE__
-extern "C" auto system_realloc(void* block, std::size_t size) -> void* __asm__("_realloc");
-extern "C" auto system_reallocarray(void* block, std::size_t count, std::size_t width) -> void* __asm__("_reallocarray$DARWIN_EXTSN");
-extern "C" auto system_reallocarrayf(void* block, std::size_t count, std::size_t width) -> void* __asm__("_reallocarrayf$DARWIN_EXTSN");
+extern "C" auto system_realloc(void* _Nullable block, std::size_t size) -> void* _Nullable __asm__("_realloc");
+extern "C" auto system_reallocarray(void* _Nullable block, std::size_t count, std::size_t width) -> void* _Nullable __asm__("_reallocarray$DARWIN_EXTSN");
+extern "C" auto system_reallocarrayf(void* _Nullable block, std::size_t count, std::size_t width) -> void* _Nullable __asm__("_reallocarrayf$DARWIN_EXTSN");
 #endif
 
 namespace bench {
@@ -124,18 +122,18 @@ class Resize_event final {
 public:
     static auto recording() noexcept -> bool;
 
-    Resize_event(const void* original, std::size_t requested, malloc_zone_t* zone) noexcept;
+    Resize_event(const void* _Nullable original, std::size_t requested, malloc_zone_t* _Nullable zone) noexcept;
     Resize_event(Resize_event&&) = delete;
     auto operator=(Resize_event&&) -> Resize_event& = delete;
     ~Resize_event();
 
-    auto released(std::uintptr_t original, std::size_t requested, const malloc_zone_t* zone) noexcept -> std::optional<std::size_t>;
+    auto released(std::uintptr_t original, std::size_t requested, const malloc_zone_t* _Nullable zone) noexcept -> std::optional<std::size_t>;
 
 private:
-    const pthread_key_t* context_;
+    const pthread_key_t* _Nullable context_;
     std::uintptr_t original_;
     std::size_t requested_;
-    const malloc_zone_t* zone_;
+    const malloc_zone_t* _Nullable zone_;
     std::optional<std::size_t> size_;
     std::optional<void*> previous_;
 };
@@ -165,11 +163,10 @@ private:
 
 #ifdef BENCH_COUNTING_VARIABLE
 #if defined(__APPLE__) || defined(__linux__)
-[[gnu::visibility("hidden")]] inline constinit std::atomic<const void*> interposer_marker{};
-static_assert(decltype(interposer_marker)::is_always_lock_free);
+auto interposer_address() noexcept -> const void* _Nullable;
 
 auto interposer_image(auto image_of) noexcept -> Image {
-    const auto* const marker = interposer_marker.load(std::memory_order_acquire);
+    const auto* const marker = interposer_address();
     return marker == nullptr ? Image{} : image_of(std::bit_cast<std::uintptr_t>(marker));
 }
 

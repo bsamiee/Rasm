@@ -19,7 +19,8 @@ from scipy.stats import rankdata
 
 from rasm.records import content_hash, ContentHash, NonNegative, Outcome
 
-from ..color.colorimetry import matching, observer
+from ..color.colorimetry import observer
+from ..color.processors import matching
 from ..files.buffers import Depth, pixels
 from ..geometry.frames import Raster
 from ..geometry.lenses import Aperture
@@ -87,7 +88,9 @@ class Pupil(msgspec.Struct, frozen=True, kw_only=True):
 
         return matching(config, PyOpenColorIO.ROLE_SCENE_LINEAR, rows[:, 1:]).map(
             lambda weights: Some(
-                sum((numpy.multiply.outer(spread(wavelength), weight) for wavelength, weight in zip(rows[:, 0].flat, weights)), start=numpy.zeros(shape, dtype=numpy.float64)).astype(numpy.float32)
+                numpy.asarray(
+                    sum((numpy.multiply.outer(spread(wavelength), weight) for wavelength, weight in zip(rows[:, 0].flat, weights)), start=numpy.zeros(shape, dtype=numpy.float64)), dtype=numpy.float32
+                )
             )
         )
 

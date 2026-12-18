@@ -8,6 +8,7 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <compare>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -389,13 +390,20 @@ struct Candidate_hash {
     }
 };
 
+struct Surface_depth {
+    double distance;
+    std::uint32_t primitive;
+
+    auto operator<=>(const Surface_depth&) const = default;
+};
+
 struct Evaluation {
     std::vector<Memo> memos;
     std::vector<double> stack;
     std::vector<Placement> placements;
     std::vector<Primitive_cache> built{};
     std::vector<Primitive_cache> ghosted{};
-    std::vector<std::pair<double, std::uint32_t>> surface_order{};
+    std::vector<Surface_depth> surface_order{};
     std::vector<Staged> staged{};
     std::vector<std::array<std::optional<Rail_track>, magic_enum::enum_count<Source>()>> tracks{};
     std::vector<std::optional<Text>> readouts{};
@@ -491,11 +499,11 @@ struct Selection {
 struct Hit {
     double distance;
     double depth;
-    ON_3dPoint origin;
-    std::uint32_t part;
     double selection_distance{};
     double selection_depth{};
+    ON_3dPoint origin;
     ON_3dPoint selection_point{};
+    std::uint32_t part;
     ON_COMPONENT_INDEX component{};
     bool background{};
     bool passive{};

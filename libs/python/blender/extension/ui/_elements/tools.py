@@ -19,10 +19,10 @@ from rasm.records import accumulated, combined, Fault, Outcome, paired, Reason
 from ...commands.invocations import Pick
 from ...commands.keymaps import Bindings, resolved, Row
 from ...commands.operators import Command, idname, Operation, Operator, Placement
-from ...data._lifecycle.identity import Identity, Key
-from ...data._lifecycle.registration import acquired_rows, Acquisitions, Tier
-from ...data._lifecycle.reports import Refusal
-from ...data._rna.paths import rna_definition, Struct
+from ...data.lifecycle.identity import Identity, Key
+from ...data.lifecycle.registration import acquired_rows, Acquisitions, Tier
+from ...data.rna.paths import rna_definition, Struct
+from ...errors import HostReason
 from .._drawing.handlers import DrawCallback, Drawing
 from .._layout.rows import realized, RowContent, RowDraw
 from .._resources.icons import Icons
@@ -164,7 +164,7 @@ def _registered[S](tools: Tools[S], identity: Identity, pointers: tuple[Option[D
                     catch(bpy.utils.register_tool, exception=Exception)(cls, after=after, separator=tools.separator and first, group=tools.group and first)
                     .map(lambda _: stack.callback(bpy.utils.unregister_tool, cls))
                     .map(lambda _: None)
-                    .map_error(partial(Fault.of, Refusal.UNREGISTERED, cls))
+                    .map_error(partial(Fault.of, HostReason.UNREGISTERED, cls))
                 )
             )
 

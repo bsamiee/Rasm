@@ -9,6 +9,7 @@ import OpenImageIO
 import PyOpenColorIO
 import pytest
 
+from rasm.blender.errors import HostReason
 from rasm.blender_host.pixels import assert_pixels_close
 from rasm.blender_host.plugin import CallOp, PreviewSampler
 from rasm.testing import raised, refused, settled
@@ -179,7 +180,7 @@ def test_transform_refuses_nonconvex_corner_pin_and_ortho_tilt_and_projection_mo
     cam_data = camera.data
     assert isinstance(cam_data, bpy.types.Camera)
     cam_data.type = "ORTHO"
-    refused(warps_mod.transform.checked(darkroom.identity, camera_scene, Some(transform_entry)), darkroom.data.Refusal.REQUIRED)
+    refused(warps_mod.transform.checked(darkroom.identity, camera_scene, Some(transform_entry)), HostReason.REQUIRED)
     cam_data.type = "PERSP"
     settled(warps_mod.transform.checked(darkroom.identity, camera_scene, Some(transform_entry)))
 
@@ -204,7 +205,7 @@ def test_flares_and_media_refuse_invalid_sources_and_cameras_and_emit_nonnegativ
 
     flare_entry = darkroom.place(camera_scene, flares_mod.lens_flare)
     settled(darkroom.render.entered(darkroom.identity, flare_entry, {"source_kind": "Object"}))
-    refused(flares_mod.lens_flare.checked(darkroom.identity, camera_scene, Some(flare_entry)), darkroom.data.Refusal.REQUIRED)
+    refused(flares_mod.lens_flare.checked(darkroom.identity, camera_scene, Some(flare_entry)), HostReason.REQUIRED)
 
     camera = camera_scene.camera
     assert camera is not None
@@ -214,10 +215,10 @@ def test_flares_and_media_refuse_invalid_sources_and_cameras_and_emit_nonnegativ
     target = bpy.data.objects.new("SunDummy", None)
     camera_scene.collection.objects.link(target)
     settled(darkroom.render.entered(darkroom.identity, flare_entry, {"source_object": target, "source_reading": "Direction"}))
-    refused(flares_mod.lens_flare.checked(darkroom.identity, camera_scene, Some(flare_entry)), darkroom.data.Refusal.REQUIRED)
+    refused(flares_mod.lens_flare.checked(darkroom.identity, camera_scene, Some(flare_entry)), HostReason.REQUIRED)
 
     cam_data.type = "PANO"
-    refused(media_mod.atmosphere.checked(darkroom.identity, camera_scene, NOTHING), darkroom.data.Refusal.REQUIRED)
+    refused(media_mod.atmosphere.checked(darkroom.identity, camera_scene, NOTHING), HostReason.REQUIRED)
     cam_data.type = "PERSP"
     settled(media_mod.atmosphere.checked(darkroom.identity, camera_scene, NOTHING))
 

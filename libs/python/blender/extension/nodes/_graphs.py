@@ -8,8 +8,8 @@ import bpy
 from expression import NOTHING, Option, Some
 import msgspec
 
-from ..data._lifecycle.identity import Key
-from ..data._rna.descriptors import Value
+from ..data.lifecycle.identity import Key
+from ..data.rna.descriptors import Value
 from ._desired import Content, End, INPUTS, Membered, MenuItem, MenuItems
 from ._trees import base_socket, DATA_TYPES
 

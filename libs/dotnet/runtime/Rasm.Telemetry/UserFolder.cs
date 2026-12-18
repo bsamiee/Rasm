@@ -23,7 +23,7 @@ public sealed partial class UserFolder {
     public static readonly UserFolder Runtime = new("RUNTIME_DIR", identity, static name =>
         Path.Join(OperatingSystem.IsLinux() ? Based("XDG_RUNTIME_DIR", Path.Join(Path.GetTempPath(), Environment.UserName)) : Path.GetTempPath(), name));
 
-    private static readonly Lazy<Seq<string>> s_settings = new(static () => Items.Select(static folder => folder.Setting).Distinct(StringComparer.Ordinal).ToSeq().Strict());
+    private static readonly Lazy<Seq<string>> s_settings = new(static () => toSeq(Items.Select(static folder => folder.Setting).Distinct(StringComparer.Ordinal)).Strict());
 
     private static UserFolder Rendered(string kind) => new(OutputSetting, root => Path.Join(root, kind), name => Path.Join(Cached(name), kind));
 

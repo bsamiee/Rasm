@@ -17,13 +17,13 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Compiler">
+        <PackageReference Include="Krafs.Publicizer" ExcludeAssets="contentFiles" PrivateAssets="all" /> <!-- Its attribute source fails the workspace style rules, so the compiled attribute of UltimateOrb stands in -->
         <PackageReference Include="PolySharp" PrivateAssets="all" />
+        <PackageReference Include="UltimateOrb.Private.IgnoresAccessChecksTo" PrivateAssets="compile" /> <!-- The attribute on this assembly loads its type at run time, and consumers compile against none of it -->
     </ItemGroup>
 
     <ItemGroup Label="Rhino SDK">
-        <PackageReference Include="Krafs.Publicizer" ExcludeAssets="contentFiles" PrivateAssets="all" /> <!-- Its attribute source fails the workspace style rules, so the compiled attribute of UltimateOrb stands in -->
         <PackageReference Include="RhinoCommon" />
-        <PackageReference Include="UltimateOrb.Private.IgnoresAccessChecksTo" PrivateAssets="compile" /> <!-- The attribute on this assembly loads its type at run time, and consumers compile against none of it -->
     </ItemGroup>
 
     <ItemGroup Label="Rhino SDK Internals">
@@ -64,7 +64,6 @@
     </ItemGroup>
 
     <ItemGroup Label="Memory and Concurrency">
-        <PackageReference Include="BitFaster.Caching" />
         <PackageReference Include="CommunityToolkit.HighPerformance" />
         <PackageReference Include="Microsoft.VisualStudio.Threading.Only" />
     </ItemGroup>
@@ -78,6 +77,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Algorithms and Data Structures">
+        <PackageReference Include="BitFaster.Caching" />
         <PackageReference Include="QuikGraph" />
         <PackageReference Include="SuperLinq" />
     </ItemGroup>

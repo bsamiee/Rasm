@@ -26,25 +26,25 @@ from rasm.imaging.geometry.frames import Raster, Region
 from rasm.records import accumulated, Case, combined, Fault, joined, NonNegative, Outcome, paired, Reason
 from rasm.rendering.outputs import Output
 
-from ...data._ids.images import filled, loaded, Tag
-from ...data._ids.ownership import kept_block, Ownership, Saved, tracked
-from ...data._ids.store import Handle, IdName
-from ...data._lifecycle.identity import Identity, Key
-from ...data._lifecycle.registration import Acquisitions
-from ...data._lifecycle.reports import Refusal
-from ...data._rna.descriptors import Descriptor, Value, written
-from ...data._rna.paths import rna, RnaPath, rooted, struct_at
-from ...data._rna.properties import choices
-from ...data._rna.snapshots import assigned, Snapshot
+from ...data.ids.ids import Handle, IdName
+from ...data.ids.images import filled, loaded, Tag
+from ...data.ids.ownership import kept_block, Ownership, Saved, tracked
+from ...data.lifecycle.identity import Identity, Key
+from ...data.lifecycle.registration import Acquisitions
+from ...data.rna.descriptors import Descriptor, Value, written
+from ...data.rna.paths import rna, RnaPath, rooted, struct_at
+from ...data.rna.properties import choices
+from ...data.rna.snapshots import assigned, Snapshot
+from ...errors import HostReason
 from ...nodes import functions
 from ...nodes._desired import Graph
 from ...nodes._graphs import Expr, group_input, Term
 from ...nodes._interfaces import Interface, Socket
 from ...nodes._trees import DATA_TYPES, group_set, nested, tree_of
 from ...nodes.changes import made, reconciled
-from ...scene._objects import bound_corners, owned_object
 from ...scene._worlds import shaders
 from ...scene.cameras import framed
+from ...scene.objects import bound_corners, owned_object
 from .._compositor.colors import COLOR_INPUT, COLOR_RESULT, with_alpha
 from .._compositor.entries import added_entry, Enabled
 from .._compositor.inputs import inputs_of
@@ -317,13 +317,13 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
 
         def built() -> Outcome[bpy.types.Image]:
             created = catch(bpy.data.images.new, exception=RuntimeError)("Preview Input", width=width, height=height, alpha=True, float_buffer=True)
-            return kept_block(created.map_error(partial(Fault.of, Refusal.REFUSED, self.image.key)), lambda image: tag.applied(image).map(lambda _: image))
+            return kept_block(created.map_error(partial(Fault.of, HostReason.REFUSED, self.image.key)), lambda image: tag.applied(image).map(lambda _: image))
 
         def graphed(image: bpy.types.Image) -> Outcome[bpy.types.NodeTree]:
             source = Expr(kind=bpy.types.CompositorNodeImage, members={"image": IdName.of(image)}, socket="Image", socket_type=bpy.types.NodeSocketColor)
             face = Interface(outputs=(Socket(key="image", name="Image", kind=bpy.types.NodeSocketColor),))
             return (
-                (Ok(None) if tuple(image.size) == (width, height) else catch(image.scale, exception=RuntimeError)(width, height).map_error(partial(Fault.of, Refusal.REFUSED, self.image.key)))
+                (Ok(None) if tuple(image.size) == (width, height) else catch(image.scale, exception=RuntimeError)(width, height).map_error(partial(Fault.of, HostReason.REFUSED, self.image.key)))
                 .bind(lambda _: filled(image, pixels))
                 .bind(lambda _: functions.built(self.input_group.key, face, {"image": source}, bpy.types.CompositorNodeTree, name=Some("Preview Input")))
                 .bind(lambda group: made(msgspec.structs.replace(group, saved=Saved.NEVER), identity))
@@ -352,7 +352,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
                     return accumulated((*(written(copy.nodes[name], ("mute",), value=True) for name in outputs), *(group_set(copy.nodes[name], child) for name, child in children))).map(lambda _: copy)
 
                 return (
-                    tracked(release, bpy.data.node_groups.remove, option.of_optional(tree.copy()).to_result_with(partial(Fault.of, Refusal.REFUSED, tree, member="copy"))).bind(redirected)
+                    tracked(release, bpy.data.node_groups.remove, option.of_optional(tree.copy()).to_result_with(partial(Fault.of, HostReason.REFUSED, tree, member="copy"))).bind(redirected)
                     if outputs or children
                     else Ok(tree)
                 )
@@ -380,7 +380,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
         release = ExitStack()
 
         def undone(request: object, step: Callable[[], object]) -> None:
-            release.callback(_released, identity, lambda: catch(step, exception=RuntimeError)().map_error(partial(Fault.of, Refusal.REFUSED, request)))
+            release.callback(_released, identity, lambda: catch(step, exception=RuntimeError)().map_error(partial(Fault.of, HostReason.REFUSED, request)))
 
         def lit(light: bpy.types.Object, data: bpy.types.Light) -> Outcome[None]:
             def relit() -> None:
@@ -409,8 +409,8 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
                 undone(subject, lambda: scene.collection.objects.unlink(subject))
 
             return accumulated((
-                *(catch(shown, exception=RuntimeError)(shape, item, mesh).map_error(partial(Fault.of, Refusal.REFUSED, item)) for shape, (item, mesh) in shapes),
-                *(catch(linked, exception=RuntimeError)(subject).map_error(partial(Fault.of, Refusal.REFUSED, scene)) for subject in (staging.viewpoint,) if isinstance(subject, bpy.types.Object)),
+                *(catch(shown, exception=RuntimeError)(shape, item, mesh).map_error(partial(Fault.of, HostReason.REFUSED, item)) for shape, (item, mesh) in shapes),
+                *(catch(linked, exception=RuntimeError)(subject).map_error(partial(Fault.of, HostReason.REFUSED, scene)) for subject in (staging.viewpoint,) if isinstance(subject, bpy.types.Object)),
             )).map(lambda _: None)
 
         def aimed(scene: bpy.types.Scene, camera: bpy.types.Object, data: bpy.types.Camera) -> Outcome[None]:
@@ -615,7 +615,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
 
 def _released(identity: Identity, step: Callable[[], Outcome[object]]) -> None:
     """Runs one release step, logging its faults."""
-    identity.reports.faulted(step())
+    identity.telemetry.faulted(step())
 
 
 def _unlinked(paths: Mapping[_Capture, Path]) -> Outcome[None]:

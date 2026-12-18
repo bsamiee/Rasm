@@ -17,7 +17,7 @@ import PyOpenColorIO
 
 from rasm.blender import render
 from rasm.blender.commands import Answer, Button, Call, Chord, Done, Empty, Operator, Placement
-from rasm.blender.data import Acquisitions, assigned, Declaration, Descriptor, Handle, Handler, Identity, Job, Resource, root_in, rooted, Setting, Timer
+from rasm.blender.data import Acquisitions, assigned, Declaration, Descriptor, FileHandlerHook, Handle, Identity, Job, Resource, root_in, rooted, SceneHandler, Setting, Timer
 from rasm.blender.render import Enabled, entered, Latest, path_key, PreviewFeed, PreviewScene, queue, Rank, READ, value, valued, viewed
 from rasm.blender.scene import camera_frame
 from rasm.blender.settings import Attachment
@@ -188,7 +188,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
     @staticmethod
     def inverted(identity: Identity, request: Sampling, token: object) -> Outcome[None]:
         """Samples the requested formation, publishes its inverse while the request stays wanted, and refreshes viewport following."""
-        config, lattice = PyOpenColorIO.GetCurrentConfig(), Lattice(spacing=Logarithmic())
+        config, lattice = PyOpenColorIO.GetCurrentConfig(), Lattice(shaper=Logarithmic())
         return (
             lattice
             .samples()
@@ -275,7 +275,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
     @staticmethod
     def reading(identity: Identity, state: _Following, canvas: Canvas) -> Option[float]:
         """Returns the stops metered ahead of the chain in the visible camera frame plus bias, through the composited formation's inverse with the Exposure gain divided out while the viewport composites and the view's inverse otherwise, `Nothing` outside a 3D View region."""
-        reports = identity.reports
+        reports = identity.telemetry
         match bpy.context.scene, canvas.region, bpy.context.region_data, canvas.space:
             case bpy.types.Scene() as scene, bpy.types.Region() as region, bpy.types.RegionView3D() as view, bpy.types.SpaceView3D() as space:
                 rect = camera_frame(scene, region, view, canvas.extent, space=space, depsgraph=bpy.context.evaluated_depsgraph_get()) if view.view_perspective == "CAMERA" else Some(canvas.extent)
@@ -337,7 +337,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
             return Ok(None)
 
         with (
-            identity.reports.deferred(partial(self.stepped, identity)) as step,
+            identity.scheduler.deferred(partial(self.stepped, identity)) as step,
             Latest.invalidating(identity, _INVERSES, lambda request, _scene: not request.cached, _SIGNAL[identity].fired) as lifecycle,
         ):
             yield Ok((
@@ -347,8 +347,8 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
                 PreviewScene(),
                 PreviewFeed(feed=self.jobs),
                 Timer(body=partial(self.ticked, identity)),
-                *(Handler(handlers=event, body=cleared) for event in (bpy.app.handlers.undo_post, bpy.app.handlers.redo_post)),
-                Handler(handlers=bpy.app.handlers.frame_change_pre, body=framed),
+                *(FileHandlerHook(handlers=event, body=lambda _: cleared()) for event in (bpy.app.handlers.undo_post, bpy.app.handlers.redo_post)),
+                SceneHandler(handlers=bpy.app.handlers.frame_change_pre, body=framed),
                 Overlay[_Following](
                     drawing=Drawing(
                         area=_VIEWPORTS,

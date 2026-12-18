@@ -244,7 +244,7 @@ template <typename Effect, typename = decltype(metal::declval<const Effect>()(me
     const metal::texture2d<half> image,
     const metal::texture2d<half> mask,
     const shader_effect_frame frame,
-    const device Effect* const record,
+    const device void* const record,
     const device half4* const colors,
     const device shader_limit* const limit,
     int) -> half4 {
@@ -259,7 +259,7 @@ template <typename Effect>
     const metal::texture2d<half> image,
     const metal::texture2d<half> mask,
     const shader_effect_frame frame,
-    const device Effect* const record,
+    const device void* const record,
     const device half4* const colors,
     const device shader_limit* const limit,
     long) -> half4 {

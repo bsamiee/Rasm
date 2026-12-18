@@ -78,11 +78,7 @@ internal static class WallFit {
     }
 
     internal static Seq<Complex> Roof(Arch bay)
-        => bay.Section.Map(section => section.Middle.Filter(stone => section.Raised(stone) > 0d)
-            .Map(stone => {
-                (double from, double to) = section.Stones[stone];
-                return (section.Extrados(0d, from) + section.Extrados(from, to, section.Raised(stone)) + section.Extrados(to, 2d)).Strict();
-            }).IfNone(() => section.Extrados(0d, 2d))).IfNone(() => bay.Shape.Profile.Line.Sampled());
+        => bay.Section.Map(static section => section.Roof).IfNone(() => bay.Shape.Profile.Line.Sampled());
 
     private static Seq<Contact> Samples(Brep wall, Arch bay, Rhino.Geometry.Plane frame, BoundingBox bound, double floor, Interval depths, Tolerances tolerances) {
         Seq<Complex> roof = Roof(bay);

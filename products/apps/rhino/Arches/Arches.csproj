@@ -43,9 +43,12 @@
         <PackageReference Include="SuperLinq" />
     </ItemGroup>
 
-    <ItemGroup Label="Graphics">
-        <PackageReference Include="SkiaSharp" />
+    <ItemGroup Label="Color">
         <PackageReference Include="Wacton.Unicolour" />
+    </ItemGroup>
+
+    <ItemGroup Label="User Interface">
+        <PackageReference Include="SkiaSharp" />
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects">

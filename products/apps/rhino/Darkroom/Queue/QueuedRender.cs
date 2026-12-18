@@ -121,24 +121,24 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) : 
            from track in series.Sequence.Resolve(doc, origin)
            select series.Sequence.Kind is AnimationKind.Keyframes && Framing.IsSome ? track.Map(Framed) : track;
 
+    private IO<CameraTrack> SizedTrack(RhinoDoc doc, Series series, Option<CameraView> opening)
+        => opening.Match(Some: IO.pure, None: () => Camera(doc)).Bind(camera => Track(doc, series, camera))
+            .Map(track => track.Map(OutputCamera));
+
     internal IO<Seq<RenderMoment>> Moments(RhinoDoc doc, Option<CameraView> opening = default)
         => Series.Match(
             Some: series => series.Moves
-                ? opening.Match(Some: IO.pure, None: () => Camera(doc)).Bind(camera => Track(doc, series, camera))
-                    .Bind(track => IO.lift(RenderMoment.Of(track.Map(OutputCamera), series.Rate)))
+                ? SizedTrack(doc, series, opening).Bind(track => IO.lift(RenderMoment.Of(track, series.Rate)))
                 : RenderMoment.Of(doc, series.Sequence, series.Rate),
             None: static () => IO.pure(Seq<RenderMoment>()));
 
     internal IO<(RenderMoment Moment, Option<CameraView> Previous)> PreviewMoment(RhinoDoc doc, int index, Option<CameraView> opening)
         => Series.Match(
             Some: series => series.Moves ?
-                from camera in opening.Match(Some: IO.pure, None: () => Camera(doc))
-                from track in Track(doc, series, camera)
-                let sized = track.Map(OutputCamera)
-                from frames in IO.lift((sized.Frame(index), sized.Frame(int.Max(0, index - 1))).Apply(static (frame, previous) => (frame, previous)).As())
-                from number in IO.lift(SequenceNumber.From(index))
-                from valid in IO.lift(Fault.Unless(series.Rate is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, series.Rate))
-                select (new RenderMoment(Some(number), Some(NodaTime.Duration.FromSeconds(index / series.Rate))) { Camera = Some(frames.frame) }, Some(frames.previous))
+                from track in SizedTrack(doc, series, opening)
+                from moment in IO.lift(RenderMoment.At(track, index, series.Rate))
+                from previous in index == 0 ? IO.pure(moment.Camera) : IO.lift(track.Frame(index - 1)).Map(Some)
+                select (moment, previous)
                 : from moments in RenderMoment.Of(doc, series.Sequence, series.Rate)
                   from selected in IO.lift(moments.At(index).ToFin(Fault.Of(RhinoReason.OutOfRange, index)))
                   select (selected, Option<CameraView>.None),

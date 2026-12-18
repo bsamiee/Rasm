@@ -65,7 +65,7 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
     prior.parent.mkdir(parents=True)
     prior.write_bytes(b"prior delivery")
 
-    log = darkroom.identity.reports.logs / f"{darkroom.identity.identifier(darkroom.supervision.RunCommand.RENDER)}.log"
+    log = darkroom.identity.telemetry.logs / f"{darkroom.identity.identifier(darkroom.supervision.RunCommand.RENDER)}.log"
     prior_log_size = catch(log.read_bytes, exception=FileNotFoundError)().map(len).default_value(0)
 
     assert settled(call_op(darkroom.identity, dispatch, {"scope": "LAYER"})) == {"FINISHED"}

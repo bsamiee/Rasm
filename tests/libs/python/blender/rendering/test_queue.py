@@ -38,12 +38,13 @@ def _supervising(records: RecordFile[Progress], action: Callable[[], Outcome[Pro
     thread.start()
 
     def release() -> None:
-        match thread.is_alive():
-            case True:
-                records.read().bind(cancel)
-            case False:
-                pass
-        thread.join(timeout=5)
+        with ExitStack() as joined:
+            joined.callback(thread.join, timeout=5)
+            match thread.is_alive():
+                case True:
+                    settled(records.read().bind(cancel))
+                case False:
+                    pass
         assert not thread.is_alive(), "supervisor failed to release its worker"
 
     with ExitStack() as cleanup:

@@ -414,7 +414,12 @@ auto validate(const Rows& rows) -> std::expected<void, Refusal> {
 
 auto check_images(const decltype(viewport::Displays::drawings)& drawings, Rows rows) -> std::expected<Rows, Refusal> {
     const auto retain = [&](rhino_handle image, bool bitmap) -> std::expected<void, values::Rhino_error> {
-        const auto check = [bitmap](const viewport::Drawing& drawing) { return values::require(!bitmap || std::holds_alternative<viewport::Bitmap>(drawing), values::Rhino_error::mismatched); };
+        const auto check = [bitmap](const viewport::Drawing& drawing) {
+            return drawing.visit(values::Overloaded{
+                [](const viewport::Bitmap&) static -> std::expected<void, values::Rhino_error> { return {}; },
+                [bitmap](const viewport::Path&) { return values::require(!bitmap, values::Rhino_error::mismatched); }
+            });
+        };
         const auto owned = rows.drawing(image);
         return image == rhino_handle{} ? std::expected<void, values::Rhino_error>{}
              : owned ? check(*owned)

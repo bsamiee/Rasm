@@ -39,14 +39,14 @@
 
     <ItemGroup Label="Rhino SDK" Condition="'$(IsTestApplication)' == 'true'">
         <PackageReference Include="RhinoCommon" ExcludeAssets="all" GeneratePathProperty="true" PrivateAssets="all" />
-        <Reference Include="$(PkgRhinoCommon)/lib/net8.0/Eto.dll" Private="false" />
+        <Reference Include="$(PkgRhinoCommon)/lib/net8.0/Eto.dll" Private="false" Condition="'$(PkgRhinoCommon)' != ''" />
     </ItemGroup>
 
     <ItemGroup Label="Platform References" Condition="'$(TargetPlatformIdentifier)' == 'macOS'">
         <PackageReference Include="Microsoft.WindowsDesktop.App.Ref" AdditionalReference="true" />
         <_WpfPeerBase Include="PresentationCore.dll;PresentationFramework.dll;System.Xaml.dll;UIAutomationProvider.dll;UIAutomationTypes.dll" />
-        <Reference Include="$(PkgMicrosoft_WindowsDesktop_App_Ref)/ref/$(RepoTargetFramework)/WindowsBase.dll" Private="false" />
-        <Reference Include="@(_WpfPeerBase->'$(PkgMicrosoft_WindowsDesktop_App_Ref)/ref/$(RepoTargetFramework)/%(Identity)')" />
+        <Reference Include="$(PkgMicrosoft_WindowsDesktop_App_Ref)/ref/$(RepoTargetFramework)/WindowsBase.dll" Private="false" Condition="'$(PkgMicrosoft_WindowsDesktop_App_Ref)' != ''" />
+        <Reference Include="@(_WpfPeerBase->'$(PkgMicrosoft_WindowsDesktop_App_Ref)/ref/$(RepoTargetFramework)/%(Identity)')" Condition="'$(PkgMicrosoft_WindowsDesktop_App_Ref)' != ''" />
     </ItemGroup>
 
     <ItemGroup Label="Functional Programming" Condition="'$(IsTestApplication)' == 'true'">
@@ -54,8 +54,9 @@
     </ItemGroup>
 
     <ItemGroup Label="User Interface" Condition="'$(IsTestApplication)' == 'true'">
-        <PackageReference Include="Eto.Forms;Eto.Platform.macOS" ExcludeAssets="compile" Condition="!$([MSBuild]::IsOSPlatform(`Windows`))" />
-        <PackageReference Include="Eto.Forms;Eto.Platform.Wpf" ExcludeAssets="compile" Condition="$([MSBuild]::IsOSPlatform(`Windows`))" />
+        <PackageReference Include="Eto.Forms" ExcludeAssets="compile" />
+        <PackageReference Include="Eto.Platform.macOS" ExcludeAssets="compile" Condition="!$([MSBuild]::IsOSPlatform(`Windows`))" />
+        <PackageReference Include="Eto.Platform.Wpf" ExcludeAssets="compile" Condition="$([MSBuild]::IsOSPlatform(`Windows`))" />
         <PackageReference Include="SkiaSharp" />
     </ItemGroup>
 
@@ -76,7 +77,7 @@
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
-    <Target Name="ExcludeWindowsPeersFromBundle" AfterTargets="ComputeFilesToPublish" Condition="'@(_WpfPeerBase)' != ''">
+    <Target Name="ExcludeWindowsPeersFromBundle" AfterTargets="ComputeFilesToPublish" Condition="'@(_WpfPeerBase)' != '' and '$(PkgMicrosoft_WindowsDesktop_App_Ref)' != ''">
         <ItemGroup>
             <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
                 Condition="$([System.String]::Copy('%(ResolvedFileToPublish.OriginalItemSpec)').StartsWith('$(PkgMicrosoft_WindowsDesktop_App_Ref)'))" />

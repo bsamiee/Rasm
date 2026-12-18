@@ -37,7 +37,7 @@
         <PackageReference Include="System.Runtime.Serialization.Formatters" />
     </ItemGroup>
 
-    <ItemGroup Label="Rhino Host" Condition="'$(RhinoInProcess)' == 'true' and '$(TargetPlatformIdentifier)' == ''">
+    <ItemGroup Label="Platform References" Condition="'$(RhinoInProcess)' == 'true' and '$(TargetPlatformIdentifier)' == ''">
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
     </ItemGroup>
 
@@ -149,7 +149,7 @@
         </ItemGroup>
     </Target>
 
-    <Target Name="FilterRhinoReferenceCopies" AfterTargets="ResolveAssemblyReferences" DependsOnTargets="ResolveRhinoSuppliedFiles">
+    <Target Name="FilterRhinoReferenceCopies" AfterTargets="ResolveAssemblyReferences" DependsOnTargets="ResolveRhinoSuppliedFiles" Condition="'$(RhinoInProcess)' == 'true' and '$(_IsHostTargetFramework)' == 'true'">
         <ItemGroup>
             <ReferenceCopyLocalPaths Remove="@(_RhinoSuppliedFile)" MatchOnMetadata="Filename;Extension" MatchOnMetadataOptions="CaseInsensitive" />
         </ItemGroup>

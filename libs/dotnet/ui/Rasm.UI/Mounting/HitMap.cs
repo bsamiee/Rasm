@@ -96,20 +96,17 @@ internal sealed record HitMap {
            select new Nearest(plot, data) { Position = position };
 
     private static Option<T> Touched<T>(PaneTree tree, SKPoint at, Func<LayoutNode, NodePlace, SKPoint, Option<T>> read) where T : notnull {
-        SpatialIndex<PlacedNode> spatial = tree.Spatial;
-        if (spatial.Count > 0) {
-            Seq<SpatialEntry<PlacedNode>> candidates = spatial.QueryEntries(at);
-            for (int i = candidates.Count - 1; i >= 0; i--) {
-                PlacedNode placed = candidates[i].Item;
-                if (placed.Place.Local(at).Case is not SKPoint local) continue;
-                if (!placed.Place.Clip.Contains(local)) continue;
-                if (!ClippedAncestorsHold(tree, placed.Layout.Path, at)) continue;
-                if (read(placed.Layout, placed.Place, local).Case is T matched) return Some(matched);
-            }
-            return None;
-        }
-
-        return Within(tree.Layout, NodePlace.Root(tree.Layout, tree.Window));
+        return tree.Spatial.Count is 0 ? Within(tree.Layout, NodePlace.Root(tree.Layout, tree.Window))
+            : tree.Spatial.Query(at).Rev().Choose(placed =>
+                from local in placed.Place.Local(at)
+                where placed.Place.Clip.Contains(local)
+                    && placed.Layout.Path.Inits.Init.ForAll(prefix => tree.Index.Find(prefix).ForAll(ancestor =>
+                        ancestor.Visible && (!ancestor.ClipsContent || (
+                            from place in tree.Places.Find(prefix)
+                            from inside in place.Local(at)
+                            select Holds(tree, ancestor, place, inside, reach: 0f)).IfNone(noneValue: false))))
+                from matched in read(placed.Layout, placed.Place, local)
+                select matched).Head;
 
         Option<T> Within(LayoutNode layout, NodePlace place)
             => from local in place.Local(at)
@@ -118,17 +115,6 @@ internal sealed record HitMap {
                from found in children.Choose(child => Within(child, place.Within(layout, child, tree.Offsets))).Head
                    || (place.Clip.Contains(local) ? read(layout, place, local) : None)
                select found;
-    }
-
-    private static bool ClippedAncestorsHold(PaneTree tree, Seq<Key> path, SKPoint at) {
-        foreach (Seq<Key> prefix in path.Inits.Init) {
-            if (tree.Index.Find(prefix).Case is not LayoutNode ancestor) continue;
-            if (!ancestor.Visible) return false;
-            if (!ancestor.ClipsContent) continue;
-            if (tree.Places.Find(prefix).Case is not NodePlace place) return false;
-            if (place.Local(at).Case is not SKPoint local || !Holds(tree, ancestor, place, local, 0f)) return false;
-        }
-        return true;
     }
 
     internal static Option<Seq<Key>> HitAt(PaneTree tree, LayoutNode layout, NodePlace place, SKPoint local) {

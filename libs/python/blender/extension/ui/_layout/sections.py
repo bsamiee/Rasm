@@ -14,12 +14,12 @@ import rna_prop_ui
 from rasm.records import combined, Outcome, paired
 
 from ...commands.operators import PopupKind, PopupTarget
-from ...data._lifecycle.identity import Identity, Key
-from ...data._lifecycle.registration import acquired_rows, Acquisitions
-from ...data._rna.conditions import Condition, satisfied
-from ...data._rna.paths import context_path, is_collection, rna_definition, root_in, Struct, struct_at
-from ...data._rna.properties import annotated
-from ...settings._attachments import Attached, Host
+from ...data.lifecycle.identity import Identity, Key
+from ...data.lifecycle.registration import acquired_rows, Acquisitions
+from ...data.rna.conditions import Condition, satisfied
+from ...data.rna.paths import context_path, is_collection, rna_definition, root_in, Struct, struct_at
+from ...data.rna.properties import annotated
+from ...settings.attachments import Attached, Host
 from .lists import ItemList
 from .members import Member, owner_key, ResolvedMember
 from .rows import Opens, OperatorButton, Property, realized, RowContent, RowDraw

@@ -752,6 +752,11 @@ internal static partial class Descriptors {
         "CA1034",
         "A nested case that derives from a closed base or implements a closed interface is part of the enclosing hierarchy.");
 
+    public static readonly SuppressionDescriptor InContract = new(
+        "TRZS1242",
+        "RCS1242",
+        "An override or interface implementation must preserve the in parameter of a contract declared in another assembly.");
+
     public static readonly SuppressionDescriptor UnionArm = new(
         "TRZS1508",
         "CA1508",

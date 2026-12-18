@@ -58,10 +58,10 @@ public sealed record Page(Option<string> Prefix = default, Option<string> After 
     public Seq<TRow> Over<TRow>(IEnumerable<TRow> rows, Func<TRow, string> key, StringComparison comparison = StringComparison.Ordinal)
         => toSeq(Limit.Fold(Ordered(rows, key, comparison), static (found, count) => found.Take(count))).Strict();
 
+    public Fin<Page> Validated() => Fault.Unless(Limit.ForAll(static count => count >= 1), DataReason.Invalid, this).Map(_ => this);
+
     internal static Operation<Seq<TRow>> Listed<TRow>(Option<Page> page, Func<StoreInterpreter, Page, Fin<IO<IO<Seq<TRow>>>>> hook)
-        => Fault
-            .Unless(page.Bind(static held => held.Limit).ForAll(static limit => limit >= 1), DataReason.Invalid, page)
-            .Reading((target, _) => hook(target, page.IfNone(static () => new Page())));
+        => page.IfNone(static () => new Page()).Validated().Reading(hook);
 }
 
 public sealed record ExecutionPolicy(Option<Schedule> Retry = default, Option<Func<Error, bool>> RetryWhen = default, Option<ActivitySource> Trace = default) {

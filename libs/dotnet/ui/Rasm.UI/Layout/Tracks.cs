@@ -1,5 +1,3 @@
-using System.Collections.Frozen;
-using System.Collections.Generic;
 using System.Numerics;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Values;
@@ -19,26 +17,21 @@ public sealed record Tracks(params Seq<Sizing> Sizes) {
 }
 
 public sealed record TrackPartition : IInterpolated<TrackPartition> {
-    private readonly Seq<float> _edges;
+    private TrackPartition(Seq<float> edges) => Edges = edges;
 
-    private TrackPartition(Seq<float> edges) => _edges = edges;
+    public int Count => Edges.Count - 1;
 
-    public int Count => int.Max(0, _edges.Count - 1);
+    public Seq<float> Edges { get; }
 
-    public Seq<float> Edges => _edges;
+    public Seq<(float Start, float End)> Spans => Edges.Zip(Edges.Tail);
 
-    public Seq<(float Start, float End)> Spans => _edges.Zip(_edges.Tail);
+    public Seq<float> Widths => Spans.Map(static span => span.End - span.Start);
 
-    public Seq<float> Widths => Spans.Map(static span => span.End - span.Start).Strict();
-
-    public Seq<(float Start, float End)> PixelSpans(float origin, float extent) {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(extent);
-        if (!float.IsFinite(origin)) throw new ArgumentOutOfRangeException(nameof(origin));
-        if (!float.IsFinite(extent)) throw new ArgumentOutOfRangeException(nameof(extent));
-        Seq<float> edges = ProjectEdges(_edges.Map(edge => edge is 0f or 1f ? edge
-            : (float.Round(float.FusedMultiplyAdd(edge, extent, origin), MidpointRounding.ToEven) - origin) / extent).Strict());
-        return edges.Zip(edges.Tail);
-    }
+    public Seq<(float Start, float End)> PixelSpans(float origin, float extent)
+        => float.IsFinite(origin) && extent is > 0f and < float.PositiveInfinity
+            ? FromEdges(Edges.Map(edge => edge is 0f or 1f ? edge
+                : (float.Round(float.FusedMultiplyAdd(edge, extent, origin), MidpointRounding.ToEven) - origin) / extent)).Spans
+            : throw new ArgumentOutOfRangeException(!float.IsFinite(origin) ? nameof(origin) : nameof(extent));
 
     public static TrackPartition Equal(int count)
         => new(Fraction.Partition(int.Max(count, 0) + 1).Map(static edge => (float)edge).Strict());
@@ -46,228 +39,157 @@ public sealed record TrackPartition : IInterpolated<TrackPartition> {
     public static TrackPartition Focused(int count, int index, Fraction share) {
         ArgumentOutOfRangeException.ThrowIfNegative(index);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, count);
-        double focus = double.Max((float)share, 1d / count);
-        double other = (1d - focus) / int.Max(count - 1, 1);
-        return new(ProjectEdges(toSeq(Range(0, count + 1)).Map(edge => (float)(edge <= index ? edge * other : 1d - (count - edge) * other)).Strict()));
+        double other = (1d - double.Max((float)share, 1d / count)) / int.Max(count - 1, 1);
+        return FromEdges(toSeq(Range(0, count + 1)).Map(edge => (float)(edge <= index ? edge * other : 1d - (count - edge) * other)));
     }
 
-    public static TrackPartition Weighted(Seq<Fraction> weights) {
-        Seq<double> offsets = weights.Scan(0d, static (total, weight) => total + (float)weight).Strict();
-        double sum = offsets[^1];
-        return sum > 0d ? new(ProjectEdges(offsets.Map(edge => (float)(edge / sum)).Strict())) : Equal(weights.Count);
-    }
+    public static TrackPartition Weighted(Seq<Fraction> weights) => FromWidths(weights.Map(static weight => (float)weight));
 
-    public static TrackPartition FromEdges(Seq<float> edges)
-        => edges.Count switch {
-            <= 1 => Equal(0),
-            _ => new(ProjectEdges(edges.Strict())),
-        };
+    public static TrackPartition FromEdges(Seq<float> edges) {
+        Seq<float> strict = edges.Strict();
+        return strict.Count <= 1 ? Equal(0) : new([
+            .. strict.Tail.Init.Scan(0f, static (prior, edge) => float.IsFinite(edge) ? float.Clamp(edge, prior, 1f) : prior),
+            1f,
+        ]);
+    }
 
     public static TrackPartition FromWidths(Seq<float> widths) {
-        Seq<double> cleaned = widths.Map(static width => float.IsFinite(width) && width > 0f ? (double)width : 0d).Strict();
-        Seq<double> offsets = cleaned.Scan(0d, static (total, width) => total + width).Strict();
+        Seq<double> offsets = widths.Scan(0d, static (total, width) => total + (float.IsFinite(width) && width > 0f ? width : 0d)).Strict();
         double sum = offsets[^1];
-        return sum > 0d ? new(ProjectEdges(offsets.Map(edge => (float)(edge / sum)).Strict())) : Equal(cleaned.Count);
+        return sum > 0d ? FromEdges(offsets.Map(edge => (float)(edge / sum))) : Equal(offsets.Count - 1);
     }
 
     public static Seq<float> MaxWidths(Seq<TrackPartition> states, float overshoot = 1f) {
-        Seq<TrackPartition> strict = states.Filter(static state => state.Count > 0).Strict();
-        if (strict.IsEmpty) return [];
-        int count = strict.Map(static state => state.Count).Max(0);
-        float factor = float.IsFinite(overshoot) && overshoot > 1f ? overshoot : 1f;
-        return toSeq(Range(0, count))
-            .Map(index => float.Min(1f, strict.Choose(state => state.Widths.At(index)).Max(0f) * factor))
-            .Strict();
+        Seq<Seq<float>> widths = states.Map(static state => state.Widths.Strict()).Strict();
+        float factor = float.IsFinite(overshoot) ? float.Max(overshoot, 1f) : 1f;
+        return toSeq(Range(0, widths.Map(static row => row.Count).Max(0)))
+            .Map(index => float.Min(1f, widths.Choose(row => row.At(index)).Max(0f) * factor)).Strict();
     }
 
     public Option<TrackPartition> Toward(TrackPartition to, float progress)
-        => _edges.Count == to._edges.Count && float.IsFinite(progress)
-            ? Some(new TrackPartition(ProjectEdges(_edges.Zip(to._edges, (left, right) => (float)((1d - progress) * left + progress * right)).Strict())))
+        => Count == to.Count && float.IsFinite(progress)
+            ? Some(FromEdges(Edges.Zip(to.Edges, (left, right) => (float)double.Lerp(left, right, progress))))
             : None;
 
-    public float Distance(TrackPartition to) => _edges.Count == to._edges.Count
-        ? _edges.Zip(to._edges, static (left, right) => float.Abs(right - left)).Fold(0f, float.Max)
+    public float Distance(TrackPartition to) => Count == to.Count
+        ? Edges.Zip(to.Edges, static (left, right) => float.Abs(right - left)).Max(0f)
         : float.PositiveInfinity;
-
-    private static Seq<float> ProjectEdges(Seq<float> raw) {
-        int count = raw.Count;
-        if (count <= 1) return [0f];
-        float[] projected = new float[count];
-        projected[0] = 0f;
-        projected[count - 1] = 1f;
-        float previous = 0f;
-        for (int i = 1; i < count - 1; i++) {
-            float candidate = float.IsFinite(raw[i]) ? raw[i] : previous;
-            previous = float.Clamp(candidate, previous, 1f);
-            projected[i] = previous;
-        }
-        return toSeq(projected);
-    }
 }
 
 public sealed record TrackSample(Key Target, TrackPartition Value, NodaTime.Duration Elapsed, Seq<double> Velocities, bool Settled);
 
 public sealed record TrackMotion {
-    private readonly Seq<float> _from;
-    private readonly Seq<float> _to;
+    private const double EdgeTolerance = 1e-6;
+    private static readonly TimingCurve s_instant = new TimingCurve.Instant();
     private readonly Seq<TimingCurve> _curves;
 
-    private TrackMotion(Key target, Seq<float> from, Seq<float> to, Seq<TimingCurve> curves, NodaTime.Duration start, TimingCurve curve)
-        => (Target, _from, _to, _curves, Start, Curve) = (target, from, to, curves, start, curve);
+    private TrackMotion(Key target, TrackPartition from, TrackPartition to, Seq<TimingCurve> curves, NodaTime.Duration start, TimingCurve curve)
+        => (Target, From, Value, _curves, Start, Curve) = (target, from, to, curves, start, curve);
 
     public Key Target { get; }
-    public TrackPartition From => TrackPartition.FromEdges(_from);
-    public TrackPartition Value => TrackPartition.FromEdges(_to);
+    public TrackPartition From { get; }
+    public TrackPartition Value { get; }
     public NodaTime.Duration Start { get; }
     public TimingCurve Curve { get; }
 
-    public static TrackMotion Settled(Key target, TrackPartition partition, NodaTime.Duration now) {
-        Seq<float> edges = partition.Edges;
-        TimingCurve instant = new TimingCurve.Instant();
-        return new(target, edges, edges, toSeq(Enumerable.Repeat(instant, edges.Count)).Strict(), now, instant);
-    }
+    public static TrackMotion Settled(Key target, TrackPartition partition, NodaTime.Duration now)
+        => new(target, partition, partition, partition.Edges.Map(static _ => s_instant).Strict(), now, s_instant);
 
-    public static TrackMotion Between(Key target, TrackPartition from, TrackPartition to, NodaTime.Duration now, TimingCurve curve) {
-        if (!curve.Animates || from.Count != to.Count || from == to)
-            return Settled(target, to, now);
-        Seq<float> startEdges = from.Edges;
-        Seq<float> endEdges = to.Edges;
-        Seq<TimingCurve> curves = startEdges.Zip(endEdges, (a, b) => a == b ? new TimingCurve.Instant() : curve).Strict();
-        return new(target, startEdges, endEdges, curves, now, curve);
-    }
+    public static TrackMotion Between(Key target, TrackPartition from, TrackPartition to, NodaTime.Duration now, TimingCurve curve)
+        => curve.Animates && from.Count == to.Count && from != to
+            ? new(target, from, to, from.Edges.Zip(to.Edges, (start, end) => start == end ? s_instant : curve).Strict(), now, curve)
+            : Settled(target, to, now);
 
     public TrackSample Sample(NodaTime.Duration now) {
         NodaTime.Duration elapsed = NodaTime.Duration.Max(NodaTime.Duration.Zero, now - Start);
-        int count = _to.Count;
-        if (count <= 1) return new(Target, TrackPartition.Equal(0), elapsed, [0d], true);
-        float[] edges = new float[count];
-        double[] velocities = new double[count];
-        bool settled = true;
-        edges[0] = 0f;
-        edges[count - 1] = 1f;
-        for (int i = 1; i < count - 1; i++) {
-            float start = _from[i];
-            float end = _to[i];
-            double delta = end - start;
-            if (double.Abs(delta) <= 1e-6) {
-                edges[i] = end;
-                velocities[i] = 0d;
-                continue;
-            }
-            Option<(double Progress, double Rate)> at = _curves[i].At(elapsed);
-            if (at is { IsSome: true }) {
-                (double progress, double rate) = at.IfNone((1d, 0d));
-                edges[i] = (float)(start + delta * progress);
-                velocities[i] = double.IsFinite(rate) ? rate * delta : 0d;
-                settled = false;
-            } else {
-                edges[i] = end;
-                velocities[i] = 0d;
-            }
-        }
-        return new(Target, TrackPartition.FromEdges(toSeq(edges)), elapsed, toSeq(velocities), settled);
+        Seq<(float Edge, double Velocity, bool Moving)> samples = From.Edges.Zip(Value.Edges, static (start, end) => (Start: start, End: end))
+            .Zip(_curves, (edges, curve) => curve.At(elapsed).Filter(_ => double.Abs(edges.End - edges.Start) > EdgeTolerance).Match(
+                Some: at => ((float)double.Lerp(edges.Start, edges.End, at.Progress), double.IsFinite(at.Rate) ? at.Rate * (edges.End - edges.Start) : 0d, true),
+                None: () => (edges.End, 0d, false))).Strict();
+        TrackPartition shown = TrackPartition.FromEdges(samples.Map(static sample => sample.Edge));
+        return new(Target, shown, elapsed,
+            samples.Zip(shown.Edges, static (sample, edge) => sample.Edge.CompareTo(edge) is 0 ? sample.Velocity : 0d).Strict(),
+            samples.ForAll(static sample => !sample.Moving));
     }
 
     public TrackMotion Retarget(Key target, TrackPartition to, NodaTime.Duration now, TimingCurve curve) {
-        if (Target == target && Value == to && Curve == curve) return this;
-        if (!curve.Animates || to.Count != Value.Count) return Settled(target, to, now);
-        TrackSample sample = Sample(now);
-        Seq<float> current = sample.Value.Edges;
-        Seq<float> next = to.Edges;
-        Seq<TimingCurve> curves = toSeq(Range(0, next.Count)).Map(i => {
-            double delta = next[i] - current[i];
-            if (double.Abs(delta) <= 1e-6) return (TimingCurve)new TimingCurve.Instant();
-            double normalizedVelocity = sample.Velocities.At(i).IfNone(0d) / delta;
-            return curve.WithVelocity(double.IsFinite(normalizedVelocity) ? normalizedVelocity : 0d);
-        }).Strict();
-        return curves.ForAll(static item => !item.Animates)
-            ? Settled(target, to, now)
-            : new(target, current, next, curves, now, curve);
+        return (Target == target && Value == to && Curve == curve, curve.Animates && to.Count == Value.Count) switch {
+            (true, _) => this,
+            (false, false) => Settled(target, to, now),
+            (false, true) => Retimed(Sample(now)),
+        };
+
+        TrackMotion Retimed(TrackSample sample) {
+            Seq<TimingCurve> curves = sample.Value.Edges.Zip(to.Edges, static (start, end) => (double)end - start)
+                .Zip(sample.Velocities, (change, rate) => double.Abs(change) <= EdgeTolerance ? s_instant : curve.WithVelocity(rate / change)).Strict();
+            return curves.ForAll(static item => !item.Animates)
+                ? Settled(target, to, now)
+                : new(target, sample.Value, to, curves, now, curve);
+        }
     }
 }
 
 public sealed class VirtualExtentIndex {
-    private readonly double[] _lineStarts;
-    private readonly float[] _lineExtents;
+    private readonly double[] _starts;
+    private readonly float[] _extents;
     private readonly FrozenDictionary<Key, int> _positions;
 
-    private VirtualExtentIndex(Seq<Key> keys, int perLine, float gap, double[] lineStarts, float[] lineExtents,
+    private VirtualExtentIndex(Seq<Key> keys, int perLine, float gap, double[] starts, float[] extents,
         FrozenDictionary<Key, int> positions, HashMap<Key, float> measured)
-        => (Keys, PerLine, Gap, _lineStarts, _lineExtents, _positions, Measured)
-            = (keys, perLine, gap, lineStarts, lineExtents, positions, measured);
+        => (Keys, PerLine, Gap, _starts, _extents, _positions, Measured)
+            = (keys, perLine, gap, starts, extents, positions, measured);
 
     public Seq<Key> Keys { get; }
     public int Count => Keys.Count;
     public int PerLine { get; }
-    public int LineCount => _lineExtents.Length;
+    public int LineCount => _extents.Length;
     public float Gap { get; }
-    public float Total => LineCount is 0 ? 0f : (float)(_lineStarts[LineCount - 1] + _lineExtents[LineCount - 1]);
+    public float Total => LineCount is 0 ? 0f : (float)(_starts[^2] + _extents[^1]);
     public HashMap<Key, float> Measured { get; }
 
     public static VirtualExtentIndex Build(Seq<Key> keys, int perLine, float defaultExtent, float gap,
         Option<Func<Key, float>> estimate = default, HashMap<Key, float> measured = default) {
         Seq<Key> strict = keys.Strict();
         int columns = int.Max(1, perLine);
-        int lines = strict.Count is 0 ? 0 : (strict.Count + columns - 1) / columns;
-        float safeDefault = float.IsFinite(defaultExtent) && defaultExtent > 0f ? defaultExtent : 1f;
-        float safeGap = float.IsFinite(gap) && gap >= 0f ? gap : 0f;
+        float fallback = Usable(defaultExtent) ? defaultExtent : 1f;
+        float space = float.IsFinite(gap) ? float.Max(gap, 0f) : 0f;
+        float[] extents = columns is 1 ? [.. strict.Map(Extent)]
+            : [.. strict.AsEnumerable().Chunk(columns).Select(line => line.Max(Extent))];
+        double[] starts = [.. toSeq(extents).Scan(0d, (start, extent) => start + extent + space)];
+        return new(strict, columns, space, starts, extents,
+            strict.AsIterable().Select(static (key, index) => (key, index)).DistinctBy(static held => held.key)
+                .ToFrozenDictionary(static held => held.key, static held => held.index), measured);
 
-        Dictionary<Key, int> positions = new(strict.Count);
-        double[] starts = new double[lines];
-        float[] extents = new float[lines];
+        float Extent(Key key) => measured.Find(key).Filter(Usable).IfNone(() =>
+            estimate.Map(fn => fn(key)).Filter(Usable).IfNone(fallback));
 
-        double cursor = 0d;
-        for (int line = 0; line < lines; line++) {
-            float lineExtent = 0f;
-            int first = line * columns;
-            int end = int.Min(strict.Count, first + columns);
-            for (int index = first; index < end; index++) {
-                Key key = strict[index];
-                positions.TryAdd(key, index);
-                float extent = measured.Find(key)
-                    .Filter(static value => float.IsFinite(value) && value > 0f)
-                    .IfNone(() => estimate.Map(fn => fn(key)).Filter(static value => float.IsFinite(value) && value > 0f).IfNone(safeDefault));
-                lineExtent = float.Max(lineExtent, extent);
-            }
-            starts[line] = cursor;
-            extents[line] = lineExtent;
-            cursor += lineExtent + safeGap;
-        }
-
-        return new(strict, columns, safeGap, starts, extents, positions.ToFrozenDictionary(), measured);
+        static bool Usable(float extent) => extent is > 0f and < float.PositiveInfinity;
     }
 
     public (float Start, float Extent) LineSpan(int line)
-        => line >= 0 && line < LineCount ? ((float)_lineStarts[line], _lineExtents[line]) : (0f, 0f);
+        => line >= 0 && line < LineCount ? ((float)_starts[line], _extents[line]) : (0f, 0f);
 
-    public Option<(int Line, int Track, float Start, float Extent)> SlotOf(Key key) {
-        if (!_positions.TryGetValue(key, out int index)) return None;
-        (int line, int track) = int.DivRem(index, PerLine);
-        return Some((line, track, (float)_lineStarts[line], _lineExtents[line]));
-    }
+    public Option<(int Line, int Track, float Start, float Extent)> SlotOf(Key key)
+        => _positions.TryGetValue(key, out int index) ? Some(int.DivRem(index, PerLine)).Map(slot => (
+            slot.Quotient, slot.Remainder, (float)_starts[slot.Quotient], _extents[slot.Quotient])) : None;
 
     public Option<(float Start, float Extent)> SpanOf(Key key)
         => SlotOf(key).Map(static slot => (slot.Start, slot.Extent));
 
-    public int LineAt(float offset) {
-        if (LineCount <= 1 || !float.IsFinite(offset) || offset <= 0f) return 0;
-        if (offset >= Total) return LineCount - 1;
-        int found = Array.BinarySearch(_lineStarts, (double)offset);
-        return found >= 0 ? found : int.Clamp(~found - 1, 0, LineCount - 1);
-    }
+    public int LineAt(float offset)
+        => LineCount <= 1 || !float.IsFinite(offset) || offset <= 0f ? 0
+            : offset >= Total ? LineCount - 1
+            : System.Array.BinarySearch(_starts, (double)offset) switch {
+                >= 0 and var found => found,
+                var missing => int.Clamp(~missing - 1, 0, LineCount - 1),
+            };
 
     public (int FirstLine, int LastLine) VisibleLines(float low, float high) {
-        if (LineCount is 0) return (0, -1);
         int first = LineAt(low);
-        int last = LineAt(high);
-        return (first, int.Max(first, last));
+        return LineCount is 0 ? (0, -1) : (first, int.Max(first, LineAt(high)));
     }
 
-    public Option<Key> FirstVisibleKey(float offset) {
-        if (LineCount is 0) return None;
-        int line = LineAt(offset);
-        return Keys.At(line * PerLine);
-    }
+    public Option<Key> FirstVisibleKey(float offset) => Keys.At(LineAt(offset) * PerLine);
 
     public float AnchorDelta(VirtualExtentIndex prior, float currentOffset, Option<Key> explicitAnchor = default)
         => (from anchor in explicitAnchor | prior.FirstVisibleKey(currentOffset)

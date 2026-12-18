@@ -76,6 +76,13 @@ public sealed class StaticContractSuppressor() : RuleSuppressor(Descriptors.Stat
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
+public sealed class InContractSuppressor() : RuleSuppressor(Descriptors.InContract) {
+    private protected override bool IsSuppressed(Diagnostic diagnostic, SuppressionAnalysisContext context)
+        => DeclaredSymbol(diagnostic, context) is IParameterSymbol { RefKind: RefKind.In, Ordinal: var index, ContainingSymbol: IMethodSymbol method }
+        && OverriddenOrImplementedMembers(method).OfType<IMethodSymbol>().Any(contract => !IsInSource(contract) && contract.Parameters[index].RefKind is RefKind.In);
+}
+
+[DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class GeneratedStaticSuppressor() : RuleSuppressor(Descriptors.GeneratedStatic) {
     private protected override bool IsSuppressed(Diagnostic diagnostic, SuppressionAnalysisContext context)
         => DeclaredSymbol(diagnostic, context) is { IsStatic: true, ContainingType: { } owner } member

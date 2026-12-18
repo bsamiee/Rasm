@@ -215,17 +215,7 @@ internal closed record OutputTarget {
             Dng or Layered or Jpeg or Heic or GainMap => None,
         };
 
-    public OutputTarget Retyped(OutputTarget kind) {
-        OutputTarget fitted = kind.WithDepth(BitDepth);
-        return fitted switch {
-            Png png => png with { Alpha = AlphaChannel.IfNone(png.Alpha) },
-            Tiff tiff => tiff with { Alpha = AlphaChannel.IfNone(tiff.Alpha) },
-            Exr exr => exr with { Alpha = AlphaChannel.IfNone(exr.Alpha) },
-            Bmp bmp => bmp with { Alpha = AlphaChannel.IfNone(bmp.Alpha) },
-            Targa targa => targa with { Alpha = AlphaChannel.IfNone(targa.Alpha) },
-            Dng or Layered or Jpeg or Heic or GainMap => fitted,
-        };
-    }
+    public OutputTarget Retyped(OutputTarget kind) => AlphaChannel.Fold(kind.WithDepth(BitDepth), static (fitted, alpha) => fitted.WithAlpha(alpha));
 
     internal OutputTarget WithAlpha(bool alpha)
         => this switch {
@@ -367,28 +357,26 @@ internal closed record OutputTarget {
 
     private IO<Unit> Write(FramePrint print, EffectChain stack, FileMetadata metadata, Stream stream) {
         IO<Unit> Encode(IO<ImageFile> image) => image.Bind(file => file.Write(metadata, stream));
+        IO<ImageFile> Packed(RasterCodec codec) => Rendered(print, stack)
+            .Map<ImageFile>(pixels => new ImageFile.Raster(pixels, AlphaChannel.IfNone(false), codec));
+
         return this switch {
             Exr exr => Encode(ExrDocument(print, stack, exr)),
             Layered layered => Encode(TiffDocument(print, stack, layered)),
-            Png { Alpha: var alpha } => Encode(Rendered(print, stack).Map<ImageFile>(pixels =>
-                new ImageFile.Raster(pixels, alpha, new RasterCodec.Png(Wide: BitDepth == OutputDepth.UInt16)))),
+            Png => Encode(Packed(new RasterCodec.Png(Wide: BitDepth == OutputDepth.UInt16))),
+            Jpeg { Quality: var quality } => Encode(IO.lift(RasterCodec.Jpeg.Validated(quality, JpegColor.Ratio420)).Bind(Packed)),
+            Bmp => Encode(Packed(new RasterCodec.Bmp())),
+            Targa { RunLength: var runs } => Encode(Packed(new RasterCodec.Targa(runs))),
             Tiff { Alpha: var alpha } => Encode(Rendered(print, stack).Map<ImageFile>(pixels => new ImageFile.Tiff(pixels, BitDepth, alpha))),
             Dng => Encode(
-                from pixels in Rendered(print, EffectChain.Empty)
+                from pixels in Rendered(print, stack)
                 from camera in IO.lift(print.Camera.Imaging)
                 from plugIn in IO.lift(static () => Session.PlugIn)
                 select (ImageFile)new ImageFile.Dng(pixels, plugIn.Name, None, camera.Focus.Map(static focus => focus.FocalLength),
                     camera.Focus.Map(static focus => (float)focus.FNumber))),
-            Jpeg { Quality: var quality } => Encode(
-                from codec in IO.lift(RasterCodec.Jpeg.Validated(quality, JpegColor.Ratio420))
-                from pixels in Rendered(print, stack)
-                select (ImageFile)new ImageFile.Raster(pixels, Alpha: false, codec)),
-            Bmp { Alpha: var alpha } => Encode(Rendered(print, stack).Map<ImageFile>(pixels => new ImageFile.Raster(pixels, alpha, new RasterCodec.Bmp()))),
-            Targa { Alpha: var alpha, RunLength: var runs } => Encode(Rendered(print, stack).Map<ImageFile>(pixels =>
-                new ImageFile.Raster(pixels, alpha, new RasterCodec.Targa(runs)))),
-            GainMap { Container: var container, Quality: var quality } => Rendered(print, stack, Some(DisplayDevice.Rec2100PqHdr))
+            GainMap { Container: var container, Quality: var quality } => Rendered(print, stack)
                 .Bind(pixels => new GainMapImage(pixels, container, quality).Write(metadata, stream)),
-            Heic heic => Rendered(print, stack, Some(heic.Depth == OutputDepth.UInt10 ? DisplayDevice.Rec2100PqHdr : DisplayDevice.Srgb))
+            Heic heic => Rendered(print, stack)
                 .Bind(pixels => ImageDestination.Write(pixels, UTTypes.Heic,
                     heic.Depth == OutputDepth.UInt10 ? CGImageDestinationOptionsKeys.EncodeToIsoHdr : CGImageDestinationOptionsKeys.EncodeToSdr, heic.Quality, metadata, stream)),
         };
@@ -410,13 +398,23 @@ internal closed record OutputTarget {
 
     // --- [RENDERING]
 
-    private IO<PixelFrame> Rendered(FramePrint print, EffectChain stack, Option<DisplayDevice> display = default)
-        => from prepared in Prepared(print, BitDepth.Levels.IsSome ? stack : stack.Through(EffectStage.SceneLight), BitDepth, display)
-           let graph = prepared.Graph
-           from pass in IO.lift(BitDepth.Levels.IsSome ? Formed(graph.Root, graph.Context, stack.Formation) : (graph.Root, graph.Context.Encoding))
-           let encoding = display.Map(static held => held.Encoding).IfNone(pass.Encoding)
-           from pixels in Raster(print.Window, prepared.Pixels, Converted(pass.Pass, pass.Encoding, encoding), encoding)
-           select pixels;
+    private Option<DisplayDevice> Display => this switch {
+        GainMap => Some(DisplayDevice.Rec2100PqHdr),
+        Heic heic => Some(heic.Depth == OutputDepth.UInt10 ? DisplayDevice.Rec2100PqHdr : DisplayDevice.Srgb),
+        _ => None,
+    };
+
+    private IO<PixelFrame> Rendered(FramePrint print, EffectChain stack) {
+        EffectChain grade = UsesGrade ? stack : EffectChain.Empty;
+        Option<DisplayDevice> display = Display;
+        bool formed = BitDepth.Levels.IsSome;
+        return from prepared in Prepared(print, formed ? grade : grade.Through(EffectStage.SceneLight), BitDepth, display)
+               let graph = prepared.Graph
+               from pass in IO.lift(formed ? Formed(graph.Root, graph.Context, grade.Formation) : (graph.Root, graph.Context.Encoding))
+               let encoding = display.Map(static held => held.Encoding).IfNone(pass.Encoding)
+               from pixels in Raster(print.Window, prepared.Pixels, Converted(pass.Pass, pass.Encoding, encoding), encoding)
+               select pixels;
+    }
 
     internal IO<PixelFrame> Proof(FramePrint print, EffectChain stack, LayerKey key, Option<DifferenceGain> difference = default)
         => (this, key) switch {
@@ -448,9 +446,6 @@ internal closed record OutputTarget {
                 from pixels in TiffPicture(print, stack.Formation, prepared.Pixels, row, formed, encoding)
                 select pixels,
             (_, LayerKey.Matte or LayerKey.InverseDepth or LayerKey.Position or LayerKey.Channel) => GuideProof(print, stack, key),
-            (Dng, _) => Rendered(print, EffectChain.Empty),
-            (GainMap, _) => Rendered(print, stack, Some(DisplayDevice.Rec2100PqHdr)),
-            (Heic heic, _) => Rendered(print, stack, Some(heic.Depth == OutputDepth.UInt10 ? DisplayDevice.Rec2100PqHdr : DisplayDevice.Srgb)),
             _ => Rendered(print, stack),
         };
 

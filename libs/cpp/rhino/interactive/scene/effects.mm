@@ -1120,7 +1120,7 @@ auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, c
                                     : nil;
     const id<MTLTexture> bitmap = available && picture ? captured().pixels(pipeline, *picture, inset.image, candidate.run, reader.placement().copies) : nil;
     const id<MTLTexture> image = !available                 ? nil
-                                 : scene != nil             ? scene
+                                 : model                    ? scene
                                  : inset.texture != nullptr ? (__bridge id<MTLTexture>)inset.texture
                                                              : bitmap;
     const auto show = [&](id<MTLTexture> surface) {

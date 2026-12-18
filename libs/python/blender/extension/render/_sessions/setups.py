@@ -14,13 +14,13 @@ from typing_extensions import TypeForm
 from rasm.records import accumulated, combined, content_hash, Fault, joined, Name, Outcome, paired, Reason
 
 from ...commands.operators import Answer, Call, Done, Operator, Placement, tallied, Unchanged
-from ...data._lifecycle.identity import Identity, Key
-from ...data._lifecycle.registration import Acquisitions
-from ...data._rna.paths import parsed_path, rna, RnaPath, rooted, Struct
-from ...data._rna.snapshots import Snapshot
+from ...data.lifecycle.identity import Identity, Key
+from ...data.lifecycle.registration import Acquisitions
+from ...data.rna.paths import parsed_path, rna, RnaPath, rooted, Struct
+from ...data.rna.snapshots import Snapshot
 from ...nodes._addressing import interface_sockets
-from ...settings._attachments import Stored
-from ...settings._presets import Preset
+from ...settings.attachments import Stored
+from ...settings.presets import Preset
 from ...ui._layout.rows import ConditionalRow, Layout, operator_button, RowContent, RowDraw
 from ...ui._layout.templates import PresetGallery
 from ...ui._layout.values import Listing
@@ -153,7 +153,7 @@ class _Locking[K](msgspec.Struct, frozen=True, kw_only=True, dict=True):
             request = Placement(self.operator, {"key": self.text(key)})
 
             def shown(scene: bpy.types.Scene, held: str) -> None:
-                identity.reports.faulted(
+                identity.telemetry.faulted(
                     _locked(store, scene=scene).bind(lambda locks: operator_button(layout, identity, request, {"text": "", "emboss": False, "icon": "LOCKED" if key in locks.of(held) else "UNLOCKED"}))
                 )
 
@@ -217,7 +217,7 @@ class EntryLocks(ConditionalRow, frozen=True, kw_only=True):
 
         match holder:
             case bpy.types.SceneCompositorEffect() as entry:
-                identity.reports.faulted(keyed(identity, entry).map(lambda pair: listed(entry, *pair)))
+                identity.telemetry.faulted(keyed(identity, entry).map(lambda pair: listed(entry, *pair)))
             case _:
                 pass
 

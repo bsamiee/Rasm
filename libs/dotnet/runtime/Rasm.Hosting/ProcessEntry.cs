@@ -28,16 +28,17 @@ public sealed record ProcessContext(
     TimeProvider Time,
     Option<TextMapPropagator> Propagator = default);
 
-public closed record TelemetryOptions {
+public sealed record TelemetryOptions {
     public Seq<string> Instrumentation { get; init; }
     public NodaTime.Duration CrashFlushBudget { get; init; } = NodaTime.Duration.FromSeconds(1);
     public Action<IOpenTelemetryBuilder>? Configure { get; init; }
 }
 
-public sealed record ProcessOptions : TelemetryOptions {
+public sealed record ProcessOptions {
     public Option<string> Name { get; init; }
     public bool CancelOnSignals { get; init; } = true;
     public CancellationToken CancellationToken { get; init; }
+    public TelemetryOptions Telemetry { get; init; } = new();
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -52,47 +53,40 @@ public static partial class ProcessEntry {
     public static ValueTask<int> RunAsync(TimeProvider time, Func<ProcessContext, IO<int>> program, ProcessOptions? options = null) {
         ProcessOptions selected = options ?? new();
         return ValidatedName(selected).Match<ValueTask<int>>(
-            Succ: name => RunLifetimeAsync(time, program, selected, name),
+            Succ: name => IO.liftVAsync(() => RunLifetimeAsync(time, program, selected, name)).Try().runFin.As()
+                .Map(outcome => outcome.IfFail(ReportStartup)).RunAsync(CancellationToken.None),
             Fail: static error => ValueTask.FromResult(ReportStartup(error)));
     }
 
     private static async ValueTask<int> RunLifetimeAsync(TimeProvider time, Func<ProcessContext, IO<int>> program, ProcessOptions options, string name) {
         using Interruptions interrupts = new(options);
-        try {
-            using PosixSignalRegistration? interrupt = interrupts.Listen(PosixSignal.SIGINT);
-            using PosixSignalRegistration? quit = interrupts.Listen(PosixSignal.SIGQUIT);
-            using PosixSignalRegistration? terminate = interrupts.Listen(PosixSignal.SIGTERM);
-            Assembly? entry = Assembly.GetEntryAssembly();
-            using ActivitySource activities = new(name, entry?.GetName().Version?.ToString());
-            using ConfigurationRoot settings = new([new EnvironmentVariablesConfigurationProvider(ProcessEnvironment.Key(Some(name), ""))]);
-            using ConfigurationManager configuration = new();
-            configuration.AddEnvironmentVariables().AddConfiguration(settings);
-            ExportPlan exporters = Exporters.Plan(configuration, Exporters.OtlpExporter);
-            using OpenTelemetrySdk sdk = OpenTelemetrySdk.Create(builder => {
-                builder.Services.AddSingleton<IConfiguration>(configuration);
-                Configure(builder, settings, name, activities.Version, options, exporters);
-            });
-            ILoggerFactory loggers = sdk.GetLoggerFactory();
-            ILogger logger = loggers.CreateLogger(entry?.EntryPoint?.DeclaringType ?? typeof(ProcessEntry));
-            using Terminations terminations = new(logger, [sdk.LoggerProvider.ForceFlush, sdk.TracerProvider.ForceFlush, sdk.MeterProvider.ForceFlush], time, options.CrashFlushBudget);
-            terminations.Start();
-            ProcessContext context = new(name, settings, loggers, logger, activities, time, exporters.Propagator);
-            return await ProcessEnvironment.Inherited(None, parent => IO.liftVAsync(async environment => {
-                using Activity? active = activities.StartActivity($"{name}.{nameof(Run)}", ActivityKind.Internal, parent.IfNone(default(ActivityContext)));
-                try {
-                    return await program(context).RunAsync(environment).ConfigureAwait(false);
-                } catch (OperationCanceledException) {
-                    return interrupts.ExitCode;
-                } catch (Exception exception) {
-                    Error error = Error.New(exception);
-                    return error.IsCancellation ? interrupts.ExitCode : Report(error, context, active);
-                }
-            }), propagator: context.Propagator).RunAsync(interrupts.Token).ConfigureAwait(false);
-        } catch (OperationCanceledException) when (interrupts.Token.IsCancellationRequested) {
-            return interrupts.ExitCode;
-        } catch (Exception exception) {
-            return ReportStartup(Error.New(exception));
-        }
+        using PosixSignalRegistration? interrupt = interrupts.Listen(PosixSignal.SIGINT);
+        using PosixSignalRegistration? quit = interrupts.Listen(PosixSignal.SIGQUIT);
+        using PosixSignalRegistration? terminate = interrupts.Listen(PosixSignal.SIGTERM);
+        Assembly? entry = Assembly.GetEntryAssembly();
+        using ActivitySource activities = new(name, entry?.GetName().Version?.ToString());
+        using ConfigurationRoot settings = new([new EnvironmentVariablesConfigurationProvider(ProcessEnvironment.Key(Some(name), ""))]);
+        using ConfigurationManager configuration = new();
+        configuration.AddEnvironmentVariables().AddConfiguration(settings);
+        ExportPlan exporters = Exporters.Plan(configuration, Exporters.OtlpExporter);
+        using OpenTelemetrySdk sdk = OpenTelemetrySdk.Create(builder => {
+            builder.Services.AddSingleton<IConfiguration>(configuration);
+            Configure(builder, settings, name, activities.Version, options.Telemetry, exporters);
+        });
+        ILoggerFactory loggers = sdk.GetLoggerFactory();
+        ILogger logger = loggers.CreateLogger(entry?.EntryPoint?.DeclaringType ?? typeof(ProcessEntry));
+        using Terminations terminations = new(logger, [sdk.LoggerProvider.ForceFlush, sdk.TracerProvider.ForceFlush, sdk.MeterProvider.ForceFlush], time, options.Telemetry.CrashFlushBudget);
+        terminations.Start();
+        ProcessContext context = new(name, settings, loggers, logger, activities, time, exporters.Propagator);
+        return await IO.liftVAsync(() => ProcessEnvironment.Inherited(None, parent => IO.liftVAsync(async environment => {
+            using Activity? active = activities.StartActivity($"{name}.{nameof(Run)}", ActivityKind.Internal, parent.IfNone(default(ActivityContext)));
+            using EnvIO reporting = EnvIO.New(environment.Resources, CancellationToken.None, environment.Source, environment.SyncContext);
+            return await IO.liftVAsync(() => program(context).RunAsync(environment)).Try().runFin.As()
+                .Map(result => result.IfFail(error => error.IsCancellation ? interrupts.ExitCode : Report(error, context, active)))
+                .RunAsync(reporting).ConfigureAwait(false);
+        }), propagator: context.Propagator).RunAsync(interrupts.Token)).Try().runFin.As()
+            .Map(result => result.IfFail(error => error.IsCancellation ? interrupts.ExitCode : ReportStartup(error)))
+            .RunAsync(CancellationToken.None).ConfigureAwait(false);
     }
 
     private static int ReportStartup(Error error) {
@@ -104,8 +98,8 @@ public static partial class ProcessEntry {
         string name = options.Name.IfNone(static () => AppDomain.CurrentDomain.FriendlyName);
         return from named in guard<Error>(!string.IsNullOrWhiteSpace(name), static () => new HostingReason.Invalid(nameof(ProcessOptions.Name), "must not be blank")).ToFin()
                from budget in guard<Error>(
-                   options.CrashFlushBudget >= NodaTime.Duration.Zero,
-                   static () => new HostingReason.Invalid(nameof(ProcessOptions.CrashFlushBudget), "must be non-negative")).ToFin()
+                   options.Telemetry.CrashFlushBudget >= NodaTime.Duration.Zero,
+                   static () => new HostingReason.Invalid(nameof(TelemetryOptions.CrashFlushBudget), "must be non-negative")).ToFin()
                select name.Trim();
     }
 
@@ -131,7 +125,7 @@ public static partial class ProcessEntry {
                 .AddHostedService(services => new Terminations(
                     services.GetRequiredService<ILogger<Terminations>>(),
                     Flushes(services.GetServices<LoggerProvider>(), services.GetServices<TracerProvider>(), services.GetServices<MeterProvider>()),
-                    services.GetService<TimeProvider>() ?? TimeProvider.System,
+                    services.GetRequiredService<TimeProvider>(),
                     selected.CrashFlushBudget));
             return builder;
         }

@@ -119,14 +119,14 @@ static inline auto varied(const shader_varying number, const Coverage_place at, 
 
 template <typename Color>
 struct Scatter_reader {
-    shader_scatter placement;
     Coverage_place frame;
-    Color color;
-    float2 center;
+    shader_scatter placement;
+    packed_float2 center;
     float short_side;
+    [[no_unique_address]] Color color;
 
     [[gnu::always_inline]] auto at(const shader_coverage coverage, const metal_varying_parameters number, const float2 site) const -> float {
-        const float2 position = center + site * short_side;
+        const float2 position = float2(center) + site * short_side;
         const Coverage_place place{frame.bounds, position, frame.pixel, frame.encoding, frame.image};
         return number.least == 1.0F ? number.value : varied(number.value, number.least, covered(coverage, place, [sample = color, position] { return sample(position); }));
     }
@@ -134,7 +134,7 @@ struct Scatter_reader {
 
 template <typename Color>
 static inline auto scatter_reader(const shader_scatter placement, const Coverage_place frame, const Color color, const float2 center, const float short_side) -> Scatter_reader<Color> {
-    return {placement, frame, color, center, short_side};
+    return {frame, placement, packed_float2(center), short_side, color};
 }
 
 template <typename Color>

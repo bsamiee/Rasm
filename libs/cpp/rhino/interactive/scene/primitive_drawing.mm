@@ -448,7 +448,8 @@ auto draw_geometry(Scene& state,
                 const auto current = held.rendered.transform([](const Render_form& rendered) { return rendered.parameters; });
                 const auto renew = [&](const ON_Brep& source) {
                     auto object = std::make_unique<CRhinoBrepObject>();
-                    object->SetBrep(new ON_Brep{source});
+                    auto copy = std::make_unique<ON_Brep>(source);
+                    object->SetBrep(copy.release());
                     held.silhouette = std::move(object);
                 };
                 !held.silhouette || prior != current ? static_cast<void>(std::ranges::for_each(form, renew)) : static_cast<void>(0);

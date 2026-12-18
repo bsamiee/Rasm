@@ -514,7 +514,7 @@ TEST_CASE("Outstanding commits keep their own outputs and timing labels across l
             CAPTURE(at, modes[at]);
             const auto timing = checked(submissions[at].wait());
             const auto reported = timing.spans | std::views::transform(&Pass_timing::label);
-            CHECK_THAT(reported, Catch::Matchers::RangeEquals(std::span{&labels[at], modes[at] == Commit_mode::unmeasured ? 0UZ : 1UZ}));
+            CHECK_THAT(reported, Catch::Matchers::RangeEquals(std::span{labels}.subspan(at, modes[at] == Commit_mode::unmeasured ? 0UZ : 1UZ)));
         });
         const auto expected = addends | std::views::transform([](int bias) { return source_value + bias; });
         CHECK_THAT(checked(harness.read<int>(output)), Catch::Matchers::RangeEquals(expected));

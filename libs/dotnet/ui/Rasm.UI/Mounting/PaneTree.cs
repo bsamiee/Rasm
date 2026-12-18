@@ -68,19 +68,19 @@ internal sealed record PaneTree {
     private SKSize AncestorFootprint(Seq<Key> path, SKSize fallback)
         => path.Inits.Rev().Tail.Choose(prefix =>
             from ancestor in Index.Find(prefix)
-            from envelope in ancestor.View switch {
-                LivePicture live => live.EffectiveFootprint,
-                View.Image image => image.Rules.Footprint,
-                _ => Option<SKSize>.None,
-            }
+            from envelope in Footprint(ancestor.View)
             where ancestor.Frame is { Width: > 0f, Height: > 0f }
             select new SKSize(
                 fallback.Width * (envelope.Width / ancestor.Frame.Width),
                 fallback.Height * (envelope.Height / ancestor.Frame.Height))).Head.IfNone(fallback);
 
-    private SpatialIndex<PlacedNode> BuildSpatial() => !Layout.Visible || Index.Count <= 24
-        ? SpatialIndex<PlacedNode>.Empty
-        : SpatialIndex.Of(toSeq(SuperEnumerable.TraverseDepthFirst(new PlacedNode(Layout, NodePlace.Root(Layout, Window)),
+    internal static Option<SKSize> Footprint(View view)
+        => view.Case<LivePicture>().Bind(static live => live.EffectiveFootprint)
+            || view.Case<View.Image>().Bind(static image => image.Rules.Footprint);
+
+    private SpatialIndex<PlacedNode> BuildSpatial() => SpatialIndex.Of(!Layout.Visible || Index.Count <= SpatialIndex.TreeThreshold
+        ? Seq<(SKRect Bounds, PlacedNode Item)>()
+        : toSeq(SuperEnumerable.TraverseDepthFirst(new PlacedNode(Layout, NodePlace.Root(Layout, Window)),
             parent => parent.Layout.PaintOrder.Filter(static child => child.Visible)
                 .Map(child => new PlacedNode(child, parent.Place.Within(parent.Layout, child, Offsets)))))
             .Map(static placed => (placed.Place.Transform.MapRect(NodePlace.Absolute(placed.Layout.Touch, placed.Place.Origin)), placed)));
@@ -175,34 +175,29 @@ internal sealed record PaneTree {
         HashSet<Seq<Key>> paths = toHashSet(
             (toSeq(frames.Keys) + toSeq(transforms.Keys) + toSeq(opacities.Keys) + toSeq(planes.Keys) + toSeq(figures.Keys))
             .Bind(static path => path.Inits));
-        if (paths.IsEmpty) return this;
-        LayoutNode root = Drawn(Layout).Cornered();
+        LayoutNode root = paths.IsEmpty ? Layout : Drawn(Layout).Cornered();
         return ReferenceEquals(root, Layout) ? this : new PaneTree(Pane, Tier, _pass, root,
             toHashMap(root.Preorder.Map(static node => (node.Path, node))),
             Offsets, Fragments, Some(Outlines));
 
-        LayoutNode Drawn(LayoutNode node) {
-            if (!paths.Contains(node.Path)) return node;
-            LayoutNode current = node;
+        LayoutNode Drawn(LayoutNode node) => paths.Contains(node.Path) ? Reframed(node) : node;
 
-            if (planes.Find(node.Path).Case is PlotPlane plane && current.View is View.Plotted plotted && plotted.Plane != plane)
-                current = Layouts.Framed(_pass, current with { View = plotted with { Plane = plane } }, current.Frame);
-
-            if (frames.Find(node.Path).Case is SKRect frame && frame != current.Frame)
-                current = frame.Size != current.Frame.Size
-                    ? Layouts.Framed(_pass, current, frame)
-                    : current with { Frame = frame };
-
-            if (transforms.Find(node.Path).Case is SKMatrix transform)
-                current = current with { View = current.View with { Style = current.View.Style with { Transform = Some(transform) } } };
-
-            if (opacities.Find(node.Path).Case is Fraction alpha)
-                current = current with { View = current.View with { Style = current.View.Style with { Opacity = alpha } } };
-
-            if (figures.Find(node.Path).Case is Figure figure && current.View is View.Mark mark)
-                current = current with { View = mark with { Figure = figure } };
-
-            return WithChildren(current, Drawn);
+        LayoutNode Reframed(LayoutNode node) {
+            LayoutNode replotted = (from plotted in node.View.Case<View.Plotted>()
+                                    from plane in planes.Find(node.Path)
+                                    where plotted.Plane != plane
+                                    select Layouts.Framed(_pass, node with { View = plotted with { Plane = plane } }, node.Frame)).IfNone(node);
+            LayoutNode framed = frames.Find(node.Path).Filter(frame => frame != replotted.Frame)
+                .Map(frame => frame.Size != replotted.Frame.Size ? Layouts.Framed(_pass, replotted, frame)
+                    : replotted with { Frame = frame }).IfNone(replotted);
+            Look style = framed.View.Style with {
+                Transform = transforms.Find(node.Path) | framed.View.Style.Transform,
+                Opacity = opacities.Find(node.Path).IfNone(framed.View.Style.Opacity),
+            };
+            View view = (from mark in framed.View.Case<View.Mark>()
+                         from figure in figures.Find(node.Path)
+                         select (View)(mark with { Figure = figure })).IfNone(framed.View);
+            return WithChildren(view == framed.View && style == view.Style ? framed : framed with { View = view with { Style = style } }, Drawn);
         }
     }
 
@@ -312,22 +307,15 @@ internal sealed record Reconciliation(PaneTree Tree, Damage Damage) {
             .Filter(tree => tree.Tier == content.Tier && ReferenceEquals(tree.Layout, main)).Map(Unchanged)
             .IfNone(() => Laid(prior, content, pass, main)));
 
-        LayoutNode Pictured(LayoutNode node, Option<(SKSize Frame, SKSize Envelope)> ancestorEnvelope) {
-            if (!node.HasTrait(NodeTrait.LivePicture)) return node;
-            Option<(SKSize Frame, SKSize Envelope)> nextEnvelope = node.View switch {
-                LivePicture live when live.EffectiveFootprint.Case is SKSize fp && node.Frame is { Width: > 0f, Height: > 0f } => Some((node.Frame.Size, fp)),
-                View.Image image when image.Rules.Footprint.Case is SKSize fp && node.Frame is { Width: > 0f, Height: > 0f } => Some((node.Frame.Size, fp)),
-                _ => ancestorEnvelope,
-            };
-            return node.View.Case<LivePicture>().Map(live => {
+        LayoutNode Pictured(LayoutNode node, Option<(SKSize Frame, SKSize Envelope)> ancestorEnvelope)
+            => !node.HasTrait(NodeTrait.LivePicture) ? node : node.View.Case<LivePicture>().Map(live => {
                 Option<Fin<ImageSource>> shown = pictures.Find(node.Path) | live.Shown;
                 Option<LivePicture> priorLive = pass.Prior.Find(node.Path).Bind(static held => held.View.Case<LivePicture>());
                 bool sameFamily = priorLive.Exists(was => Equals(was.EffectiveFamily, live.EffectiveFamily));
                 Option<ImageSource> previous = priorLive.Filter(_ => sameFamily).Bind(static was => was.ReadyImage);
                 bool switchedFamily = priorLive.Exists(was => !Equals(was.EffectiveFamily, live.EffectiveFamily) && (was.ReadyImage.IsSome || was.AwaitingReplacement));
                 bool hasReady = shown.Exists(static result => result.IsSucc);
-                bool awaiting = !hasReady && (switchedFamily || (sameFamily && priorLive.Exists(static was => was.AwaitingReplacement)));
-                bool replaced = hasReady && (switchedFamily || (sameFamily && priorLive.Exists(static was => was.AwaitingReplacement)));
+                bool replacement = switchedFamily || (sameFamily && priorLive.Exists(static was => was.AwaitingReplacement));
                 Option<SKSize> propagated = live.EffectiveFootprint
                     | ancestorEnvelope.Map(env => new SKSize(
                         node.Frame.Width * (env.Envelope.Width / env.Frame.Width),
@@ -335,15 +323,19 @@ internal sealed record Reconciliation(PaneTree Tree, Damage Damage) {
                 LivePicture updated = live with {
                     Shown = shown,
                     Previous = previous,
-                    Replaced = replaced,
-                    AwaitingReplacement = awaiting,
+                    Replaced = hasReady && replacement,
+                    AwaitingReplacement = !hasReady && replacement,
                     Footprint = propagated,
                 };
                 return updated == live
                     ? node
                     : Layouts.Framed(pass, Layouts.Built(pass, node.Cascade, node.Path, updated, pass.Prior.Find(node.Path)), node.Frame);
-            }).IfNone(() => PaneTree.WithChildren(node, child => Pictured(child, nextEnvelope)));
-        }
+            }).IfNone(() => {
+                Option<(SKSize Frame, SKSize Envelope)> nextEnvelope = PaneTree.Footprint(node.View)
+                    .Filter(_ => node.Frame is { Width: > 0f, Height: > 0f })
+                    .Map(footprint => (Frame: node.Frame.Size, Envelope: footprint)) || ancestorEnvelope;
+                return PaneTree.WithChildren(node, child => Pictured(child, nextEnvelope));
+            });
     }
 
     internal static Reconciliation Unchanged(PaneTree tree) => new(tree, Damage.Empty);

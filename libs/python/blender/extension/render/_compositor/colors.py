@@ -12,7 +12,7 @@ import PyOpenColorIO
 from rasm.imaging.color.processors import lin_to_log, luma
 from rasm.records import combined, Fault, Outcome, Reason
 
-from ...data._lifecycle.identity import Key
+from ...data.lifecycle.identity import Key
 from ...nodes import functions
 from ...nodes._graphs import Component, composed, equal, Expr, group_input, inverted, math, matrix, mixed, rgba, Term, transform, transformed, vector, where, xyz
 from ...nodes._interfaces import Interface, Socket

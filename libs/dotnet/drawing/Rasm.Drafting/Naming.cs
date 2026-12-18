@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 
 namespace Rasm.Drafting;
@@ -90,9 +91,10 @@ public closed record NameLayout {
             : tokenIndex < tokenCount && fields[fieldIndex].Rank(text[tokens[tokenIndex]], allowed[fieldIndex]) is { IsSome: true } rank
                 && MatchTokens(fields, allowed, text, tokens, tokenCount, fieldIndex + 1, tokenIndex + 1, parts.Add((tokens[tokenIndex], rank))) is { IsSome: true } matched
                 ? matched
-            : fields[fieldIndex].Obligation is Obligation.Optional
-                ? MatchTokens(fields, allowed, text, tokens, tokenCount, fieldIndex + 1, tokenIndex, parts.Add((default, None)))
-            : None;
+            : fields[fieldIndex].Obligation switch {
+                Obligation.Optional => MatchTokens(fields, allowed, text, tokens, tokenCount, fieldIndex + 1, tokenIndex, parts.Add((default, None))),
+                Obligation.Mandatory => None,
+            };
     }
 
     public sealed record Positional(char Pad, Option<char> SuffixSeparator = default) : NameLayout {
@@ -116,10 +118,11 @@ public closed record NameLayout {
             ReadOnlySpan<char> text, int fieldIndex, int start, Seq<(System.Range Slot, Option<int> Rank)> parts)
             => fieldIndex == fields.Length
                 ? start == text.Length ? Some(parts) : None
-            : text.Length - start switch {
-                0 => fields[fieldIndex].Obligation is Obligation.Optional
-                    ? MatchSlices(fields, allowed, text, fieldIndex + 1, start, parts.Add((default, None)))
-                    : None,
+            : (text.Length - start) switch {
+                0 => fields[fieldIndex].Obligation switch {
+                    Obligation.Optional => MatchSlices(fields, allowed, text, fieldIndex + 1, start, parts.Add((default, None))),
+                    Obligation.Mandatory => None,
+                },
                 var rest when fieldIndex == fields.Length - 1 =>
                     text[start] switch {
                         var head when SuffixSeparator.Exists(separator => rest is 1 || head != separator) => None,
@@ -131,9 +134,10 @@ public closed record NameLayout {
                     var width when width > rest => None,
                     var width => text.Slice(start, width).TrimEnd(Pad).Length switch {
                         0 when width == rest => None,
-                        0 => fields[fieldIndex].Obligation is Obligation.Optional
-                            ? MatchSlices(fields, allowed, text, fieldIndex + 1, start + width, parts.Add((start..start, None)))
-                            : None,
+                        0 => fields[fieldIndex].Obligation switch {
+                            Obligation.Optional => MatchSlices(fields, allowed, text, fieldIndex + 1, start + width, parts.Add((start..start, None))),
+                            Obligation.Mandatory => None,
+                        },
                         var length => fields[fieldIndex].Rank(text.Slice(start, length), allowed[fieldIndex]) is { IsSome: true } rank
                             ? MatchSlices(fields, allowed, text, fieldIndex + 1, start + width, parts.Add((start..(start + length), rank)))
                             : None,
@@ -171,7 +175,7 @@ public sealed record NamingStandard {
     public Option<NameField> Field(string key) => _fieldIndices.TryGetValue(key, out int index) ? FieldArray[index] : None;
     internal Option<int> FieldIndex(string key) => _fieldIndices.TryGetValue(key, out int index) ? Some(index) : None;
 
-    public bool Equals(NamingStandard? other)
+    public bool Equals([NotNullWhen(true)] NamingStandard? other)
         => other is not null && (ReferenceEquals(this, other)
             || (_hashCode == other._hashCode && string.Equals(Name, other.Name, StringComparison.Ordinal) && Layout.Equals(other.Layout)
                 && FieldArray.AsSpan().SequenceEqual(other.FieldArray.AsSpan())));
@@ -239,7 +243,7 @@ public sealed record NamingStandard {
     [MethodShape]
     public static Fin<NamingStandard> Validated(string name, NameLayout layout, Seq<NameField> fields) {
         Seq<string> duplicateKeys = toSeq(fields.GroupBy(static field => field.Key, StringComparer.Ordinal)
-            .Where(static group => group.Count() > 1)
+            .Where(static group => group.Skip(1).Any())
             .Select(static group => group.Key)).Strict();
         Seq<string> sequences = fields.Filter(static field => field.Role is FieldRole.Sequence).Map(static field => field.Key).Strict();
         Seq<string> repeated = (duplicateKeys + (sequences.Count > 1 ? sequences : [])).Distinct().Strict();
@@ -378,7 +382,7 @@ public sealed record StandardName : IComparable<StandardName> {
 
     // --- [ORDER]
 
-    public bool Equals(StandardName? other)
+    public bool Equals([NotNullWhen(true)] StandardName? other)
         => other is not null && (ReferenceEquals(this, other)
             || (_hashCode == other._hashCode && string.Equals(Text, other.Text, StringComparison.Ordinal) && Standard.Equals(other.Standard)));
 

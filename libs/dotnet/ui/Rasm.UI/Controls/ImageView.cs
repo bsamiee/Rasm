@@ -152,23 +152,17 @@ public sealed record LivePicture(ItemPicture.Live Picture) : View.Component {
             Footprint = EffectiveFootprint,
             FootprintPolicy = EffectivePolicy,
         };
-        return Presentation.Map(draw => draw(Shown.Map(Content.Arrived).IfNone(() =>
-                new Content<ImageSource>.Pending { Prior = Previous })))
-            .IfNone(() => Shown.Match(
-                Some: shown => shown.Match(
-                    Succ: source => (View)new Layers(Well([]), new Image(source) {
-                        Rules = rules,
-                        Entrance = Replaced ? new Entrance.Fade() : new Entrance.Cut(),
-                    }.Grown()),
-                    Fail: static reason => Well([StyleState.Refused]) with {
-                        Behavior = Behavior.None with { Help = Some<View>(new Text(reason.Message) { Role = TypeRole.Note }) },
-                    }),
-                None: () => Previous.Match(
-                    Some: prev => (View)new Layers(Well([]), new Image(prev) {
-                        Rules = rules,
-                        Entrance = new Entrance.Cut(),
-                    }.Grown()),
-                    None: static () => Well([]))));
+        Content<ImageSource> content = Shown.Map(Content.Arrived).IfNone(() => new Content<ImageSource>.Pending { Prior = Previous });
+        return Presentation.Map(draw => draw(content)).IfNone(() => content switch {
+            Content<ImageSource>.Failed failed => Well(content.States) with {
+                Behavior = Behavior.None with { Help = Some<View>(new Text(failed.Error.Message) { Role = TypeRole.Note }) },
+            },
+            Content<ImageSource>.Ready or Content<ImageSource>.Pending or Content<ImageSource>.Empty =>
+                content.Current.Map<View>(source => new Layers(Well([]), new Image(source) {
+                    Rules = rules,
+                    Entrance = content is Content<ImageSource>.Ready && Replaced ? new Entrance.Fade() : new Entrance.Cut(),
+                }.Grown())).IfNone(static () => Well([])),
+        });
     }
 
     internal static View Pictured(ItemPicture picture, Func<ItemPicture.Live, Option<Fin<ImageSource>>> pictures)

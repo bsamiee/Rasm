@@ -19,11 +19,11 @@ from rasm.imaging.files.images import ImageFile
 from rasm.imaging.files.multilayer import Multilayer
 from rasm.records import accumulated, content_hash, ContentHash, Dated, Fault, files_copied, History, joined, Outcome, paired, Reason, RecordFile, removed, Retention
 
-from ...data._ids.ownership import Ownership, released, Saved
-from ...data._lifecycle.identity import Identity, Key
-from ...data._lifecycle.registration import Acquisitions, Declaration, Resource
-from ...data._rna.paths import rooted
-from ...data._rna.snapshots import Snapshot, SNAPSHOT_DECODER
+from ...data.ids.ownership import Ownership, released, Saved
+from ...data.lifecycle.identity import Identity, Key
+from ...data.lifecycle.registration import Acquisitions, Declaration, Resource
+from ...data.rna.paths import rooted
+from ...data.rna.snapshots import Snapshot, SNAPSHOT_DECODER
 from ...ui._drawing.handlers import Signal
 from ...ui._resources.previews import PreviewKey, PREVIEWS
 from .._color.spaces import viewed

@@ -22,7 +22,6 @@ from .review.proof import proof, proof_revision
 from .review.results import history, scopes
 from .views import camera_controls, styles
 
-
 _CATEGORY: Final = "Darkroom"
 _VIEW: Final = Setting(descriptor=Descriptor(root=bpy.types.SpaceView3D, prop=bpy.types.Space.bl_rna.properties["type"]), accepted=("VIEW_3D",))
 _IMAGE: Final = Setting(descriptor=Descriptor(root=bpy.types.SpaceImageEditor, prop=bpy.types.Space.bl_rna.properties["type"]), accepted=("IMAGE_EDITOR",))
@@ -50,7 +49,7 @@ def _reveal(identity: Identity, at: Located) -> Outcome[Answer]:
             return (
                 EditorState
                 .of(bpy.types.Region, {("active_panel_category",): _CATEGORY}, Some("UI"))
-                .bind(lambda state: identity.reports.queued(Arrangement(at=at, steps=(state,))))
+                .bind(lambda state: identity.scheduler.queued(Arrangement(at=at, steps=(state,))))
                 .map(lambda _: Done())
             )
         case _:

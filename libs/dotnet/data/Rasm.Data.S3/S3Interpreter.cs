@@ -168,7 +168,7 @@ internal sealed class S3Interpreter(IO<Instant> now, Bucket objects, S3StageBack
     protected override Fin<IO<IO<Seq<BlobMeta>>>> ListBlobs(Page page) => Objects.Listed(page).Map(IO.pure);
 
     internal Fin<IO<IO<long>>> Scan(Page page, Func<BlobMeta, IO<bool>> visit)
-        => Plan(Fault.Unless(page.Limit.ForAll(static count => count > 0), DataReason.Invalid, page).Map(_ => Objects.Scan(page, visit)));
+        => Plan(page.Validated().Map(valid => Objects.Scan(valid, visit)));
 
     protected override Fin<IO<IO<Uri>>> PresignBlob(string key, PresignMethod method, NodaTime.Duration expiry)
         => Presign(key, method switch {
@@ -362,21 +362,15 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
             .Map(static found => toSeq(found));
 
     internal IO<long> Scan(Page page, Func<BlobMeta, IO<bool>> visit)
-        => IO.liftVAsync(async env => {
-            IAsyncEnumerator<S3Object> rows = EntriesAsync(page).GetAsyncEnumerator(env.Token);
-            await using (rows.ConfigureAwait(false)) {
-                IO<bool> next = Answered(page.Prefix.IfNone(Name), IO.liftVAsync(rows.MoveNextAsync));
-                long visited = 0;
-                while (await next.RunAsync(env.Token).ConfigureAwait(false)) {
-                    BlobMeta found = Describe(rows.Current).ThrowIfFail();
-                    visited++;
-                    if (!await visit(found).RunAsync(env.Token).ConfigureAwait(false))
-                        break;
-                }
-
-                return visited;
-            }
-        });
+        => (from scope in IO.env
+            from rows in useAsync(IO.lift(() => EntriesAsync(page).GetAsyncEnumerator(scope.Token)))
+            let next = Answered(page.Prefix.IfNone(Name), IO.liftVAsync(rows.MoveNextAsync))
+            from count in +Monad.recur(0L, visited => next.Bind(available => available
+                ? IO.lift(() => Describe(rows.Current)).Bind(visit).Map(keep => keep
+                    ? Next.Loop<long, long>(checked(visited + 1))
+                    : Next.Done<long, long>(checked(visited + 1)))
+                : IO.pure(Next.Done<long, long>(visited))))
+            select count).Bracket();
 
     private IAsyncEnumerable<S3Object> EntriesAsync(Page page)
         => page.Limit.Fold<IAsyncEnumerable<S3Object>>(
@@ -541,17 +535,16 @@ file sealed class ObjectStream(IDisposable response, Stream content, string key,
     public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 
     protected override void Dispose(bool disposing) {
-        if (disposing && Interlocked.Exchange(ref _disposed, 1) is 0)
-            response.Dispose();
-
+        using IDisposable? owned = disposing && Interlocked.Exchange(ref _disposed, 1) is 0 ? response : null;
         base.Dispose(disposing);
     }
 
     private int Consumed(int count) {
-        if (count > _remaining || (count is 0 && _remaining is not 0))
-            throw Fault.Of(DataReason.Corrupt, (key, Expected: Length, Actual: Position + count)).ToErrorException();
-
-        _remaining -= count;
+        _remaining = (count, _remaining) switch {
+            (0, not 0) => Fault.Of(DataReason.Corrupt, (Key: key, Expected: Length, Actual: Position)).Throw<long>(),
+            (var read, var remaining) when read > remaining => Fault.Of(DataReason.Corrupt, (Key: key, Expected: Length, Actual: Position + read)).Throw<long>(),
+            (var read, var remaining) => remaining - read,
+        };
         return count;
     }
 }

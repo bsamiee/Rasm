@@ -47,12 +47,12 @@ public static class Effects {
     // --- [CANCELLATION]
 
     extension<T>(K<IO, T> body) {
-        public IO<T> Uninterrupted => IO.liftVAsync(scope => RunUncancelled(body, scope));
+        public IO<T> Uninterrupted => IO.liftVAsync(scope => RunUncancelledAsync(body, scope));
 
         public IO<T> Ensuring<TCleanup>(K<IO, TCleanup> cleanup) => body.Ensuring(_ => cleanup);
 
         public IO<T> Ensuring<TCleanup>(Func<Fin<T>, K<IO, TCleanup>> cleanup)
-            => IO.liftVAsync(scope => RunUncancelled(IO.liftVAsync(() => body.RunAsync(scope)).Finished(cleanup), scope));
+            => IO.liftVAsync(scope => RunUncancelledAsync(IO.liftVAsync(() => body.RunAsync(scope)).Finished(cleanup), scope));
 
         private IO<T> Finished<TCleanup>(Func<Fin<T>, K<IO, TCleanup>> cleanup)
             => from outcome in body.As().Try().runFin.As()
@@ -67,7 +67,7 @@ public static class Effects {
         public IO<TResult> Using<TResult>(Func<T, K<IO, TResult>> body, Func<T, K<IO, Unit>> release) => acquire.Using(body, (held, _) => release(held));
 
         public IO<TResult> Using<TResult>(Func<T, K<IO, TResult>> body, Func<T, Fin<TResult>, K<IO, Unit>> release)
-            => IO.liftVAsync(scope => RunUncancelled(
+            => IO.liftVAsync(scope => RunUncancelledAsync(
                 IO.liftVAsync(() => acquire.RunAsync(scope))
                     .Bind(held => IO.liftVAsync(() => body(held).As().Bracket().RunAsync(scope)).Finished(outcome => release(held, outcome))),
                 scope));
@@ -82,5 +82,5 @@ public static class Effects {
         public IO<TResult> Transferring<TResult>(Func<T, K<IO, TResult>> body) => acquire.Transferring(body, static held => IO.liftVAsync(() => held.DisposeAsync().ToUnit()));
     }
 
-    private static ValueTask<T> RunUncancelled<T>(K<IO, T> body, EnvIO scope) => body.RunAsync(EnvIO.New(scope.Resources, CancellationToken.None, scope.Source, scope.SyncContext));
+    private static ValueTask<T> RunUncancelledAsync<T>(K<IO, T> body, EnvIO scope) => body.RunAsync(EnvIO.New(scope.Resources, CancellationToken.None, scope.Source, scope.SyncContext));
 }

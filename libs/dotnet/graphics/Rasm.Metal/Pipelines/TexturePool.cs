@@ -511,12 +511,9 @@ public sealed class TexturePool(IMTLDevice device, Option<long> budget = default
 
     internal static UInt128 Digest(PixelTable table) => Memoized(table, static held => new XxHash128().Integer(held.Width).Bytes(MemoryMarshal.AsBytes(held.Texels.AsSpan())));
 
-    internal static UInt128 Digest(Lut3D table)
-        => Memoized(table, static held => new XxHash128().Integer(held.Size).Floats(held.DomainMinimum).Floats(held.DomainMaximum).Bytes(MemoryMarshal.AsBytes(held.Data)));
-
     internal static UInt128 Digest(Lut1D table)
         => Memoized(table, static held => new XxHash128().Integer(held.Length).Flag(held.HalfDomain)
-            .Floats(held.DomainMinimum).Floats(held.DomainMaximum).Bytes(MemoryMarshal.AsBytes(held.Data)));
+            .Vector(held.DomainMinimum).Vector(held.DomainMaximum).Bytes(MemoryMarshal.AsBytes(held.Data)));
 
     private static readonly ConditionalWeakTable<object, StrongBox<UInt128>> s_memo = [];
 
@@ -526,25 +523,7 @@ public sealed class TexturePool(IMTLDevice device, Option<long> budget = default
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static class Canonical {
-    extension(XxHash128 digest) {
-        internal XxHash128 Integer<T>(T value) where T : unmanaged, IBinaryInteger<T> {
-            digest.Append(MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in value)));
-            return digest;
-        }
-
-        internal XxHash128 Flag(bool value) => digest.Integer(value ? 1 : 0);
-
-        internal XxHash128 Bytes(ReadOnlySpan<byte> value) {
-            digest.Integer(value.Length).Append(value);
-            return digest;
-        }
-
-        internal XxHash128 Floats(Vector3 value) => digest.Bytes(MemoryMarshal.AsBytes(new ReadOnlySpan<Vector3>(in value)));
-
-        internal XxHash128 Text(ReadOnlySpan<char> value) => digest.Bytes(MemoryMarshal.AsBytes(value));
-    }
-
+internal static class MetalTextures {
     extension(IMTLTexture texture) {
         internal bool Supports(IMTLDevice device, MTLTextureUsage required, MTLTextureType type = MTLTextureType.k2D)
             => texture.Device.Handle == device.Handle && texture.TextureType == type && !texture.FramebufferOnly

@@ -132,7 +132,7 @@ def test_captured_scene_source_converted_image_bracketed_and_hdr_pq_flags(ocio_c
     assert to_data.colorspace == "Raw"
     numpy.testing.assert_array_equal(to_data.pixels, raw_pixels)
 
-    roundtrip = settled(converted(ocio_config, bracketed("ACEScg", processors.matrix(numpy.eye(3))), raw_pixels[..., :3]))
+    roundtrip = settled(bracketed(ocio_config, "ACEScg", processors.matrix(numpy.eye(3))).bind(lambda transform: converted(ocio_config, transform, raw_pixels[..., :3])))
     numpy.testing.assert_allclose(roundtrip, raw_pixels[..., :3], atol=1e-5)
 
     spaces = tuple(ocio_config.getColorSpace(name) for name in ("sRGB - Display", "Rec.2100-PQ - Display"))

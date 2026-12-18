@@ -16,12 +16,12 @@ from numpy.typing import NDArray
 
 from rasm.records import accumulated, combined, content_hash, ContentHash, Fault, Outcome, Tree
 
-from ...data._ids.images import pixels
-from ...data._ids.store import IdName
-from ...data._lifecycle.reports import Refusal
-from ...data._rna.descriptors import Descriptor, DTYPES, Value
-from ...data._rna.paths import definition_at, Native, rna_definition, RnaPath, Struct, struct_at
-from ...data._rna.snapshots import Capture, Snapshot
+from ...data.ids.ids import IdName
+from ...data.ids.images import pixels
+from ...data.rna.descriptors import Descriptor, DTYPES, Value
+from ...data.rna.paths import definition_at, Native, rna_definition, RnaPath, Struct, struct_at
+from ...data.rna.snapshots import Capture, Snapshot
+from ...errors import HostReason
 from ...nodes._trees import endpoints
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -244,7 +244,7 @@ def fingerprinted(owner: _Subject | tuple[_Subject, ...], *, weighted: bool = Fa
             valued=Some(lambda descriptor: not isinstance(descriptor.prop, bpy.types.CollectionProperty | bpy.types.PointerProperty) or isinstance(descriptor.prop.fixed_type, bpy.types.ID)),
             inactive=True,
         )
-        captured = catch(native.tree, exception=ReferenceError)().map_error(partial(Fault.of, Refusal.REFUSED, block)).map(lambda tree: (tree, references(block, tree)))
+        captured = catch(native.tree, exception=ReferenceError)().map_error(partial(Fault.of, HostReason.REFUSED, block)).map(lambda tree: (tree, references(block, tree)))
         bones = (
             (msgspec.msgpack.encode(tuple((bone.path_from_id(), option.of_optional(bone.parent).map(lambda parent: parent.path_from_id()).to_optional()) for bone in block.bones)),)
             if isinstance(block, bpy.types.Armature)

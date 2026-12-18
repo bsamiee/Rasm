@@ -164,10 +164,8 @@ internal sealed class Standing {
                ThrustAssessment.Departure held => new Standing(held.Trial, ring, section, None, key.Gravity, key.Fill, held.SafetyFactor, None),
            };
 
-    public static string Sentence(Arch arch)
-        => Solve(arch).Match(
-            Succ: standing => $"{(HasOutOfPlaneGravity(arch) ? "Projected gravity · " : "")}{Sentence(arch, standing)}",
-            Fail: error => Unavailable(arch, error));
+    public static string Sentence(Arch arch) => Solve(arch).Match(
+        Succ: standing => Sentence(arch, standing), Fail: error => Unavailable(arch, error));
 
     public static string Unavailable(Arch arch, Error error)
         => arch.Ring.IsNone ? "Add stones to calculate thrust"
@@ -178,6 +176,7 @@ internal sealed class Standing {
 
     public static string Sentence(Arch arch, Option<Standing> standing)
         => standing.Map(static held => held.Limiting).IfNone(BedPressure.Departure) switch {
+            BedPressure.Central or BedPressure.Eccentric or BedPressure.Edge when HasOutOfPlaneGravity(arch) => "Compression in projection · Out-of-plane stability unchecked",
             BedPressure.Central => "Stands, line in the middle third",
             BedPressure.Eccentric => "Stands, line outside the middle third",
             BedPressure.Edge => "Barely stands, line at its edge",
@@ -216,7 +215,7 @@ internal sealed class Standing {
     private static Option<Section> Family(ArchState state) {
         Section current = Bare(state.Arch, state.Stone);
         Section placed = Bare(state.Placed, state.Placed.Ring.IfNone(state.Stone));
-        return current == placed && !current.UnsupportedWall && Complex.Abs(current.Gravity) > ArchProfile.Tolerance
+        return current == placed && !current.UnsupportedWall && !HasOutOfPlaneGravity(state.Arch) && Complex.Abs(current.Gravity) > ArchProfile.Tolerance
             ? Some(current) : None;
     }
 

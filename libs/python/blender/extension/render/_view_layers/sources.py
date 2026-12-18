@@ -24,19 +24,19 @@ from rasm.records import accumulated, combined, content_hash, Fault, Faults, joi
 from rasm.rendering.outputs import Output
 
 from ...commands.operators import Answer, Call, Done, Operator, Unchanged
-from ...data._ids.store import IdName
-from ...data._lifecycle.identity import Identity, Key
-from ...data._lifecycle.reports import Refusal
-from ...data._rna.descriptors import Descriptor, Value
-from ...data._rna.paths import RnaPath, rooted
-from ...data._rna.properties import choices, enum_choices, flagged
+from ...data.ids.ids import IdName
+from ...data.lifecycle.identity import Identity, Key
+from ...data.rna.descriptors import Descriptor, Value
+from ...data.rna.paths import RnaPath, rooted
+from ...data.rna.properties import choices, enum_choices, flagged
+from ...errors import HostReason
 from ...nodes._graphs import Expr, group_input, rgba, Term, xyz
 from ...nodes._interfaces import Interface, Socket
 from ...nodes._trees import base_socket, DATA_TYPES
 from ...nodes.changes import NodeGroup
 from ...nodes.functions import built, placed
 from ...scene._materials import DataPass
-from ...settings._attachments import Attachment
+from ...settings.attachments import Attachment
 from .._compositor.colors import with_alpha
 from .._outputs.formats import FileItem, FileItems, OutputFormat
 from .._outputs.paths import NodePaths, OutputPath, Pathed, ScenePaths, today
@@ -223,7 +223,7 @@ def exported(scene: bpy.types.Scene, file: Written, identity: Identity) -> Outco
             .default_value(Ok(NOTHING))
             .bind(lambda view: path.literal(layer.name, Output.MATTE, Some(entity.pass_name), scene.frame_current, suffix=Some(f"{view.map(lambda held: held.file_suffix).default_value('')}.exr")))
             .map(str)
-            .filter_with(lambda target: target != file.path, lambda target: Fault.of(Refusal.TAKEN, target, member=file.path))
+            .filter_with(lambda target: target != file.path, lambda target: Fault.of(HostReason.TAKEN, target, member=file.path))
             .bind(
                 lambda target: Multilayer.written(
                     Path(target),

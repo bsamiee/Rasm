@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.Text.Json;
-using Microsoft.VisualStudio.Threading;
 using NodaTime;
 using Npgsql;
 using Npgsql.Replication;
@@ -18,12 +17,12 @@ internal sealed class PostgresListener : IAsyncDisposable {
     private readonly IO<Instant> _now;
     private readonly Action<Fin<string>> _raise = static _ => { };
     private readonly Event<Fin<string>> _notices;
-    private readonly AsyncLazy<Unit> _listening;
+    private readonly Microsoft.VisualStudio.Threading.AsyncLazy<Unit> _listening;
 
     internal PostgresListener(NpgsqlDataSource direct, string channel, IO<Instant> now) {
         _now = now;
         _notices = new Event<Fin<string>>(ref _raise);
-        _listening = new AsyncLazy<Unit>(
+        _listening = new(
             () => PostgresSources.Opened(direct).Using(connection =>
                     from heard in IO.lift(() => connection.Notification += (_, notice) => _raise(notice.Payload))
                     from listened in IO.lift(() => new NpgsqlCommand($"LISTEN {PostgresSources.Quote(channel)}", connection))
@@ -39,8 +38,6 @@ internal sealed class PostgresListener : IAsyncDisposable {
             joinableTaskFactory: null);
     }
 
-    internal static Schedule Reconnecting { get; } = Schedule.exponential(TimeSpan.FromMilliseconds(100)) | Schedule.maxDelay(TimeSpan.FromSeconds(30));
-
     public async ValueTask DisposeAsync() {
         await _stop.CancelAsync().ConfigureAwait(false);
         _ = _ready.TrySetCanceled(_stop.Token);
@@ -48,6 +45,8 @@ internal sealed class PostgresListener : IAsyncDisposable {
         _notices.Dispose();
         _stop.Dispose();
     }
+
+    internal static Schedule Reconnecting { get; } = Schedule.exponential(TimeSpan.FromMilliseconds(100)) | Schedule.maxDelay(TimeSpan.FromSeconds(30));
 
     internal IO<Source<ChangeNotice>> Listen(string channel)
         => from notices in _notices.Subscribe()

@@ -11,7 +11,7 @@ from rasm.imaging.geometry.arithmetic import Namespace
 from rasm.imaging.geometry.lenses import Aperture
 from rasm.imaging.geometry.panoramas import ImagePoint
 
-from ...data._lifecycle.identity import Key
+from ...data.lifecycle.identity import Key
 from ...nodes._graphs import equal, Expr, inverted, math, Scalar, switched, Term, transformed, vector, xyz
 from ...nodes._interfaces import fielded, Interface, InterfacePanel, Socket, StockInput
 from ...nodes.functions import EXPRESSIONS, grouped

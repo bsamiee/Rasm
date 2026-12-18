@@ -177,7 +177,7 @@ public sealed class OpenTelemetryTests {
                 Assert.Same(second, Propagators.DefaultTextMapPropagator);
             }
 
-            Assert.Same(first, Propagators.DefaultTextMapPropagator);
+            Assert.Same(initial, Propagators.DefaultTextMapPropagator);
         } finally {
             Sdk.SetDefaultTextMapPropagator(initial);
         }

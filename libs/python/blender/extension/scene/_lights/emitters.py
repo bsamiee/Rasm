@@ -16,25 +16,25 @@ import numpy
 from rasm.records import accumulated, Fault, joined, Outcome, paired, reached, Retention, typed
 
 from ...commands.operators import Call, Done, Operator
-from ...data._ids.ownership import kept_block, Ownership, Saved
-from ...data._ids.store import Handle, IdName
-from ...data._lifecycle.identity import Identity
-from ...data._lifecycle.registration import acquired_rows, Acquisitions
-from ...data._lifecycle.reports import Refusal
-from ...data._rna.descriptors import Descriptor, written
-from ...data._rna.paths import rooted
-from ...data._rna.properties import reconciling, redeclared
-from ...data._rna.snapshots import Snapshot
+from ...data.ids.ids import Handle, IdName
+from ...data.ids.ownership import kept_block, Ownership, Saved
+from ...data.lifecycle.identity import Identity
+from ...data.lifecycle.registration import acquired_rows, Acquisitions
+from ...data.rna.descriptors import Descriptor, written
+from ...data.rna.paths import rooted
+from ...data.rna.properties import reconciling, redeclared
+from ...data.rna.snapshots import Snapshot
+from ...errors import HostReason
 from ...nodes import changes, functions
 from ...nodes._graphs import Expr, mixed
 from ...nodes._trees import active_output, emptied, feeds, nested, socket_at, tree_of
-from ...settings._attachments import Attachment
+from ...settings.attachments import Attachment
 from ...ui._elements.menus import Append
 from ...ui._layout.members import Member
 from ...ui._layout.rows import OperatorButton
 from ...ui._layout.sections import Section
 from ...ui._layout.values import Store
-from .._objects import ObjectState, reconciled, shaped, spawned, VERTEX
+from ..objects import ObjectState, reconciled, shaped, spawned, VERTEX
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -167,7 +167,7 @@ def _lit(record: MeshLight, item: bpy.types.Object, identity: Identity) -> Outco
     vertices = Descriptor.quantized(VERTEX, numpy.array(((-half, -half, 0.0), (-half, half, 0.0), (half, half, 0.0), (half, -half, 0.0)), dtype=numpy.float64))
 
     def built() -> Outcome[bpy.types.Material]:
-        return kept_block(catch(bpy.data.materials.new, exception=RuntimeError)(item.name).map_error(partial(Fault.of, Refusal.REFUSED, f"{item.name} material")), emptied)
+        return kept_block(catch(bpy.data.materials.new, exception=RuntimeError)(item.name).map_error(partial(Fault.of, HostReason.REFUSED, f"{item.name} material")), emptied)
 
     return (
         typed(bpy.types.Mesh, f"{item!r}.data", item.data)
@@ -219,7 +219,7 @@ def mesh_light_add(call: Call[MeshLight]) -> Outcome[Done]:
             )
 
         return kept_block(
-            catch(bpy.data.meshes.new, exception=RuntimeError)("Mesh Light").map_error(partial(Fault.of, Refusal.REFUSED, "Mesh Light mesh")),
+            catch(bpy.data.meshes.new, exception=RuntimeError)("Mesh Light").map_error(partial(Fault.of, HostReason.REFUSED, "Mesh Light mesh")),
             lambda mesh: _MeshLights.light.made(identity, lambda: spawned("Mesh Light", Some(mesh), collection), filled=configured),
         )
 

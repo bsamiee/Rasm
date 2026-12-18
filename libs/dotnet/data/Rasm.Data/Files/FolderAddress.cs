@@ -11,7 +11,8 @@ public sealed record FolderAddress(FolderPath Root, Durability Durability = Dura
     internal const string Lock = ".lock";
 
     private static readonly FrozenSet<string> s_hidden = FrozenSet.Create(StringComparer.OrdinalIgnoreCase, Meta, Manifest, Lock, FilePublication.Temporary.To());
-    private static readonly FrozenSet<string> s_suffixes = CodecKind.Items.Select(static kind => $"{FileExtension.Mark}{kind.Key}").ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+    private static readonly FrozenDictionary<string, CodecKind> s_formats
+        = CodecKind.Items.ToFrozenDictionary(static kind => $"{FileExtension.Mark}{kind.Key}", StringComparer.OrdinalIgnoreCase);
 
     protected internal override IO<StoreInterpreter> Connect(IO<Instant> now)
         => FilePublication.Answered(Root, IO.lift(() => Directory.CreateDirectory(Root)))
@@ -21,8 +22,10 @@ public sealed record FolderAddress(FolderPath Root, Durability Durability = Dura
 
     internal static bool Hidden(ReadOnlySpan<char> name) => s_hidden.GetAlternateLookup<ReadOnlySpan<char>>().Contains(Path.GetExtension(name));
 
-    internal static Option<string> Unsuffixed(string name)
-        => s_suffixes.GetAlternateLookup<ReadOnlySpan<char>>().Contains(Path.GetExtension(name.AsSpan())) ? Some(Path.ChangeExtension(name, extension: null)) : None;
+    internal static Option<(string Key, CodecKind Kind)> Document(string name)
+        => s_formats.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(Path.GetExtension(name.AsSpan()), out CodecKind? kind)
+            ? Some((Key: Path.ChangeExtension(name, extension: null), Kind: kind))
+            : None;
 
     internal static Fin<Seq<string>> Segments(string key) => toSeq(key.Split('/')).Traverse(segment => Segment(key, segment)).As();
 

@@ -14,9 +14,9 @@ import numpy
 from rasm.records import accumulated, combined, Fault, Outcome, Reason
 
 from ...commands.operators import called, Operation, Setting
-from ...data._rna.conditions import Condition, satisfied
-from ...data._rna.descriptors import Descriptor, Value, written
-from ...data._rna.paths import Native, RnaPath, rooted, Struct, struct_at
+from ...data.rna.conditions import Condition, satisfied
+from ...data.rna.descriptors import Descriptor, Value, written
+from ...data.rna.paths import Native, RnaPath, root_in, rooted, Struct, struct_at
 from .._resources.theme import Metrics
 
 if TYPE_CHECKING:
@@ -281,6 +281,12 @@ def areas(windows: Iterable[bpy.types.Window]) -> tuple[Located, ...]:
     return tuple(Located(window=window, area=area) for window in windows for area in chain(window.screen.areas, window.global_areas))
 
 
+def redrawn() -> Outcome[Option[str]]:
+    """Tags screen areas for redraw and leaves the undo history unchanged."""
+    seq.iter(lambda where: where.area.tag_redraw())(where for manager in root_in(bpy.types.WindowManager, bpy.context).to_list() for where in areas(manager.windows))
+    return Ok(NOTHING)
+
+
 def region_in(area: bpy.types.Area, kind: "rna_enums.RegionTypeItems" = "WINDOW") -> Outcome[bpy.types.Region]:
     """Returns the area's first region of a type."""
     return option.of_optional(next((region for region in area.regions if region.type == kind), None)).to_result_with(partial(Fault.of, Reason.ABSENT, area, member=kind))
@@ -346,4 +352,4 @@ def view_scale(area: bpy.types.Area) -> float:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["AreaQuery", "Arrangement", "EditorState", "Located", "NodeEditing", "areas", "flipped", "quadded", "region_in", "to_view", "view_scale"]
+__all__ = ["AreaQuery", "Arrangement", "EditorState", "Located", "NodeEditing", "areas", "flipped", "quadded", "redrawn", "region_in", "to_view", "view_scale"]

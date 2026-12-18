@@ -316,8 +316,8 @@ internal static class OpenExr {
             from present in IO.lift(Fault.Unless(plane.Part >= 0 && plane.Part < reader.NumParts, ImagingReason.NoSamples, plane))
             let header = reader.GetHeader(plane.Part)
             from flat in IO.lift(Fault.Unless(!header.IsDeep, ImagingReason.Unsupported, header.Name))
-            from channels in IO.lift(Groups(header).Find(group => group.Key == plane.Layer)
-                .Map(static group => toSeq(group.Select(static named => (named.Name, named.Channel))).Strict())
+            from channels in IO.lift(Groups(header).Find(candidate => candidate.Key == plane.Layer)
+                .Map(static candidate => toSeq(candidate.Select(static named => (named.Name, named.Channel))).Strict())
                 .ToFin(Fault.Of(ImagingReason.NoSamples, plane)))
             from current in IO.lift(Fault.Unless(PartName(header) == plane.PartName
                 && channels.Map(static held => held.Channel.Name).Strict() == plane.Channels, ImagingReason.Mismatch, plane))

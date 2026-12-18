@@ -424,11 +424,11 @@ auto pick_point(List& list, Evaluation& evaluation, const CRhinoViewport& viewpo
                 return Hit{
                     .distance = picked.distance * pixels / evaluation.dpi,
                     .depth = camera ? -(*camera * origin).z : 0.0,
-                    .origin = origin,
-                    .part = reader.part(),
                     .selection_distance = picked.distance,
                     .selection_depth = picked.selection_depth,
+                    .origin = origin,
                     .selection_point = picked.point ? picking.placed * *picked.point : origin,
+                    .part = reader.part(),
                     .component = picked.component,
                     .background = picked.background,
                     .passive = passive
@@ -442,10 +442,10 @@ auto pick_point(List& list, Evaluation& evaluation, const CRhinoViewport& viewpo
                 return distance <= pixels ? std::optional{Hit{
                                                 .distance = distance / evaluation.dpi,
                                                 .depth = camera ? -(*camera * origin).z : 0.0,
-                                                .origin = origin,
-                                                .part = reader.part(),
                                                 .selection_distance = distance / pixels,
+                                                .origin = origin,
                                                 .selection_point = origin,
+                                                .part = reader.part(),
                                                 .passive = passive
                                             }}
                                           : std::nullopt;
@@ -467,10 +467,10 @@ auto pick_point(List& list, Evaluation& evaluation, const CRhinoViewport& viewpo
         const auto context = context_within(pixels);
         return nearest_of(alike, [&](const Reach& reach) { return context.and_then([&](const auto& held) { return model_hit(reach.reader, held, pixels); }); });
     };
-    auto parts = selected(list, evaluation, selection)
-                 | std::views::transform([&evaluation](const Reader& reader) { return Reach{.reader = reader, .pixels = std::max(style_of(reader, reader.row().style).pickbox_radius * evaluation.dpi, 1.0)}; })
-                 | std::views::filter([](const Reach& reach) static { return ON_IsValidPositiveNumber(reach.pixels); });
-    return nearest_of(parts | std::views::chunk_by([](const Reach& left, const Reach& right) static { return identical(left.pixels, right.pixels); }), near_parts);
+    const auto reach_of = [&evaluation](const Reader& reader) { return Reach{.reader = reader, .pixels = std::max(style_of(reader, reader.row().style).pickbox_radius * evaluation.dpi, 1.0)}; };
+    const auto valid = [](const Reach& reach) static { return ON_IsValidPositiveNumber(reach.pixels); };
+    const auto alike = [](const Reach& left, const Reach& right) static { return identical(left.pixels, right.pixels); };
+    return nearest_of(selected(list, evaluation, selection) | std::views::transform(reach_of) | std::views::filter(valid) | std::views::chunk_by(alike), near_parts);
 }
 
 auto pick_point(List& list, const CRhinoViewport& viewport, ON_2dPoint pointer, const Selection& selection, const CRhinoPickContext& original, std::optional<Clock::time_point> unseen = std::nullopt)

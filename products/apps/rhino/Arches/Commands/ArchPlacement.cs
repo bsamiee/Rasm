@@ -356,19 +356,12 @@ internal static class ArchPlacement {
                    Review = Some(review with { Snapshot = snapshot.Head.IfNone(review.Snapshot) }),
                }) { Undoable = false };
         IO<StageStep<Placing, PlacedArch>> Changed(Commit<ArchState> change) => review.Source.Write(change).Bind(_ => Reopened());
-        Seq<Command<ArchState>> operations = opening ? [] : [
-            new Operation<ArchState>(_ => ArchEditing.Rail(doc).Bind(rail => review.Source.Write(new Commit<ArchState>(ArchEditing.AlongCurve,
-                state => state.Arch.Rowed(state.Arch.Row with { Rail = Some(rail) }).Bind(state.Fitted))))) { Name = ArchEditing.AlongCurve },
-            new Update<ArchState>(static state => state.Arch.Rowed(state.Arch.Row with { Rail = None }).Bind(state.Fitted)) {
-                Name = ArchEditing.Straight, Shown = static state => state.Arch.Row.Rail.IsSome,
-            },
-        ];
         WidgetDefinition<ArchState> drawing = ArchParts.Review;
         WidgetDefinition<ArchState> shown = opening
             ? drawing with { Of = state => drawing.Of(state) + GuideDrawing.Opening(state.Value.Arch) } : drawing;
         return Prompt.Of("Review the arch or press Enter to place it", new WidgetRequest<ArchState>(shown, review.Source),
             state => Finished(doc, stage, state.Arch, review.Refusals)) with {
-            Options = PromptOptions.Of(properties, review.Snapshot, Changed, operations, Some(Reopened)),
+            Options = PromptOptions.Of(properties, review.Snapshot, Changed, opening ? [] : ArchEditing.RowOptions(doc, review.Source.Write), Some(Reopened)),
         };
     }
 

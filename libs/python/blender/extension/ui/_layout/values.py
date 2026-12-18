@@ -18,16 +18,16 @@ from rasm.records import accumulated, combined, Fault, joined, Outcome, paired, 
 
 from ...commands import invocations, operators
 from ...commands.operators import Command, Placement
-from ...data._lifecycle.identity import Identity, Key
-from ...data._lifecycle.registration import Acquisitions, Declaration
-from ...data._lifecycle.reports import Refusal
-from ...data._rna.conditions import Scoped
-from ...data._rna.descriptors import Descriptor, Value
-from ...data._rna.paths import rna, rna_definition, RnaPath, rooted, Struct
-from ...data._rna.properties import annotated
-from ...data._rna.snapshots import Applied, Snapshot
-from ...settings._attachments import Attached, Attachment, Host
-from ...settings._presets import Preset, PRESET_PATH
+from ...data.lifecycle.identity import Identity, Key
+from ...data.lifecycle.registration import Acquisitions, Declaration
+from ...data.rna.conditions import Scoped
+from ...data.rna.descriptors import Descriptor, Value
+from ...data.rna.paths import rna, rna_definition, RnaPath, rooted, Struct
+from ...data.rna.properties import annotated
+from ...data.rna.snapshots import Applied, Snapshot
+from ...errors import HostReason
+from ...settings.attachments import Attached, Attachment, Host
+from ...settings.presets import Preset, PRESET_PATH
 from .members import Member
 from .rows import ConditionalRow, Keywords, operator_button, OperatorButton, realized, RowContent, RowDraw
 
@@ -190,7 +190,7 @@ class Listing[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True, dict
             case (_, Path() as path) if self.preset.owned(identity, path):
                 return self.current(call.context).bind(partial(self.preset.written, path)).map(lambda _: operators.Done(notes=(("INFO", _reported("Replaced {}", path.stem)),)))
             case (_, _):
-                return Error(Fault.of(Refusal.TAKEN, name, member=self.preset.folder(identity)))
+                return Error(Fault.of(HostReason.TAKEN, name, member=self.preset.folder(identity)))
             case None:
                 return self.current(call.context).bind(partial(self.preset.saved, identity, name)).map(lambda path: operators.Done(notes=(("INFO", _reported("Added {}", path.stem)),)))
 
@@ -216,7 +216,7 @@ class Listing[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True, dict
         """Renames the saved preset file, a case change of its own name included."""
         identity, name, stem = call.identity, call.properties.name, call.properties.stem
         free = Ok(name).filter_with(
-            lambda held: _claimed(self.preset, identity, held).filter(lambda pair: pair[0] != stem).is_none(), partial(Fault.of, Refusal.TAKEN, name, member=self.preset.folder(identity))
+            lambda held: _claimed(self.preset, identity, held).filter(lambda pair: pair[0] != stem).is_none(), partial(Fault.of, HostReason.TAKEN, name, member=self.preset.folder(identity))
         )
         return joined(self.preset.renamed, _user(self.preset, identity, stem), free).map(lambda _: operators.Done())
 
@@ -233,19 +233,19 @@ class Listing[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True, dict
         commands = self.commands
         catalog = tuple((stem, kept, self.preset.read(kept)) for stem, kept in self.preset.listed(identity).items())
         valid = tuple((stem, held) for stem, _, value in catalog for held in value.to_option().to_list())
-        matched = identity.reports.settled(self.matches(context, tuple(value for _, value in valid))).map(lambda marks: dict(zip((stem for stem, _ in valid), marks))).default_value({})
+        matched = identity.telemetry.settled(self.matches(context, tuple(value for _, value in valid))).map(lambda marks: dict(zip((stem for stem, _ in valid), marks))).default_value({})
 
         def drawn_preset(entry: tuple[str, Path, Outcome[T]]) -> None:
             stem, kept, value = entry
             line, chosen, user, name = layout.row(align=True), {"stem": stem}, self.preset.owned(identity, kept), Preset.titled(stem, kept)
-            match identity.reports.settled(value):
+            match identity.telemetry.settled(value):
                 case Some():
                     label: Keywords = {"text": name, "translate": False, "icon": "CHECKMARK" if matched.get(stem, False) else "BLANK1"}
-                    identity.reports.faulted(operator_button(line, identity, Placement(commands[StoreCommand.APPLY], chosen), label))
+                    identity.telemetry.faulted(operator_button(line, identity, Placement(commands[StoreCommand.APPLY], chosen), label))
                 case _:
                     line.label(text=name, translate=False, icon="ERROR")
             files = (StoreCommand.REPLACE, StoreCommand.RENAME, StoreCommand.EXPORT, StoreCommand.DELETE) if user else (StoreCommand.EXPORT,)
-            seq.iter(lambda command: identity.reports.faulted(operator_button(line, identity, Placement(commands[command], chosen), {"text": "", "icon": command.icon})))(files)
+            seq.iter(lambda command: identity.telemetry.faulted(operator_button(line, identity, Placement(commands[command], chosen), {"text": "", "icon": command.icon})))(files)
 
         seq.iter(drawn_preset)(catalog)
         layout.separator()
@@ -465,11 +465,11 @@ class Store(ConditionalRow, Generic[_T_co], frozen=True, kw_only=True, dict=True
 
         def drawn_locks(host: Host, lock: Command) -> None:
             kept, group, declared = attached.locks(host), attached.struct(host), annotated(attached.form)
-            locks = identity.reports.settled(kept).default_value(frozenset())
+            locks = identity.telemetry.settled(kept).default_value(frozenset())
 
             def drawn_lock(prop: bpy.types.Property) -> None:
                 keywords: Keywords = {"text": prop.name, "text_ctxt": prop.translation_context, "icon": "LOCKED" if prop.identifier in locks else "UNLOCKED"}
-                identity.reports.faulted(operator_button(layout, identity, Placement(lock, {"field": prop.identifier}), keywords))
+                identity.telemetry.faulted(operator_button(layout, identity, Placement(lock, {"field": prop.identifier}), keywords))
 
             seq.iter(drawn_lock)(prop for prop in rna_definition(group).properties if prop.identifier in declared)
 
@@ -477,7 +477,7 @@ class Store(ConditionalRow, Generic[_T_co], frozen=True, kw_only=True, dict=True
         layout.separator()
         seq.iter(lambda draw: draw(layout.row(align=True), holder, context))(lines)
         entries = (
-            identity.reports
+            identity.telemetry
             .settled(found.bind(attached.history))
             .map(lambda value: (*((index, entry.moment) for index, entry in enumerate(value.past, 1)), *((-index, entry.moment) for index, entry in enumerate(value.future, 1))))
             .default_value(())
@@ -486,7 +486,7 @@ class Store(ConditionalRow, Generic[_T_co], frozen=True, kw_only=True, dict=True
         def drawn_history(entry: tuple[int, datetime.datetime]) -> None:
             offset, moment = entry
             line, chosen = layout.row(align=True), {"offset": offset}
-            identity.reports.faulted(
+            identity.telemetry.faulted(
                 paired(
                     operator_button(
                         line, identity, Placement(commands[StoreCommand.RESTORE], chosen), {"text": f"{moment.astimezone():%X}", "translate": False, "icon": "BACK" if offset > 0 else "FORWARD"}

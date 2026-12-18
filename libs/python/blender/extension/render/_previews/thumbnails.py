@@ -14,9 +14,9 @@ import msgspec
 from rasm.imaging.color.processors import DisplayView
 from rasm.records import Outcome
 
-from ...data._lifecycle.identity import Identity
-from ...data._lifecycle.registration import Resource
-from ...data._rna.snapshots import Snapshot
+from ...data.lifecycle.identity import Identity
+from ...data.lifecycle.registration import Resource
+from ...data.rna.snapshots import Snapshot
 from ...ui._drawing.canvas import Align, Canvas, DrawType, FontStyle, Rect
 from ...ui._resources.previews import Textures
 from ...ui._resources.theme import display_color, Metrics, Spacing

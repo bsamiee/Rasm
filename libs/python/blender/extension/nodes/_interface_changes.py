@@ -12,11 +12,11 @@ import msgspec
 
 from rasm.records import accumulated, Fault, joined, Outcome
 
-from ..data._lifecycle.identity import Identity, Key
-from ..data._lifecycle.reports import Refusal
-from ..data._rna.descriptors import Value, written
-from ..data._rna.paths import rna_definition, RnaPath
-from ..data._rna.snapshots import assigned
+from ..data.lifecycle.identity import Identity, Key
+from ..data.rna.descriptors import Value, written
+from ..data.rna.paths import rna_definition, RnaPath
+from ..data.rna.snapshots import assigned
+from ..errors import HostReason
 from ._addressing import InterfaceItem, InterfaceKeys, OwnedNodes
 from ._interfaces import DesiredItem, InterfacePanel, Socket
 from ._trees import base_socket, interface_of
@@ -54,7 +54,7 @@ class Declared(msgspec.Struct, frozen=True, kw_only=True):
 
         def created() -> Outcome[InterfaceItem]:
             interface = interface_of(live.tree)
-            refused = partial(Fault.of, Refusal.REFUSED, interface)
+            refused = partial(Fault.of, HostReason.REFUSED, interface)
 
             def toggled(panel: bpy.types.NodeTreeInterfacePanel, *, value: bool) -> Outcome[None]:
                 return (
@@ -93,7 +93,7 @@ class Placed(msgspec.Struct, frozen=True, kw_only=True):
 
         def moved(live: InterfaceKeys, parent: Option[Key], position: int) -> Outcome[None]:
             return joined(
-                lambda item, panel: catch(interface_of(live.tree).move_to_parent, exception=TypeError)(item, panel, position).map_error(partial(Fault.of, Refusal.REFUSED, interface_of(live.tree))),
+                lambda item, panel: catch(interface_of(live.tree).move_to_parent, exception=TypeError)(item, panel, position).map_error(partial(Fault.of, HostReason.REFUSED, interface_of(live.tree))),
                 live.item(self.key, bpy.types.NodeTreeInterfaceItem),
                 parent.map(lambda key: live.item(key, bpy.types.NodeTreeInterfacePanel)).default_value(Ok(None)),
             )

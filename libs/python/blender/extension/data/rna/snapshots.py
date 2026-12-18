@@ -15,12 +15,11 @@ from expression.extra.result import catch
 import msgspec
 import numpy
 
-from rasm.records import accumulated, Fault, Faults, Outcome, Reason
+from rasm.records import accumulated, Fault, Faults, merge, Outcome, Owner, Reason, transfer, Tree
 
 from ...errors import HostReason
 from .descriptors import Descriptor, effective, LEADING, sequenced, Value
 from .paths import defined, id_path, is_collection, Native, NativeOwner, rna, rna_definition, RnaPath, Struct, struct_at
-from .trees import merge, Owner, transfer, Tree
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -560,8 +559,14 @@ def applied_tree[W](owner: Native, tree: Tree[W, RnaPath, RnaPath], projected: C
             items: _Elements, path: RnaPath, rows: tuple[Mapping[str, object], ...], adding: Callable[[_Elements, Mapping[str, object]], object], last: Callable[[_Elements], object]
         ) -> Applied:
             report = Applied(written=(path,) if len(items) != len(rows) else ())
-            seq.iter(lambda row: adding(items, row))(rows[len(items) :])
-            seq.iter(lambda _: items.remove(last(items)))(range(len(items) - len(rows)))
+            def added(row: Mapping[str, object]) -> None:
+                adding(items, row)
+
+            def removed(_: int) -> None:
+                items.remove(last(items))
+
+            seq.iter(added)(rows[len(items) :])
+            seq.iter(removed)(range(len(items) - len(rows)))
             return report
 
         def resized(struct: Native, path: RnaPath, prop: bpy.types.CollectionProperty, fixed: Struct) -> Applied:
@@ -577,7 +582,9 @@ def applied_tree[W](owner: Native, tree: Tree[W, RnaPath, RnaPath], projected: C
             subject = f"{struct!r}.{prop.identifier}"
             match _ADDED.get(type(fixed)), fixed:
                 case None, bpy.types.PropertyGroup() if prop.is_runtime:
-                    return changed(items, path, rows, lambda grown, _: grown.add(), lambda grown: len(grown) - 1).map_error(partial(Fault.of, HostReason.REFUSED, subject)).default_with(Applied.refused)
+                    return (
+                        changed(items, path, rows, lambda grown, _: grown.add(), lambda grown: len(grown) - 1).map_error(partial(Fault.of, HostReason.REFUSED, subject)).default_with(Applied.refused)
+                    )
                 case None, _:
                     return Applied() if (present := sum(item is not None for item in items)) == len(rows) else Applied.refused(Fault.of(Reason.OUTSIDE, subject, len(rows), member=present))
                 case adding, _:
@@ -624,7 +631,7 @@ def applied_tree[W](owner: Native, tree: Tree[W, RnaPath, RnaPath], projected: C
             for _, group in groupby(leads, key=lambda lead: lead[2].prop):
                 if report.outcome.is_error():
                     break
-                report = report.then(lambda group=tuple(group): Applied.join(starmap(member, group)))
+                report = report.then(partial(Applied.join, starmap(member, group)))
             root_outcomes = tuple(located(key, depth) for key in target_tree.roots) if report.outcome.is_ok() else ()
             return Applied.join((report, *root_outcomes))
         except ReferenceError as error:
@@ -667,8 +674,7 @@ def _flat_assigned(root: Struct, pairs: tuple[tuple[str, Value], ...]) -> Outcom
                 if missing:
                     faults.extend(fault for name, _ in missing for fault in Fault.of(Reason.ABSENT, root, member=name))
                 break
-            recast = holder.type_recast()
-            holder = recast if isinstance(recast, bpy.types.bpy_struct) else holder
+            holder = holder.type_recast()
             remaining = tuple(missing)
     except ReferenceError as error:
         return Error(Fault.of(HostReason.REFUSED, root, error))

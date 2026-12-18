@@ -152,7 +152,7 @@ internal static class QueueChecks {
                 ? opening.Match(Some: IO.pure, None: () => entry.Camera(doc)).Map(static camera => Seq(camera))
                 : IO.pure(Seq<CameraView>())
             from sized in IO.lift((cameras + moments.Choose(static moment => moment.Camera)).Distinct()
-                .Traverse(camera => (entry.Size is RenderSize.Fixed fixedSize ? camera.Sized(fixedSize.Pixels) : camera)
+                .Traverse(camera => entry.OutputCamera(camera)
                     .Bind(sized => entry.Overscan > 0d ? sized.Overscanned(entry.Overscan).Map(static frame => frame.Padded) : sized)).As())
             select sized)
             | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), static _ => IO.pure(Seq<CameraView>()));

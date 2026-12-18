@@ -45,7 +45,7 @@ public sealed class ResourceLease : IDisposable {
             _held = null;
         }
 
-        Optional(held).Iter(resources => toSeq(resources.Values).Iter(static resource => resource.Dispose()));
+        Optional(held).Iter(static resources => toSeq(resources.Values).Iter(static resource => resource.Dispose()));
     }
 
     private sealed class Binding(ResourceLease? prior) : IDisposable {
@@ -151,8 +151,6 @@ internal sealed class Slot<TKey, TValue> : IDisposable where TKey : notnull wher
     }
 
     public void Dispose() => _cache.Clear();
-
-
 }
 
 internal sealed record SubtreePictureKey(LayoutNode Root, float Headroom, SKMatrix Device);
@@ -389,11 +387,11 @@ internal sealed class PaintCache : IDisposable {
             { Persp0: 0f, Persp1: 0f, Persp2: 1f } => ScaleOf(new SKPoint(map.ScaleX, map.SkewY), new SKPoint(map.SkewX, map.ScaleY)),
             _ => Seq(rect.Location, new SKPoint(rect.Right, rect.Top), new SKPoint(rect.Left, rect.Bottom), new SKPoint(rect.Right, rect.Bottom),
                     new SKPoint(rect.MidX, rect.MidY)).Map(at => {
-                SKPoint center = map.MapPoint(at);
-                return ScaleOf(map.MapPoint(at.X + 1f, at.Y) - center, map.MapPoint(at.X, at.Y + 1f) - center);
-            }).Fold((1f, new SKSize(0f, 0f)), static (extent, sample) =>
-                (float.Min(extent.Item1, sample.Minimum), new SKSize(float.Max(extent.Item2.Width, sample.Axes.Width),
-                    float.Max(extent.Item2.Height, sample.Axes.Height)))),
+                        SKPoint center = map.MapPoint(at);
+                        return ScaleOf(map.MapPoint(at.X + 1f, at.Y) - center, map.MapPoint(at.X, at.Y + 1f) - center);
+                    }).Fold((1f, new SKSize(0f, 0f)), static (extent, sample) =>
+                        (float.Min(extent.Item1, sample.Minimum), new SKSize(float.Max(extent.Item2.Width, sample.Axes.Width),
+                            float.Max(extent.Item2.Height, sample.Axes.Height)))),
         };
 
     private static (float Minimum, SKSize Axes) ScaleOf(SKPoint x, SKPoint y) {

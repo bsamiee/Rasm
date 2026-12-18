@@ -17,16 +17,16 @@ import msgspec
 
 from rasm.records import accumulated, combined, Fault, joined, Outcome, paired, Reason
 
-from ...commands._modal import Gesture, Modal, Travel
+from ...commands.modal import Gesture, Modal, Travel
 from ...commands.operators import Answer, Call, Done, Empty, Operation, Operator, Placement
-from ...data._lifecycle.identity import Identity, Key
-from ...data._lifecycle.registration import acquired_rows, Acquisitions, Classes, Declaration, Tier
-from ...data._lifecycle.reports import Refusal
-from ...data._rna.conditions import Condition
-from ...data._rna.descriptors import assign
-from ...data._rna.paths import context_path, rna, rna_definition, Struct, struct_at
-from ...data._rna.properties import annotated, Callbacks, pointed, replaced_keywords
-from ...settings._attachments import Attached, Attachment
+from ...data.lifecycle.identity import Identity, Key
+from ...data.lifecycle.registration import acquired_rows, Acquisitions, Classes, Declaration, Tier
+from ...data.rna.conditions import Condition
+from ...data.rna.descriptors import assign
+from ...data.rna.paths import context_path, rna, rna_definition, Struct, struct_at
+from ...data.rna.properties import annotated, Callbacks, pointed, replaced_keywords
+from ...errors import HostReason
+from ...settings.attachments import Attached, Attachment
 from .._resources.theme import Metrics
 from .members import At, Member, owner_key, ResolvedMember
 from .rows import ConditionalRow, FUNCTIONS, Keywords, operator_button, Property, realized, RowContent, RowDraw
@@ -265,7 +265,7 @@ class ItemList(ConditionalRow, Generic[_T_co, _O_contra], frozen=True, kw_only=T
                     )
                     seq.iter(handle)(selected.to_list())
 
-                seq.iter(lambda enabled: drawn_item(enabled=enabled))(identity.reports.settled(editable).to_list())
+                seq.iter(lambda enabled: drawn_item(enabled=enabled))(identity.telemetry.settled(editable).to_list())
 
             def filter_items(ui: bpy.types.UIList, context: bpy.types.Context, data: Struct, propname: str) -> tuple[list[int], list[int]]:
                 items: bpy.types.bpy_prop_collection[_O_contra] = getattr(data, propname)
@@ -274,7 +274,7 @@ class ItemList(ConditionalRow, Generic[_T_co, _O_contra], frozen=True, kw_only=T
                         pass
                     case _:
                         raise TypeError(items)
-                flag, held, where = ui.bitflag_filter_item, identity.reports.reported(_held), self.where.to_optional()
+                flag, held, where = ui.bitflag_filter_item, identity.telemetry.reported(_held), self.where.to_optional()
                 named = label.map(lambda member: bpy.types.UI_UL_list.filter_items_by_name(ui.filter_name, flag, items, member, reverse=ui.use_filter_invert)).default_value([]) or []
                 match where:
                     case None:
@@ -345,7 +345,7 @@ def _entry_buttons(identity: Identity, column: bpy.types.UILayout, items: str, i
     values = {"list_path": items, "active_index_path": index}
 
     def button(layout: bpy.types.UILayout, operation: Operation, icon: str, **properties: str) -> None:
-        identity.reports.faulted(operator_button(layout, identity, Placement(operation, values | properties), {"text": "", "icon": icon}))
+        identity.telemetry.faulted(operator_button(layout, identity, Placement(operation, values | properties), {"text": "", "icon": icon}))
 
     def insertion() -> None:
         button(column, bpy.ops.uilist.entry_add, "ADD")
@@ -455,7 +455,7 @@ def _began[O: Struct](where: Option[_Predicate[O]], name: str, items: str, index
         origin, members = getattr(chosen, index), getattr(data, items)
         pitch = float(Metrics.read().unit) * (1.0 if ui.use_filter_sort_reverse else -1.0)
         visible = accumulated(_held(predicate, context, ui, item) for predicate in where.to_list() for item in members).filter_with(
-            all, lambda _: Fault.of(Refusal.REQUIRED, f"{ui.list_id} without hidden items")
+            all, lambda _: Fault.of(HostReason.REQUIRED, f"{ui.list_id} without hidden items")
         )
         selected = Ok(origin).filter_with(lambda held: 0 <= held < len(members), lambda _: Fault.of(Reason.ABSENT, items, member=f"{index} {origin}"))
         return paired(visible, selected).map(lambda _: _Drag(origin=origin, pitch=pitch, items=(data, items), selection=(chosen, index)))
@@ -465,7 +465,7 @@ def _began[O: Struct](where: Option[_Predicate[O]], name: str, items: str, index
         option
         .of_optional(context.ui_list)
         .to_result_with(partial(Fault.of, Reason.ABSENT, "bpy.context", member="ui_list"))
-        .filter_with(lambda held: not held.filter_name, lambda held: Fault.of(Refusal.REQUIRED, f"{held.list_id} without name filter")),
+        .filter_with(lambda held: not held.filter_name, lambda held: Fault.of(HostReason.REQUIRED, f"{held.list_id} without name filter")),
         pointer(name),
         pointer(_active(name)),
     )
@@ -503,13 +503,13 @@ def _placed(move: Option[Callable[[bpy.types.Context, int, int], Outcome[None]]]
             else (
                 move
                 .map(lambda reorder: reorder(context, current, row))
-                .default_with(lambda: native().map_error(partial(Fault.of, Refusal.REFUSED, "bpy_prop_collection.move")))
-                .bind(lambda _: assign(*state.selection, row).map_error(partial(Fault.of, Refusal.REFUSED, state.selection[1])))
+                .default_with(lambda: native().map_error(partial(Fault.of, HostReason.REFUSED, "bpy_prop_collection.move")))
+                .bind(lambda _: assign(*state.selection, row).map_error(partial(Fault.of, HostReason.REFUSED, state.selection[1])))
                 .map(lambda _: None)
             )
         )
 
-    return targeted().map_error(partial(Fault.of, Refusal.REFUSED, state.items[1])).bind(reordered)
+    return targeted().map_error(partial(Fault.of, HostReason.REFUSED, state.items[1])).bind(reordered)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

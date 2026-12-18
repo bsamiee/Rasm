@@ -11,7 +11,7 @@ import msgspec
 
 from rasm.records import Fault, Outcome, Reason
 
-from ...data._lifecycle.reports import Refusal
+from ...errors import HostReason
 
 
 class CameraProjection(msgspec.Struct, frozen=True, kw_only=True):
@@ -38,7 +38,7 @@ class CameraProjection(msgspec.Struct, frozen=True, kw_only=True):
 
                 return (
                     catch(source.calc_matrix_camera, exception=RuntimeError)(depsgraph, x=width, y=height, scale_x=scale_x, scale_y=scale_y)
-                    .map_error(lambda error: Fault.of(Refusal.REFUSED, camera, error, member="calc_matrix_camera"))
+                    .map_error(lambda error: Fault.of(HostReason.REFUSED, camera, error, member="calc_matrix_camera"))
                     .map(held)
                 )
             case _:
@@ -63,7 +63,7 @@ class CameraProjection(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def view(self) -> Outcome[Matrix]:
         """World-to-camera transform, or an invalid pose fault."""
-        return catch(self.pose.inverted, exception=ValueError)().map_error(lambda error: Fault.of(Refusal.REFUSED, "camera pose", error))
+        return catch(self.pose.inverted, exception=ValueError)().map_error(lambda error: Fault.of(HostReason.REFUSED, "camera pose", error))
 
     def footprint(self, depth: float, /) -> Outcome[tuple[Vector, ...]]:
         """World-space rectangle at positive axial distance, from lower-left counterclockwise."""
@@ -80,7 +80,7 @@ class CameraProjection(msgspec.Struct, frozen=True, kw_only=True):
 
             return tuple(map(world, near))
 
-        return catch(self.matrix.inverted, exception=ValueError)().map_error(lambda error: Fault.of(Refusal.REFUSED, "camera projection", error)).map(projected)
+        return catch(self.matrix.inverted, exception=ValueError)().map_error(lambda error: Fault.of(HostReason.REFUSED, "camera projection", error)).map(projected)
 
 
 def viewport_camera(scene: bpy.types.Scene, space: bpy.types.SpaceView3D, /) -> Option[bpy.types.Object]:

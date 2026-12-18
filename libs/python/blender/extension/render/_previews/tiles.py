@@ -20,12 +20,12 @@ from rasm.imaging.files.images import ImageFile
 from rasm.imaging.geometry.frames import Raster
 from rasm.records import accumulated, content_hash, ContentHash, Fault, Faults, joined, Outcome, Reason, typed
 
-from ...data._ids.store import Handle, retained
-from ...data._lifecycle.events import updated
-from ...data._lifecycle.identity import Identity
-from ...data._lifecycle.registration import Acquisitions, Handler, Resource
-from ...data._rna.paths import root_in, Struct
-from ...data._rna.snapshots import Snapshot
+from ...data.ids.ids import Handle, retained
+from ...data.lifecycle.events import updated
+from ...data.lifecycle.identity import Identity
+from ...data.lifecycle.registration import Acquisitions, DepsgraphHandler, Resource, SceneHandler
+from ...data.rna.paths import root_in, Struct
+from ...data.rna.snapshots import Snapshot
 from ...nodes._desired import Graph
 from ...ui._drawing.handlers import Signal
 from ...ui._layout.rows import ConditionalRow, RowDraw
@@ -446,8 +446,8 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
             self.preview,
             PreviewFeed(feed=self.jobs),
             ResultRead(capture=captured),
-            Handler(handlers=bpy.app.handlers.depsgraph_update_post, body=partial(updated, (bpy.types.ID,), invalidated)),
-            Handler(handlers=bpy.app.handlers.frame_change_post, body=invalidated),
+            DepsgraphHandler(handlers=bpy.app.handlers.depsgraph_update_post, body=partial(updated, (bpy.types.ID,), invalidated)),
+            SceneHandler(handlers=bpy.app.handlers.frame_change_post, body=invalidated),
         )
 
 
@@ -485,7 +485,7 @@ def _placed(
 
     def valued(row: CompositorEffect, entry: Valued[Entry]) -> Outcome[None]:
         def scoped(held: bpy.types.SceneCompositorEffect) -> Outcome[None]:
-            scope.callback(lambda name: identity.reports.faulted(rows.removed(identity, target, name)), held.name)
+            scope.callback(lambda name: identity.telemetry.faulted(rows.removed(identity, target, name)), held.name)
             return entry.rebased("").map(lambda values: restored(identity, held, values).map(lambda _: None)).default_value(Ok(None))
 
         return rows.placed(identity, target, row, entry.structure, rasters=rasters).bind(scoped)

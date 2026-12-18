@@ -17,15 +17,15 @@ from rasm.records import accumulated, combined, Fault, Outcome
 
 from ...commands.invocations import Popup, Suppressible
 from ...commands.operators import Answer, BoundBody, Call, confirmed, Done, Empty, Operator, PopupKind, PopupTarget, Unchanged
-from ...data._lifecycle.events import updated
-from ...data._lifecycle.identity import Identity, Key
-from ...data._lifecycle.registration import Acquisitions, Handler, Registrable
-from ...data._lifecycle.reports import Refusal
-from ...data._rna.descriptors import Descriptor, written
-from ...data._rna.paths import parsed_path, rooted
-from ...data._rna.properties import enum_choices
-from ...data._rna.snapshots import assigned, Snapshot
-from ...settings._attachments import Attachment, Recovery, TextRecord
+from ...data.lifecycle.events import updated
+from ...data.lifecycle.identity import Identity, Key
+from ...data.lifecycle.registration import Acquisitions, DepsgraphHandler, Registrable
+from ...data.rna.descriptors import Descriptor, written
+from ...data.rna.paths import parsed_path, rooted
+from ...data.rna.properties import enum_choices
+from ...data.rna.snapshots import assigned, Snapshot
+from ...errors import HostReason
+from ...settings.attachments import Attachment, Recovery, TextRecord
 from ...ui._elements.menus import Dropdown, Menu, PresetMenu
 from ...ui._layout.lists import ItemList
 from ...ui._layout.members import Member
@@ -229,7 +229,7 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
         with ExitStack() as stack:
 
             def acquired(members: Members) -> Acquisitions:
-                deferred = stack.enter_context(identity.reports.deferred(partial(propagated, members)))
+                deferred = stack.enter_context(identity.scheduler.deferred(partial(propagated, members)))
 
                 def edited(scene: bpy.types.Scene, _updates: tuple[bpy.types.DepsgraphUpdate, ...]) -> Outcome[None]:
                     context = bpy.context
@@ -250,7 +250,7 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
                     *self.syncs,
                     Layout(rows=self.rows(members)),
                     PresetMenu(source=listing),
-                    Handler(handlers=bpy.app.handlers.depsgraph_update_post, body=partial(updated, (bpy.types.Scene,), edited)),
+                    DepsgraphHandler(handlers=bpy.app.handlers.depsgraph_update_post, body=partial(updated, (bpy.types.Scene,), edited)),
                     Menu(
                         key=self.key,
                         description="Create, sync, restore, and convert render sets",
@@ -302,7 +302,7 @@ def render_set_convert(members: Members, call: Call[Converting]) -> Outcome[Answ
                     rollback.callback(removed, (source, target))
                     return scene, layer, target
 
-                return catch(created, exception=RuntimeError)().map_error(partial(Fault.of, Refusal.REFUSED, f"{source!r}.view_layers.new({name!r})"))
+                return catch(created, exception=RuntimeError)().map_error(partial(Fault.of, HostReason.REFUSED, f"{source!r}.view_layers.new({name!r})"))
 
             def filled(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, target: bpy.types.ViewLayer) -> Outcome[str]:
                 return (

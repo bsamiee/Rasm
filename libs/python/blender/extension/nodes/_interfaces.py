@@ -20,9 +20,9 @@ from typing_inspection.introspection import AnnotationSource, inspect_annotation
 
 from rasm.records import accumulated, Fault, Outcome, Reason
 
-from ..data._lifecycle.identity import Key
-from ..data._rna.descriptors import Descriptor, Value
-from ..data._rna.paths import rna_definition, RnaPath, subclass
+from ..data.lifecycle.identity import Key
+from ..data.rna.descriptors import Descriptor, Value
+from ..data.rna.paths import rna_definition, RnaPath, subclass
 from ._desired import Content, item_key, MenuItem, MenuItems
 from ._trees import base_socket, interface_of, new_group, socket_at
 

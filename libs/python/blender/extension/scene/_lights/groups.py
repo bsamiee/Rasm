@@ -14,20 +14,20 @@ import msgspec
 from rasm.records import accumulated, Case, Fault, Name, Outcome, Reason
 
 from ...commands.operators import Answer, Call, Done, Empty, Operator, Unchanged
-from ...data._ids.ownership import Ownership, released, retained, Saved
-from ...data._ids.store import Handle
-from ...data._lifecycle.identity import Identity
-from ...data._lifecycle.registration import Acquisitions
-from ...data._rna.conditions import chosen, Scenes, scope_choice, SCOPE_COLLECTION, Setting
-from ...data._rna.descriptors import converted_value, Descriptor, Value, written
-from ...data._rna.paths import RnaPath, root_in, rooted
-from ...data._rna.properties import case_choices
-from ...data._rna.snapshots import Snapshot
+from ...data.ids.ids import Handle
+from ...data.ids.ownership import Ownership, released, retained, Saved
+from ...data.lifecycle.identity import Identity
+from ...data.lifecycle.registration import Acquisitions
+from ...data.rna.conditions import chosen, Scenes, scope_choice, SCOPE_COLLECTION, Setting
+from ...data.rna.descriptors import converted_value, Descriptor, Value, written
+from ...data.rna.paths import RnaPath, root_in, rooted
+from ...data.rna.properties import case_choices
+from ...data.rna.snapshots import Snapshot
 from ...ui._layout.members import Member
 from ...ui._layout.rows import OperatorButton, Property
 from ...ui._layout.sections import Section
-from .._collections import relinked
-from .._objects import active_object, ObjectState, reconciled, spawned
+from ..collections import relinked
+from ..objects import active_object, ObjectState, reconciled, spawned
 from .emitters import emitters, picked
 
 # --- [TYPES] ----------------------------------------------------------------------------

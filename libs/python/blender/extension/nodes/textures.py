@@ -13,8 +13,8 @@ from numpy.typing import ArrayLike, NDArray
 
 from rasm.records import Fault, Outcome, Reason
 
-from ..data._rna.descriptors import Descriptor, Value
-from ..data._rna.paths import RnaPath
+from ..data.rna.descriptors import Descriptor, Value
+from ..data.rna.paths import RnaPath
 from ._graphs import Expr, Scalar, Term, xyz
 from ._interfaces import Socket, StockInput
 

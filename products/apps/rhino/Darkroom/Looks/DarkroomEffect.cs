@@ -33,8 +33,8 @@ internal sealed record DarkroomSnapshot(EffectChain Stack, Option<Guid> ActiveLo
                 from written in prior.Edited(doc, next)
                 select written, echo: true).Map(unit));
 
-    internal static IO<DarkroomSnapshot> Read(RhinoDoc doc)
-        => RenderSettingsSource.Read(doc, static settings => {
+    internal static IO<DarkroomSnapshot> Read(RenderSettingsSource target)
+        => RenderSettingsSource.Read(target, static settings => {
             RenderSettingsSource source = new RenderSettingsSource.Detached(settings);
             return from stack in EffectList.State<DarkroomEffect, EffectChain>(source)
                    from active in RenderSettingsSource.Dictionary(source).Load(Active)
@@ -109,7 +109,7 @@ internal sealed class DarkroomEffect : StackEffect<DarkroomEffect>, IDefined<Sta
             Document = new SnapshotRecord<RhinoDoc, DarkroomSnapshot>(
                     TypeCode: 0x5244_5353u,
                     Codec: DictionaryCodec.Of(nameof(EffectChain), 7, StoreCodec.Json<DarkroomSnapshot>(EffectCatalog.Standard.Info.Options)),
-                    Read: DarkroomSnapshot.Read,
+                    Read: static doc => DarkroomSnapshot.Read(doc),
                     Write: static (doc, snapshot) => snapshot.Write(doc)),
         }))
             .Bind(static snapshots => snapshots.Register);

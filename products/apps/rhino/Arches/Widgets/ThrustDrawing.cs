@@ -102,6 +102,9 @@ internal static class ThrustDrawing {
         BedPressure.Departure => "Trial crosses outside a bed",
     };
 
+    private static string Status(Standing standing, Arch arch)
+        => Standing.HasOutOfPlaneGravity(arch) && standing.Stands ? "Compression in projection" : Status(standing);
+
     private static string Basis(Standing standing, bool row) => (standing.Fill.IsSome, row) switch {
         (true, true) => "ring and fill weight per bay",
         (true, false) => "ring and fill weight",
@@ -133,21 +136,24 @@ internal static class ThrustDrawing {
         string name = bed.Name(format.Culture);
         string address = row ? string.Create(format.Culture, $"Bay {bay + 1} · {name}") : name;
         Readout magnitude = Readout.Of(Complex.Abs(joint.Force) / standing.Weight, Scale.Percent.Notation);
-        return Readout.Of($"{address}  {magnitude} of weight\n{ContactReadout(joint.Normal, joint.EdgeClearance * arch.Length, joint.Eccentricity)}");
+        Readout contact = ContactReadout(joint.Normal, joint.EdgeClearance * arch.Length, joint.Eccentricity);
+        string friction = double.IsFinite(bed.Result.RequiredFriction) ? $" · μ required {bed.Result.RequiredFriction.ToString("0.00", format.Culture)}" : string.Empty;
+        return Readout.Of($"{address}  {magnitude} of weight\n{contact}{friction}");
     }
 
     private static Readout Summary(Standing standing, QuantityFormat format, Arch bay, bool row, Option<Standing> previous = default) {
         string factor = standing.SafetyFactor is double.PositiveInfinity ? "∞" : standing.SafetyFactor.ToString("0.00", format.Culture);
         string friction = standing.Line.RequiredFriction.ToString("0.00", format.Culture);
-        string scope = string.Join(" · ", Seq("Fixed bearings", standing.Mortared ? "Weightless mortar" : "Dry beds")
-            + (Standing.HasOutOfPlaneGravity(bay) ? Seq("Projected gravity") : []));
+        string scope = $"{(standing.Mortared ? "Weightless mortar" : "Dry beds")} · Fixed bearings";
+        bool projected = Standing.HasOutOfPlaneGravity(bay);
+        string limitations = projected ? "Sliding and out-of-plane stability unchecked" : "Sliding unchecked";
         string loading = standing.Fill.Match(
             Some: static fill => fill switch {
                 WallFill.Uniform => "Uniform wall fill",
                 WallFill.Profile => "Sampled wall fill",
             },
             None: static () => "Ring self-weight");
-        string status = Status(standing);
+        string status = Status(standing, bay);
         string force = Push(standing, format);
         string chosen = previous.Filter(old => old.Stands && double.IsFinite(old.Push) && Push(old, format) != force)
             .Map(old => $"{force} · Was {Percent(old.Push, format)}").IfNone(force);
@@ -155,14 +161,15 @@ internal static class ThrustDrawing {
             Some: high => $"{Percent(bounds.Least, format)}–{Percent(high, format)}",
             None: () => $"{Percent(bounds.Least, format)} and up")).IfNone(string.Empty);
         return standing.Stands
-            ? $"{status} · Geometric factor {factor}\n{chosen}\nFull-bed range {range} of {Basis(standing, row)}\n{scope} · {loading}\nRequired friction {friction}"
+            ? $"{status} · Geometric factor {factor}\n{chosen}\nFull-bed range {range} of {Basis(standing, row)}\n{scope} · {loading}\nRequired μ {friction} · {limitations}"
             : $"No compression line fits the ring\nGeometric factor {factor} · {status}\n{scope} · {loading}";
     }
 
     internal static Widget Unavailable(Arch arch, Error error) => Notice(arch, Standing.Unavailable(arch, error), s_departure);
 
     internal static Widget Preview(Arch arch) => Monoid.combine(arch.Stood.Map((bay, index) => Request(bay, held =>
-        Section(held, bay, index, None, None) + (held.Stands ? Widget.Empty : Notice(bay, Status(held), s_departure)))));
+        Section(held, bay, index, None, None) + (held.Stands && !Standing.HasOutOfPlaneGravity(bay) ? Widget.Empty
+            : Notice(bay, Standing.Sentence(bay, held), held.Stands ? s_eccentric : s_departure)))));
 
     private static Widget Request(Arch bay, Func<Standing, Widget> draw, Option<Func<Widget>> detail = default)
         => Standing.Request(bay, result => result.Match(Succ: draw, Fail: error => Unavailable(bay, error)
@@ -206,7 +213,7 @@ internal static class ThrustDrawing {
                 Readout summary = Summary(standing, theme.Host.Format, bay, bays.Count > 1, previous.Map(static held => held.Solution));
                 return primary ? Diagram(standing, bay, bays[middle], arch.Owner, index, bays.Count > 1, selectedBed, state, theme, summary, inspecting)
                     : Notice(bay, summary, Ink(standing.Limiting));
-            }).IfNone(() => Notice(bay, Status(standing), Ink(standing.Limiting))
+            }).IfNone(() => Notice(bay, Status(standing, bay), Ink(standing.Limiting))
                 + (primary && inspecting ? ArchDetail.Inspect(state) : Widget.Empty))
                 : standing.Stands ? Widget.Empty : Notice(bay, Status(standing), s_departure);
             return past + line + swept + graphics;
@@ -430,54 +437,50 @@ internal static class ThrustDrawing {
     private static WidgetPart Words(Readout words, double x, double y, WidgetStyle style)
         => new(new Primitive.Label(words, new ScalarPoint(x, y, 0d)) { Priority = 42 }) { Role = WidgetRole.Content, Style = style };
 
-    private static Option<(Point3d Origin, SKRect Bounds)> GraphAnchor(RhinoViewport viewport, Arch arch, double width, double height, double breathingRoom, bool row) {
+    private static Option<(Point3d Origin, SKRect Bounds)> GraphAnchor(RhinoViewport viewport, Arch arch, double width, double height, double breathingRoom,
+        bool row) {
         double dpi = viewport.ParentView?.DisplayPipeline.DpiScale ?? 1d;
-        Point2d Project(Point3d at) => viewport.WorldToClient(at) / dpi;
-        Seq<Point2d> contour = arch.Contour.Map(Project).Strict();
-        return contour.IsEmpty || !contour.ForAll(static at => at.IsValid) || dpi is not (> 0d and < double.PositiveInfinity)
-            ? None : Fits();
+        SKPoint Screen(Point3d point) {
+            Point2d at = viewport.WorldToClient(point);
+            return new((float)at.X, (float)at.Y);
+        }
+        SKPoint crown = Screen(arch.Top);
+        SKPoint[] contour = [.. arch.Contour.Map(Screen)];
+        return dpi is > 0d and < double.PositiveInfinity && contour.Length > 0
+            && contour.All(static point => float.IsFinite(point.X) && float.IsFinite(point.Y))
+                ? Fits(SKRect.Create(contour.Min(static point => point.X), contour.Min(static point => point.Y),
+                    contour.Max(static point => point.X) - contour.Min(static point => point.X),
+                    contour.Max(static point => point.Y) - contour.Min(static point => point.Y)))
+                : None;
 
-        Option<(Point3d Origin, SKRect Bounds)> Fits() {
-            Point2d crown = Project(arch.Top);
-            double left = contour.Min(static point => point.X);
-            double right = contour.Max(static point => point.X);
-            double top = contour.Min(static point => point.Y);
-            double bottom = contour.Max(static point => point.Y);
-            double w = width / 2d + breathingRoom;
-            double h = height / 2d + breathingRoom;
-            Seq<Point2d> intrados = arch.Shape.Profile.Line.Sampled().Map(point => Project(arch.At(point))).Strict();
-            Seq<(Point2d First, Point2d Second)> edges = intrados.IsEmpty ? [] : intrados.Zip(intrados.Tail.Add(intrados[0])).Strict();
-            Point2d opening = Project(arch.At(new Complex(0d, 0.4d * arch.Shape.Profile.Rise)));
-            Seq<Point2d> center = Seq(opening).Filter(at => at.IsValid && Contains(at)
-                && !edges.Exists(edge => Touches(edge.First, edge.Second, at, w, h)));
-            double baseline = double.Lerp(top, bottom, 0.55d);
-            Seq<Point2d> ends = Seq(new Point2d(right + w, baseline), new Point2d(left - w, baseline));
-            Seq<Point2d> levels = Seq(new Point2d(crown.X, top - h - 27d), new Point2d(crown.X, bottom + h));
-            Seq<Point2d> sites = center + (row ? levels + ends : ends + levels);
+        Option<(Point3d Origin, SKRect Bounds)> Fits(SKRect face) {
+            float w = (float)((width / 2d + breathingRoom) * dpi);
+            float h = (float)((height / 2d + breathingRoom) * dpi);
+            SKRect Bounds(SKPoint at) => new(at.X - w, at.Y - h, at.X + w, at.Y + h);
+            SKRect view = new(0f, (float)(24d * dpi), viewport.Size.Width, viewport.Size.Height);
+            float baseline = float.Lerp(face.Top, face.Bottom, 0.55f);
+            Seq<SKPoint> ends = [new(face.Right + w, baseline), new(face.Left - w, baseline)];
+            Seq<SKPoint> levels = [new(crown.X, face.Top - h - (float)(27d * dpi)), new(crown.X, face.Bottom + h)];
+            SKPoint opening = Screen(arch.Span.Frame.Origin + 0.4d * (arch.Top - arch.Span.Frame.Origin));
+            bool center = view.Contains(Bounds(opening)) && InOpening(Bounds(opening));
+            Seq<SKPoint> sites = row ? levels + ends : ends + levels;
             Rhino.Geometry.Plane depth = new(arch.Top, viewport.CameraDirection);
-            return sites.Filter(at => at.X >= w && at.X <= viewport.Size.Width / dpi - w && at.Y >= h + 24d && at.Y <= viewport.Size.Height / dpi - h)
-                .Choose(at => viewport.GetFrustumLine(at.X * dpi, at.Y * dpi, out Line sight)
+            return (center ? sites.Cons(opening) : sites)
+                .Filter(at => view.Contains(Bounds(at)))
+                .Choose(at => viewport.GetFrustumLine(at.X, at.Y, out Line sight)
                     && Rhino.Geometry.Intersect.Intersection.LinePlane(sight, depth, out double station) && station is >= 0d and <= 1d
                         ? Some((sight.PointAt(station), Bounds(at))) : None).Head;
-
-            bool Contains(Point2d at) => int.IsOddInteger(edges.Count(edge => (edge.First.Y > at.Y) != (edge.Second.Y > at.Y)
-                && at.X < double.Lerp(edge.First.X, edge.Second.X, (at.Y - edge.First.Y) / (edge.Second.Y - edge.First.Y))));
-
-            SKRect Bounds(Point2d at) => new((float)((at.X - w) * dpi), (float)((at.Y - h) * dpi), (float)((at.X + w) * dpi), (float)((at.Y + h) * dpi));
         }
 
-        static bool Touches(Point2d a, Point2d b, Point2d center, double width, double height) {
-            Interval x = Along(a.X - center.X, b.X - center.X, width);
-            Interval y = Along(a.Y - center.Y, b.Y - center.Y, height);
-            return double.Max(0d, double.Max(x.T0, y.T0)) <= double.Min(1d, double.Min(x.T1, y.T1));
+        bool InOpening(SKRect bounds) {
+            using SKPathBuilder path = new();
+            path.AddPoly([Screen(arch.Span.Start), .. arch.At(arch.Shape.Profile.Line.Sampled()).Map(Screen), Screen(arch.Span.End)], close: true);
+            using SKPath aperture = path.Detach();
+            path.AddRect(bounds, SKPathDirection.Clockwise);
+            using SKPath plate = path.Detach();
+            using SKPath? outside = plate.Op(aperture, SKPathOp.Difference);
+            return outside is { IsEmpty: true };
         }
-
-        static Interval Along(double a, double b, double half) => (b - a) switch {
-            > 0d and var span => new((-half - a) / span, (half - a) / span),
-            < 0d and var span => new((half - a) / span, (-half - a) / span),
-            _ when double.Abs(a) <= half => new(0d, 1d),
-            _ => new(1d, 0d),
-        };
     }
 
     private static Widget Bearings(Standing standing, Arch arch, double scale) {

@@ -15,15 +15,15 @@ import msgspec
 
 from rasm.records import accumulated, combined, Fault, Outcome, paired, Reason
 
-from ...commands._modal import Press, Travel
 from ...commands.keymaps import Location, nesting
+from ...commands.modal import Press, Travel
 from ...commands.operators import filled, Pairs, Placement
-from ...data._lifecycle.identity import Identity, Key
-from ...data._lifecycle.registration import acquired_rows, Acquisitions, Classes, Declaration, Tier
-from ...data._lifecycle.reports import Refusal
-from ...data._rna.conditions import Condition, satisfied
-from ...data._rna.descriptors import assign
-from ...data._rna.paths import rna, Struct
+from ...data.lifecycle.identity import Identity, Key
+from ...data.lifecycle.registration import acquired_rows, Acquisitions, Classes, Declaration, Tier
+from ...data.rna.conditions import Condition, satisfied
+from ...data.rna.descriptors import assign
+from ...data.rna.paths import rna, Struct
+from ...errors import HostReason
 from .._layout.members import Member, resolved_at, ResolvedMember
 from .._resources.icons import Icon, Icons, IconValue
 from .._resources.theme import display_color, Metrics, Shade, Theme
@@ -60,7 +60,7 @@ class TargetHandler[V, S = bpy.types.Context](msgspec.Struct, frozen=True, kw_on
 
     def bound(self, identity: Identity) -> _Handle[S]:
         """Prepares native target binding from one draw state, reporting writes through the current context."""
-        write = identity.reports.reported(self.set)
+        write = identity.telemetry.reported(self.set)
 
         def handled(key: str, state: S, gizmo: bpy.types.Gizmo) -> None:
             gizmo.target_set_handler(
@@ -85,7 +85,7 @@ class Shape(msgspec.Struct, frozen=True, kw_only=True):
     def acquisitions(self, identity: Identity) -> Acquisitions:
         """Returns the gizmo type class drawing the shape, dragging through `drag` while one is stated."""
         batch = cache(partial(bpy.types.Gizmo.new_custom_shape, self.primitive, self.vertices))
-        reports, targets, drags = identity.reports, self.targets, self.drag
+        reports, targets, drags = identity.telemetry, self.targets, self.drag
         name = identity.name(bpy.types.Gizmo, self.key)
 
         class Shaped(bpy.types.Gizmo):
@@ -197,7 +197,7 @@ class GizmoGroup[S = bpy.types.Context](msgspec.Struct, frozen=True, kw_only=Tru
                 catch(bpy.types.WindowManager.gizmo_group_type_ensure, exception=RuntimeError)(name)
                 .map(lambda _: stack.callback(bpy.types.WindowManager.gizmo_group_type_unlink_delayed, name))
                 .map(lambda _: None)
-                .map_error(partial(Fault.of, Refusal.REFUSED, name))
+                .map_error(partial(Fault.of, HostReason.REFUSED, name))
             )
 
 
@@ -208,7 +208,7 @@ class GizmoGroup[S = bpy.types.Context](msgspec.Struct, frozen=True, kw_only=Tru
 
 def _grouped[S](group: GizmoGroup[S], identity: Identity, bound: tuple[_Bound[S], ...], keymap: Option[Location]) -> Outcome[tuple[type[bpy.types.GizmoGroup]]]:
     """Builds the group class once every icon resolves, rebinding handlers at each draw since the host caches their values until a rebind."""
-    reports, parts, name = identity.reports, group.gizmos, identity.name(bpy.types.GizmoGroup, group.key)
+    reports, parts, name = identity.telemetry, group.gizmos, identity.name(bpy.types.GizmoGroup, group.key)
     kinds = tuple(identity.name(bpy.types.Gizmo, part.kind.key) if isinstance(part.kind, Shape) else part.kind for part in parts)
     members = tuple(binding if _property_target(binding) else None for binding in bound)
 
@@ -223,7 +223,7 @@ def _grouped[S](group: GizmoGroup[S], identity: Identity, bound: tuple[_Bound[S]
                 resolved_at(member, context, context).bind(
                     lambda found: found.starmap(
                         lambda setting, at: catch(gizmo.target_set_prop, exception=RuntimeError)(key, *at, index=setting.index.default_value(-1)).map_error(
-                            partial(Fault.of, Refusal.REFUSED, rna(setting.path))
+                            partial(Fault.of, HostReason.REFUSED, rna(setting.path))
                         )
                     ).default_value(Ok(None))
                 )
@@ -242,7 +242,7 @@ def _grouped[S](group: GizmoGroup[S], identity: Identity, bound: tuple[_Bound[S]
             text = Theme(space=group.space, region=group.region, preferences=Metrics.read().preferences).text
             made = tuple((owner.gizmos.new(kind), kind, part) for kind, part in zip(kinds, parts))
             written = accumulated(
-                assign(gizmo, member, value).map_error(partial(Fault.of, Refusal.REFUSED, f"{kind}.{member}"))
+                assign(gizmo, member, value).map_error(partial(Fault.of, HostReason.REFUSED, f"{kind}.{member}"))
                 for at, ((gizmo, kind, part), icon) in enumerate(zip(made, icons))
                 for member, value in (("use_undo", isinstance(part.bind, Member | TargetHandler)), *(("icon_value", value((name, at), text)) for value in icon.to_list()), *part.properties.items())
             )

@@ -12,8 +12,8 @@ import PyOpenColorIO
 
 from rasm.records import combined, Frozen, Outcome, Percent, Unit
 
-from ..color.colorimetry import chromaticities, coordinates
-from ..color.processors import converted, DisplayView, GRAY, luma, xyz
+from ..color.colorimetry import coordinates
+from ..color.processors import chromaticities, converted, DisplayView, GRAY, luma, xyz
 from ..files.buffers import unassociated
 from ..geometry.frames import Region
 
@@ -226,7 +226,7 @@ class Chromaticity(Frozen, frozen=True, kw_only=True, eq=False):
             return cls(trace=numpy.histogram2d(points[:, 0], points[:, 1], bins=cells, range=numpy.stack((numpy.zeros(2), extent), axis=-1))[0], working=working, display=display)
 
         shown = view.colorspace(config).filter(lambda space: not space.isData()).map(lambda space: chromaticities(config, space.getName()).map(Some)).default_value(Ok(NOTHING))
-        return combined(built, converted(config, xyz(config, PyOpenColorIO.ROLE_SCENE_LINEAR), plane), chromaticities(config, PyOpenColorIO.ROLE_SCENE_LINEAR), shown)
+        return combined(built, xyz(config).bind(lambda transform: converted(config, transform, plane)), chromaticities(config, PyOpenColorIO.ROLE_SCENE_LINEAR), shown)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

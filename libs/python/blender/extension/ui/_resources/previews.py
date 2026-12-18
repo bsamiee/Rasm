@@ -19,8 +19,9 @@ from numpy.typing import NDArray
 
 from rasm.records import Fault, Outcome
 
-from ...data._lifecycle.registration import Resource
-from ...data._lifecycle.reports import redrawn, Refusal
+from ...data.lifecycle.registration import Resource
+from ...errors import HostReason
+from .._screens.areas import redrawn
 from .theme import Checker, Metrics
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -195,11 +196,11 @@ def uploaded(plane: NDArray[numpy.float32]) -> Outcome[gpu.types.GPUTexture]:
     pixels = numpy.ascontiguousarray(plane[::-1])
     return (
         catch(gpu.init, exception=SystemError)()
-        .map_error(partial(Fault.of, Refusal.REFUSED, "gpu.init"))
+        .map_error(partial(Fault.of, HostReason.REFUSED, "gpu.init"))
         .bind(
             lambda _: catch(gpu.types.GPUTexture, exception=RuntimeError)(
                 (pixels.shape[1], pixels.shape[0]), format="RGBA16F", data=gpu.types.Buffer("FLOAT", pixels.shape, memoryview(pixels))
-            ).map_error(partial(Fault.of, Refusal.REFUSED, "gpu.types.GPUTexture"))
+            ).map_error(partial(Fault.of, HostReason.REFUSED, "gpu.types.GPUTexture"))
         )
     )
 

@@ -22,19 +22,8 @@ from ..errors import ImagingReason
 from ..files.buffers import Frozen
 from ..geometry.frames import Homography, Quad, StMap
 from ..geometry.panoramas import PanoramaView
-from .colorimetry import (
-    bradford_matrix,
-    COLORCHECKER_CLASSIC_ILLUMINANT,
-    COLORCHECKER_CLASSIC_NAMES,
-    COLORCHECKER_CLASSIC_XYY,
-    D50_ILLUMINANT_XY,
-    Rgb,
-    xy_to_xyz,
-    xyy_to_xyz,
-    xyz_to_oklab,
-    xyz_to_xyy,
-)
-from .processors import basis, called, converted, matrix, Stops, WorkingSpace, xyz
+from .colorimetry import bradford_matrix, COLORCHECKER_CLASSIC_ILLUMINANT, COLORCHECKER_CLASSIC_NAMES, COLORCHECKER_CLASSIC_XYY, D50_ILLUMINANT_XY, Rgb, xy_to_xyz, xyy_to_xyz, xyz_to_oklab, xyz_to_xyy
+from .processors import basis, called, color_space, converted, matrix, Stops, WorkingSpace, xyz
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -102,18 +91,11 @@ class PublishedChart(IntEnum):
         """Published patch chromaticities, illuminant, and grid."""
         match self:
             case PublishedChart.COLORCHECKER_CLASSIC:
-                return ChartData(
-                    name="ColorChecker24 - After November 2014",
-                    patches=COLORCHECKER_CLASSIC_NAMES,
-                    xyy=COLORCHECKER_CLASSIC_XYY.copy(),
-                    illuminant=COLORCHECKER_CLASSIC_ILLUMINANT,
-                    rows=4,
-                    columns=6,
-                )
+                return ChartData(name="ColorChecker24 - After November 2014", patches=COLORCHECKER_CLASSIC_NAMES, xyy=COLORCHECKER_CLASSIC_XYY.copy(), illuminant=COLORCHECKER_CLASSIC_ILLUMINANT)
             case PublishedChart.SPYDERCHECKR_24:
                 names = tuple(name for name, _ in SPYDERCHECKR_24_PATCHES)
                 xyz_values = numpy.array(tuple(row for _, row in SPYDERCHECKR_24_PATCHES), dtype=numpy.float64)
-                return ChartData(name="SpyderCheckr 24", patches=names, xyy=xyz_to_xyy(xyz_values), illuminant=D50_ILLUMINANT_XY, rows=4, columns=6)
+                return ChartData(name="SpyderCheckr 24", patches=names, xyy=xyz_to_xyy(xyz_values), illuminant=D50_ILLUMINANT_XY)
 
     @property
     def neutral(self) -> int:
@@ -126,7 +108,7 @@ class PublishedChart(IntEnum):
         checker = self.checker
         return numpy.array((checker.columns, checker.rows), dtype=numpy.int64)
 
-    def values(self, config: PyOpenColorIO.Config, working: WorkingSpace) -> Outcome[Colors]:
+    def values(self, config: PyOpenColorIO.Config, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[Colors]:
         """Returns Bradford white-adapted reference patch RGB in explicit `working` space."""
         checker = self.checker
         patches = xyy_to_xyz(checker.xyy)
@@ -136,10 +118,7 @@ class PublishedChart(IntEnum):
             .bind(
                 lambda parts: converted(
                     config,
-                    PyOpenColorIO.GroupTransform([
-                        matrix(bradford_matrix(white, parts[0].sum(axis=1))),
-                        PyOpenColorIO.GroupTransform([parts[1]], direction=PyOpenColorIO.TRANSFORM_DIR_INVERSE),
-                    ]),
+                    PyOpenColorIO.GroupTransform([matrix(bradford_matrix(white, parts[0].sum(axis=1))), PyOpenColorIO.GroupTransform([parts[1]], direction=PyOpenColorIO.TRANSFORM_DIR_INVERSE)]),
                     patches.astype(numpy.float32),
                 )
             )
@@ -294,24 +273,15 @@ class CalibrationReport(Frozen, frozen=True, kw_only=True, eq=False):
     max_delta_e: float
 
     @classmethod
-    def of(
-        cls,
-        config: PyOpenColorIO.Config,
-        working: WorkingSpace,
-        predicted: NDArray[numpy.float64],
-        reference: NDArray[numpy.float64],
-        *,
-        terms: CheungTerms,
-        condition: float,
-    ) -> Outcome[Self]:
+    def of(cls, config: PyOpenColorIO.Config, working: WorkingSpace, predicted: NDArray[numpy.float64], reference: NDArray[numpy.float64], *, terms: CheungTerms, condition: float) -> Outcome[Self]:
         """Evaluates per-patch Oklab and Euclidean ΔE residuals between `predicted` and `reference` RGB rows in `working`."""
 
-        def measured(space_basis: NDArray[numpy.float64]) -> Self:
+        def measured(space_basis: NDArray[numpy.float64], report: type[Self] = cls) -> Self:
             pred_lab = xyz_to_oklab(predicted @ space_basis.T)
             ref_lab = xyz_to_oklab(reference @ space_basis.T)
             residuals = pred_lab - ref_lab
             delta = numpy.linalg.norm(residuals, axis=-1)
-            return cls(
+            return report(
                 terms=terms,
                 condition=condition,
                 oklab_residuals=residuals,
@@ -355,7 +325,7 @@ class PolynomialCalibration(Frozen, frozen=True, kw_only=True, eq=False):
         features = cheung_features(values.reshape(-1, 3), self.terms)
         return numpy.asarray((features @ self.coefficients.T).reshape(shape), dtype=numpy.float64)
 
-    def evaluate(self, samples: tuple[tuple[Rgb, Rgb], ...], config: PyOpenColorIO.Config, working: WorkingSpace) -> Outcome[CalibrationReport]:
+    def evaluate(self, samples: tuple[tuple[Rgb, Rgb], ...], config: PyOpenColorIO.Config, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[CalibrationReport]:
         """Evaluates per-patch Oklab residuals of this fit against `(measured, reference)` pairs in `working`."""
         source, target = numpy.unstack(numpy.array(samples, dtype=numpy.float64).reshape(-1, 2, 3), axis=1)
         return CalibrationReport.of(config, working, self.predict(source), target, terms=self.terms, condition=self.condition)
@@ -402,8 +372,8 @@ class Calibration(msgspec.Struct, frozen=True, kw_only=True):
         target: Rgb,
         config: PyOpenColorIO.Config,
         *,
-        source_space: WorkingSpace,
-        target_space: WorkingSpace,
+        source_space: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR,
+        target_space: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR,
     ) -> Outcome[Option[Self]]:
         """Returns calibration with neutral luminance ratio as exposure in explicit spaces, or absence for nonpositive luminance or out-of-range stops."""
 
@@ -417,7 +387,7 @@ class Calibration(msgspec.Struct, frozen=True, kw_only=True):
 
         return paired(basis(config, source_space), basis(config, target_space)).map(factored)
 
-    def evaluate(self, samples: tuple[tuple[Rgb, Rgb], ...], config: PyOpenColorIO.Config, working: WorkingSpace) -> Outcome[CalibrationReport]:
+    def evaluate(self, samples: tuple[tuple[Rgb, Rgb], ...], config: PyOpenColorIO.Config, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[CalibrationReport]:
         """Evaluates per-patch Oklab residuals of this 3×3 calibration against `(measured, reference)` pairs in `working`."""
         source, target = numpy.unstack(numpy.array(samples, dtype=numpy.float64).reshape(-1, 2, 3), axis=1)
         predicted = source @ numpy.array(self.color_matrix, dtype=numpy.float64).T
@@ -462,17 +432,17 @@ def cheung_features(rgb: NDArray[numpy.float64], terms: CheungTerms = 3) -> NDAr
 
 
 @numpy.errstate(over="raise")
-def converted_colors(config: PyOpenColorIO.Config, source: WorkingSpace, target: WorkingSpace, values: Colors) -> Outcome[Colors]:
+def converted_colors(config: PyOpenColorIO.Config, source: WorkingSpace | str, target: WorkingSpace | str, values: Colors) -> Outcome[Colors]:
     """Returns finite RGB rows converted from explicit `source` to explicit `target`, or `INVALID_SPACE`, `FAILED`, and `INVALID` faults."""
 
     def converted_pair(names: tuple[str, str]) -> Outcome[Colors]:
         return (
             catch(lambda: numpy.array(values, dtype=numpy.float32).reshape(-1, 3), exception=FloatingPointError)()
-            .map_error(functools.partial(Fault.of, Reason.FAILED, target.name))
-            .bind(lambda rows: called(lambda: config.getProcessor(names[0], names[1]).getDefaultCPUProcessor().applyRGB(rows), target.name).bind(lambda _: validated_colors(rows)))
+            .map_error(functools.partial(Fault.of, Reason.FAILED, target))
+            .bind(lambda rows: called(lambda: config.getProcessor(names[0], names[1]).getDefaultCPUProcessor().applyRGB(rows), target).bind(lambda _: validated_colors(rows)))
         )
 
-    return paired(source.space_name(config), target.space_name(config)).bind(converted_pair)
+    return paired(color_space(config, source).map(PyOpenColorIO.ColorSpace.getName), color_space(config, target).map(PyOpenColorIO.ColorSpace.getName)).bind(converted_pair)
 
 
 def validated_colors(values: NDArray[numpy.float32 | numpy.float64]) -> Outcome[Colors]:

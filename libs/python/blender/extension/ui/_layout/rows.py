@@ -14,11 +14,11 @@ import msgspec
 from rasm.records import accumulated, Fault, joined, Outcome, Reason
 
 from ...commands.operators import Command, filled, idname, Operator, Pairs, Placement, PopupTarget
-from ...data._lifecycle.identity import Identity
-from ...data._lifecycle.registration import acquired_rows, Acquisitions, Declaration
-from ...data._rna.conditions import Condition, satisfied
-from ...data._rna.descriptors import Scalar
-from ...data._rna.paths import rna_definition, Struct
+from ...data.lifecycle.identity import Identity
+from ...data.lifecycle.registration import acquired_rows, Acquisitions, Declaration
+from ...data.rna.conditions import Condition, satisfied
+from ...data.rna.descriptors import Scalar
+from ...data.rna.paths import rna_definition, Struct
 from .._resources.icons import Icon, Icons, IconValue, Widget
 from .members import bound, LocatedMembers, Member
 
@@ -143,7 +143,7 @@ class Property(Iconed, frozen=True, kw_only=True):
         iconed = _iconed(function, self.icon, icon, layout, context, lambda: self.widget(function, member.prop, getattr(*at)))
         options = self.target.labelled(member, context).map(lambda label: {**{key: value for key, value in label.items() if key in names}, **self.keywords, **index, **iconed})
         arguments = tuple(part for _, located in held for part in located) if "property" in names else (getattr(*at),)
-        seq.iter(lambda chosen: getattr(layout, function.identifier)(*arguments, **chosen))(identity.reports.settled(options).to_list())
+        seq.iter(lambda chosen: getattr(layout, function.identifier)(*arguments, **chosen))(identity.telemetry.settled(options).to_list())
 
     def widget(self, function: bpy.types.Function, prop: bpy.types.Property, value: object) -> tuple[Option[Widget], bool]:
         """Returns the widget Blender draws the button as and whether it draws selected, Nothing for a button drawing as a label."""
@@ -203,7 +203,7 @@ class OperatorButton(Iconed, frozen=True, kw_only=True):
         _published(self.published, line, holder, context)
         source, icon, widget = appearance
         iconed = _iconed(self.function, source, icon, line, context, lambda: (Some(widget), self.keywords.get("depress") is True))
-        identity.reports.faulted(_button(line, self.function, operator, {**self.keywords, **iconed}, invoked=_invoked(self.placement.operator)))
+        identity.telemetry.faulted(_button(line, self.function, operator, {**self.keywords, **iconed}, invoked=_invoked(self.placement.operator)))
 
 
 class Opens(Iconed, frozen=True, kw_only=True):

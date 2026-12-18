@@ -12,8 +12,8 @@ namespace Rasm.Telemetry;
 
 public sealed class PropagatorScope : IDisposable {
     private static readonly Lock s_gate = new();
-    private static ImmutableList<PropagatorScope> s_scopes = [];
-    private static Option<TextMapPropagator> s_previous;
+    private static readonly Atom<(ImmutableList<PropagatorScope> Scopes, Option<TextMapPropagator> Previous)> s_active =
+        Atom((ImmutableList<PropagatorScope>.Empty, Option<TextMapPropagator>.None));
 
     private PropagatorScope(TextMapPropagator propagator) => Propagator = propagator;
 
@@ -24,9 +24,9 @@ public sealed class PropagatorScope : IDisposable {
         lock (s_gate) {
             TextMapPropagator current = Propagators.DefaultTextMapPropagator;
             PropagatorScope scope = new(propagator);
-            (s_scopes, s_previous) = s_scopes is [.., var top] && ReferenceEquals(current, top.Propagator)
-                ? (s_scopes.Add(scope), s_previous)
-                : ([scope], Some(current));
+            _ = s_active.Swap(state => state.Scopes is [.., var top] && ReferenceEquals(current, top.Propagator)
+                ? (state.Scopes.Add(scope), state.Previous)
+                : ([scope], Some(current)));
             Sdk.SetDefaultTextMapPropagator(propagator);
             return scope;
         }
@@ -34,14 +34,17 @@ public sealed class PropagatorScope : IDisposable {
 
     public void Dispose() {
         lock (s_gate) {
-            bool restore = s_scopes is [.., var top] && ReferenceEquals(top, this) && ReferenceEquals(Propagators.DefaultTextMapPropagator, Propagator);
-            s_scopes = s_scopes.Remove(this);
-            _ = (restore, s_scopes) switch {
-                (true, [.., var next]) => fun(() => Sdk.SetDefaultTextMapPropagator(next.Propagator))(),
-                (true, _) => s_previous.Iter(Sdk.SetDefaultTextMapPropagator),
-                _ => unit,
+            (ImmutableList<PropagatorScope> scopes, Option<TextMapPropagator> previous) = s_active.Value;
+            bool restore = scopes is [.., var top] && ReferenceEquals(top, this) && ReferenceEquals(Propagators.DefaultTextMapPropagator, Propagator);
+            (ImmutableList<PropagatorScope> remaining, _) = s_active.Swap(state => state.Scopes.Remove(this) is var rest && !rest.IsEmpty
+                ? (rest, state.Previous)
+                : (rest, None));
+            Option<TextMapPropagator> nextPropagator = (restore, remaining) switch {
+                (true, [.., var next]) => Some(next.Propagator),
+                (true, []) => previous,
+                _ => None,
             };
-            s_previous = s_scopes.IsEmpty ? None : s_previous;
+            _ = nextPropagator.Iter(Sdk.SetDefaultTextMapPropagator);
         }
     }
 }
@@ -49,8 +52,8 @@ public sealed class PropagatorScope : IDisposable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static partial class ProcessEnvironment {
-    private static readonly Seq<string> s_fields = toSeq(Enumerable.SelectMany(Exporters.Propagation.Values.Somes(), static propagator => propagator.Fields ?? Enumerable.Empty<string>()))
-        .Distinct(StringComparer.Ordinal).Strict();
+    private static readonly FrozenSet<string> s_fields = Exporters.Propagation.Values.Somes()
+        .SelectMany(static propagator => propagator.Fields ?? Enumerable.Empty<string>()).ToFrozenSet(StringComparer.Ordinal);
 
     private static readonly SearchValues<char> s_normalized = SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_");
 
@@ -66,12 +69,14 @@ public static partial class ProcessEnvironment {
         TextMapPropagator active = propagator.IfNone(static () => Propagators.DefaultTextMapPropagator);
         Dictionary<string, string> outgoing = [with(StringComparer.Ordinal)];
         active.Inject(context, (Program: program, Fields: outgoing), static (carrier, field, value) => carrier.Fields[Key(carrier.Program, field)] = value);
-        _ = (s_fields + toSeq(active.Fields ?? Enumerable.Empty<string>()))
-            .Map(field => Key(program, field))
-            .Filter(key => !outgoing.ContainsKey(key))
-            .Distinct(StringComparer.Ordinal)
-            .Iter(key => environment.Remove(key));
-        return toSeq(outgoing).Iter(field => environment[field.Key] = field.Value);
+        return toSeq(s_fields.Concat(active.Fields ?? Enumerable.Empty<string>())
+            .Select(field => Key(program, field))
+            .Union(outgoing.Keys, StringComparer.Ordinal))
+            .Iter(key => {
+                _ = outgoing.TryGetValue(key, out string? value)
+                    ? ignore(environment[key] = value)
+                    : ignore(environment.Remove(key));
+            });
     }
 
     public static Option<PropagationContext> Read(

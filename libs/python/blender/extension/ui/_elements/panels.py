@@ -15,12 +15,12 @@ import msgspec
 from rasm.records import accumulated, Fault, Outcome, paired, Reason, typed
 
 from ...commands import invocations, keymaps, operators
-from ...data._lifecycle.identity import Identity, Key
-from ...data._lifecycle.registration import Acquisitions, Classes, Declaration, entered, Gathering, Tier
-from ...data._rna.conditions import Condition, satisfied
-from ...data._rna.paths import rna_definition, Struct
-from ...data._rna.properties import declaring
-from ...settings._attachments import Attached, Attachment, LogPreferences
+from ...data.lifecycle.identity import Identity, Key
+from ...data.lifecycle.registration import Acquisitions, Classes, Declaration, entered, Gathering, Tier
+from ...data.rna.conditions import Condition, satisfied
+from ...data.rna.paths import rna_definition, Struct
+from ...data.rna.properties import declaring
+from ...settings.attachments import Attached, Attachment, LogPreferences
 from .._drawing.handlers import Signal
 from .._layout.members import Member
 from .._layout.rows import layout_method, OperatorButton, Property, realized, RowContent, RowDraw
@@ -205,10 +205,10 @@ class PreferencesPage(msgspec.Struct, frozen=True, kw_only=True):
         clear = operators.Operator.of(operators.Empty, icon=Some("TRASH"), options=frozenset({"INTERNAL", "UNDO"}), invoke=Some(confirmation))(clear_stored_settings)
 
         def logging() -> Outcome[None]:
-            return _LOGS.read(identity).bind(lambda held: identity.reports.configured(held.settings, held.collector))
+            return _LOGS.read(identity).bind(lambda held: identity.telemetry.configured(held.settings, held.collector))
 
         def changed(_owner: Struct, _context: bpy.types.Context) -> None:
-            identity.reports.faulted(paired(logging(), self.changed.fired()))
+            identity.telemetry.faulted(paired(logging(), self.changed.fired()))
 
         flags = {invocations.Suppressible.flag(row.key): bpy.props.BoolProperty(name=row.title, description=row.description, default=True, update=changed) for row in asks}
         bodies: list[RowDraw] = []
@@ -218,7 +218,8 @@ class PreferencesPage(msgspec.Struct, frozen=True, kw_only=True):
             layout.use_property_split, layout.use_property_decorate = True, False
             seq.iter(lambda body: body(layout, holder, context))(bodies)
 
-        pointers = {row.key: bpy.props.PointerProperty(type=row.form, name=bpy.path.display_name(row.key)) for row in preferred}
+        forms = tuple((row, declaring(identity, row.form, {}, Some(changed), scope=row.key)) for row in preferred)
+        pointers = {row.key: bpy.props.PointerProperty(type=form, name=bpy.path.display_name(row.key)) for row, (_, form) in forms}
         kind = type(identity.package, (bpy.types.AddonPreferences,), {"bl_idname": identity.package, "__annotations__": {**pointers, **flags}, "draw": draw})
         sections = (
             *(
@@ -237,9 +238,8 @@ class PreferencesPage(msgspec.Struct, frozen=True, kw_only=True):
                 stack.callback(bodies.clear)
                 yield entered(identity, stack, (kind,)).bind(lambda _: realized(sections, identity)).map(bodies.append).bind(lambda _: logging())
 
-        with ExitStack() as stack:
-            groups = tuple(group for row in preferred for group in stack.enter_context(declaring(row.form, {}, Some(changed))))
-            yield (*groups, show_preferences, *((clear,) if stores else ()), *sections, *Panel.popovers(sections), (Tier.PREFERENCES, prepared()))
+        groups = tuple(group for _, (scoped, _) in forms for group in scoped)
+        yield (*groups, show_preferences, *((clear,) if stores else ()), *sections, *Panel.popovers(sections), (Tier.PREFERENCES, prepared()))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

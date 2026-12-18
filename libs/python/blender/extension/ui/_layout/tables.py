@@ -10,11 +10,11 @@ from expression.collections import Block, seq
 
 from rasm.records import accumulated, combined, Fault, Outcome, Reason
 
-from ...data._lifecycle.identity import Identity
-from ...data._lifecycle.registration import acquired_rows, Acquisitions
-from ...data._rna.conditions import Scoped
-from ...data._rna.descriptors import Descriptor
-from ...data._rna.paths import Native, rna_definition, RnaPath, Struct
+from ...data.lifecycle.identity import Identity
+from ...data.lifecycle.registration import acquired_rows, Acquisitions
+from ...data.rna.conditions import Scoped
+from ...data.rna.descriptors import Descriptor
+from ...data.rna.paths import Native, rna_definition, RnaPath, Struct
 from .members import marked
 from .rows import ConditionalRow, realized, RowContent, RowDraw, split
 
@@ -57,13 +57,13 @@ class SettingsTable(ConditionalRow, frozen=True, kw_only=True):
                 setting, drawing = entry
                 names, cells = _grid(layout, len(owners))
                 names.alignment = "RIGHT"
-                mixed = identity.reports.settled(marked(setting, owners)).default_value(NOTHING)
+                mixed = identity.telemetry.settled(marked(setting, owners)).default_value(NOTHING)
                 names.label(text=mixed.default_value(setting.prop.name), text_ctxt=setting.prop.translation_context, translate=mixed.is_none())
                 seq.iter(lambda owner: drawing(cells.column(), owner, context))(owners)
 
             seq.iter(drawn_row)(held)
 
-        seq.iter(drawn_table)(identity.reports.settled(self.scope.owners(context)).to_list())
+        seq.iter(drawn_table)(identity.telemetry.settled(self.scope.owners(context)).to_list())
 
 
 class Tree(ConditionalRow, frozen=True, kw_only=True):
@@ -89,7 +89,7 @@ class Tree(ConditionalRow, frozen=True, kw_only=True):
 
             seq.iter(drawn_node)(nodes)
 
-        seq.iter(drawn_tree)(identity.reports.settled(self.paths(context)).to_list())
+        seq.iter(drawn_tree)(identity.telemetry.settled(self.paths(context)).to_list())
 
 
 class TreeTable[L: Struct, C: Struct](ConditionalRow, frozen=True, kw_only=True):
@@ -128,7 +128,7 @@ class TreeTable[L: Struct, C: Struct](ConditionalRow, frozen=True, kw_only=True)
             def drawn_cell(cell: tuple[str, Option[C]]) -> None:
                 owner, found = cell
                 line = row.row(align=True)
-                seq.iter(lambda each: identity.reports.faulted(self.cell(line, owner, each, label)))(found.to_list())
+                seq.iter(lambda each: identity.telemetry.faulted(self.cell(line, owner, each, label)))(found.to_list())
 
             seq.iter(drawn_cell)(zip(owners, cells))
 

@@ -20,17 +20,17 @@ from rasm.records import accumulated, combined, Fault, joined, Outcome, Reason
 from rasm.rendering.outputs import Fields, NumberKey, OutputName, TextKey
 
 from ...commands.operators import Answer, answered, Call, Done, Empty, Operator, Placement, Unchanged
-from ...data._ids.ownership import retained
-from ...data._lifecycle.identity import Identity
-from ...data._lifecycle.reports import Refusal
-from ...data._rna.conditions import Scenes, ViewLayers
-from ...data._rna.descriptors import Descriptor, Value, written
-from ...data._rna.paths import rooted
-from ...data._rna.properties import choices, enum_choices
-from ...data._rna.snapshots import Applied, Snapshot
-from ...scene._collections import walked
+from ...data.ids.ownership import retained
+from ...data.lifecycle.identity import Identity
+from ...data.rna.conditions import Scenes, ViewLayers
+from ...data.rna.descriptors import Descriptor, Value, written
+from ...data.rna.paths import rooted
+from ...data.rna.properties import choices, enum_choices
+from ...data.rna.snapshots import Applied, Snapshot
+from ...errors import HostReason
 from ...scene._materials import Clay, material, Utility
-from ...settings._attachments import Attachment
+from ...scene.collections import walked
+from ...settings.attachments import Attachment
 from ...ui._layout.lists import ItemList
 from ...ui._layout.members import Member
 from ...ui._layout.rows import FUNCTIONS, Layout, operator_button, OperatorButton, Property, RowContent
@@ -212,7 +212,7 @@ def _grid(context: bpy.types.Context) -> tuple[tuple[str, ...], tuple[tuple[int,
 def _moved(context: bpy.types.Context, current: int, row: int) -> Outcome[None]:
     """Moves the context scene's view layer at `current` to `row`."""
     return rooted(bpy.types.Scene, context).bind(
-        lambda scene: catch(scene.view_layers.move, exception=RuntimeError)(current, row).map(lambda _: None).map_error(partial(Fault.of, Refusal.REFUSED, scene.view_layers))
+        lambda scene: catch(scene.view_layers.move, exception=RuntimeError)(current, row).map(lambda _: None).map_error(partial(Fault.of, HostReason.REFUSED, scene.view_layers))
     )
 
 

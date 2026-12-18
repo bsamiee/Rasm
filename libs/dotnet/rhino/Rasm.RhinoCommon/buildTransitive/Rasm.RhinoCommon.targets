@@ -168,7 +168,7 @@
         </PropertyGroup>
         <ItemGroup Condition="'$(_PlugInDeriveRids)' == 'true' and '$(_PlugInSupportsMacOS)' == 'true'">
             <_PlugInMacOSRid Include="$(_PlugInHostRid)" Condition="'$(_PlugInHostRid)' != '' and $(_PlugInHostRid.StartsWith('osx-'))" />
-            <_PlugInMacOSRid Include="@(NativeAsset->'%(RuntimeIdentifier)')" Condition="'@(NativeAsset)' != '' and '%(NativeAsset.RuntimeIdentifier)' != '' and $([System.String]::Copy('%(NativeAsset.RuntimeIdentifier)').StartsWith('osx-'))" />
+            <_PlugInMacOSRid Include="%(NativeAsset.RuntimeIdentifier)" Condition="'@(NativeAsset)' != '' and '%(NativeAsset.RuntimeIdentifier)' != '' and $([System.String]::Copy('%(NativeAsset.RuntimeIdentifier)').StartsWith('osx-'))" />
             <_PlugInMacOSRid Include="$(_MacOSRuntimeIdentifier)" Condition="'$(_MacOSRuntimeIdentifier)' != ''" />
             <_PlugInMacOSRid Include="$(RhinoMacOSRuntimeIdentifiers)" Condition="'$(RhinoMacOSRuntimeIdentifiers)' != ''" />
             <_PlugInMacOSRid Include="osx-arm64" Condition="'@(_PlugInMacOSRid)' == ''" />
@@ -177,7 +177,7 @@
         <ItemGroup Condition="'$(_PlugInDeriveRids)' == 'true' and '$(_PlugInSupportsWindows)' == 'true'">
             <_PlugInWindowsRid Include="$(RhinoWindowsRuntimeIdentifiers)" Condition="'$(RhinoWindowsRuntimeIdentifiers)' != ''" />
             <_PlugInWindowsRid Include="$(_WindowsRuntimeIdentifiers)" Condition="'@(_PlugInWindowsRid)' == '' and '$(_WindowsRuntimeIdentifiers)' != ''" />
-            <_PlugInWindowsRid Include="@(NativeAsset->'%(RuntimeIdentifier)')" Condition="'@(NativeAsset)' != '' and '%(NativeAsset.RuntimeIdentifier)' != '' and $([System.String]::Copy('%(NativeAsset.RuntimeIdentifier)').StartsWith('win-'))" />
+            <_PlugInWindowsRid Include="%(NativeAsset.RuntimeIdentifier)" Condition="'@(NativeAsset)' != '' and '%(NativeAsset.RuntimeIdentifier)' != '' and $([System.String]::Copy('%(NativeAsset.RuntimeIdentifier)').StartsWith('win-'))" />
             <_PlugInWindowsRid Include="$(_PlugInHostRid)" Condition="'$(_PlugInHostRid)' != '' and $(_PlugInHostRid.StartsWith('win-'))" />
             <_PlugInWindowsRid Include="win-x64;win-arm64" Condition="'$(RhinoWindowsRuntimeIdentifiers)' == '' and '$(_WindowsRuntimeIdentifiers)' == ''" />
             <_PlugInTargetRid Include="@(_PlugInWindowsRid)" />

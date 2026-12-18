@@ -70,7 +70,7 @@ public sealed record Composition {
             return Optional(document).ToFin(Fault.Of(UIReason.Refused, Size)).Bind(owned => {
                 Fin<Unit> PaintPage()
                     => Optional(owned.BeginPage(Size.Width, Size.Height)).ToFin(Fault.Of(UIReason.Refused, Size))
-                        .Bind((SKCanvas page) => Composed(Format(s_document, scale), (cache, pane) => Placed(page, cache, pane)));
+                        .Bind(page => Composed(Format(s_document, scale), (cache, pane) => Placed(page, cache, pane)));
 
                 Fin<Unit> painted = Try.lift(PaintPage).Run();
                 return painted.BiMap(

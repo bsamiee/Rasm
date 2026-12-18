@@ -13,7 +13,7 @@ import msgspec
 
 from rasm.imaging.geometry.arithmetic import periodic, WaveProfile
 
-from ...data._rna.descriptors import Descriptor
+from ...data.rna.descriptors import Descriptor
 from ...nodes._desired import MenuItem, MenuItems
 from ...nodes._graphs import equal, Expr, math, menus, mixed, Scalar, switched, vector, where, xyz
 from ...nodes._interfaces import Interface, Socket

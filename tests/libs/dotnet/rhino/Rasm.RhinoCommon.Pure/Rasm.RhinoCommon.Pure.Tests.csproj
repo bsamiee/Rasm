@@ -25,6 +25,10 @@
         <PackageReference Include="UnitsNet" />
     </ItemGroup>
 
+    <ItemGroup Label="Model Context Protocol">
+        <PackageReference Include="ModelContextProtocol.Core" />
+    </ItemGroup>
+
     <ItemGroup Label="Testing">
         <PackageReference Include="CsCheck" />
         <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />

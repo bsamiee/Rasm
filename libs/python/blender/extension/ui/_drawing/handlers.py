@@ -12,12 +12,12 @@ import msgspec
 
 from rasm.records import accumulated, Outcome
 
-from ...data._lifecycle.events import Change, updated
-from ...data._lifecycle.identity import Identity
-from ...data._lifecycle.registration import Acquisitions, Handler, Handlers, scoped, Subscription, Tier
-from ...data._rna.conditions import AllOf, Setting
-from ...data._rna.descriptors import Descriptor
-from ...data._rna.paths import rna_definition, root_in, Struct
+from ...data.lifecycle.events import Change, updated
+from ...data.lifecycle.identity import Identity
+from ...data.lifecycle.registration import Acquisitions, DepsgraphHandler, Handlers, scoped, Subscription, Tier, UnitHandler
+from ...data.rna.conditions import AllOf, Setting
+from ...data.rna.descriptors import Descriptor
+from ...data.rna.paths import rna_definition, root_in, Struct
 from .._resources.theme import Metrics
 from .._screens.areas import AreaQuery
 from .canvas import Canvas, DrawType, PROGRAMS
@@ -76,7 +76,7 @@ class Drawing[S](msgspec.Struct, frozen=True, kw_only=True):
 
     def acquired(self, identity: Identity) -> tuple[Acquisitions, DrawCallback]:
         """Builds refresh sources and the callback reading state in each native draw context."""
-        reported = identity.reports.reported(self.part.read)
+        reported = identity.telemetry.reported(self.part.read)
 
         def refreshed() -> Outcome[None]:
             """Redraws matching areas."""
@@ -201,7 +201,7 @@ def refreshing(identity: Identity, refreshes: tuple[Refresh, ...], refreshed: Ca
     Yields:
         Ok(None) while every source holds, or acquisition faults.
     """
-    with identity.reports.deferred(lambda: refreshed().map(lambda _: NOTHING)) as later, ExitStack() as stack:
+    with identity.scheduler.deferred(lambda: refreshed().map(lambda _: NOTHING)) as later, ExitStack() as stack:
 
         def deferring(*_: object) -> Outcome[None]:
             """Schedules main-thread refresh from a handler."""
@@ -212,9 +212,9 @@ def refreshing(identity: Identity, refreshes: tuple[Refresh, ...], refreshed: Ca
             """Builds the scope of one source."""
             match refresh:
                 case HandlerRefresh(handlers=handlers, ids=()):
-                    return Handler(handlers=handlers, body=deferring).held(identity)
+                    return UnitHandler(handlers=handlers, body=deferring).held(identity)
                 case HandlerRefresh(handlers=handlers, ids=ids, changes=changes):
-                    return Handler(handlers=handlers, body=partial(updated, ids, deferring, changes=changes)).held(identity)
+                    return DepsgraphHandler(handlers=handlers, body=partial(updated, ids, deferring, changes=changes)).held(identity)
                 case Signal() as signal:
                     return signal.followed(refreshed)
                 case (owner, member):

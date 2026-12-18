@@ -91,7 +91,7 @@ public static partial class ErrorDiagnostics {
 
     public static Option<string> Stated<TState>(TState state, Exception? exception)
         => (exception, state) switch {
-            (null, IReadOnlyList<KeyValuePair<string, object?>> fields) => FindMessage(fields, 0),
+            (null, IReadOnlyList<KeyValuePair<string, object?>> fields) => Optional(fields.FirstOrDefault(static field => field is { Key: ErrorMessageTag, Value: string }).Value as string),
             _ => None,
         };
 
@@ -163,8 +163,8 @@ public static partial class ErrorDiagnostics {
 
     private static Exception? ThrownException(Error error)
         => error switch {
-            { IsExceptional: true, Exception: var exception } and not ManyErrors => exception.IfNoneUnsafe(static () => null),
-            { Inner.IsNone: true } and not ManyErrors => null,
+            not ManyErrors and { IsExceptional: true, Exception: var exception } => exception.AsEnumerable().FirstOrDefault(),
+            not ManyErrors and { Inner.IsNone: true } => null,
             _ => toSeq(Traverse(error, followInner: true, preserveExceptions: true).Where(static item => item is not ManyErrors))
                 .Choose(static item => item.Exception) switch {
                     [] => null,
@@ -179,11 +179,6 @@ public static partial class ErrorDiagnostics {
             _ when !followInner || (preserveExceptions && item.IsExceptional) => pending.Tail,
             _ => item.Inner.ToSeq() + pending.Tail,
         })));
-
-    private static Option<string> FindMessage(IReadOnlyList<KeyValuePair<string, object?>> fields, int index)
-        => index >= fields.Count ? None
-            : fields[index] is { Key: ErrorMessageTag, Value: string text } ? Some(text)
-            : FindMessage(fields, index + 1);
 
     // --- [RECORDS]
 

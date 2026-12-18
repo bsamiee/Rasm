@@ -44,10 +44,16 @@ public sealed record RenderMoment(Option<SequenceNumber> Number, Option<NodaTime
 
     public static Fin<Seq<RenderMoment>> Of(CameraTrack track, double frameRate = 24d)
         => Fault.Unless(frameRate is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, frameRate)
-            .Bind(_ => toSeq(Enumerable.Range(0, track.Count))
-                .Traverse(index => from camera in track.Frame(index)
-                                   from moment in Numbered(index, frameRate)
-                                   select moment with { Camera = Some(camera) }).As());
+            .Bind(_ => toSeq(Enumerable.Range(0, track.Count)).Traverse(index => Framed(track, index, frameRate)).As());
+
+    public static Fin<RenderMoment> At(CameraTrack track, int index, double frameRate)
+        => Fault.Unless(frameRate is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, frameRate)
+            .Bind(_ => Framed(track, index, frameRate));
+
+    private static Fin<RenderMoment> Framed(CameraTrack track, int index, double frameRate)
+        => from camera in track.Frame(index)
+           from moment in Numbered(index, frameRate)
+           select moment with { Camera = Some(camera) };
 
     private static Fin<RenderMoment> Numbered(int index, double frameRate)
         => from number in SequenceNumber.From(index)

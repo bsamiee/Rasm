@@ -24,20 +24,20 @@ from rasm.rendering.outputs import Field, Fields, NumberField, NumberKey, Output
 
 from ...commands.invocations import Suppressible
 from ...commands.operators import Answer, Call, called, Done, Empty, Operator, tallied, Unchanged
-from ...data._ids.store import Handle
-from ...data._lifecycle.events import located, runtime
-from ...data._lifecycle.identity import Identity, Key
-from ...data._lifecycle.registration import Acquisitions, Handler, Registrable, Subscription
-from ...data._lifecycle.reports import Refusal
-from ...data._rna.conditions import Condition, Setting
-from ...data._rna.descriptors import Descriptor, written
-from ...data._rna.paths import rna_definition, rooted
-from ...data._rna.properties import Changed
-from ...data._rna.snapshots import assigned, SNAPSHOT_DECODER
-from ...files._sessions import BlendFile
+from ...data.ids.ids import Handle
+from ...data.lifecycle.events import located, runtime
+from ...data.lifecycle.identity import Identity, Key
+from ...data.lifecycle.registration import Acquisitions, FileHandlerHook, Registrable, Subscription
+from ...data.rna.conditions import Condition, Setting
+from ...data.rna.descriptors import Descriptor, written
+from ...data.rna.paths import rna_definition, rooted
+from ...data.rna.properties import Changed
+from ...data.rna.snapshots import assigned, SNAPSHOT_DECODER
+from ...errors import HostReason
+from ...files.sessions import BlendFile
 from ...scene.cameras import render_views
-from ...settings._attachments import Attached, Attachment, Stored
-from ...settings._presets import Preset
+from ...settings.attachments import Attached, Attachment, Stored
+from ...settings.presets import Preset
 from ...ui._layout.rows import OperatorButton
 from ...ui._layout.sections import Section
 from ...ui._layout.values import Store
@@ -134,7 +134,7 @@ class OutputPath(msgspec.Struct, frozen=True, kw_only=True):
         def built(name: OutputName, stem: OutputName) -> Outcome[Self]:
             shared = name.keys & stem.keys
             words, counted = shared - frozenset(NumberKey), NumberKey.VERSION in shared
-            parsed = blend.to_result_with(lambda: Fault.of(Refusal.REQUIRED, Pathed.unsaved.message)).bind(lambda path: stem.parse(path.stem)) if words or counted else Ok(Fields())
+            parsed = blend.to_result_with(lambda: Fault.of(HostReason.REQUIRED, Pathed.unsaved.message)).bind(lambda path: stem.parse(path.stem)) if words or counted else Ok(Fields())
             host = (
                 {TextKey.SCENE: scene.name, TextKey.DATE: day.isoformat()}
                 | dict(option.of_optional(scene.camera).map(lambda camera: (TextKey.CAMERA, camera.name)).to_list())
@@ -209,7 +209,7 @@ class Pathed(msgspec.Struct, frozen=True, kw_only=True):
 
         def resolved(native: str, folder: str) -> Outcome[tuple[str, Path]]:
             base = Path(bpy.path.abspath(folder, start=blend.map(lambda file: str(file.parent)).to_optional()))
-            return Ok((native, base)) if base.is_absolute() else Error(Fault.of(Refusal.REQUIRED, f"saved file or absolute output folder, {folder} resolving against the working directory"))
+            return Ok((native, base)) if base.is_absolute() else Error(Fault.of(HostReason.REQUIRED, f"saved file or absolute output folder, {folder} resolving against the working directory"))
 
         def root(outputs: Outputs) -> Outcome[tuple[str, Path]]:
             def directory(project: bpy.types.BlenderProject) -> Option[str]:
@@ -217,8 +217,7 @@ class Pathed(msgspec.Struct, frozen=True, kw_only=True):
                     Some(project.root_path)
                     if outputs.variable == _PROJECT_ROOT
                     else next(
-                        (Some(item.value) for item in project.variables if item.name == outputs.variable and isinstance(item, bpy.types.ProjectVariableString) and item.subtype == "FILEPATH"),
-                        NOTHING,
+                        (Some(item.value) for item in project.variables if item.name == outputs.variable and isinstance(item, bpy.types.ProjectVariableString) and item.subtype == "FILEPATH"), NOTHING
                     )
                 )
 
@@ -281,7 +280,7 @@ def today() -> datetime.date:
 
 def _frame_file(render: bpy.types.RenderSettings, frame: int, view: Option[bpy.types.SceneRenderView] = NOTHING) -> Outcome[Path]:
     """Returns the native animation file path, with templates, frame, and camera-view suffix resolved."""
-    return catch(render.frame_path, exception=RuntimeError)(frame=frame, view=view.map(lambda held: held.name).default_value("")).map(Path).map_error(partial(Fault.of, Refusal.REFUSED, render))
+    return catch(render.frame_path, exception=RuntimeError)(frame=frame, view=view.map(lambda held: held.name).default_value("")).map(Path).map_error(partial(Fault.of, HostReason.REFUSED, render))
 
 
 def _path_bytes(text: str, reserve: int = 0) -> str:
@@ -543,7 +542,7 @@ class ScenePaths(msgspec.Struct, frozen=True, kw_only=True):
     @contextmanager
     def changed(identity: Identity) -> Generator[Changed]:
         """Defers update writes to main thread for attachment lifetime."""
-        with identity.reports.deferred(
+        with identity.scheduler.deferred(
             lambda handle: handle.resolve().bind(lambda scene: ScenePaths().bound(identity).bind(lambda pathed: pathed.recomposed(scene, today()))).map(lambda _: NOTHING)
         ) as write:
             yield lambda group, _context: write(Handle.of(group.id_data))
@@ -577,9 +576,9 @@ class ScenePaths(msgspec.Struct, frozen=True, kw_only=True):
             output_version,
             output_take,
             output_folder,
-            Handler(handlers=bpy.app.handlers.load_post, body=current),
-            Handler(handlers=bpy.app.handlers.save_pre, body=partial(located, refreshed)),
-            Handler(handlers=bpy.app.handlers.save_post, body=current),
+            FileHandlerHook(handlers=bpy.app.handlers.load_post, body=lambda _: current()),
+            FileHandlerHook(handlers=bpy.app.handlers.save_pre, body=partial(located, refreshed)),
+            FileHandlerHook(handlers=bpy.app.handlers.save_post, body=lambda _: current()),
             *(
                 Subscription(owner=owner, setting=owner.bl_rna.properties[key], body=current)
                 for owner, key in ((bpy.types.ViewLayer, "name"), (bpy.types.Scene, "view_layers"), (bpy.types.PreferencesFilePaths, "render_output_directory"))

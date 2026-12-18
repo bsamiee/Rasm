@@ -25,15 +25,15 @@ from rasm.records import accumulated, combined, content_hash, ContentHash, Fault
 from ...commands.invocations import Save
 from ...commands.keymaps import Chord, Keymap
 from ...commands.operators import Answer, Call, Done, Empty, Operator, Placement, tallied, Unchanged
-from ...data._ids.images import loaded, Tag
-from ...data._ids.store import Handle
-from ...data._lifecycle.events import updated
-from ...data._lifecycle.identity import Identity, Key
-from ...data._lifecycle.registration import Acquisitions, Handler
-from ...data._rna.conditions import Present, Setting
-from ...data._rna.descriptors import Descriptor, written
-from ...data._rna.paths import rooted
-from ...data._rna.snapshots import Snapshot
+from ...data.ids.ids import Handle
+from ...data.ids.images import loaded, Tag
+from ...data.lifecycle.events import updated
+from ...data.lifecycle.identity import Identity, Key
+from ...data.lifecycle.registration import Acquisitions, DepsgraphHandler, UnitHandler
+from ...data.rna.conditions import Present, Setting
+from ...data.rna.descriptors import Descriptor, written
+from ...data.rna.paths import rooted
+from ...data.rna.snapshots import Snapshot
 from ...nodes._desired import Graph
 from ...ui._drawing.handlers import Drawing, Overlay, Signal
 from ...ui._elements.menus import Append
@@ -468,8 +468,8 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 target=NODE_MT_context_menu, rows=(OperatorButton(target=mark_node_previews), OperatorButton(target=self.export), OperatorButton(target=self.refresh)), condition=Some(self.condition)
             ),
             overlay,
-            Handler(handlers=bpy.app.handlers.depsgraph_update_post, body=partial(updated, (bpy.types.ID,), dropped)),
-            Handler(handlers=bpy.app.handlers.frame_change_post, body=lambda: forgotten(lambda settings: settings.frames)),
+            DepsgraphHandler(handlers=bpy.app.handlers.depsgraph_update_post, body=partial(updated, (bpy.types.ID,), dropped)),
+            UnitHandler(handlers=bpy.app.handlers.frame_change_post, body=lambda: forgotten(lambda settings: settings.frames)),
         )
 
     def rerendered(self, identity: Identity, paths: Option[tuple[Path, ...]] = NOTHING) -> Outcome[None]:

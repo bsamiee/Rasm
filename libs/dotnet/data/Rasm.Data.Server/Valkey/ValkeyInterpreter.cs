@@ -407,13 +407,13 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
         Keyspace space = new Keyspace.Documents(collection);
         return commands switch {
             CommandScope.Transaction open => Held(open, space, key, DataReason.Contended)
-                .Bind(fields => IO.lift(OpenedDocument(collection, key, fields)))
+                .Bind(fields => IO.lift(OpenedDocument(key, fields)))
                 .Map(IO.pure),
             CommandScope.Direct or CommandScope.Batch => IO
                 .lift(env => space.ReadAsync(commands.Target, key, Keyspace.s_document, commands is CommandScope.Direct ? env.Token : default))
                 .MapFail(ValkeyConnection.Faulted)
                 .Map(sent => IO.liftAsync(env => sent.WaitAsync(env.Token))
-                    .Bind(fields => IO.lift(OpenedDocument(collection, key, fields)))
+                    .Bind(fields => IO.lift(OpenedDocument(key, fields)))
                     .MapFail(ValkeyConnection.Faulted)),
         };
     }
@@ -430,41 +430,31 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
 
     protected override Fin<IO<IO<bool>>> DeleteDocument(string collection, string key, Option<Precondition> when) => Written(new Keyspace.Documents(collection), key, None, when);
 
-    protected override Fin<IO<IO<Seq<Stored<Unit>>>>> ListDocuments(string collection, Page page) {
+    protected override Fin<IO<IO<Seq<Stored<Unit>>>>> ListDocuments(string collection, Page page)
+        => Documents<Unit>(collection, page, Keyspace.s_stamp, static (key, fields) => Opened<Unit>(key, fields, static _ => unit));
+
+    protected override Fin<IO<IO<Seq<Stored<EncodedBytes>>>>> ListDocumentValues(string collection, Page page)
+        => Documents(collection, page, Keyspace.s_document, OpenedDocument);
+
+    private IO<IO<Seq<Stored<T>>>> Documents<T>(string collection, Page page, RedisValue[] names, Func<string, RedisValue[], Fin<Option<Stored<T>>>> decode) {
         Keyspace space = new Keyspace.Documents(collection);
-        IO<(string Key, RedisValue[] Fields)> Read(string key, CommandScope.Transaction open) => Held(open, space, key, DataReason.Contended).Map(fields => (Key: key, Fields: fields));
+        return Paged(space, page,
+            candidates => Read(candidates).Bind(rows => IO.lift(rows.Traverse(row => decode(row.Key, row.Fields).Map(found => (row.Key, Found: found))).As()))
+                .Map(static rows => (Live: rows.Choose(static row => row.Found), Ghosts: rows.Filter(static row => row.Found.IsNone).Map(static row => (RedisValue)row.Key))),
+            decode,
+            static row => row.Key);
 
-        static IO<(string Key, RedisValue[] Fields)> Received((string Key, Task<RedisValue[]> Read) row) => IO.liftAsync(env => row.Read.WaitAsync(env.Token)).Map(fields => (row.Key, Fields: fields));
-
-        IO<(Seq<Stored<Unit>> Live, Seq<RedisValue> Ghosts)> Listed(Seq<string> candidates)
+        IO<Seq<(string Key, RedisValue[] Fields)>> Read(Seq<string> candidates)
             => commands is CommandScope.Transaction open
-                ? candidates.MapM(key => Read(key, open)).Bind(static rows => IO.lift(DocumentsOf(rows)))
+                ? candidates.MapM(key => Held(open, space, key, DataReason.Contended).Map(fields => (Key: key, Fields: fields)))
                 : from batch in IO.lift(() => connection.Database.CreateBatch())
-                  let queued = candidates.Map(key => (Key: key, Read: space.ReadAsync(batch, key, Keyspace.s_stamp, CancellationToken.None))).Strict()
+                  let queued = candidates.Map(key => (Key: key, Reply: space.ReadAsync(batch, key, names, CancellationToken.None))).Strict()
                   from sent in IO.lift(batch.Execute)
-                  from rows in queued.Traverse(Received).As()
-                  from listed in IO.lift(DocumentsOf(rows))
-                  select listed;
-
-        return Paged(
-                space,
-                page,
-                Listed,
-                static (key, fields) => Opened<Unit>(key, fields, static _ => unit),
-                static row => row.Key);
+                  from rows in queued.MapM(static row => IO.liftAsync(env => row.Reply.WaitAsync(env.Token)).Map(fields => (row.Key, Fields: fields)))
+                  select rows;
     }
 
-    private static Fin<(Seq<Stored<Unit>> Live, Seq<RedisValue> Ghosts)> DocumentsOf(Seq<(string Key, RedisValue[] Fields)> rows) {
-        static Fin<(string Key, Option<Stored<Unit>> Row)> Parsed((string Key, RedisValue[] Fields) row) => Opened<Unit>(row.Key, row.Fields, static _ => unit).Map(held => (row.Key, Row: held));
-
-        return rows.Traverse(Parsed)
-            .As()
-            .Map(static parsed => (
-                parsed.Choose(static entry => entry.Row),
-                parsed.Filter(static entry => entry.Row.IsNone).Map(static entry => (RedisValue)entry.Key)));
-    }
-
-    private static Fin<Option<Stored<EncodedBytes>>> OpenedDocument(string collection, string key, RedisValue[] fields)
+    private static Fin<Option<Stored<EncodedBytes>>> OpenedDocument(string key, RedisValue[] fields)
         => Opened<EncodedBytes>(
             key,
             fields,
@@ -472,7 +462,7 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
                 && !content.IsNull && ((ReadOnlyMemory<byte>)content).Length == count
                 && (string?)codec is { } name && CodecKind.TryGet(name, out CodecKind? kind)
                 ? new EncodedBytes(kind, content)
-                : Fault.Of(DataReason.Corrupt, (Collection: collection, Key: key)));
+                : Fault.Of(DataReason.Corrupt, key));
 
     private static Fin<Option<Stored<TValue>>> Opened<TValue>(string key, RedisValue[] fields, Func<long, Fin<TValue>> value)
         => fields switch {

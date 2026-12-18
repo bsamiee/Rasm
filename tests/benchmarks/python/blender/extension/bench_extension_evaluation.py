@@ -1,12 +1,11 @@
 """Depsgraph evaluation of `rasm.blender.data`: tagged objects evaluated, evaluated instances copied, the evaluated mesh scope, and raycasts onto a surface whose BVH a geometry edit dropped or kept."""
 
-from collections import deque
 from collections.abc import Callable
 from functools import partial
-from itertools import starmap
 
 import bpy
 from expression import Some
+from expression.collections import seq
 from mathutils import Matrix, Vector
 import pytest
 
@@ -33,7 +32,7 @@ def _tagged(objects: tuple[bpy.types.Object, ...], rest: tuple[Vector, ...], /) 
         obj.location = location + _STEP if obj.location == location else location
         obj.update_tag()
 
-    deque(starmap(tagged, zip(objects, rest, strict=True)), maxlen=0)
+    seq.iter(lambda placement: tagged(*placement))(zip(objects, rest, strict=True))
 
 
 def _translations(depsgraph: bpy.types.Depsgraph, /) -> tuple[tuple[str, tuple[float, ...]], ...]:

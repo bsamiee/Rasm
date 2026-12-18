@@ -500,7 +500,7 @@ def differing[K: RnaPath | Descriptor](root: Native, members: Mapping[K, Value])
     }
 
 
-def _publish_rna(owner: Struct, name: str, /) -> None:
+def _publish_rna(owner: bpy.types.bpy_struct[object], name: str, /) -> None:
     """Publishes an RNA message-bus notification for a runtime property write on `owner`."""
     resolved = owner.path_resolve(name, False)  # ruff: ignore[boolean-positional-value-in-call]
     key: bpy.types.Property | bpy.types.Struct | tuple[bpy.types.Struct, str] | None = (

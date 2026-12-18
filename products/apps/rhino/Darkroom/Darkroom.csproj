@@ -92,8 +92,4 @@
         <ProjectReference Include="../../../../libs/dotnet/runtime/Rasm.Telemetry/Rasm.Telemetry.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/ui/Rasm.UI/Rasm.UI.csproj" />
     </ItemGroup>
-
-    <ItemGroup Label="Messages">
-        <EmbeddedResource Include="messages/*.json" LogicalName="messages/%(Filename)%(Extension)" />
-    </ItemGroup>
 </Project>

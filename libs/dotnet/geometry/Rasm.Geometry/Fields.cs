@@ -1,5 +1,4 @@
 using System.Diagnostics.CodeAnalysis;
-using System.Runtime.InteropServices;
 
 namespace Rasm.Geometry;
 
@@ -45,12 +44,12 @@ public sealed record Bounds {
     }
 
     public Option<(double Enter, double Exit)> Slab(Vector3D<double> origin, Vector3D<double> direction, ParameterSpan range) {
-        static (double Low, double High) Axis(double o, double d, double lo, double hi)
-            => d is 0d
+        static (double Low, double High) Axis(double o, double d, double lo, double hi) {
+            (double t0, double t1) = ((lo - o) / d, (hi - o) / d);
+            return d is 0d
                 ? o >= lo && o <= hi ? (double.NegativeInfinity, double.PositiveInfinity) : (double.PositiveInfinity, double.NegativeInfinity)
-                : ((lo - o) / d, (hi - o) / d) switch {
-                    var (t0, t1) => (double.Min(t0, t1), double.Max(t0, t1)),
-                };
+                : (double.Min(t0, t1), double.Max(t0, t1));
+        }
 
         (double lx, double hx) = Axis(origin.X, direction.X, Min.X, Max.X);
         (double ly, double hy) = Axis(origin.Y, direction.Y, Min.Y, Max.Y);
@@ -177,7 +176,7 @@ public closed record ScalarField {
                     Some: box => box.Slab(origin, unitDir, range),
                     None: () => Some((range.Start, range.End)));
                 return window.Bind(span => {
-                    (_, Option<double> hit, _) = Range(0, maxSteps).FoldWhile(
+                    Option<double> hit = Range(0, maxSteps).FoldWhile(
                         (T: span.Enter, Hit: Option<double>.None, Done: false),
                         (state, _) => {
                             double d = Distance(origin + state.T * unitDir);
@@ -190,7 +189,7 @@ public closed record ScalarField {
                                 },
                             };
                         },
-                        static pair => !pair.State.Done);
+                        static pair => !pair.State.Done).Hit;
                     return hit.Map(distance => {
                         Vector3D<double> point = origin + distance * unitDir;
                         return (distance, point, Normal(point, gradientStep).IfNone(-unitDir));
@@ -205,19 +204,19 @@ public closed record ScalarField {
             guard<Error>(gradientStep is > 0d and < double.PositiveInfinity, () => new GeometryError.Range<double>(gradientStep)).ToFin())
             .Apply(static (_, _, _, _) => unit).As()
             .Bind(_ => {
-                (Vector3D<double> settled, _) = Range(0, maxSteps).FoldWhile(
+                Vector3D<double> settled = Range(0, maxSteps).FoldWhile(
                     (At: point, Done: false),
                     (state, _) => {
                         double d = Distance(state.At);
                         Vector3D<double> g = Gradient(state.At, gradientStep);
-                        double g2 = g.Dot(g);
+                        double g2 = g.Dot(in g);
                         return (!double.IsFinite(d) || double.Abs(d) <= tolerance, g2 is > 0d and < double.PositiveInfinity) switch {
                             (true, _) => (state.At, true),
                             (false, true) => (state.At - d / g2 * g, false),
                             (false, false) => (state.At, true),
                         };
                     },
-                    static pair => !pair.State.Done);
+                    static pair => !pair.State.Done).At;
                 return guard<Error>(settled.IsFinite, () => new GeometryError.Range<Vector3D<double>>(point)).ToFin().Map(_ => settled);
             });
 
@@ -268,15 +267,15 @@ public closed record ScalarField {
         public override double Distance(Vector3D<double> point) => Extent.SignedDistance(point);
 
         public override Vector3D<double> Gradient(Vector3D<double> point, double step = 1e-6d) {
-            static double AxisSign(double coord, double min, double max, double outside)
+            static double AxisSign(double coord, double max, double outside)
                 => outside > 0d ? coord > max ? outside : -outside : 0d;
 
             Vector3D<double> reach = Extent.Reach(point);
             Vector3D<double> outside = reach.Upper(default);
             Vector3D<double> exterior = new(
-                AxisSign(point.X, Extent.Min.X, Extent.Max.X, outside.X),
-                AxisSign(point.Y, Extent.Min.Y, Extent.Max.Y, outside.Y),
-                AxisSign(point.Z, Extent.Min.Z, Extent.Max.Z, outside.Z));
+                AxisSign(point.X, Extent.Max.X, outside.X),
+                AxisSign(point.Y, Extent.Max.Y, outside.Y),
+                AxisSign(point.Z, Extent.Max.Z, outside.Z));
             Vector3D<double> center = Extent.Center;
             return exterior.Norm switch {
                 > 0d and < double.PositiveInfinity and var length => exterior / length,
@@ -299,7 +298,7 @@ public closed record ScalarField {
         private Capsule(Vector3D<double> start, Vector3D<double> end, double radius) {
             (Start, End, Radius) = (start, end, radius);
             _segment = end - start;
-            _lengthSquared = _segment.Dot(_segment);
+            _lengthSquared = _segment.Dot(in _segment);
         }
 
         public Vector3D<double> Start { get; }
@@ -307,20 +306,17 @@ public closed record ScalarField {
         public double Radius { get; }
         internal override double Steepness => 1d;
 
-        public override double Distance(Vector3D<double> point) {
-            double projection = _lengthSquared is > 0d and < double.PositiveInfinity
-                ? double.Clamp((point - Start).Dot(_segment) / _lengthSquared, 0d, 1d)
-                : 0d;
-            return (point - (Start + projection * _segment)).Norm - Radius;
-        }
+        public override double Distance(Vector3D<double> point) => OffsetFromAxis(point).Norm - Radius;
 
         public override Vector3D<double> Gradient(Vector3D<double> point, double step = 1e-6d) {
-            double projection = _lengthSquared is > 0d and < double.PositiveInfinity
-                ? double.Clamp((point - Start).Dot(_segment) / _lengthSquared, 0d, 1d)
-                : 0d;
-            Vector3D<double> offset = point - (Start + projection * _segment);
+            Vector3D<double> offset = OffsetFromAxis(point);
             return offset.Norm is > 0d and < double.PositiveInfinity and var length ? offset / length : default;
         }
+
+        private Vector3D<double> OffsetFromAxis(Vector3D<double> point)
+            => _lengthSquared is > 0d and < double.PositiveInfinity
+                ? point - (Start + double.Clamp((point - Start).Dot(in _segment) / _lengthSquared, 0d, 1d) * _segment)
+                : point - Start;
 
         public override Option<Bounds> BoundsAt(double level)
             => Geometry.Bounds.Of(Start.Lower(End), Start.Upper(End)).Inflated(Radius + double.Max(level, 0d)).ToOption();
@@ -430,8 +426,8 @@ public closed record ScalarField {
                 .Apply((_, _, _, _) => new Torus(center, axis.Unit, major, minor)).As();
     }
 
-    public sealed record Measured(Func<Vector3D<double>, double> Sample, Option<Bounds> Extent, double MinimumSlope = 0d) : ScalarField {
-        public override double Distance(Vector3D<double> point) => Sample(point);
+    public sealed record Measured(Func<Vector3D<double>, double> Measure, Option<Bounds> Extent, double MinimumSlope = 0d) : ScalarField {
+        public override double Distance(Vector3D<double> point) => Measure(point);
         internal override double Steepness => MinimumSlope is > 0d and < double.PositiveInfinity ? MinimumSlope : 0d;
 
         public override Option<Bounds> BoundsAt(double level) => level <= 0d ? Extent : Extent.Bind(extent => Steepness > 0d ? extent.Inflated(level / Steepness).ToOption() : None);
@@ -507,7 +503,7 @@ public closed record ScalarField {
 
         public override double Distance(Vector3D<double> point) {
             double met = _scanned.Fold(Combination.Identity, (held, operand) => Combination.Meet(held, operand.Distance(point)));
-            return _tree.Match(Some: tree => tree.Nearest(point, met), None: () => met);
+            return _tree.Match(Some: tree => tree.Nearest(point, (met, None), identify: false).Distance, None: () => met);
         }
 
         public override Vector3D<double> Gradient(Vector3D<double> point, double step = 1e-6d) {
@@ -518,7 +514,7 @@ public closed record ScalarField {
                     : held.Field.IsNone ? (distance, Some(operand)) : held;
             });
             Option<ScalarField> chosen = _tree.Match(
-                Some: tree => tree.NearestField(point, best, winner).Field,
+                Some: tree => tree.Nearest(point, (best, winner), identify: true).Field,
                 None: () => winner);
             return chosen.Match(Some: field => field.Gradient(point, step), None: static () => default);
         }
@@ -622,148 +618,106 @@ public closed record ScalarField {
         public static Fin<Moved> Of(ScalarField field, AffineMap map, double tolerance)
             => map.Stretch(tolerance).ToFin(new GeometryError.Distortion(map, tolerance)).Map(stretch => new Moved(field, map, stretch));
     }
-}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+    // --- [FIELD TREE]
 
-file readonly record struct BvhNode(Vector3D<double> Min, Vector3D<double> Max, double Steepness, int Payload);
+    private sealed class FieldTree {
+        private readonly record struct BvhNode(Bounds Extent, double Steepness, int Right, ScalarField? Field);
 
-file closed record BuildTree(Bounds Extent, double Steepness, int NodeCount) {
-    public sealed record Leaf(ScalarField Field, Bounds Extent) : BuildTree(Extent, Field.Steepness, 1);
+        private closed record BuildTree(Bounds Extent, double Steepness, int NodeCount) {
+            public sealed record Leaf(ScalarField Field, Bounds Extent) : BuildTree(Extent, Field.Steepness, 1);
 
-    public sealed record Branch(BuildTree Left, BuildTree Right, Bounds Extent)
-        : BuildTree(Extent, double.Min(Left.Steepness, Right.Steepness), 1 + Left.NodeCount + Right.NodeCount);
-}
+            public sealed record Branch(BuildTree Left, BuildTree Right, Bounds Extent)
+                : BuildTree(Extent, double.Min(Left.Steepness, Right.Steepness), 1 + Left.NodeCount + Right.NodeCount);
+        }
 
-file sealed class FieldTree {
-    private static readonly ImmutableArray<Func<Vector3D<double>, double>> s_axes = [static at => at.X, static at => at.Y, static at => at.Z];
+        private static readonly ImmutableArray<Func<Vector3D<double>, double>> s_axes = [static at => at.X, static at => at.Y, static at => at.Z];
 
-    private readonly ImmutableArray<BvhNode> _nodes;
-    private readonly ImmutableArray<ScalarField> _leaves;
+        private readonly ImmutableArray<BvhNode> _nodes;
+        private FieldTree(ImmutableArray<BvhNode> nodes) => _nodes = nodes;
 
-    private FieldTree(ImmutableArray<BvhNode> nodes, ImmutableArray<ScalarField> leaves, double steepness)
-        => (_nodes, _leaves, Steepness) = (nodes, leaves, steepness);
+        internal double Steepness => _nodes[0].Steepness;
 
-    internal double Steepness { get; }
+        internal static FieldTree Build(Seq<(ScalarField Field, Bounds Extent)> items) {
+            ImmutableArray<(ScalarField Field, Bounds Extent, Vector3D<double> Center)> prepared =
+                [.. items.Map(static item => (item.Field, item.Extent, item.Extent.Center))];
+            return new([.. LanguageExt.List.unfold(Seq(Split(prepared)), pending => pending.Head.Map(tree => (tree, tree switch {
+                    BuildTree.Leaf => pending.Tail,
+                    BuildTree.Branch branch => branch.Left.Cons(branch.Right.Cons(pending.Tail)),
+                })))
+                .Select((tree, index) => tree switch {
+                    BuildTree.Leaf leaf => new BvhNode(leaf.Extent, leaf.Steepness, Right: 0, leaf.Field),
+                    BuildTree.Branch branch => new BvhNode(branch.Extent, branch.Steepness, index + branch.Left.NodeCount + 1, Field: null),
+                })]);
+        }
 
-    internal static FieldTree Build(Seq<(ScalarField Field, Bounds Extent)> items) {
-        ImmutableArray<(ScalarField Field, Bounds Extent, Vector3D<double> Center)> prepared =
-            [.. items.Map(static item => (item.Field, item.Extent, item.Extent.Center))];
-        BuildTree root = Split(prepared);
-        BvhNode[] nodes = new BvhNode[root.NodeCount];
-        ScalarField[] leaves = new ScalarField[prepared.Length];
-        _ = Write(root, nodes, leaves, 0, 0);
-        return new(ImmutableCollectionsMarshal.AsImmutableArray(nodes), ImmutableCollectionsMarshal.AsImmutableArray(leaves), root.Steepness);
-    }
+        internal (double Distance, Option<ScalarField> Field) Nearest(Vector3D<double> point, (double Distance, Option<ScalarField> Field) held, bool identify)
+            => Floor(_nodes[0], point, held.Distance) >= held.Distance ? held : Traverse(0, point, held, identify);
 
-    internal double Nearest(Vector3D<double> point, double held) {
-        ReadOnlySpan<BvhNode> nodes = _nodes.AsSpan();
-        return Floor(in nodes[0], point, held) >= held ? held : Traverse(nodes, _leaves.AsSpan(), 0, point, held);
-    }
+        private static double Floor(BvhNode node, Vector3D<double> point, double held) {
+            Vector3D<double> reach = node.Extent.Reach(point).Upper(default);
+            double peak = reach.Extent;
+            return peak switch {
+                0d => double.NegativeInfinity,
+                _ when node.Steepness * peak >= held => double.PositiveInfinity,
+                > 0d and < double.PositiveInfinity => node.Steepness * reach.Norm,
+                _ => double.PositiveInfinity,
+            };
+        }
 
-    internal (double Distance, Option<ScalarField> Field) NearestField(Vector3D<double> point, double held, Option<ScalarField> current) {
-        ReadOnlySpan<BvhNode> nodes = _nodes.AsSpan();
-        return Floor(in nodes[0], point, held) >= held ? (held, current) : TraverseField(nodes, _leaves.AsSpan(), 0, point, held, current);
-    }
+        private (double Distance, Option<ScalarField> Field) Traverse(int index, Vector3D<double> point, (double Distance, Option<ScalarField> Field) held, bool identify) {
+            BvhNode node = _nodes[index];
+            return node.Field switch {
+                { } field when !identify => (double.Min(held.Distance, field.Distance(point)), None),
+                { } field => field.Distance(point) is var measured && measured < held.Distance ? (measured, Some(field)) : held,
+                null => Children(index + 1, node.Right),
+            };
 
-    private static double Floor(in BvhNode node, Vector3D<double> point, double held) {
-        double dx = double.Max(0d, double.Max(node.Min.X - point.X, point.X - node.Max.X));
-        double dy = double.Max(0d, double.Max(node.Min.Y - point.Y, point.Y - node.Max.Y));
-        double dz = double.Max(0d, double.Max(node.Min.Z - point.Z, point.Z - node.Max.Z));
-        double peak = double.Max(dx, double.Max(dy, dz));
-        return peak switch {
-            0d => double.NegativeInfinity,
-            _ when node.Steepness * peak >= held => double.PositiveInfinity,
-            >= 1e-150d and <= 1e150d => node.Steepness * double.Sqrt(dx * dx + dy * dy + dz * dz),
-            > 0d and < double.PositiveInfinity => node.Steepness * (peak * (new Vector3D<double>(dx, dy, dz) / peak).Length()),
-            _ => double.PositiveInfinity,
-        };
-    }
-
-    private static double Traverse(ReadOnlySpan<BvhNode> nodes, ReadOnlySpan<ScalarField> leaves, int index, Vector3D<double> point, double held) {
-        BvhNode node = nodes[index];
-        switch (node.Payload) {
-            case >= 0 and var leaf:
-                return double.Min(held, leaves[leaf].Distance(point));
-            case var encoded:
-                int left = index + 1;
-                int right = ~encoded;
-                double leftFloor = Floor(in nodes[left], point, held);
-                double rightFloor = Floor(in nodes[right], point, held);
+            (double Distance, Option<ScalarField> Field) Children(int left, int right) {
+                double leftFloor = Floor(_nodes[left], point, held.Distance);
+                double rightFloor = Floor(_nodes[right], point, held.Distance);
                 (int near, double nearFloor, int far, double farFloor) = leftFloor <= rightFloor
                     ? (left, leftFloor, right, rightFloor)
                     : (right, rightFloor, left, leftFloor);
-                double afterNear = nearFloor >= held ? held : Traverse(nodes, leaves, near, point, held);
-                return farFloor >= afterNear ? afterNear : Traverse(nodes, leaves, far, point, afterNear);
+                (double Distance, Option<ScalarField> Field) closer = nearFloor >= held.Distance ? held : Traverse(near, point, held, identify);
+                return farFloor >= closer.Distance ? closer : Traverse(far, point, closer, identify);
+            }
         }
-    }
 
-    private static (double Distance, Option<ScalarField> Field) TraverseField(
-        ReadOnlySpan<BvhNode> nodes, ReadOnlySpan<ScalarField> leaves, int index, Vector3D<double> point, double held, Option<ScalarField> current) {
-        BvhNode node = nodes[index];
-        switch (node.Payload) {
-            case >= 0 and var leaf:
-                ScalarField field = leaves[leaf];
-                double distance = field.Distance(point);
-                return distance < held ? (distance, Some(field)) : (held, current);
-            case var encoded:
-                int left = index + 1;
-                int right = ~encoded;
-                double leftFloor = Floor(in nodes[left], point, held);
-                double rightFloor = Floor(in nodes[right], point, held);
-                (int near, double nearFloor, int far, double farFloor) = leftFloor <= rightFloor
-                    ? (left, leftFloor, right, rightFloor)
-                    : (right, rightFloor, left, leftFloor);
-                (double afterNear, Option<ScalarField> nearField) = nearFloor >= held ? (held, current) : TraverseField(nodes, leaves, near, point, held, current);
-                return farFloor >= afterNear ? (afterNear, nearField) : TraverseField(nodes, leaves, far, point, afterNear, nearField);
+        private static BuildTree Split(ImmutableArray<(ScalarField Field, Bounds Extent, Vector3D<double> Center)> parts)
+            => parts switch {
+                [var only] => new BuildTree.Leaf(only.Field, only.Extent),
+                _ => parts.Select(static part => part.Extent).Aggregate(static (held, next) => held.Union(next)) switch {
+                    var extent when parts.Length <= 8 || !double.IsFinite(extent.SurfaceArea) => MedianSplit(parts, extent),
+                    var extent => SahSplit(parts, extent),
+                },
+            };
+
+        private static BuildTree.Branch MedianSplit(ImmutableArray<(ScalarField Field, Bounds Extent, Vector3D<double> Center)> parts, Bounds extent) {
+            Vector3D<double> half = extent.HalfSize;
+            Func<Vector3D<double>, double> axis = s_axes.Select(along => (Along: along, Length: along(half))).MaxBy(static row => row.Length).Along;
+            ImmutableArray<(ScalarField Field, Bounds Extent, Vector3D<double> Center)> sorted = parts.Sort((left, right) => axis(left.Center).CompareTo(axis(right.Center)));
+            int middle = sorted.Length / 2;
+            return new BuildTree.Branch(Split(sorted[..middle]), Split(sorted[middle..]), extent);
         }
-    }
 
-    private static BuildTree Split(ImmutableArray<(ScalarField Field, Bounds Extent, Vector3D<double> Center)> parts)
-        => parts switch {
-            [var only] => new BuildTree.Leaf(only.Field, only.Extent),
-            _ => parts.Select(static part => part.Extent).Aggregate(static (held, next) => held.Union(next)) switch {
-                var extent when parts.Length <= 8 || !double.IsFinite(extent.SurfaceArea) => MedianSplit(parts, extent),
-                var extent => SahSplit(parts, extent),
-            },
-        };
-
-    private static BuildTree MedianSplit(ImmutableArray<(ScalarField Field, Bounds Extent, Vector3D<double> Center)> parts, Bounds extent) {
-        Vector3D<double> half = extent.HalfSize;
-        Func<Vector3D<double>, double> axis = s_axes.Select(along => (Along: along, Length: along(half))).MaxBy(static row => row.Length).Along;
-        ImmutableArray<(ScalarField Field, Bounds Extent, Vector3D<double> Center)> sorted = parts.Sort((left, right) => axis(left.Center).CompareTo(axis(right.Center)));
-        int middle = sorted.Length / 2;
-        return new BuildTree.Branch(Split(sorted[..middle]), Split(sorted[middle..]), extent);
-    }
-
-    private static BuildTree SahSplit(ImmutableArray<(ScalarField Field, Bounds Extent, Vector3D<double> Center)> parts, Bounds extent) {
-        (ImmutableArray<(ScalarField Field, Bounds Extent, Vector3D<double> Center)> Sorted, int Index, double Cost) best = s_axes
-            .Select(axis => {
-                ImmutableArray<(ScalarField Field, Bounds Extent, Vector3D<double> Center)> sorted = parts.Sort((left, right) => axis(left.Center).CompareTo(axis(right.Center)));
-                Seq<Bounds> leftBoxes = toSeq(sorted.Take(sorted.Length - 1)).Tail
-                    .Scan(sorted[0].Extent, static (box, item) => box.Union(item.Extent)).Strict();
-                Seq<Bounds> rightBoxes = toSeq(sorted.Skip(1).Reverse()).Tail
-                    .Scan(sorted[^1].Extent, static (box, item) => box.Union(item.Extent)).Rev().Strict();
-                (int Index, double Cost) cut = Enumerable.Range(1, sorted.Length - 1)
-                    .Select(index => (Index: index, Cost: index * leftBoxes[index - 1].SurfaceArea + (sorted.Length - index) * rightBoxes[index - 1].SurfaceArea))
-                    .MinBy(static row => row.Cost);
-                return (Sorted: sorted, cut.Index, cut.Cost);
-            })
-            .MinBy(static candidate => candidate.Cost);
-        int middle = best.Index is > 0 && best.Index < parts.Length ? best.Index : parts.Length / 2;
-        return new BuildTree.Branch(Split(best.Sorted[..middle]), Split(best.Sorted[middle..]), extent);
-    }
-
-    private static (int NextNode, int NextLeaf) Write(BuildTree tree, Span<BvhNode> nodes, Span<ScalarField> leaves, int nodeIndex, int leafIndex) {
-        switch (tree) {
-            case BuildTree.Leaf leaf:
-                leaves[leafIndex] = leaf.Field;
-                nodes[nodeIndex] = new(leaf.Extent.Min, leaf.Extent.Max, leaf.Steepness, leafIndex);
-                return (nodeIndex + 1, leafIndex + 1);
-            case BuildTree.Branch branch:
-                (int rightIndex, int midLeaf) = Write(branch.Left, nodes, leaves, nodeIndex + 1, leafIndex);
-                nodes[nodeIndex] = new(branch.Extent.Min, branch.Extent.Max, branch.Steepness, ~rightIndex);
-                return Write(branch.Right, nodes, leaves, rightIndex, midLeaf);
+        private static BuildTree.Branch SahSplit(ImmutableArray<(ScalarField Field, Bounds Extent, Vector3D<double> Center)> parts, Bounds extent) {
+            (ImmutableArray<(ScalarField Field, Bounds Extent, Vector3D<double> Center)> Sorted, int Index, double Cost) best = s_axes
+                .Select(axis => {
+                    ImmutableArray<(ScalarField Field, Bounds Extent, Vector3D<double> Center)> sorted = parts.Sort((left, right) => axis(left.Center).CompareTo(axis(right.Center)));
+                    Seq<Bounds> boxes = toSeq(sorted.Select(static item => item.Extent)).Strict();
+                    Seq<Bounds> leftBoxes = boxes.Tail.Scan(boxes[0], static (held, next) => held.Union(next)).Strict();
+                    Seq<Bounds> rightBoxes = boxes.Rev().Tail.Scan(boxes[^1], static (held, next) => held.Union(next)).Rev().Strict();
+                    (int Index, double Cost) cut = Enumerable.Range(1, boxes.Count - 1)
+                        .Select(index => {
+                            double portion = index / (double)boxes.Count;
+                            return (Index: index, Cost: portion * leftBoxes[index - 1].SurfaceArea + (1d - portion) * rightBoxes[index].SurfaceArea);
+                        })
+                        .MinBy(candidate => (candidate.Cost, int.Abs(candidate.Index - boxes.Count / 2)));
+                    return (Sorted: sorted, cut.Index, cut.Cost);
+                })
+                .MinBy(static candidate => candidate.Cost);
+            return new BuildTree.Branch(Split(best.Sorted[..best.Index]), Split(best.Sorted[best.Index..]), extent);
         }
     }
 }

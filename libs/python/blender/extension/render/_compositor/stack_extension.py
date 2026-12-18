@@ -26,17 +26,17 @@ from rasm.records import accumulated, combined, Fault, joined, Outcome, paired, 
 
 from ...commands.invocations import Open, Popup
 from ...commands.operators import Answer, BoundBody, Call, Command, Done, Empty, Invoke, Operator, Placement, PopupKind, PopupTarget, Unchanged
-from ...data._ids.store import Handle
-from ...data._lifecycle.identity import Identity, Key
-from ...data._lifecycle.registration import Acquisitions, Declaration, Handler, Resource, Subscription
-from ...data._lifecycle.reports import Refusal
-from ...data._rna.descriptors import Value, written
-from ...data._rna.paths import id_data, root_in, rooted, Struct
-from ...data._rna.properties import Callbacks, Changed, choices, EnumItem, IconedItem, rebound, titled
+from ...data.ids.ids import Handle
+from ...data.lifecycle.identity import Identity, Key
+from ...data.lifecycle.registration import Acquisitions, Declaration, Resource, Subscription, UnitHandler
+from ...data.rna.descriptors import Value, written
+from ...data.rna.paths import id_data, root_in, rooted, Struct
+from ...data.rna.properties import Callbacks, Changed, choices, EnumItem, IconedItem, rebound, titled
+from ...errors import HostReason
 from ...nodes._addressing import grouped_value, InterfaceKeys, owned
 from ...nodes._desired import item_key
-from ...settings._attachments import Attachment, Stored
-from ...settings._presets import Preset
+from ...settings.attachments import Attachment, Stored
+from ...settings.presets import Preset
 from ...ui._elements.menus import Dropdown, Menu, Submenus
 from ...ui._elements.panels import Panel, POPOVER
 from ...ui._layout.lists import ItemList
@@ -129,7 +129,7 @@ _LAYER_SOURCES: Final = (
 
 def _presets_drawn(stacking: LayerStackService, creating: Command, listings: tuple[tuple[_Listed, RowDraw], ...], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
     """Draws the preset listing of each held stack, layer, or effect, the New Stack button while no stack exists."""
-    stacking.identity.reports.faulted(
+    stacking.identity.telemetry.faulted(
         rooted(bpy.types.Scene, context).bind(stacking.head).map(lambda _: None).or_else_with(lambda _: operator_button(layout, stacking.identity, Placement(creating), {"text": creating.title}))
     )
     seq.iter(lambda draw: draw(layout, holder, context))(draw for listing, draw in listings if listing.current(context).is_ok())
@@ -167,7 +167,7 @@ class LayerStackExtension(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def refresh(self) -> Resource[Callable[[], None]]:
         """Deferred refresh of every stack of an extension, the one queue layer row edits, scene changes, and file loads call."""
-        return Resource[Callable[[], None]](made=lambda identity: identity.reports.deferred(lambda: self.bound(identity).bind(LayerStackService.refreshed)))
+        return Resource[Callable[[], None]](made=lambda identity: identity.scheduler.deferred(lambda: self.bound(identity).bind(LayerStackService.refreshed)))
 
     @cached_property
     def operating(self) -> Resource[Mapping[object, Command]]:
@@ -277,7 +277,7 @@ class LayerStackExtension(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def write(handle: Handle[bpy.types.Scene]) -> Outcome[Option[str]]:
             return handle.resolve().bind(lambda scene: joined(partial(applied, scene), self.looking.read(identity, scene), self.bound(identity)))
 
-        with identity.reports.deferred(write) as deferred:
+        with identity.scheduler.deferred(write) as deferred:
             yield lambda owner, _context: None if self._picking.get() else id_data(bpy.types.Scene, owner).map(lambda scene: deferred(Handle.of(scene))).to_optional()
 
     # --- [COMMANDS]
@@ -370,7 +370,7 @@ class LayerStackExtension(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 .try_head()
                 .bind(lambda part: option.of_optional(try_downcast(str, part.getattribute("Frame", OpenImageIO.TypeString))))
                 .to_result_with(partial(Fault.of, Reason.ABSENT, frame.path, member="Frame"))
-                .bind(lambda text: catch(int, exception=ValueError)(text).map_error(partial(Fault.of, Refusal.REFUSED, frame.path)))
+                .bind(lambda text: catch(int, exception=ValueError)(text).map_error(partial(Fault.of, HostReason.REFUSED, frame.path)))
             )
 
             def read_tree(tree: bpy.types.NodeTree, record: LayerStack, at: int, valued: Callable[[Key], Outcome[Value]]) -> Outcome[tuple[DocumentLayers, NDArray[numpy.float32]]]:
@@ -502,7 +502,7 @@ class LayerStackExtension(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def rows(stacking: LayerStackService) -> Acquisitions:
             handlers: tuple[Declaration, ...] = (
-                Handler(handlers=bpy.app.handlers.load_post, body=updated_scenes),
+                UnitHandler(handlers=bpy.app.handlers.load_post, body=updated_scenes),
                 *(Subscription(owner=owner, setting=prop, body=updated_scenes) for owner, prop in (*FRAMING.reads, *_WATCHED)),
             )
             return (OWNERSHIP, *operators.values(), *self.menus(operators), *self._preset_listings(stacking), self._layer_list(stacking), Panel(section=self.presets, at=POPOVER), *handlers)
@@ -548,7 +548,7 @@ class LayerStackExtension(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Layer list top first with visibility, solo, and matte columns and edit side buttons, dragged to reorder."""
 
         def pressing(edit: Edit, layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
-            stacking.identity.reports.faulted(stacking.selected(context).bind(lambda held: self._edited(layout, stacking.identity, edit, LayerAt(layer=held.active))))
+            stacking.identity.telemetry.faulted(stacking.selected(context).bind(lambda held: self._edited(layout, stacking.identity, edit, LayerAt(layer=held.active))))
 
         def spaced(layout: bpy.types.UILayout, _holder: Struct, _context: bpy.types.Context) -> None:
             layout.separator(type="SPACE")
@@ -589,11 +589,11 @@ class LayerStackExtension(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def edits_row(layout: bpy.types.UILayout, target: StackTarget) -> None:
             line = layout.row(align=True)
-            seq.iter(identity.reports.faulted)(self._edited(line, identity, edit, target) for edit in Edit)
+            seq.iter(identity.telemetry.faulted)(self._edited(line, identity, edit, target) for edit in Edit)
 
         def mask(layout: bpy.types.UILayout, target: LayerAt | EffectAt) -> None:
             masking = operators[stack_commands.add_mask]
-            identity.reports.faulted(operator_button(layout, identity, Placement(masking, msgspec.to_builtins(target)), {"text": masking.title, "icon": "MOD_MASK"}))
+            identity.telemetry.faulted(operator_button(layout, identity, Placement(masking, msgspec.to_builtins(target)), {"text": masking.title, "icon": "MOD_MASK"}))
 
         def detail(held: Selection, layer: StackLayer) -> None:
             nodes, sockets, places = owned(held.tree, identity), InterfaceKeys.of(held.tree, identity).sockets, layer.places
@@ -601,7 +601,7 @@ class LayerStackExtension(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             def widgets(layout: bpy.types.UILayout, prefix: Key, inner: tuple[Key, ...]) -> None:
                 keys = frozenset(key for key in (*nodes, *sockets) if key.startswith(f"{prefix}_") and not any(key.startswith(f"{nested}_") for nested in inner))
                 node_editors(layout, (node for key, node in nodes.items() if key in keys))
-                seq.iter(identity.reports.faulted)(interface_input(held.entry, identifier).map(lambda owner: layout.prop(owner, "value")) for key, identifier in sockets.items() if key in keys)
+                seq.iter(identity.telemetry.faulted)(interface_input(held.entry, identifier).map(lambda owner: layout.prop(owner, "value")) for key, identifier in sockets.items() if key in keys)
 
             def effected(call: tuple[EffectAt, Key, Entry]) -> None:
                 at, place, entry = call
@@ -623,7 +623,7 @@ class LayerStackExtension(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     layout.template_node_inputs(source)
                     outputs = layout.row(align=True)
                     select = operators[stack_commands.select_output]
-                    seq.iter(identity.reports.faulted)(
+                    seq.iter(identity.telemetry.faulted)(
                         operator_button(outputs, identity, Placement(select, {"layer": at.layer, "output": output.name}), {"text": output.name, "translate": False})
                         for output in source.outputs
                         if output.enabled
@@ -633,7 +633,7 @@ class LayerStackExtension(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             widgets(layout, layer.key, places)
             buttons = layout.row(align=True)
             mask(buttons, at)
-            identity.reports.faulted(self._edited(buttons, identity, Edit.RESET, at))
+            identity.telemetry.faulted(self._edited(buttons, identity, Edit.RESET, at))
             seq.iter(partial(edits_row, layout))(LayerMaskAt(layer=at.layer, mask=index) for index in range(layer.blend.masks))
             seq.iter(effected)((EffectAt(layer=at.layer, entry=index), place, entry) for index, (place, entry) in enumerate(zip(places, layer.effects)))
 

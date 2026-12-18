@@ -1,10 +1,10 @@
 """Darkroom effect tiles rendered at Blender's preview size over the preview surface, one effect per tile ranked across the optics, grade, formation, and finish phases."""
 
-from collections import deque
-from itertools import starmap, zip_longest
+from itertools import zip_longest
 from types import SimpleNamespace
 
 import bpy
+from expression.collections import seq
 import numpy
 from numpy.typing import NDArray
 import pytest
@@ -43,6 +43,6 @@ def test_preview_tiles(benchmark: BenchmarkFixture, darkroom: SimpleNamespace, c
     reference = batch()
     with no_datablock_leaks(label=f"preview-tiles-{tiles}"):
         rendered = benchmark(batch)
-        deque(starmap(verified, zip((effect.record.__name__ for effect in effects), rendered, reference, strict=True)), maxlen=0)
+        seq.iter(lambda tile: verified(*tile))(zip((effect.record.__name__ for effect in effects), rendered, reference, strict=True))
         assert len(set(map(digest_array, rendered))) >= 2
     benchmark.extra_info["digest"] = digest_array(numpy.stack(rendered))

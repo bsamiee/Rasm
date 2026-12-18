@@ -20,23 +20,25 @@ namespace Arches.Widgets;
 internal static class ArchGuides {
 
     public static Handle Incremented(WidgetState<ArchState> state, Handle handle) {
-        if (handle.Grip.Input is not PartInput.Hold hold || hold.Drag.Motions is not [.., { By: Bound<double> { Domain: Domain<double>.Measured measured } }])
-            return handle;
+        return handle.Grip.Input switch {
+            PartInput.Hold { Drag.Motions: [.., { By: Bound<double> { Domain: Domain<double>.Measured { Scale: var scale } } }] } hold => Ruled(hold, scale),
+            _ => handle,
+        };
 
-        ArchIncrements choice = state.Value.Increments;
-        bool length = measured.Scale.Notation is Notation.Spatial;
-        Seq<Graduation> divisions = measured.Scale.Notation switch {
-            Notation.Spatial => choice.Lengths(state.Units, state.Value.Span),
-            Notation.Angle => Graduation.Angular(state.Document),
-            _ => handle.Graduations.IsEmpty && measured.Scale.Step is > 0d and var step
-                ? [new Graduation(step, measured.Scale.Notation)] : handle.Graduations,
-        };
-        return handle with {
-            Graduations = divisions,
-            Grip = handle.Grip with {
-                Input = hold with { Drag = hold.Drag with { GridSnap = length, Ruling = Some((divisions, choice.Enabled)) } },
-            },
-        };
+        Handle Ruled(PartInput.Hold hold, Scale scale) {
+            ArchIncrements choice = state.Value.Increments;
+            bool length = scale.Notation is Notation.Spatial;
+            Seq<Graduation> divisions = scale.Notation switch {
+                Notation.Spatial => choice.Lengths(state.Units, state.Value.Span),
+                Notation.Angle => Graduation.Angular(state.Document),
+                _ => handle.Graduations.IsEmpty && scale.Step is > 0d and var step
+                    ? [new Graduation(step, scale.Notation)] : handle.Graduations,
+            };
+            return handle with {
+                Graduations = divisions,
+                Grip = handle.Grip with { Input = hold with { Drag = hold.Drag with { GridSnap = length, Ruling = Some((divisions, choice.Enabled)) } } },
+            };
+        }
     }
 
     // --- [VALUES]
@@ -110,9 +112,8 @@ internal static class ArchGuides {
         double radiusAtAnchor = shape.Profile.Arcs[index].Radius * span;
         Limit low = start with { At = At(start.At) };
         Limit high = double.IsFinite(end) ? end with { At = At(end.At) } : end;
-        if (low.At == high.At || low.At.AlmostEqualRelative(high.At, ArchProfile.Tolerance) || start.At > anchor || anchor > end.At
-            || radiusAtAnchor < double.Min(low.At, high.At) || radiusAtAnchor > double.Max(low.At, high.At))
-            return None;
+        bool offered = !low.At.AlmostEqualRelative(high.At, ArchProfile.Tolerance) && low.At != high.At && start.At <= anchor && anchor <= end.At
+            && radiusAtAnchor >= double.Min(low.At, high.At) && radiusAtAnchor <= double.Max(low.At, high.At);
 
         Scale radii = Scale.Length.Within(low.At < high.At ? low : high, low.At < high.At ? high : low) with {
             Landmarks = rises.Landmarks.Filter(mark => mark.At >= start && mark.At <= end)
@@ -128,10 +129,8 @@ internal static class ArchGuides {
                     : Fault.Of(ArchReason.RadiusMissed, radius);
         }
 
-        return Own(Length(new Property<ArchState, double>(new Key.Ordinal((uint)index).Under(Rise.Key), "Radius",
-            held => held.Arch.Shape.Profile.Arcs.At(index).Map(arc => arc.Radius * held.Span)) {
-            Write = Some(Risen),
-        }, _ => radii));
+        return offered ? Some(Own(Length(new Property<ArchState, double>(new Key.Ordinal((uint)index).Under(Rise.Key), "Radius",
+            held => held.Arch.Shape.Profile.Arcs.At(index).Map(arc => arc.Radius * held.Span)) { Write = Some(Risen) }, _ => radii))) : None;
     }
 
     public static Property<ArchState, ArchType> Type { get; } =
@@ -366,17 +365,19 @@ internal static class ArchGuides {
 
     public static (Plane Plane, Point3d End) SlopeGuide(Arch arch, RingSection section) => (new Plane(arch.At(-Strokes.Foot), arch.Span.Frame.XAxis, arch.Up), arch.At(section.Outer(2d)));
 
-    public static Seq<(Point3d Corner, Ray3d Ray, double Scale)> DepthGuides(Arch arch, RingSection section)
-        => Seq(
+    public static Seq<(Point3d Corner, Ray3d Ray, double Scale)> DepthGuides(Arch arch, RingSection section) {
+        Func<Point3d, Point3d> back = arch.AtDepth(1d);
+        return Seq(
             arch.At(new(section.Outer(0d).Real, -arch.Stilt / arch.Length)),
             arch.At(new(section.Outer(2d).Real, -arch.Stilt / arch.Length)),
             arch.At(section.Outer(1d)),
             arch.At(new(section.Inner(2d).Real, -arch.Stilt / arch.Length)),
             arch.At(new(section.Inner(0d).Real, -arch.Stilt / arch.Length)))
             .Map(corner => {
-                Vector3d through = arch.Deep(1d) * corner - corner;
+                Vector3d through = back(corner) - corner;
                 return (corner, new Ray3d(corner, through / through.Length), through.Length);
             }).Strict();
+    }
 
     public static (Plane Plane, Point3d Back) JambGuide(Arch arch, Point3d front, double side, double depth, double angle) {
         Vector3d away = side * arch.Span.Frame.XAxis;

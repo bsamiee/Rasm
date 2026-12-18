@@ -17,17 +17,17 @@ from rasm.records import Outcome
 
 from ...commands import operators
 from ...commands.keymaps import Keymap
-from ...data._lifecycle.identity import Identity
-from ...data._lifecycle.registration import Acquisitions, Tier
-from ...data._lifecycle.reports import redrawn
-from ...data._rna.paths import id_data, Struct
-from ...data._rna.properties import Callbacks, choices, IconedItem, offered
-from ...settings._attachments import Attachment
+from ...data.lifecycle.identity import Identity
+from ...data.lifecycle.registration import Acquisitions, Tier
+from ...data.rna.paths import id_data, Struct
+from ...data.rna.properties import Callbacks, choices, IconedItem, offered
+from ...settings.attachments import Attachment
 from .._drawing.canvas import Canvas, Offscreen, PROGRAMS
 from .._drawing.handlers import Part, Refresh, refreshing
 from .._resources.icons import IconValue
 from .._resources.previews import PREVIEWS
 from .._resources.theme import Metrics
+from .._screens.areas import redrawn
 from .members import LocatedMembers, Member
 from .rows import ConditionalRow, FUNCTIONS, gridded, Keywords, Property, RowDraw
 from .values import Listing, StoreCommand
@@ -140,7 +140,7 @@ class PresetGallery[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True
 
             seq.iter(applied_pick)(stem for stem, *_, number in self.presets(identity, None) if number == value)
 
-        with identity.reports.deferred(applied) as deferred:
+        with identity.scheduler.deferred(applied) as deferred:
             yield {"preset": Callbacks(items=lambda _owner, context: offered(self.presets(identity, context)), get=partial(self.pick, identity), set=picked)}
 
     def acquisitions(self, _identity: Identity, /) -> Acquisitions:
@@ -192,7 +192,7 @@ class Picture[S](ConditionalRow, frozen=True, kw_only=True):
                     .map(lambda native: Ok(native.map(lambda preview: preview.icon_id)))
                     .default_with(lambda: self.rendered(canvas).bind(partial(previews.written, self.slot, key)))
                 )
-                identity.reports.settled(pictured).bind(lambda icon: icon).map(lambda value: layout.template_icon(icon_value=value, scale=self.scale))
+                identity.telemetry.settled(pictured).bind(lambda icon: icon).map(lambda value: layout.template_icon(icon_value=value, scale=self.scale))
             case _:
                 return
 

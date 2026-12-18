@@ -21,12 +21,12 @@ from rasm.records import Fault, joined, Outcome, paired, Reason
 
 from ...commands.invocations import Pick
 from ...commands.operators import Answer, Call, called, Done, Empty, Operator
-from ...data._lifecycle.identity import Identity, Key
-from ...data._lifecycle.registration import Acquisitions
-from ...data._lifecycle.reports import Refusal
-from ...data._rna.conditions import Setting
-from ...data._rna.descriptors import Descriptor
-from ...data._rna.paths import rna_definition, root_in, rooted
+from ...data.lifecycle.identity import Identity, Key
+from ...data.lifecycle.registration import Acquisitions
+from ...data.rna.conditions import Setting
+from ...data.rna.descriptors import Descriptor
+from ...data.rna.paths import rna_definition, root_in, rooted
+from ...errors import HostReason
 from .._drawing.canvas import Canvas, configured, draw_batch, DrawType, Rect
 from .._drawing.handlers import Drawing, Overlay, Part, Refresh
 from .._elements.gizmos import Gizmo, GizmoGroup, TargetHandler
@@ -64,7 +64,7 @@ class RenderView(msgspec.Struct, frozen=True, kw_only=True):
         tabbed = category.map(lambda tab: EditorState.of(bpy.types.Region, {("active_panel_category",): tab}, Some("UI")).map(lambda state: (state,))).default_value(Ok(()))
 
         def queued(at: Located, sidebar: EditorState, tab: tuple[EditorState, ...]) -> Outcome[None]:
-            return call.identity.reports.queued(Arrangement(at=at, steps=(sidebar, *tab)))
+            return call.identity.scheduler.queued(Arrangement(at=at, steps=(sidebar, *tab)))
 
         return joined(queued, revealed(call.context), EditorState.of(bpy.types.SpaceImageEditor, {("show_region_ui",): True}), tabbed).map(lambda _: Done())
 
@@ -204,7 +204,7 @@ class FrameRegion(msgspec.Struct, frozen=True, kw_only=True):
             shifted = numpy.array_equal(numpy.asarray(target.to_2x2()), numpy.asarray(original.to_2x2()))
             return (
                 catch(original.inverted, exception=ValueError)()
-                .map_error(partial(Fault.of, Refusal.REFUSED, "mathutils.Matrix.inverted"))
+                .map_error(partial(Fault.of, HostReason.REFUSED, "mathutils.Matrix.inverted"))
                 .map(lambda inverse: numpy.asarray(target @ inverse))
                 .bind(lambda change: self.write(context, Quad.of(self.bounded((pixels @ change[:2, :2].T + change[:2, 3]) / (frame.width, frame.height), shifted=shifted))))
             )

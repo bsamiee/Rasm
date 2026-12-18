@@ -73,7 +73,7 @@ def instances(depsgraph: bpy.types.Depsgraph) -> tuple[Instance, ...]:
                 instancer=instancer,
                 persistent_id=tuple(item.persistent_id),
                 random_id=item.random_id,
-                orco=tuple(item.orco),
+                orco=item.orco[:],
                 uv=tuple(item.uv),
                 particle_system=option.of_optional(item.particle_system).map(lambda system: system.name),
             )

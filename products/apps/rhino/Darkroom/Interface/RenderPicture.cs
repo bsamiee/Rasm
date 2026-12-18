@@ -60,14 +60,12 @@ internal sealed class PictureCache : IDisposable {
     private readonly IScopedAsyncCache<ViewportStyleKey, TextureLease> _styles =
         new ConcurrentLruBuilder<ViewportStyleKey, TextureLease>().WithCapacity(64).AsScopedCache().WithAtomicGetOrAdd().AsAsyncCache().Build();
 
-    private readonly Atom<Option<(Option<Guid> Session, Guid Viewport, CameraView Camera)>> _styleCamera =
-        Atom(Option<(Option<Guid>, Guid, CameraView)>.None);
-
     private readonly Conduit<Unit, Unit> _changes = Conduit.make(Buffer<Unit>.Newest(1));
     private readonly Atom<(Seq<(Guid Entry, Option<long> Revision)> Entries, Option<NodaTime.Instant> Updated, HashMap<Guid, KeptCamera> Cameras)> _prints =
         Atom((Seq<(Guid, Option<long>)>(), Option<NodaTime.Instant>.None, HashMap<Guid, KeptCamera>()));
     private readonly Ref<Option<Owned<(ComparisonPage Page, CancellationToken Token)>>> _active =
         Ref(Option<Owned<(ComparisonPage, CancellationToken)>>.None);
+    private readonly Channel<Unit> _displaying = Channel.CreateBounded<Unit>(1);
     private int _disposed;
 
     static PictureCache()
@@ -84,16 +82,11 @@ internal sealed class PictureCache : IDisposable {
         => Used(key, () => render().Map(static texture => new Rendered(texture, None)),
             static picture => IO.lift(() => picture.Texture.Retain().ToFin(Errors.Cancelled)));
 
-    internal IO<CameraView> StyleCamera(ViewportComparison comparison, CameraView camera)
-        => _styleCamera.SwapIO(prior => prior.Filter(held => held.Session == comparison.Session && held.Viewport == comparison.ViewportId
-            && held.Camera.SameProjection(camera)) | Some((comparison.Session, Viewport: comparison.ViewportId, Camera: camera)))
-            .Map(held => held.Map(static value => value.Camera).IfNone(camera));
-
     internal IO<TextureLease> GetOrCapture(ViewportStyleKey key, Func<IO<TextureLease>> capture)
         => use(Lease(_styles, key, () => capture().Map(texture => {
             Trim(_styles, texture);
             return texture;
-        }), key.Comparison))
+        }).Uninterrupted.OnMainThread, key.Comparison))
             .Bind(static held => IO.lift(() => held.Value.Retain().ToFin(Errors.Cancelled))).Bracket();
 
     internal IO<T> Film<T>(PictureKey key, Func<IO<(TextureLease Texture, MeasuredValue.Reach Reach)>> render, Func<TextureLease, MeasuredValue.Reach, IO<T>> read)
@@ -105,20 +98,28 @@ internal sealed class PictureCache : IDisposable {
                 .Bind(frame => IO.lift(frame.ToFin(Fault.Of(DarkroomReason.Missing, kept))))))
             .Bind(held => read(held.Value)).Bracket();
 
-    private IO<Unit> Displaying(Option<ComparisonPage> page)
-        => IO.lift(() => _active.Value.Map(static held => held.Value.Page)).Bind(prior => prior == page ? unitIO
-            : (page.Match(
-                Some: next => Scopes.Replace(_active, Scopes.Acquired(
-                    IO.lift(() => CancellationTokenSource.CreateLinkedTokenSource(Lifetime.Token)),
-                    static source => IO.lift(source.Cancel).Ensuring(IO.lift(source.Dispose))).Map(source => (next, source.Token))).Map(unit),
-                None: () => Scopes.Clear(_active)) >> IO.lift(() => {
-                    toSeq(_pictures.Keys).Filter(key => key.Comparison.IsSome && key.Comparison != page).Strict().Iter(key => ignore(_pictures.TryRemove(key)));
-                    toSeq(_styles.Keys).Filter(key => key.Comparison.IsSome && key.Comparison != page).Strict().Iter(key => ignore(_styles.TryRemove(key)));
-                })).Scoped(Some(Lifetime)));
+    private IO<Unit> Displaying(RhinoDoc doc)
+        => IO.liftVAsync(scope => _displaying.Writer.WriteAsync(unit, scope.Token).ToUnit())
+            .Using(
+                _ => from shown in DarkroomState.ViewOf(doc).Read
+                     let view = shown.Head
+                     let page = view.Bind(static held => held.ViewportComparison.Bind(static mode => mode.Comparison)
+                         || held.Held<PictureTool.Strip>().Map(static strip => strip.Bands.Comparison))
+                     from prior in IO.lift(() => _active.Value.Map(static held => held.Value.Page))
+                     from changed in when(prior != page, (page.Match(
+                         Some: next => Scopes.Replace(_active, Scopes.Acquired(
+                             IO.lift(() => CancellationTokenSource.CreateLinkedTokenSource(Lifetime.Token)),
+                             static source => IO.lift(source.Cancel).Ensuring(IO.lift(source.Dispose))).Map(source => (next, source.Token))).Map(unit),
+                         None: () => Scopes.Clear(_active)) >> IO.lift(() => {
+                             toSeq(_pictures.Keys).Filter(key => key.Comparison.IsSome && key.Comparison != page).Strict().Iter(key => ignore(_pictures.TryRemove(key)));
+                             toSeq(_styles.Keys).Filter(key => key.Comparison.IsSome && key.Comparison != page).Strict().Iter(key => ignore(_styles.TryRemove(key)));
+                         })).Scoped(Some(Lifetime))).As()
+                     select unit,
+                _ => IO.lift(() => ignore(_displaying.Reader.TryRead(out _))))
+            .Scoped(Some(Lifetime));
 
     internal IO<DarkroomState> Standing(DarkroomState room)
-        => Displaying(room.View.ViewportComparison.Bind(static mode => mode.Comparison)
-            || room.View.Held<PictureTool.Strip>().Map(static strip => strip.Bands.Comparison)) >> ((!room.Walking && !room.MorningWall) || room.Run.Kept.IsEmpty
+        => Displaying(room.Document) >> ((!room.Walking && !room.MorningWall) || room.Run.Kept.IsEmpty
             ? IO.pure(room)
             : from prior in _prints.ValueIO
               let updated = room.Run.Work.Map(static work => work.UpdatedAt)
@@ -155,6 +156,7 @@ internal sealed class PictureCache : IDisposable {
         Lifetime.Source.Cancel();
         Lifetime.Dispose();
         ignore(Reading.Writer.TryComplete());
+        ignore(_displaying.Writer.TryComplete());
         _pictures.Clear();
         _kept.Clear();
         _styles.Clear();
@@ -183,22 +185,40 @@ internal sealed class PictureCache : IDisposable {
     private IO<Lifetime<T>> Lease<TKey, T>(IScopedAsyncCache<TKey, T> cache, TKey key, Func<IO<T>> create, Option<ComparisonPage> page = default) where TKey : notnull where T : class, IDisposable
         => IO.liftVAsync(async caller => {
             caller.Token.ThrowIfCancellationRequested();
-            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) is not 0, this);
+            var owner = page.Bind(requested => _active.Value.Filter(held => held.Value.Page == requested));
+            CancellationToken token = page.IsNone ? Lifetime.Token : owner.Map(static held => held.Value.Token).IfNone(static () => new CancellationToken(canceled: true));
+            Ready();
             Lifetime<T> held = await cache.ScopedGetOrAddAsync(key, async _ => {
-                ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) is not 0, this);
-                CancellationToken token = page.Match(
-                    Some: requested => _active.Value.Filter(held => held.Value.Page == requested).Map(static held => held.Value.Token)
-                        .IfNone(static () => new CancellationToken(canceled: true)),
-                    None: () => Lifetime.Token);
-                token.ThrowIfCancellationRequested();
+                Ready();
                 using EnvIO scope = EnvIO.New(token: token);
-                return new Scoped<T>(await create().RunAsync(scope).ConfigureAwait(false));
+                T loaded = await create().RunAsync(scope).ConfigureAwait(false);
+                try {
+                    Ready();
+                    return new Scoped<T>(loaded);
+                } catch {
+                    loaded.Dispose();
+                    throw;
+                }
             }).ConfigureAwait(false);
-            if (Volatile.Read(ref _disposed) is 0)
+            try {
+                caller.Token.ThrowIfCancellationRequested();
+                Ready();
                 return held;
-            held.Dispose();
-            ignore(cache.TryRemove(key));
-            throw new ObjectDisposedException(nameof(PictureCache));
+            } catch {
+                held.Dispose();
+                ReleaseObsolete();
+                throw;
+            }
+
+            void Ready() {
+                token.ThrowIfCancellationRequested();
+                ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) is not 0, this);
+                _ = guard<Error>(page.IsNone || _active.Value == owner, () => Errors.Cancelled).ToFin().ThrowIfFail();
+            }
+
+            void ReleaseObsolete()
+                => _ = (Volatile.Read(ref _disposed) is not 0 || page.Exists(requested => !_active.Value.Exists(next => next.Value.Page == requested)))
+                    && cache.TryRemove(key);
         });
 
     private sealed class Rendered(TextureLease texture, Option<MeasuredValue.Reach> reach) : IDisposable {
@@ -284,26 +304,22 @@ internal static class RenderPicture {
         => IO.lift(AvailableGrade(frame, stack)).Bind(grade => frame.Run(grade, extent,
             output: Some(ColorEncoding.Srgb))).Map(static ran => new CameraFrame(ran.Picture));
 
-    internal static IO<CameraFrame> Styled(DarkroomState room, CameraView camera, ViewportComparison comparison, ViewportStyleChoice choice, Size size) {
-        return from extent in IO.lift(
-                   from source in PixelExtent.Validated(camera.Pixels.Width, camera.Pixels.Height)
-                   from bound in PixelExtent.Validated(size.Width, size.Height)
-                   select source.Fitted(bound))
-               let cache = PictureCache.Of(room.Document)
-               from stable in cache.StyleCamera(comparison, camera)
-               let framed = stable with { Pixels = new Size(extent.Width, extent.Height) }
-               from scene in room.Picture.SceneStamp.Match(Some: IO.pure, None: () => DocumentEvents.Stamp(room.Document))
-               let key = new ViewportStyleKey(comparison.Comparison, comparison.ViewportId, framed, choice.Id, scene, comparison.Appearance(choice))
-               let capture = new ViewportCapture(comparison.Target, framed, choice.Id)
-               from texture in cache.GetOrCapture(key, () =>
-                   from encoder in PassEncoder.Default
-                   from pixels in choice.Style.Match(
-                       Some: style => capture.Read(room.Document, comparison.Owner, style, view => view.Upload(encoder.Textures)),
-                       None: () => capture.Read(room.Document, view => view.Upload(encoder.Textures)))
-                   from uploaded in IO.lift(pixels)
-                   select uploaded)
-               select new CameraFrame(texture) { ColorSpace = Some(s_srgb) };
-    }
+    internal static IO<CameraFrame> Styled(DarkroomState room, CameraView camera, ViewportComparison comparison, ViewportStyleChoice choice, Size size)
+        => from extent in IO.lift(
+               (PixelExtent.Validated(camera.Pixels.Width, camera.Pixels.Height), PixelExtent.Validated(size.Width, size.Height))
+                   .Apply(static (source, bound) => source.Fitted(bound)).As())
+           let framed = camera with { Pixels = new Size(extent.Width, extent.Height) }
+           from scene in room.Picture.SceneStamp.Match(Some: IO.pure, None: () => DocumentEvents.Stamp(room.Document))
+           let key = new ViewportStyleKey(comparison.Comparison, comparison.ViewportId, framed, choice.Id, scene, comparison.Appearance(choice))
+           let capture = new ViewportCapture(comparison.Target, framed, choice.Id)
+           from texture in PictureCache.Of(room.Document).GetOrCapture(key, () =>
+               from encoder in PassEncoder.Default
+               from pixels in choice.Style.Match(
+                   Some: style => capture.Read(room.Document, comparison.Owner, style, view => view.Upload(encoder.Textures)),
+                   None: () => capture.Read(room.Document, view => view.Upload(encoder.Textures)))
+               from uploaded in IO.lift(pixels)
+               select uploaded)
+           select new CameraFrame(texture) { ColorSpace = Some(s_srgb) };
 
     public static IO<(Rasm.UI.Media.ImageSource Image, MeasuredValue.Reach Reach)> Film(PictureCache cache,
         DarkroomState room, Effect effect, DifferenceGain gain, bool lightTheme, SKSizeI size)

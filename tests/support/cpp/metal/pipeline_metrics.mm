@@ -55,8 +55,10 @@ private:
                     return present(attributes, Compute_failure::pipeline, "Cannot read Metal archive file metadata", metadata_error);
                 })
                 .and_then([](NSDictionary<NSURLResourceKey, id>* _Nonnull attributes) -> std::expected<std::uint64_t, Compute_error> {
-                    const auto bytes = [attributes[NSURLFileSizeKey] unsignedLongLongValue];
-                    return [attributes[NSURLIsRegularFileKey] boolValue] == YES && bytes != 0U
+                    NSNumber* const size = attributes[NSURLFileSizeKey];
+                    NSNumber* const regular = attributes[NSURLIsRegularFileKey];
+                    const auto bytes = size.unsignedLongLongValue;
+                    return regular.boolValue == YES && bytes != 0U
                                ? std::expected<std::uint64_t, Compute_error>{bytes}
                                : failure(Compute_failure::pipeline, "Expected a nonempty regular Metal archive file");
                 });
@@ -132,7 +134,7 @@ private:
         std::optional<std::expected<std::uint64_t, Compute_error>> result;
     };
 
-    auto entry_for(const std::string& key) const -> std::shared_ptr<Entry> {
+    auto entry_for(const std::string& key) const [[clang::locks_excluded(mutex_)]] -> std::shared_ptr<Entry> {
         const std::scoped_lock lock{mutex_};
         const auto next = entries_.lower_bound(key);
         return next != entries_.end() && next->first == key ? next->second : entries_.emplace_hint(next, key, std::make_shared<Entry>())->second;

@@ -120,13 +120,12 @@ internal closed record StripSource {
     internal sealed record Strengths(Guid Effect, Key Setting) : StripSource;
 }
 
-internal sealed record TestBand(int Index, string Label, bool Current, Option<EffectChain> Chain, Func<DarkroomState, Fin<IO<Unit>>> Pick) {
-    internal Option<Guid> Look { get; init; }
-    internal Option<Error> Refused { get; init; }
+internal sealed record TestBand(Key Id, string Label, bool Current, Fin<Option<EffectChain>> Grade, Func<DarkroomState, Fin<IO<Unit>>> Pick) {
+    internal Option<EffectChain> Chain => Grade.ToOption().Flatten();
 }
 
 internal sealed record TestStrip(StripSource Source, int StepZoom = 0,
-    Option<(int Index, long Started)> Filling = default) {
+    Option<(Key Id, long Started)> Filling = default) {
     internal Guid Session { get; } = Guid.CreateVersion7();
     internal ComparisonPage Comparison => new(Session, Page);
     public int Page { get; init; }
@@ -153,10 +152,10 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0,
         QuantityFormat format = RhinoQuantities.Of(room.Document);
         return Source switch {
             StripSource.Looks => LookBands(room, format.Culture),
-            StripSource.Family family => new TestBand(0, DarkroomWords.Write(format.Culture, "Strip.AsItIs"), Current: true, Some(room.Stack), static _ => unitIO)
-                .Cons(EffectRows.Available(room.Stack).Filter(kind => kind.Family == family.Kind).Map((kind, index) =>
+            StripSource.Family family => new TestBand(new Key.Named(nameof(EffectChain)), DarkroomWords.Write(format.Culture, "Strip.AsItIs"), Current: true, Some(room.Stack), static _ => unitIO)
+                .Cons(EffectRows.Available(room.Stack).Filter(kind => kind.Family == family.Kind).Map(kind =>
                     EffectRows.Tried(room.Stack, kind).ToOption().Map(trial =>
-                        new TestBand(index + 1, kind.Name, Current: false, Some(trial.Stack), state => state.Apply(trial.Edit)))).Somes()),
+                        new TestBand(DarkroomInterface.KeyOf(kind.Id), kind.Name, Current: false, Some(trial.Stack), state => state.Apply(trial.Edit)))).Somes()),
             StripSource.Strengths strengths => room.Stack.Find(strengths.Effect)
                 .Map(effect => effect.Read(new Strengths(this, strengths.Setting, room.Stack, format))).IfNone([]),
         };
@@ -165,24 +164,21 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0,
     private Seq<TestBand> LookBands(DarkroomState room, CultureInfo culture) {
         bool edited = room.LookChanged;
         Seq<TestBand> baseline = [
-            new(0, DarkroomWords.Write(culture, "Strip.Model"), room.ShowingModel, None, static state => DarkroomState.Write(state.Document,
+            new(new Key.Named(nameof(DarkroomView.ModelReference)), DarkroomWords.Write(culture, "Strip.Model"), room.ShowingModel, Option<EffectChain>.None, static state => DarkroomState.Write(state.Document,
                 view => view with { ModelReference = Some(state.Picture.SourceId), Preview = None })),
-            .. Conversions.Present(edited, new TestBand(1, DarkroomWords.Write(culture, "Strip.Edits"), !room.ShowingModel,
+            .. Conversions.Present(edited, new TestBand(new Key.Named(nameof(DarkroomState.Stack)), DarkroomWords.Write(culture, "Strip.Edits"), !room.ShowingModel,
                 Some(room.Stack), static state => DarkroomState.Write(state.Document,
                     static view => view with { ModelReference = None, Preview = None }))).ToSeq(),
         ];
-        return baseline + ComparisonPage.Of(room.Looks.Stacks, Page).Map((look, index) => {
+        return baseline + ComparisonPage.Of(room.Looks.Stacks, Page).Map(look => {
             string label = look.DisplayName(culture);
             bool current = !edited && room.BaseLook.Exists(held => held.Id == look.Id);
             Fin<EffectChain> grade = current ? room.Stack : room.Picture.Frame.Match(
                 Some: frame => LookLibrary.ForFrame(look, room.Stack, frame),
                 None: () => room.Looks.Resolve(Some(look.Id), room.Stack));
-            return new TestBand(baseline.Count + index, label, current && !room.ShowingModel, grade.ToOption(),
+            return new TestBand(DarkroomInterface.KeyOf(look.Id), label, current && !room.ShowingModel, grade.Map(static stack => Some(stack)),
                 state => grade.Map(_ => when(!current, LookLibrary.Apply(state.Document, look, DarkroomWords.AppliedLook(label, culture))).As()
-                    >> DarkroomState.Write(state.Document, static view => view with { ModelReference = None, Preview = None }))) {
-                Look = Some(look.Id),
-                Refused = grade.Match(static _ => Option<Error>.None, static error => Some(error)),
-            };
+                    >> DarkroomState.Write(state.Document, static view => view with { ModelReference = None, Preview = None })));
         });
     }
 
@@ -227,7 +223,7 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0,
                 return from edit in Edited(Effect).ToOption()
                        from value in Project(edit.Effect)
                        from stack in Bands.Stack.Applied(edit).ToOption()
-                       select new TestBand(index, Property.Said(value, Bands.Format), Effect.On && index == nearest, Some(stack),
+                       select new TestBand(new Key.Ordinal((uint)index), Property.Said(value, Bands.Format), Effect.On && index == nearest, Some(stack),
                            state => state.Stack.Find(Effect.Id).ToFin(Fault.Of(DarkroomReason.Missing, Effect.Id)).Bind(Edited).Map(state.Apply));
             });
         }

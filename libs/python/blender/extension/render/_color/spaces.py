@@ -20,12 +20,12 @@ from rasm.imaging.color.processors import called, DisplayView, hdr, pq
 from rasm.records import accumulated, committed, Fault, files_copied, folder_made, joined, Name, Outcome, Reason
 
 from ...commands.operators import Call, Done, Empty, Operator
-from ...data._lifecycle.identity import Identity
-from ...data._lifecycle.registration import Acquisitions
-from ...data._rna.conditions import Condition, Setting
-from ...data._rna.descriptors import Descriptor, written
-from ...data._rna.paths import id_data, RnaPath, Struct
-from ...data._rna.snapshots import assigned
+from ...data.lifecycle.identity import Identity
+from ...data.lifecycle.registration import Acquisitions
+from ...data.rna.conditions import Condition, Setting
+from ...data.rna.descriptors import Descriptor, written
+from ...data.rna.paths import id_data, RnaPath, Struct
+from ...data.rna.snapshots import assigned
 from ...nodes._addressing import interface_sockets
 from ...nodes._desired import member_paths, Members
 from ...nodes._trees import active_output, feeds, socket_at

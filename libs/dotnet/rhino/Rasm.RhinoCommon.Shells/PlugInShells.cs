@@ -184,10 +184,11 @@ internal sealed record BodyEntry(
     string HostType,
     string ReturnType,
     string Call,
+    string Local,
     EquatableArray<string> Parameters,
     EquatableArray<Projection> Projections);
 
-internal sealed record RegistrationSet(string ElementType, string Property, EquatableArray<string> Calls);
+internal sealed record RegistrationSet(string Type, string Property, EquatableArray<string> Calls);
 
 internal sealed record HostIdentity(string Path, string Name, string Version, string Token, EquatableArray<string> Shared);
 
@@ -204,7 +205,6 @@ internal closed record HostExport(string ClassName, string Entry, string Delegat
         string Delegate,
         string HostType,
         string ReturnType,
-        string FieldType,
         string Shell,
         string Field,
         EquatableArray<Mirror> Mirrors,
@@ -217,7 +217,7 @@ internal closed record ShellOutput {
 
     internal sealed record Body(EquatableArray<BodyEntry> Entries, EquatableArray<RegistrationSet> Sets) : ShellOutput;
 
-    internal sealed record Host(HostIdentity Identity, EquatableArray<HostExport> Exports) : ShellOutput;
+    internal sealed record Host(HostIdentity Identity, string Context, EquatableArray<HostExport> Exports) : ShellOutput;
 }
 
 internal sealed record ShellPlan(ShellOutput Output, EquatableArray<ShellFinding> Findings) {

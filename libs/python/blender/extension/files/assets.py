@@ -111,7 +111,10 @@ class AssetMark(msgspec.Struct, frozen=True, kw_only=True):
         def applied(data: bpy.types.AssetMetaData) -> Outcome[T]:
             existing_tags = tuple((tag.name, tag) for tag in data.tags)
             seq.iter(data.tags.remove)(tag for name, tag in existing_tags if name not in self.tags)
-            seq.iter(lambda name: data.tags.new(name))(sorted(self.tags.difference(name for name, _ in existing_tags)))
+            def added(name: str) -> None:
+                data.tags.new(name)
+
+            seq.iter(added)(sorted(self.tags.difference(name for name, _ in existing_tags)))
             data[identity.manifest.id] = self.key
             return assigned(
                 data,
@@ -201,7 +204,10 @@ class _Publishing(msgspec.Struct, frozen=True, kw_only=True):
                 return Error(Fault.of(HostReason.LOCKED, self.target, "RENDER_PREVIEW job blocked in background mode"))
             return Ok(Some(self))
         with ExitStack() as clearing:
-            seq.iter(lambda block: clearing.callback(block.asset_clear))(self.fresh)
+            def clear_after_write(block: bpy.types.ID) -> None:
+                clearing.callback(block.asset_clear)
+
+            seq.iter(clear_after_write)(self.fresh)
             return (
                 folder_made(self.target.parent)
                 .bind(

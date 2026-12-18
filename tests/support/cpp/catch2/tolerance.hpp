@@ -38,7 +38,7 @@ private:
                 const auto shift = -std::ilogb(larger);
                 return std::fma(scale, std::scalbn(larger, shift), std::scalbn(offset, shift));
             };
-            return (slack == 0 && larger < 1 ? normalized_slack() : slack) >= 0;
+            return (std::fpclassify(slack) == FP_ZERO && larger < 1 ? normalized_slack() : slack) >= 0;
         }();
     }
 };

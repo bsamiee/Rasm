@@ -1,7 +1,11 @@
 <Project>
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Rhino Toolbars" Condition="'$(TargetExt)' == '.rhp'">
+    <PropertyGroup Label="Rhino Toolbars">
+        <_HasRhinoToolbars Condition="'$(TargetExt)' == '.rhp' or '$(RhinoOutputKind)' == 'PlugIn'">true</_HasRhinoToolbars>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Rhino Toolbars" Condition="'$(_HasRhinoToolbars)' == 'true'">
         <_RhinoToolbarFile>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', '$(TargetName).rui'))</_RhinoToolbarFile>
         <_RhinoToolbarReferences>$(_RhinoToolbarFile).references</_RhinoToolbarReferences>
         <_RhinoToolbarAbsent>$(_RhinoToolbarFile).absent</_RhinoToolbarAbsent>
@@ -11,7 +15,7 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Rhino Toolbars" Condition="'$(TargetExt)' == '.rhp' and '@(ProjectReference->WithMetadataValue('OutputItemType', 'RhinoToolbarWriter'))' == ''">
+    <ItemGroup Label="Rhino Toolbars" Condition="'$(_HasRhinoToolbars)' == 'true' and '@(ProjectReference->WithMetadataValue('OutputItemType', 'RhinoToolbarWriter'))' == ''">
         <RhinoToolbarWriter Include="$(MSBuildThisFileDirectory)../tools/$(MSBuildThisFileName).dll" />
     </ItemGroup>
 
@@ -31,28 +35,25 @@
         </PropertyGroup>
     </Target>
 
-    <Target Name="WriteRhinoToolbars" AfterTargets="CoreCompile" DependsOnTargets="ResolveRhinoToolbarBuild" Condition="'$(TargetExt)' == '.rhp' and '$(DesignTimeBuild)' != 'true'" Inputs="@(IntermediateAssembly);@(_RhinoToolbarSdkAssembly);@(ReferencePath);@(ReferenceCopyLocalPaths);@(RhinoToolbarWriter);@(RhinoToolbarWriter->'%(RootDir)%(Directory)%(Filename).runtimeconfig.json');$(MSBuildProjectFullPath);$(MSBuildThisFileFullPath)" Outputs="$(_RhinoToolbarOutput)">
+    <Target Name="WriteRhinoToolbars" AfterTargets="CoreCompile" DependsOnTargets="ResolveRhinoToolbarBuild" Condition="'$(_HasRhinoToolbars)' == 'true' and '$(DesignTimeBuild)' != 'true'" Inputs="@(IntermediateAssembly);@(_RhinoToolbarSdkAssembly);@(ReferencePath);@(ReferenceCopyLocalPaths);@(RhinoToolbarWriter);@(RhinoToolbarWriter->'%(RootDir)%(Directory)%(Filename).runtimeconfig.json');$(MSBuildProjectFullPath);$(MSBuildThisFileFullPath)" Outputs="$(_RhinoToolbarOutput)">
         <WriteLinesToFile File="$(_RhinoToolbarReferences)" Lines="@(_RhinoToolbarSdkAssembly->'%(FullPath)');@(ReferenceCopyLocalPaths->WithMetadataValue('Extension', '.dll')->'%(FullPath)');@(ReferencePath->'%(FullPath)');@(ReferenceCopyLocalPaths->WithMetadataValue('AssetType', 'native')->'%(FullPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
         <ItemGroup>
             <_RhinoToolbarRuntime Include="@(ReferenceCopyLocalPaths->WithMetadataValue('Filename', 'LanguageExt.Core')->WithMetadataValue('Extension', '.dll'))" /> <!-- The writer's entry runs on LanguageExt before its load context reads the plug-in references, so the plug-in's copy sits beside it -->
             <_RhinoToolbarRuntime Include="@(ReferencePath->WithMetadataValue('Filename', 'LanguageExt.Core'))" Condition="'@(_RhinoToolbarRuntime)' == ''" />
         </ItemGroup>
-        <Copy SourceFiles="@(RhinoToolbarWriter);@(RhinoToolbarWriter->'%(RootDir)%(Directory)%(Filename).runtimeconfig.json');@(_RhinoToolbarRuntime)" DestinationFolder="$(_RhinoToolbarTools)" SkipUnchangedFiles="true">
-            <Output TaskParameter="CopiedFiles" ItemName="FileWrites" />
-        </Copy>
+        <Copy SourceFiles="@(RhinoToolbarWriter);@(RhinoToolbarWriter->'%(RootDir)%(Directory)%(Filename).runtimeconfig.json');@(_RhinoToolbarRuntime)" DestinationFolder="$(_RhinoToolbarTools)" SkipUnchangedFiles="true" />
         <Exec Command="&quot;$(_RhinoToolbarHost)&quot; &quot;@(RhinoToolbarWriter->'$(_RhinoToolbarTools)%(Filename)%(Extension)')&quot; &quot;$(MSBuildProjectFullPath)&quot; &quot;@(IntermediateAssembly->'%(FullPath)')&quot; &quot;$(_RhinoToolbarFile)&quot; &quot;$(_RhinoToolbarReferences)&quot;" StandardOutputImportance="low" />
         <Touch Files="$(_RhinoToolbarAbsent)" AlwaysCreate="true" Condition="!Exists('$(_RhinoToolbarFile)')" />
         <Delete Files="$(_RhinoToolbarAbsent)" Condition="Exists('$(_RhinoToolbarFile)') and Exists('$(_RhinoToolbarAbsent)')" />
-        <ItemGroup>
-            <FileWrites Include="$(_RhinoToolbarReferences)" />
-            <FileWrites Include="$(_RhinoToolbarFile)" Condition="Exists('$(_RhinoToolbarFile)')" />
-            <FileWrites Include="$(_RhinoToolbarAbsent)" Condition="Exists('$(_RhinoToolbarAbsent)')" />
-        </ItemGroup>
     </Target>
 
-    <Target Name="CollectRhinoToolbar" AfterTargets="WriteRhinoToolbars" BeforeTargets="GetCopyToPublishDirectoryItems" Condition="'$(TargetExt)' == '.rhp' and Exists('$(_RhinoToolbarFile)')">
+    <Target Name="CollectRhinoToolbar" AfterTargets="WriteRhinoToolbars" BeforeTargets="GetCopyToPublishDirectoryItems" Condition="'$(_HasRhinoToolbars)' == 'true'">
         <ItemGroup>
-            <ContentWithTargetPath Include="$(_RhinoToolbarFile)" TargetPath="$(TargetName).rui" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+            <ContentWithTargetPath Include="$(_RhinoToolbarFile)" TargetPath="$(TargetName).rui" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('$(_RhinoToolbarFile)')" />
+            <FileWrites Include="$(_RhinoToolbarReferences)" Condition="Exists('$(_RhinoToolbarReferences)')" />
+            <FileWrites Include="$(_RhinoToolbarFile)" Condition="Exists('$(_RhinoToolbarFile)')" />
+            <FileWrites Include="$(_RhinoToolbarAbsent)" Condition="Exists('$(_RhinoToolbarAbsent)')" />
+            <FileWrites Include="$(_RhinoToolbarTools)*" />
         </ItemGroup>
     </Target>
 </Project>

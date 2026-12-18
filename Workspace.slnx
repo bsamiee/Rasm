@@ -57,8 +57,8 @@
         <Project Path="products/developer/rhino/Rasm.Rhino.Rui/Rasm.Rhino.Rui.csproj" />
     </Folder>
     <Folder Name="/products/developer/roslyn/taraz/">
-        <Project Path="products/developer/roslyn/taraz/Taraz.Rhino/Taraz.Rhino.csproj" />
         <Project Path="products/developer/roslyn/taraz/Taraz.CSharp/Taraz.CSharp.csproj" />
+        <Project Path="products/developer/roslyn/taraz/Taraz.Rhino/Taraz.Rhino.csproj" />
     </Folder>
     <Folder Name="/tests/" />
     <Folder Name="/tests/benchmarks/" />

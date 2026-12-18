@@ -16,20 +16,20 @@ import PyOpenColorIO
 
 from rasm.records import accumulated, Fault, joined, Outcome, Reason
 
-from ...data._ids.ownership import Ownership, Saved
-from ...data._ids.store import Handle
-from ...data._lifecycle.identity import Identity
-from ...data._lifecycle.reports import Refusal
-from ...data._rna.descriptors import Descriptor, written
-from ...data._rna.paths import struct_at
-from ...data._rna.properties import case_choices, enum_choices
+from ...data.ids.ids import Handle
+from ...data.ids.ownership import Ownership, Saved
+from ...data.lifecycle.identity import Identity
+from ...data.rna.descriptors import Descriptor, written
+from ...data.rna.paths import struct_at
+from ...data.rna.properties import case_choices, enum_choices
+from ...errors import HostReason
 from ...nodes import functions
 from ...nodes._desired import Graph, Members
 from ...nodes._graphs import Expr
 from ...nodes._trees import active_output, created, endpoints, group_tree, Holder, linked_sockets, socket_at, tree_of
 from ...nodes.changes import reconciled
 from ...scene._materials import Clay, shaded
-from ...settings._attachments import Attachment
+from ...settings.attachments import Attachment
 from ...ui._elements.panels import Preference
 from .._color.spaces import viewed
 from .._outputs.results import intermediate
@@ -248,7 +248,7 @@ def _node(tree: bpy.types.NodeTree, name: str) -> Outcome[bpy.types.Node]:
 
 def _copied[T: bpy.types.ID](identity: Identity, block: T, copies: ExitStack) -> Outcome[T]:
     """Copies a block under the preview route ownership for the copies' scope."""
-    refused = partial(Fault.of, Refusal.REFUSED, block)
+    refused = partial(Fault.of, HostReason.REFUSED, block)
 
     def built() -> Outcome[T]:
         return catch(block.copy, exception=RuntimeError)().map_error(refused).bind(lambda copied: option.of_optional(copied).to_result_with(refused))
