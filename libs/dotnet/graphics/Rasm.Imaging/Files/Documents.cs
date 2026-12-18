@@ -38,7 +38,6 @@ public closed record DocumentLayer {
 internal static class Documents {
     private const int MaximumRecords = 8000;
     private const short MaskChannel = -2;
-    private static TiffTag ImageSourceData => SourceField.Tag;
     private static readonly uint s_signature = BinaryPrimitives.ReadUInt32BigEndian("8BIM"u8);
     private static readonly Encoding s_macRoman = CodePagesEncodingProvider.Instance.GetEncoding(10000) ?? throw new UnreachableException("Mac Roman missing from CodePagesEncodingProvider");
     internal static FrozenDictionary<OutputDepth, (uint Layers, uint Transparency)> Keys { get; } = new Dictionary<OutputDepth, (uint Layers, uint Transparency)> {
@@ -75,7 +74,7 @@ internal static class Documents {
             static (stream, name) => (
                 from tiff in TiffFiles.Opened(stream, name, "r")
                 from headers in Headers(tiff)
-                from directory in IO.lift(headers.ToFin(Fault.Of(ImagingReason.Missing, ImageSourceData)))
+                from directory in IO.lift(headers.ToFin(Fault.Of(ImagingReason.Missing, SourceField.Tag)))
                 from pixels in TiffFiles.Pixels(tiff, name)
                 from merged in IO.lift(pixels.ToFin(Fault.Of(ImagingReason.Unsupported, TiffTag.ICCPROFILE)))
                 from layers in IO.lift(Fin<Seq<DocumentLayer>> (environment) => directory.Layers.FoldM(Seq(Seq<DocumentLayer>()), (groups, layer) =>
@@ -85,7 +84,7 @@ internal static class Documents {
             static (_, name) => IO.fail<ImageFile.Document>(Fault.Of(ImagingReason.Unsupported, name)));
 
     private static IO<Option<(OutputDepth Depth, Seq<LayerHeader> Layers, LayerData Data)>> Headers(Tiff tiff)
-        => IO.lift(() => tiff.GetField(ImageSourceData) is [_, var bytes]
+        => IO.lift(() => tiff.GetField(SourceField.Tag) is [_, var bytes]
             ? LayerData.Directory(bytes.GetBytes())
             : Option<(OutputDepth Depth, Seq<LayerHeader> Layers, LayerData Data)>.None);
 
@@ -93,7 +92,7 @@ internal static class Documents {
         private ReadOnlyMemory<byte> _remaining = source;
 
         public static Fin<Option<(OutputDepth Depth, Seq<LayerHeader> Layers, LayerData Data)>> Directory(ReadOnlyMemory<byte> bytes)
-            => from _ in Fault.Unless(bytes.Span.StartsWith(DataBlock), ImagingReason.Malformed, ImageSourceData)
+            => from _ in Fault.Unless(bytes.Span.StartsWith(DataBlock), ImagingReason.Malformed, SourceField.Tag)
                let source = bytes[DataBlock.Length..]
                from blocks in new LayerData(source, source.Span.StartsWith("MIB8"u8)).Blocks(4)
                from directory in blocks.Choose(static block => toSeq(Keys).Find(pair => pair.Value.Layers == block.Key)
@@ -235,7 +234,7 @@ internal static class Documents {
                 .FirstOrDefault(static result => result.IsFail, unit)
                 .Bind(_ => compression is 1
                     ? Fault.Unless(_remaining.IsEmpty, ImagingReason.Malformed, _remaining.Length)
-                    : Try.lift(() => data.ReadByte()).Run().MapFail(static error => Fault.Of(ImagingReason.Malformed, ImageSourceData, inner: error))
+                    : Try.lift(() => data.ReadByte()).Run().MapFail(static error => Fault.Of(ImagingReason.Malformed, SourceField.Tag, inner: error))
                         .Bind(next => Fault.Unless(next is -1, ImagingReason.Malformed, next)));
 
             void Integers<T>(float maximum) where T : unmanaged, IBinaryInteger<T> {
@@ -249,7 +248,7 @@ internal static class Documents {
             => Try.lift(() => {
                 data.ReadExactly(destination.Span);
                 return unit;
-            }).Run().MapFail(static error => Fault.Of(ImagingReason.Malformed, ImageSourceData, inner: error));
+            }).Run().MapFail(static error => Fault.Of(ImagingReason.Malformed, SourceField.Tag, inner: error));
 
         private static void Accumulate<T>(Span<byte> bytes) where T : unmanaged, IBinaryInteger<T> {
             Span<T> row = MemoryMarshal.Cast<byte, T>(bytes);
@@ -333,7 +332,7 @@ internal static class Documents {
     public static IO<Unit> Written(ImageFile.Document file, FileMetadata metadata, Stream stream)
         => from block in IO.lift(Fin<byte[]> (environment) => SourceData(file, environment.Token))
            from fields in IO.lift(TiffFiles.RgbFields(file.Merged.Content.Encoding, metadata))
-           from written in TiffFiles.Strips(stream, file.Merged, file.Depth, 4, Compression.ADOBE_DEFLATE, metadata, fields.Add((ImageSourceData, [block.Length, block])))
+           from written in TiffFiles.Strips(stream, file.Merged, file.Depth, 4, Compression.ADOBE_DEFLATE, metadata, fields.Add((SourceField.Tag, [block.Length, block])))
            select written;
 
     private static int Counted(Seq<DocumentLayer> layers) => layers.Sum(static layer => layer switch { DocumentLayer.Raster => 1, DocumentLayer.Folder folder => 2 + Counted(folder.Children) });

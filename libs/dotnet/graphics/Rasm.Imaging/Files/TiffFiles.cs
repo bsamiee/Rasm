@@ -70,9 +70,8 @@ internal static class TiffFiles {
         new(TiffTag.EXIF_FOCALLENGTH, 1, 1, TiffType.RATIONAL, FieldBit.Custom, okToChange: true, passCount: false, nameof(ExifTag.FocalLength)),
         Documents.SourceField,
     ];
-    private static readonly Tiff.TiffExtendProc? s_previous;
-
-    static TiffFiles() => s_previous = Tiff.SetTagExtender(Extend);
+    private static readonly Tiff.TiffExtendProc? s_previous = Tiff.SetTagExtender(Extend);
+    private static readonly TiffStream s_stream = new BorrowedTiffStream();
 
     public static IO<Unit> Written(ImageFile.Tiff file, FileMetadata metadata, Stream stream)
         => IO.lift(RgbFields(file.Frame.Content.Encoding, metadata))
@@ -104,7 +103,7 @@ internal static class TiffFiles {
     // --- [DIRECTORIES]
 
     internal static IO<Tiff> Opened(Stream stream, string name, string mode)
-        => use(IO.lift(() => Optional(Tiff.ClientOpen(name, mode, stream, new BorrowedTiffStream())).ToFin(Fault.Of(ImagingReason.Refused, name))));
+        => use(IO.lift(() => Optional(Tiff.ClientOpen(name, mode, stream, s_stream)).ToFin(Fault.Of(ImagingReason.Refused, name))));
 
     private static void Extend(Tiff tiff) {
         s_previous?.Invoke(tiff);
