@@ -83,11 +83,15 @@ public sealed class DocumentUnitsTests {
     [Fact]
     public void PrecisionChoosesTheCoarsestDisplayIncrementWithinTheRequestedResolution()
         => Gen.OneOf(DistanceDisplayMode.Fractional, DistanceDisplayMode.Decimal, DistanceDisplayMode.FeetInches)
-            .Select(Gen.OneOf(LengthUnit.Millimeters, LengthUnit.Feet, LengthUnit.Meters), Gen.Int[1, 8], Gen.Int[0, 99])
+            .Select(Gen.OneOf((Length: LengthUnit.Millimeters, Meters: 0.001m), (Length: LengthUnit.Feet, Meters: 0.3048m), (Length: LengthUnit.Meters, Meters: 1m)),
+                Gen.Int[0, 8], Gen.Int[1, 99])
             .Sample(static (display, unit, digits, remainder) => {
                 decimal increment = display is DistanceDisplayMode.Decimal ? 1m / (decimal)Math.Pow(10, digits) : 1m / (1 << digits);
-                LengthUnit baseUnit = display is DistanceDisplayMode.FeetInches ? LengthUnit.Inches : unit;
-                UnitsNet.Length requested = Quantities.From(increment * (1m + remainder / 100m), baseUnit);
-                Assert.Equal(digits, Resolution.Validated(requested).ThrowIfFail().Precision(display, unit));
+                decimal meters = increment * (display is DistanceDisplayMode.FeetInches ? 0.0254m : unit.Meters);
+                DocumentUnits settings = DocumentUnits.Validated(unit.Length, ModelGrid.Model, display, digits).ThrowIfFail();
+                UnitsNet.Length requested = UnitsNet.Length.FromMeters(meters * (1m + remainder / 100m));
+
+                Assert.Equal(1d, settings.Resolution.Length.Meters.ToDouble() / (double)meters, precision: 12);
+                Assert.Equal(digits, Resolution.Validated(requested).ThrowIfFail().Precision(display, unit.Length));
             });
 }
