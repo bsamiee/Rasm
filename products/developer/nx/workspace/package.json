@@ -1,7 +1,7 @@
 {
     "name": "@rasm/nx-workspace",
     "version": "0.1.0",
-    "description": "Nx plugin inferring the workspace root project with artifact cleanup, conformance checks, and GitHub Actions and flake upgrades",
+    "description": "Nx plugin inferring the workspace root project with artifact cleanup and upgrades for GitHub Actions and flake inputs",
     "files": [
         "dist/plugin.js",
         "dist/plugin.d.ts"

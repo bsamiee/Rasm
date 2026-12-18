@@ -97,7 +97,7 @@ Rust's Dylint `NESTED_LOGIC` counts branches, loops, conditional expressions, an
 Checks that need types, symbols, or resolved names use a rule API. Syntax patterns cannot resolve aliased imports, re-exports, or shadowed names.
 - Languages with a rule API (TypeScript, CSS, C#, Rust, Python, Java) take new rules there, and `ast-grep` keeps what that API misses
 - Rules state one construct with a `message` naming the replacement and no `note`, which SARIF and short reports drop (`no-note`)
-- Shared matchers sit in `utilDirs` per language, and `nx run rasm:test--ast-grep` runs each rule's cases under `testConfigs`
+- Shared matchers sit in `utilDirs` per language, and `ast-grep test` runs each rule's cases under `testConfigs`
 - `sgconfig.yml` languages pick each rule's files from every file `hk` passes, and SARIF output brings rule ids to diagnostics
 - `hk fix` writes rule fixes through `ast-grep scan --update-all`, so each `fix` holds in every file its rule reads, embedded Bash included
 - `outlineRules` catalogs serve `ast-grep outline` reads apart from checks, extending built-in `cpp`, `java`, and `yaml` and each custom language
@@ -119,7 +119,7 @@ New rules go to the first owner of their language able to express them, and each
 |  [08]   | Java       | `javac` step of `hk`       | `pmd.xml`                       | PMD `XPathRule`                   | `google-java-format` |
 |  [09]   | Shell      | None                       | `shellcheck`                    | `ast-grep`                        | `shfmt`              |
 |  [10]   | PowerShell | None                       | `PSScriptAnalyzerSettings.psd1` | None                              | `Invoke-Formatter`   |
-|  [11]   | Metal      | `metal.cfg`                  | Metal static analyzer           | `ast-grep`                        | `.clang-format`      |
+|  [11]   | Metal      | `metal.cfg`                | Metal static analyzer           | `ast-grep`                        | `.clang-format`      |
 
 Settings with an owner outside their linter:
 - `.editorconfig` states charset, line ending, and indentation, and `editorconfig-checker` reports breaks in files no formatter owns
@@ -194,25 +194,25 @@ Owners in order: compiler warnings of `.config/cmake/package.cmake`, clang-tidy 
 
 Checkers reading every language own facts no one file shows:
 - `jscpd` matches token runs across source, tests, and CSS, and outside tests compares structure with local names and literals normalized
-- `nx conformance:check` owns dependency direction, targets, test layout, and tsconfig and export maps over the project graph
+- `nx conformance:check` reports dependency, target, and package export defects from the project graph
 - Ruff, rustc, and Clippy keep the invisible code points they report in their own language (zero width space, bidirectional controls)
 
 ### [04.9]-[DATA_AND_TEXT]
 
 Remaining file kinds hold one checker each:
 
-| [INDEX] | [KIND]          | [CHECKER]                               | [SETTINGS]                                   |
-| :-----: | :-------------- | :-------------------------------------- | :------------------------------------------- |
-|  [01]   | YAML            | `ryl`, `oxfmt`                          | `.config/ryl.toml` `[files]` names its files |
-|  [02]   | TOML            | `tombi` with `--error-on-warnings`      | `[tool.tombi]`                               |
-|  [03]   | JSON            | `oxfmt`, `ast-grep` duplicate keys      | `.oxfmtrc.json`                              |
-|  [04]   | HTML            | `dprint` markup plugin                  | `.config/dprint.json` `markup`               |
-|  [05]   | Markdown        | `ryl` over front matter                 | `.config/ryl.toml` `[files].markdown`        |
-|  [06]   | Pkl             | `pkl-format`                           | None                                         |
-|  [07]   | Workflows       | `jactionlint`                           | `.github/jactionlint.yaml`                   |
-|  [08]   | Nix             | `nixfmt`                                | None                                         |
-|  [09]   | Paths and modes | `hk` builtins                          | `.config/hk.pkl`                             |
-|  [10]   | Other text      | `editorconfig-checker`                  | `.editorconfig`                              |
+| [INDEX] | [KIND]          | [CHECKER]                          | [SETTINGS]                                   |
+| :-----: | :-------------- | :--------------------------------- | :------------------------------------------- |
+|  [01]   | YAML            | `ryl`, `oxfmt`                     | `.config/ryl.toml` `[files]` names its files |
+|  [02]   | TOML            | `tombi` with `--error-on-warnings` | `[tool.tombi]`                               |
+|  [03]   | JSON            | `oxfmt`, `ast-grep` duplicate keys | `.oxfmtrc.json`                              |
+|  [04]   | HTML            | `dprint` markup plugin             | `.config/dprint.json` `markup`               |
+|  [05]   | Markdown        | `ryl` over front matter            | `.config/ryl.toml` `[files].markdown`        |
+|  [06]   | Pkl             | `pkl-format`                       | None                                         |
+|  [07]   | Workflows       | `jactionlint`                      | `.github/jactionlint.yaml`                   |
+|  [08]   | Nix             | `nixfmt`                           | None                                         |
+|  [09]   | Paths and modes | `hk` builtins                      | `.config/hk.pkl`                             |
+|  [10]   | Other text      | `editorconfig-checker`             | `.editorconfig`                              |
 
 ## [05]-[RUNNERS]
 
