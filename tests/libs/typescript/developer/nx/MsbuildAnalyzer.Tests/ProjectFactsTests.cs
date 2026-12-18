@@ -6,7 +6,13 @@ namespace MsbuildAnalyzer.Tests;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class ProjectFactsWorkspace() : Analyzed(
-        ("graph/Directory.Build.props", """<Project><ItemGroup Condition="'$(MSBuildProjectName)' == 'App'"><ProjectReference Include="$(MSBuildThisFileDirectory)libs/Shared/Shared.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" /></ItemGroup></Project>"""),
+        ("graph/Directory.Build.props", """
+            <Project>
+              <ItemGroup Condition="'$(MSBuildProjectName)' == 'App'">
+                <ProjectReference Include="$(MSBuildThisFileDirectory)libs/Shared/Shared.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+              </ItemGroup>
+            </Project>
+            """),
         ("graph/apps/App/App.csproj", TempWorkspace.Project("""<ItemGroup><ProjectReference Include="../../libs/Core/Core.csproj" /></ItemGroup>""")),
         ("graph/libs/Core/Core.csproj", TempWorkspace.Project()),
         ("graph/libs/Shared/Shared.csproj", TempWorkspace.Project()),
@@ -14,21 +20,38 @@ public sealed class ProjectFactsWorkspace() : Analyzed(
         ("locked/App/packages.lock.json", Lock),
         ("locked/Custom/Custom.csproj", TempWorkspace.Project("<PropertyGroup><NuGetLockFilePath>locks/custom.json</NuGetLockFilePath></PropertyGroup>")),
         ("locked/Custom/locks/custom.json", JsonElement.Parse("""{ "version": 2, "dependencies": { "net10.0": {} } }""").GetRawText()),
-        ("stated/Plugin/Plugin.csproj", """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>net10.0;net10.0-windows</TargetFrameworks><EnableWindowsTargeting>true</EnableWindowsTargeting><TestHost>rhino</TestHost></PropertyGroup><ItemGroup><NxImplicitDependency Include="Host" /><NxTestPackage Include="Shell" /></ItemGroup><ItemGroup Condition="'$(TargetFramework)' == 'net10.0-windows'"><NxEnvironmentInput Include="HOST_INSTALLER" /><NxTestPackage Include="Installer" /></ItemGroup></Project>"""),
+        ("stated/Plugin/Plugin.csproj", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFrameworks>net10.0;net10.0-windows</TargetFrameworks>
+                <EnableWindowsTargeting>true</EnableWindowsTargeting>
+                <TestHost>rhino</TestHost>
+              </PropertyGroup>
+              <ItemGroup>
+                <NxImplicitDependency Include="Host" />
+                <NxTestPackage Include="Shell" />
+              </ItemGroup>
+              <ItemGroup Condition="'$(TargetFramework)' == 'net10.0-windows'">
+                <NxEnvironmentInput Include="HOST_INSTALLER" />
+                <NxTestPackage Include="Installer" />
+              </ItemGroup>
+            </Project>
+            """),
         ("stated/App/App.csproj", TempWorkspace.Project()),
         ("stated/Rules/Rules.csproj", TempWorkspace.Project()),
         ("stated/Rules/AnalyzerReleases.Shipped.md", ""),
         ("stated/Rules/AnalyzerReleases.Unshipped.md", ""),
         ("release/Directory.Build.props", "<Project><PropertyGroup><Version>2.0.0</Version></PropertyGroup></Project>"),
-        ("release/Own/Own.csproj", TempWorkspace.Project("<PropertyGroup><Version>1.0.0</Version><PackageId>fixture-own</PackageId></PropertyGroup>")),
-        ("release/Inherited/Inherited.csproj", TempWorkspace.Project("<PropertyGroup><IsPackable>false</IsPackable><PackageId>fixture-inherited</PackageId></PropertyGroup>"))
+        ("release/Own/Own.csproj", TempWorkspace.Project("<PropertyGroup><Version>1.0.0</Version><PackageId>acme-own</PackageId></PropertyGroup>")),
+        ("release/Inherited/Inherited.csproj", TempWorkspace.Project("<PropertyGroup><IsPackable>false</IsPackable><PackageId>acme-inherited</PackageId></PropertyGroup>"))
 ) {
     public static string Lock { get; } = JsonElement.Parse("""
         {
           "version": 2,
           "dependencies": {
             "net10.0": {
-              "Serilog.Sinks.File": { "type": "Direct", "requested": "[7.0.0, )", "resolved": "7.0.0", "contentHash": "sha512-file", "dependencies": { "Serilog": "4.3.0", "Serilog.Formatting": "1.0.0" } },
+              "Serilog.Sinks.File": { "type": "Direct", "requested": "[7.0.0, )", "resolved": "7.0.0", "contentHash": "sha512-file",
+                "dependencies": { "Serilog": "4.3.0", "Serilog.Formatting": "1.0.0" } },
               "Serilog": { "type": "Transitive", "resolved": "4.3.0", "contentHash": "sha512-serilog" },
               "Serilog.Formatting": { "type": "Transitive", "resolved": "1.0.0", "contentHash": "sha512-formatting", "dependencies": { "Serilog": "4.3.0" } },
               "core": { "type": "Project" }
@@ -101,7 +124,7 @@ public sealed class ProjectFactsTests(ProjectFactsWorkspace analyzed) : IClassFi
         Node own = analyzed.Node("release/Own/Own.csproj");
         Node inherited = analyzed.Node("release/Inherited/Inherited.csproj");
 
-        Assert.Equal(("fixture-own", "1.0.0"), (own.Name, own.Version));
+        Assert.Equal(("acme-own", "1.0.0"), (own.Name, own.Version));
         Assert.Equal("Inherited", inherited.Name);
         Assert.Null(inherited.Version);
     }
@@ -109,11 +132,17 @@ public sealed class ProjectFactsTests(ProjectFactsWorkspace analyzed) : IClassFi
     // --- [INCREMENTAL_AND_ENV]
 
     [Fact]
-    public void FiltersVariablesToBuildAffectingSubsetExcludingUninitializedSdkProperties() {
-        Assert.DoesNotContain("AccelerateBuildsInVisualStudio", analyzed.Report.Variables, StringComparer.OrdinalIgnoreCase);
-        Assert.DoesNotContain("AfterMicrosoftNetSdkProps", analyzed.Report.Variables, StringComparer.OrdinalIgnoreCase);
-        Assert.DoesNotContain("PATH", analyzed.Report.Variables, StringComparer.OrdinalIgnoreCase);
-        Assert.DoesNotContain("HOME", analyzed.Report.Variables, StringComparer.OrdinalIgnoreCase);
+    public async Task VariablesAreTheBuildAffectingEnvironmentVariablesAProjectReads() {
+        using TempWorkspace workspace = new();
+        workspace.Write("App/App.csproj", TempWorkspace.Project("<PropertyGroup><Stamp>$(SDKROOT)$(EDITOR)</Stamp></PropertyGroup>"));
+
+        Report report = await workspace.AnalyzeAsync(
+            ["App/App.csproj"],
+            TestContext.Current.CancellationToken,
+            new Dictionary<string, string?>(StringComparer.Ordinal) { ["SDKROOT"] = "/sdk", ["EDITOR"] = "vi" });
+
+        Assert.Contains("SDKROOT", report.Variables, StringComparer.Ordinal);
+        Assert.DoesNotContain("EDITOR", report.Variables, StringComparer.OrdinalIgnoreCase);
     }
 
     [Fact]

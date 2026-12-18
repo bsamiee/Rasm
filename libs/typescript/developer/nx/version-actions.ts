@@ -1,4 +1,4 @@
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { joinPathFragments, type ProjectGraph, type ProjectGraphDependency, type Tree } from '@nx/devkit';
 import { globWithWorkspaceContext } from '@nx/devkit/internal';
 import { run } from '@rasm/process/child/run';
@@ -88,7 +88,15 @@ const versionActions = Object.assign(
                 }
                 override init(tree: Tree) {
                     this.#initialized = true;
-                    return super.init(tree);
+                    return Effect.promise(() => super.init(tree)).pipe(
+                        Effect.andThen(
+                            Effect.sync(() => {
+                                const names = this.validManifestFilenames ?? [];
+                                this.manifestsToUpdate = this.manifestsToUpdate.map((manifest) => ({ ...manifest, manifestPath: names.map((name) => join(manifest.manifestPath, relative(names[0] ?? '.', '.'), name)).find((file) => tree.exists(file)) ?? manifest.manifestPath }));
+                            }),
+                        ),
+                        Effect.runPromise,
+                    );
                 }
                 override validate(tree: Tree) {
                     return validate === undefined ? super.validate(tree) : super.validate(tree).then(() => this.#run(tree, validate));

@@ -1,8 +1,11 @@
+import { chmodSync, readFileSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
+import { ZipFile } from 'node:zlib';
 import { ZipArchive } from '@rasm/nx/delivery/zip-archive';
 import { Runtime } from '@rasm/nx/runtime';
+import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { expect } from 'vitest';
+import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -10,12 +13,63 @@ const { it } = Workspace;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it('reads zip archive members directly and fails on missing members', async ({ workspace }) => {
-    await workspace.zip('bundle.zip', { 'nested/info.txt': 'hello-zip' });
-    const archive = join(workspace.root, 'bundle.zip');
+describe('ZipArchive.read', () => {
+    it.for([
+        { member: 'nested/info.txt', read: 'packed', reason: undefined },
+        { member: 'missing.txt', read: undefined, reason: /missing\.txt in .+bundle\.zip$/v },
+        { member: 'nested', read: undefined, reason: /nested in .+bundle\.zip$/v },
+    ])('reads $member', async ({ member, read, reason }, { workspace }) => {
+        await workspace.zip('bundle.zip', { 'nested/info.txt': 'packed' });
 
-    const content = await Runtime(ZipArchive.read(archive, 'nested/info.txt'));
+        const outcome = await Runtime(ZipArchive.read(join(workspace.root, 'bundle.zip'), member))
+            .then((bytes) => ({ read: new TextDecoder().decode(bytes), failed: false }))
+            .catch((error: unknown) => ({ read: undefined, failed: reason !== undefined && matchError(reason)(error) }));
 
-    expect(new TextDecoder().decode(content)).toBe('hello-zip');
-    await expect(Runtime(ZipArchive.read(archive, 'missing.txt'))).rejects.toThrow(/missing\.txt/v);
+        expect(outcome).toStrictEqual({ read, failed: reason !== undefined });
+    });
+
+    it('refuses a file that is no archive, naming it', async ({ workspace }) => {
+        workspace.write({ 'bundle.zip': 'plain text' });
+
+        await expect(Runtime(ZipArchive.read(join(workspace.root, 'bundle.zip'), 'info.txt'))).rejects.toSatisfy(matchError(/bundle\.zip: /v));
+    });
+});
+
+describe('ZipArchive.isFinished', () => {
+    it.for([
+        { file: 'out/app.zip', finished: true },
+        { file: 'out/.app.zip', finished: false },
+        { file: 'out/app.tgz', finished: false },
+        { file: 'out/app.zip.part', finished: false },
+        { file: 'out/zip', finished: false },
+    ])('reads $file as finished ($finished)', ({ file, finished }) => {
+        expect(ZipArchive.isFinished(file)).toBe(finished);
+    });
+});
+
+describe('ZipArchive.write', () => {
+    it('writes each file under its entry name in name order with its mode, skipping folders, and the same bytes on every write', async ({ workspace }) => {
+        const at = (path: string) => join(workspace.root, path);
+        workspace.write({ 'src/run.sh': '#!/bin/sh\n', 'src/lib/index.js': 'export {};\n' });
+        chmodSync(at('src/run.sh'), 0o751);
+        chmodSync(at('src/lib/index.js'), 0o640);
+        const entries = [
+            ['z/run.sh', at('src/run.sh')],
+            ['lib', at('src/lib')],
+            ['a/index.js', at('src/lib/index.js')],
+        ] as const;
+
+        await Runtime(ZipArchive.write(at('first.zip'), entries));
+        utimesSync(at('src/run.sh'), 1000, 1000);
+        await Runtime(ZipArchive.write(at('second.zip'), entries));
+        const zip = await ZipFile.open(at('first.zip'));
+        const written = await Promise.all([...zip.keys()].map(async (name) => zip.get(name).then(async (entry) => [name, entry.mode & 0o777, new TextDecoder().decode(await entry.content())] as const)));
+        await zip.close();
+
+        expect(written).toStrictEqual([
+            ['a/index.js', 0o640, 'export {};\n'],
+            ['z/run.sh', 0o751, '#!/bin/sh\n'],
+        ]);
+        expect(readFileSync(at('second.zip'))).toStrictEqual(readFileSync(at('first.zip')));
+    });
 });

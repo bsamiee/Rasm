@@ -38,15 +38,14 @@ public sealed class TempWorkspace : IDisposable {
 
     // --- [ANALYSIS]
 
-    internal async Task<Report> AnalyzeAsync(string[] files, CancellationToken cancellation)
-        => Assert.IsType<Report>(JsonSerializer.Deserialize<Report>(await RunAsync(string.Join('\n', files), cancellation, _root.FullName).ConfigureAwait(false), Program.s_json));
-
-    internal static Task<string> RunAsync(string input, CancellationToken cancellation, params string[] arguments)
-        => LaunchedAsync(Path.GetTempPath(), input, [Path.Combine(AppContext.BaseDirectory, "MsbuildAnalyzer.dll"), .. arguments], cancellation);
+    internal async Task<Report> AnalyzeAsync(string[] files, CancellationToken cancellation, IReadOnlyDictionary<string, string?>? environment = null)
+        => Assert.IsType<Report>(JsonSerializer.Deserialize<Report>(
+            await LaunchedAsync(Path.GetTempPath(), string.Join('\n', files), [Analyzer, _root.FullName], environment ?? FrozenDictionary<string, string?>.Empty, cancellation).ConfigureAwait(false),
+            Program.s_json));
 
     internal async Task<ImmutableArray<string>> ChangedAsync(CancellationToken cancellation, params string[] arguments) {
         FrozenDictionary<string, string> before = Files();
-        _ = await LaunchedAsync(_root.FullName, "", arguments, cancellation).ConfigureAwait(false);
+        _ = await LaunchedAsync(_root.FullName, "", arguments, FrozenDictionary<string, string?>.Empty, cancellation).ConfigureAwait(false);
         return [.. Files().Where(file => !before.TryGetValue(file.Key, out string? previous) || !StringComparer.Ordinal.Equals(previous, file.Value)).Select(static file => file.Key)];
     }
 
@@ -59,19 +58,14 @@ public sealed class TempWorkspace : IDisposable {
             },
             StringComparer.Ordinal);
 
-    private static async Task<string> LaunchedAsync(string folder, string input, string[] arguments, CancellationToken cancellation) {
-        Command command = Cli.Wrap("dotnet").WithWorkingDirectory(folder).WithArguments(arguments)
+    private static string Analyzer => Path.Combine(AppContext.BaseDirectory, "MsbuildAnalyzer.dll");
+
+    private static async Task<string> LaunchedAsync(string folder, string input, string[] arguments, IReadOnlyDictionary<string, string?> environment, CancellationToken cancellation) {
+        Command command = Cli.Wrap("dotnet").WithWorkingDirectory(folder).WithArguments(arguments).WithEnvironmentVariables(environment)
             .WithStandardInputPipe(PipeSource.FromString(input)).WithValidation(CommandResultValidation.None);
-        using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-        deadline.CancelAfter(TimeSpan.FromMinutes(3));
-        try {
-            deadline.Token.ThrowIfCancellationRequested();
-            BufferedCommandResult result = await command.ExecuteBufferedAsync(deadline.Token).ConfigureAwait(false);
-            Assert.True(result.IsSuccess, string.Create(CultureInfo.InvariantCulture, $"dotnet {command.Arguments} exited {result.ExitCode}.\n{result.StandardOutput}\n{result.StandardError}"));
-            return result.StandardOutput;
-        } catch (OperationCanceledException cause) when (deadline.IsCancellationRequested && !cancellation.IsCancellationRequested) {
-            throw new TimeoutException($"dotnet {command.Arguments} timed out", cause);
-        }
+        BufferedCommandResult result = await command.ExecuteBufferedAsync(cancellation).ConfigureAwait(false);
+        Assert.True(result.IsSuccess, string.Create(CultureInfo.InvariantCulture, $"dotnet {command.Arguments} exited {result.ExitCode}.\n{result.StandardOutput}\n{result.StandardError}"));
+        return result.StandardOutput;
     }
 
     // --- [LIFECYCLE]

@@ -1,100 +1,88 @@
-import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, globSync, readdirSync, readFileSync } from 'node:fs';
+import { chmodSync, readdirSync, readFileSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
+import { ZipFile } from 'node:zlib';
 import { packageArchive } from '@rasm/nx/executors/package/executor';
-import { Plugin } from '@rasm/nx/plugin';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Effect, Schema, Stream } from 'effect';
-import { Zip } from 'effect/encoding';
-import { describe, expect } from 'vitest';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const { it } = Workspace;
-
-const PLUGIN = Plugin({
-    name: 'pack-fixture',
-    glob: '**/manifest.json',
-    options: Schema.Struct({ outputPath: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('{projectRoot}'))) }),
-    nodes: (_missed, context) => (file) => {
-        const root = file.slice(0, -'/manifest.json'.length);
-        const name = context.readProjectName(root);
-        const outputPath = context.resolveOutput(context.options.outputPath, root, name);
-        return { projects: { [root]: { name, targets: [context.pack(root, { name: `${name}.zip`, outputPath, dependsOn: [context.targetName('build')], metadata: { description: 'Writes deterministic archive' } })] } } };
-    },
-});
+import { Formatter } from 'effect';
+import { describe, expect, vi } from 'vitest';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const listed = (workspace: Workspace, archive: string) =>
-    Stream.make(readFileSync(join(workspace.root, archive))).pipe(
-        Stream.pipeThroughChannel(Zip.decode()),
-        Stream.map(({ header }) => header.path),
-        Stream.runCollect,
-        Effect.map((entries) => entries.toSorted()),
-        Effect.runPromise,
-    );
+const unpacked = async (archive: string) => {
+    const zip = await ZipFile.open(archive);
+    const entries = await Promise.all([...zip.keys()].map(async (name) => zip.get(name).then(async (entry) => [name, entry.mode & 0o777, new TextDecoder().decode(await entry.content())] as const)));
+    await zip.close();
+    return entries;
+};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('packageArchive and Plugin.pack', () => {
-    it('writes a deterministic zip preserving Unix executable mode, excluding .map and earlier archives', async ({ workspace }) => {
-        const graph = await workspace.write({ 'app/project.json': '{ "name": "app" }', 'app/dist/bin.sh': '#!/bin/sh\necho hi\n', 'app/dist/index.js': 'export const a = 1;\n', 'app/dist/index.js.map': '{}', 'out/stale.zip': 'old' }).graph({});
-        chmodSync(join(workspace.root, 'app/dist/bin.sh'), 0o755);
+const test = Workspace.it.extend('packed', ({ workspace }) => async (files: Readonly<Record<string, string>>, options: object, targets: object = {}) => {
+    const graph = await workspace.write({ 'app/project.json': Formatter.formatJson({ name: '@scope/app', targets: { ...targets, pack: { executor: 'nx:noop', dependsOn: Object.keys(targets), inputs: [{ dependentTasksOutputFiles: '**/*' }] } } }), ...files }).graph({});
+    await packageArchive(options, workspace.context({ graph, project: '@scope/app', target: 'pack' }));
+});
 
-        await packageArchive({ source: 'app/dist', outputPath: 'out/app.zip' }, workspace.context({ graph, project: 'app', target: 'package' }));
+describe('package executor', () => {
+    test('writes each file of its source with its mode, leaving out source maps', async ({ workspace, packed }) => {
+        workspace.write({ 'app/dist/bin.sh': '#!/bin/sh\n', 'app/dist/lib/index.js': 'export {};\n', 'app/dist/lib/index.js.map': '{}' });
+        chmodSync(join(workspace.root, 'app/dist/bin.sh'), 0o751);
+        chmodSync(join(workspace.root, 'app/dist/lib/index.js'), 0o640);
 
-        const entries = await listed(workspace, 'out/app.zip');
-        const modes = execFileSync('unzip', ['-Z', join(workspace.root, 'out/app.zip')], { encoding: 'utf-8' });
+        await packed({}, { source: 'app/dist', outputPath: 'out/app.zip' });
 
-        expect([existsSync(join(workspace.root, 'out/stale.zip')), existsSync(join(workspace.root, 'out/app.zip'))]).toStrictEqual([false, true]);
-        expect(entries).toStrictEqual(['bin.sh', 'index.js']);
-        expect(modes).toMatch(/rwxr-xr-x.*bin\.sh/v);
+        await expect(unpacked(join(workspace.root, 'out/app.zip'))).resolves.toStrictEqual([
+            ['bin.sh', 0o751, '#!/bin/sh\n'],
+            ['lib/index.js', 0o640, 'export {};\n'],
+        ]);
     });
 
-    it('packs upstream build outputs instead of source, strips source maps, and replaces earlier archives while keeping unrelated files', async ({ workspace }) => {
-        const graph = await workspace
-            .write({
-                '.gitignore': '.artifacts\n',
-                'ext/manifest.json': '{ "name": "ext" }',
-                'ext/project.json': '{ "name": "ext", "targets": { "build": { "executor": "nx:noop", "outputs": ["{workspaceRoot}/.artifacts/vite/ext"] } } }',
-                '.artifacts/vite/ext/manifest.json': '{ "name": "ext" }',
-                '.artifacts/vite/ext/main.js': 'export const main = 1;\n',
-                '.artifacts/vite/ext/main.js.map': '{}\n',
-                '.artifacts/pack/ext/stale.zip': 'stale',
-                '.artifacts/pack/ext/notes.txt': 'kept',
-            })
-            .graph(PLUGIN, { outputPath: '.artifacts/pack/{projectName}' });
+    test('replaces each earlier archive of its output folder and keeps the other files there', async ({ workspace, packed }) => {
+        await packed({ 'app/dist/index.js': '', 'out/stale.zip': 'stale', 'out/notes.txt': 'kept' }, { source: 'app/dist', outputPath: 'out' });
 
-        await workspace.execute(packageArchive, { graph, project: 'ext', target: 'pack' });
-        const files = readdirSync(join(workspace.root, '.artifacts/pack/ext')).toSorted();
-
-        expect(files).toStrictEqual(['ext.zip', 'notes.txt']);
-        await expect(listed(workspace, '.artifacts/pack/ext/ext.zip')).resolves.toStrictEqual(['main.js', 'manifest.json']);
-        expect([...workspace.cached({ graph, project: 'ext', target: 'pack' })]).toStrictEqual(['.artifacts/pack/ext/ext.zip']);
+        expect(readdirSync(join(workspace.root, 'out')).toSorted()).toStrictEqual(['notes.txt', 'scope-app.zip']);
     });
 
-    it('packs only files owned by the project when no build target writes outputs and another project is nested inside it', async ({ workspace }) => {
-        const graph = await workspace
-            .write({ '.gitignore': '.artifacts\n', 'ext/manifest.json': '{ "name": "ext" }', 'ext/scripts/main.js': 'export const main = 1;\n', 'ext/nested/manifest.json': '{ "name": "nested" }', 'ext/nested/index.html': '<!doctype html>\n' })
-            .graph(PLUGIN, { outputPath: '.artifacts/pack/{projectName}' });
+    test('writes the same bytes again once the times of its sources change', async ({ workspace, packed }) => {
+        await packed({ 'app/dist/a.js': 'a', 'app/dist/b.js': 'b' }, { source: 'app/dist', outputPath: 'out/app.zip' });
+        const first = readFileSync(join(workspace.root, 'out/app.zip'));
+        utimesSync(join(workspace.root, 'app/dist/a.js'), 1000, 1000);
 
-        await workspace.execute(packageArchive, { graph, project: 'ext', target: 'pack' });
-        const archives = globSync('.artifacts/pack/ext/*.zip', { cwd: workspace.root });
+        await packed({}, { source: 'app/dist', outputPath: 'out/app.zip' });
 
-        expect(archives).toStrictEqual(['.artifacts/pack/ext/ext.zip']);
-        await expect(listed(workspace, archives[0] ?? '')).resolves.toStrictEqual(['manifest.json', 'scripts/main.js']);
+        expect(readFileSync(join(workspace.root, 'out/app.zip'))).toStrictEqual(first);
     });
 
-    it.for([
-        { case: 'workspaceRoot-prefixed outputPath', options: { outputPath: '{workspaceRoot}/.artifacts/pack/{projectName}' }, expected: '.artifacts/pack/ext/ext.zip' },
-        { case: 'default projectRoot outputPath', options: {}, expected: 'ext/ext.zip' },
-    ])('resolves {workspaceRoot}-prefixed pack outputs cleanly for $case', async ({ options, expected }, { workspace }) => {
-        const graph = await workspace.write({ 'ext/manifest.json': '{ "name": "ext" }', 'ext/main.js': 'export const main = 1;\n' }).graph(PLUGIN, options);
+    test('writes the outputs of the build it depends on, relative to the folder they share', async ({ workspace, packed }) => {
+        await packed({ '.artifacts/app/main.js': 'main', '.artifacts/app/assets/logo.svg': 'logo', '.artifacts/app/main.js.map': '{}', 'app/source.ts': 'source' }, { outputPath: 'out' }, { build: { executor: 'nx:noop', outputs: ['{workspaceRoot}/.artifacts/app'] } });
 
-        await workspace.execute(packageArchive, { graph, project: 'ext', target: 'pack' });
+        await expect(unpacked(join(workspace.root, 'out/scope-app.zip'))).resolves.toStrictEqual([
+            ['assets/logo.svg', expect.any(Number), 'logo'],
+            ['main.js', expect.any(Number), 'main'],
+        ]);
+    });
 
-        expect(graph.nodes['ext']?.data.targets?.['pack']?.outputs).toStrictEqual([`{workspaceRoot}/${expected}`]);
-        expect([...workspace.cached({ graph, project: 'ext', target: 'pack' })]).toStrictEqual([expected]);
+    test('writes the files of the project and none of a project nested in it where nothing is built', async ({ workspace, packed }) => {
+        await packed({ 'app/scripts/main.js': 'main', 'app/nested/project.json': '{ "name": "nested" }', 'app/nested/index.js': 'nested' }, { outputPath: 'out' });
+
+        await expect(unpacked(join(workspace.root, 'out/scope-app.zip')).then((entries) => entries.map(([name]) => name))).resolves.toStrictEqual(['project.json', 'scripts/main.js']);
+    });
+
+    test.for([
+        { options: { outputPath: 'out' }, archive: 'scope-app.zip' },
+        { options: { outputPath: 'out/given.zip' }, archive: 'given.zip' },
+        { options: { outputPath: 'out', name: 'bundle' }, archive: 'bundle.zip' },
+        { options: { outputPath: 'out', name: 'bundle.crx' }, archive: 'bundle.crx' },
+    ])('names the archive $archive given $options', async ({ options, archive }, { workspace, packed }) => {
+        await packed({ 'app/dist/index.js': '' }, { source: 'app/dist', ...options });
+
+        expect(readdirSync(join(workspace.root, 'out'))).toStrictEqual([archive]);
+    });
+
+    test('writes nothing and keeps the earlier archive in a dry run', async ({ workspace, packed }) => {
+        vi.spyOn(console, 'log').mockReturnValue(undefined);
+
+        await packed({ 'app/dist/index.js': '', 'out/scope-app.zip': 'earlier' }, { source: 'app/dist', outputPath: 'out', dryRun: true });
+
+        expect([readdirSync(join(workspace.root, 'out')), readFileSync(join(workspace.root, 'out/scope-app.zip'), 'utf-8')]).toStrictEqual([['scope-app.zip'], 'earlier']);
     });
 });

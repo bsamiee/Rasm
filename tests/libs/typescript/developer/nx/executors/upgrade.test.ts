@@ -1,44 +1,45 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import process, { execPath } from 'node:process';
+import { execPath } from 'node:process';
 import { upgrade } from '@rasm/nx/executors/upgrade/executor';
+import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { describe, expect } from 'vitest';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const { it } = Workspace;
-
-const repository = { 'package.json': '{ "name": "repo", "nx": {} }' };
+import { describe, expect, vi } from 'vitest';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('upgrade commands', () => {
-    it('runs a command under its env row as written, and the next command without it', async ({ workspace }) => {
-        const graph = await workspace.write({ ...repository, 'tools/record.mjs': "import { writeFileSync } from 'node:fs';\n\nwriteFileSync(process.argv[2], process.env.UPGRADE_DUMPS ?? 'unset');\n" }).graph({});
-        const recorded = (file: string) => [execPath, join(workspace.root, 'tools/record.mjs'), file] as const;
+const test = Workspace.it.extend('upgraded', ({ workspace }) => async (stated: (recorded: (file: string, ...words: readonly string[]) => readonly [string, ...string[]]) => object) => {
+    const graph = await workspace.write({ 'package.json': '{ "name": "repo", "nx": {} }', 'sub/kept.txt': '', 'store/stale.bin': 'stale', 'record.mjs': "import { writeFileSync } from 'node:fs';\n\nwriteFileSync(process.argv[2], `${process.env.SCOPE ?? 'unset'}|${process.argv.slice(3).join(',')}`);\n" }).graph({});
+    vi.stubEnv('TOOL_STORE', join(workspace.root, 'store'));
+    const options = stated((file, ...words) => [execPath, join(workspace.root, 'record.mjs'), file, ...words]);
+    return upgrade(options, workspace.context({ graph, project: 'repo', target: 'upgrade' }))
+        .then(() => undefined)
+        .catch((error: unknown) => error);
+});
 
-        await upgrade({ cwd: '.', commands: [{ apply: recorded('moved.txt'), env: { UPGRADE_DUMPS: '{root}/dumps/{projectName}-%p.dmp' } }, { apply: recorded('locked.txt') }] }, workspace.context({ graph, project: 'repo', target: 'upgrade' }));
+describe('upgrade executor', () => {
+    test('runs each command in its own folder under its variables as written, without the words of the run', async ({ workspace, upgraded }) => {
+        const failure = await upgraded((recorded) => ({ commands: [{ apply: recorded('moved.txt'), cwd: 'sub', env: { SCOPE: '{root}/{projectName}-%p' } }, { apply: recorded('locked.txt', 'lock') }], __unparsed__: ['--flag'] }));
 
-        expect([readFileSync(join(workspace.root, 'moved.txt'), 'utf-8'), readFileSync(join(workspace.root, 'locked.txt'), 'utf-8'), process.env['UPGRADE_DUMPS']]).toStrictEqual(['{root}/dumps/{projectName}-%p.dmp', 'unset', undefined]);
+        expect([failure, readFileSync(join(workspace.root, 'sub/moved.txt'), 'utf-8'), readFileSync(join(workspace.root, 'locked.txt'), 'utf-8')]).toStrictEqual([undefined, '{root}/{projectName}-%p|', 'unset|lock']);
     });
 
-    it('runs nothing under a dry run of a command stating no preview, and runs preview where given', async ({ workspace }) => {
-        const graph = await workspace.write({ ...repository, 'tools/record.mjs': "import { writeFileSync } from 'node:fs';\n\nwriteFileSync(process.argv[2], process.argv[3] ?? 'ran');\n" }).graph({});
+    test('runs only previews in a dry run and keeps every cache', async ({ workspace, upgraded }) => {
+        const failure = await upgraded((recorded) => ({ dryRun: true, commands: [{ apply: recorded('unpreviewed.txt') }, { apply: recorded('applied.txt'), preview: recorded('previewed.txt') }], cacheCommands: [recorded('pruned.txt')], cacheFolders: [{ variable: 'TOOL_STORE' }] }));
 
-        await upgrade(
-            { cwd: '.', dryRun: true, commands: [{ apply: [execPath, join(workspace.root, 'tools/record.mjs'), 'moved.txt', 'apply'] }, { apply: [execPath, join(workspace.root, 'tools/record.mjs'), 'applied.txt', 'apply'], preview: [execPath, join(workspace.root, 'tools/record.mjs'), 'previewed.txt', 'preview'] }] },
-            workspace.context({ graph, project: 'repo', target: 'upgrade' }),
-        );
-
-        expect([existsSync(join(workspace.root, 'moved.txt')), existsSync(join(workspace.root, 'applied.txt')), readFileSync(join(workspace.root, 'previewed.txt'), 'utf-8')]).toStrictEqual([false, false, 'preview']);
+        expect([failure, ...['unpreviewed.txt', 'applied.txt', 'previewed.txt', 'pruned.txt', 'store/stale.bin'].filter((file) => existsSync(join(workspace.root, file)))]).toStrictEqual([undefined, 'previewed.txt', 'store/stale.bin']);
     });
 
-    it('runs a command entry inside its own cwd when stated', async ({ workspace }) => {
-        const graph = await workspace.write({ ...repository, 'nested/keep.txt': '', 'tools/record.mjs': "import { writeFileSync } from 'node:fs';\n\nwriteFileSync('wrote.txt', 'ok');\n" }).graph({});
+    test('prunes caches once every command succeeds', async ({ workspace, upgraded }) => {
+        const failure = await upgraded((recorded) => ({ commands: [{ apply: recorded('moved.txt') }], cacheCommands: [recorded('pruned.txt')], cacheFolders: [{ variable: 'TOOL_STORE' }] }));
 
-        await upgrade({ cwd: '.', commands: [{ apply: [execPath, join(workspace.root, 'tools/record.mjs')], cwd: 'nested' }] }, workspace.context({ graph, project: 'repo', target: 'upgrade' }));
+        expect([failure, ...['moved.txt', 'pruned.txt', 'store', 'store/stale.bin'].filter((file) => existsSync(join(workspace.root, file)))]).toStrictEqual([undefined, 'moved.txt', 'pruned.txt', 'store']);
+    });
 
-        expect([existsSync(join(workspace.root, 'wrote.txt')), readFileSync(join(workspace.root, 'nested/wrote.txt'), 'utf-8')]).toStrictEqual([false, 'ok']);
+    test('runs no later command and keeps every cache where a command fails', async ({ workspace, upgraded }) => {
+        const failure = await upgraded((recorded) => ({ commands: [{ apply: [execPath, '--eval', 'process.exit(3)'] }, { apply: recorded('moved.txt') }], cacheCommands: [recorded('pruned.txt')], cacheFolders: [{ variable: 'TOOL_STORE' }] }));
+
+        expect(failure).toSatisfy(matchError(/ exited 3$/v));
+        expect(['moved.txt', 'pruned.txt', 'store/stale.bin'].filter((file) => existsSync(join(workspace.root, file)))).toStrictEqual(['store/stale.bin']);
     });
 });

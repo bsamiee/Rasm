@@ -86,7 +86,7 @@ const PLATFORM_INPUT = { runtime: 'node -p process.platform+process.arch' } as c
 const BENCH_TAGS = { hosted: 'bench:host', headless: 'bench:headless' } as const;
 const DECLARATION_FILE = /\.d\.[cm]?ts$/v;
 const TS_SOURCE = /\.[cm]?tsx?$/v;
-const TYPE_ONLY_IMPORT = /^[\s--[\n\r\u{2028}\u{2029}]]*(?:export|import)\s+(?:type\s+(?:(?!\s)[\s\S]*?from\s+)?|\{\s*type\s[^,\}]+(?:,\s*type\s[^,\}]+)*(?:,\s*)?\}\s*from\s+)["'][^"']+["']\s*;?/gmv;
+const TYPE_ONLY_IMPORT = /^[\s--[\n\r\u{2028}\u{2029}]]*(?:export|import)\s+(?:type\s+(?:\{[^\}]*\}|\*(?:\s+as\s+[\p{ID_Continue}$]+)?|[\p{ID_Continue}$]+)|\{\s*type\s[^,\}]+(?:,\s*type\s[^,\}]+)*(?:,\s*)?\})\s*from\s*["'][^"']+["']\s*;?/gmv;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -232,7 +232,7 @@ const imports = (input: { readonly workspaceRoot: string; readonly file?: string
                         const rows = grouped[at] ?? [];
                         const rawStatic = rows.flatMap(Struct.get('staticImportExpressions')).filter((s) => !DECLARATION_FILE.test(s));
                         const runtime = TS_SOURCE.test(at) && rawStatic.length > 0 ? (UndefinedOr.liftThrowable((p: string) => readFileSync(p, 'utf-8'))(at)?.replaceAll(TYPE_ONLY_IMPORT, '') ?? '') : undefined;
-                        return { static: runtime === undefined ? rawStatic : rawStatic.filter((s) => runtime.includes(s)), dynamic: rows.flatMap(Struct.get('dynamicImportExpressions')).filter((s) => !DECLARATION_FILE.test(s)) };
+                        return { static: runtime === undefined ? rawStatic : rawStatic.filter((s) => [`'${s}'`, `"${s}"`].some((quoted) => runtime.includes(quoted))), dynamic: rows.flatMap(Struct.get('dynamicImportExpressions')).filter((s) => !DECLARATION_FILE.test(s)) };
                     }),
                 ] as const,
         );

@@ -3,12 +3,12 @@ import { existsSync, readFileSync, statSync, utimesSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { execPath } from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { DependencyType, type GraphJson, parseJson, type TargetConfiguration } from '@nx/devkit';
+import { DependencyType, type GraphJson, type NxPlugin, parseJson, type TargetConfiguration } from '@nx/devkit';
 import manifest from '@rasm/nx/package.json' with { type: 'json' };
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Cause, Effect, Formatter, MutableRef, Option, Record, Schema } from 'effect';
+import { Cause, Effect, Formatter, MutableRef, Predicate, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -17,34 +17,35 @@ const { it } = Workspace;
 
 const AGGREGATES = ['test', 'bench'];
 const SCOPES = ['first', 'second'];
+const NX = fileURLToPath(import.meta.resolve('nx/bin/nx'));
 
 const provider = {
     'package.json': '{ "name": "repo", "private": true, "workspaces": ["app", "tools/*"] }',
     'nx.json': '{ "namedInputs": { "default": ["{projectRoot}/**/*"] } }',
     'app/package.json': '{ "name": "app", "private": true }',
-    'tools/runner/package.json': '{ "name": "@fixture/runner", "executors": "./executors.json", "imports": { "#/*": "./*.ts" }, "dependencies": { "@fixture/shared": "workspace:*" } }',
+    'tools/runner/package.json': '{ "name": "@acme/runner", "executors": "./executors.json", "imports": { "#/*": "./*.ts" }, "dependencies": { "@acme/shared": "workspace:*" } }',
     'tools/runner/executors.json': '{ "executors": { "run": { "implementation": "./dist/executors/run/executor", "schema": "./executors/run/schema.json" } } }',
     'tools/runner/executors/run/schema.json': '{ "version": 2 }',
     'tools/runner/executors/run/script.py': 'print(1)\n',
-    'tools/runner/executors/run/executor.ts': "import { shared } from '@fixture/shared';\nexport default async () => ({ success: shared > 0, late: await import('#/late') });\n",
+    'tools/runner/executors/run/executor.ts': "import { shared } from '@acme/shared';\nexport default async () => ({ success: shared > 0, late: await import('#/late') });\n",
     'tools/runner/late.ts': 'export const late = 1;\n',
-    'tools/runner/plugin.ts': "import { shared } from '@fixture/shared';\nexport const name = shared;\n",
-    'tools/shared/package.json': '{ "name": "@fixture/shared", "exports": { ".": "./index.ts" }, "dependencies": { "@fixture/deep": "workspace:*" } }',
-    'tools/shared/index.ts': "export { deep as shared } from '@fixture/deep';\n",
+    'tools/runner/plugin.ts': "import { shared } from '@acme/shared';\nexport const name = shared;\n",
+    'tools/shared/package.json': '{ "name": "@acme/shared", "exports": { ".": "./index.ts" }, "dependencies": { "@acme/deep": "workspace:*" } }',
+    'tools/shared/index.ts': "export { deep as shared } from '@acme/deep';\n",
     'tools/shared/unread.ts': 'export const unread = 1;\n',
-    'tools/deep/package.json': '{ "name": "@fixture/deep", "exports": { ".": "./index.ts" } }',
+    'tools/deep/package.json': '{ "name": "@acme/deep", "exports": { ".": "./index.ts" } }',
     'tools/deep/index.ts': 'export const deep = 1;\n',
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const stating = (targets: Readonly<Record<string, TargetConfiguration>>) => Plugin({ name: 'fixture', module: import.meta.url, glob: 'app/package.json', technology: 'fixture', options: Schema.Struct({}), nodes: () => () => ({ projects: { app: { targets: { ...targets } } } }) });
+const inferring = (app: Plugin['ProjectDefinition'], spec: { readonly versionActions?: string } = {}) => Plugin({ name: 'inferring', module: import.meta.url, glob: 'app/package.json', options: Schema.Struct({}), nodes: () => () => ({ projects: { app } }), ...spec });
 
-const executing = (executor: string) => stating({ 'check--runner': { executor, inputs: ['default'] }, 'check--shell': { executor: 'nx:run-commands', options: { command: 'true' }, inputs: ['default'] }, 'nx-release-publish': { executor, inputs: ['default'] } });
+const executing = (executor: string) => inferring({ targets: { 'check--runner': { executor, inputs: ['default'] }, 'check--shell': { executor: 'nx:run-commands', options: { command: 'true' }, inputs: ['default'] }, 'nx-release-publish': { executor, inputs: ['default'] } } });
 
 const reading = (sources: readonly string[], module = import.meta.url, environment: readonly string[] = []) =>
     Plugin({
-        name: 'test-nx',
+        name: 'reading',
         module,
         glob: 'tool.lock',
         options: Schema.Struct({}),
@@ -53,10 +54,9 @@ const reading = (sources: readonly string[], module = import.meta.url, environme
             () => ({ sources, installed: [join(workspaceRoot, 'installed.json')], environment, projects: { lib: { name: 'lib', metadata: { description: readFileSync(join(workspaceRoot, 'read.txt'), 'utf-8') } } } }),
     });
 
-const inferred = async ({ createNodes }: ReturnType<typeof stating>, workspaceRoot: string) => {
-    const nodes = createNodes?.[1];
-    const [[, { projects }] = ['', {}]] = nodes === undefined ? [] : await nodes(['app/package.json'], {}, { workspaceRoot, nxJsonConfiguration: {} });
-    return projects?.['app']?.targets ?? {};
+const inferred = async <O>({ createNodes }: Pick<NxPlugin<O>, 'createNodes'>, workspaceRoot: string, file: string, options?: O) => {
+    const results = await createNodes?.[1]([file], options, { workspaceRoot, nxJsonConfiguration: {} });
+    return Object.values(results?.[0]?.[1].projects ?? {})[0];
 };
 
 const refusing = Plugin({
@@ -69,20 +69,22 @@ const refusing = Plugin({
 
 const linked = (scope: string) => `linked/${scope}.txt`;
 
-const pluginSource = (pluginName: string, app: object) =>
+const pluginSource = (pluginName: string, app: object, upgrades: readonly object[] = []) =>
     `import { Plugin } from ${Formatter.formatJson(import.meta.resolve('@rasm/nx/plugin'))};
 import { Schema } from ${Formatter.formatJson(import.meta.resolve('effect'))};
+const { targets = [], ...app } = ${Formatter.formatJson(app)};
 export const { name, createNodes } = Plugin({
     name: ${Formatter.formatJson(pluginName)},
     module: import.meta.url,
     glob: 'app/package.json',
     options: Schema.Struct({}),
-    nodes: () => () => ({ projects: { app: ${Formatter.formatJson(app)} } }),
+    nodes: (_missed, { upgrade }) => () => ({ projects: { app: { ...app, targets: Array.isArray(targets) ? [...targets, ...${Formatter.formatJson(upgrades)}.map(upgrade)] : targets } } }),
 });\n`;
 
-const mergedPluginSource = (pluginName: string) => pluginSource(pluginName, { clean: { commands: [['echo', `clean-${pluginName}`]], cachePatterns: [`app/*.${pluginName}`] }, targets: [{ verb: 'check', merge: true, target: { executor: '@rasm/nx:run', options: { commands: [['echo', `check-${pluginName}`]] } } }] });
+const contributing = (tool: string, upgrade: object) =>
+    pluginSource(tool, { clean: { commands: [[tool, 'clean']], cachePatterns: [`app/*.${tool}`] }, targets: [{ verb: 'check', merge: true, target: { executor: `${manifest.name}:run`, options: { commands: [[tool, 'check']] } } }] }, [{ inputs: [], options: { commands: [{ apply: [tool, 'upgrade'] }] }, ...upgrade }]);
 
-const scopedPlugins = Record.fromIterableWith(SCOPES, (scope) => [`./${scope}.mjs`, pluginSource(`fixture-${scope}`, { targets: Record.fromIterableWith(AGGREGATES, (verb) => [`${verb}--${scope}`, { command: 'node --version', inputs: [`{workspaceRoot}/${linked(scope)}`] }]) })] as const);
+const scopedPlugins = Record.fromIterableWith(SCOPES, (scope) => [`./${scope}.mjs`, pluginSource(scope, { targets: Record.fromIterableWith(AGGREGATES, (verb) => [`${verb}--${scope}`, { command: 'node --version', inputs: [`{workspaceRoot}/${linked(scope)}`] }]) })] as const);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -91,18 +93,18 @@ describe('executor inputs', () => {
         const graph = await workspace
             .write(provider)
             .install(...['runner', 'shared', 'deep'].map((tool) => pathToFileURL(join(workspace.root, 'tools', tool, 'package.json')).href))
-            .graph(executing('@fixture/runner:run'));
+            .graph(executing('@acme/runner:run'));
 
         const { files } = await workspace.planned({ graph, project: 'app', target });
 
         expect(files.filter((file) => file.startsWith('tools/')).toSorted()).toStrictEqual(['tools/deep/index.ts', 'tools/runner/executors/run/executor.ts', 'tools/runner/executors/run/schema.json', 'tools/runner/executors/run/script.py', 'tools/runner/late.ts', 'tools/shared/index.ts']);
     });
 
-    it('target of another executor hashes none of them', async ({ workspace }) => {
+    it('app:check--shell hashes none of them, as it runs another executor', async ({ workspace }) => {
         const graph = await workspace
             .write(provider)
             .install(pathToFileURL(join(workspace.root, 'tools/runner/package.json')).href)
-            .graph(executing('@fixture/runner:run'));
+            .graph(executing('@acme/runner:run'));
 
         const { files } = await workspace.planned({ graph, project: 'app', target: 'check--shell' });
 
@@ -111,8 +113,8 @@ describe('executor inputs', () => {
 
     it.for([
         { case: 'linked from outside the workspace', base: {}, executor: `${manifest.name}:clean`, installed: [fileURLToPath(import.meta.resolve('@rasm/nx/package.json'))] },
-        { case: 'installed in node_modules with a project.json', base: { 'node_modules/@fixture/runner/package.json': '{ "name": "@fixture/runner", "version": "1.0.0" }', 'node_modules/@fixture/runner/project.json': '{}' }, executor: '@fixture/runner:run', installed: [], externalDependencies: ['@fixture/runner'] },
-        { case: 'held by no workspace member', base: { 'package.json': '{ "name": "repo", "private": true, "workspaces": ["app"] }' }, executor: '@fixture/runner:run', installed: ['tools/runner/package.json'] },
+        { case: 'installed in node_modules with a project.json', base: { 'node_modules/@acme/runner/package.json': '{ "name": "@acme/runner", "version": "1.0.0" }', 'node_modules/@acme/runner/project.json': '{}' }, executor: '@acme/runner:run', installed: [], externalDependencies: ['@acme/runner'] },
+        { case: 'held by no workspace member', base: { 'package.json': '{ "name": "repo", "private": true, "workspaces": ["app"] }' }, executor: '@acme/runner:run', installed: ['tools/runner/package.json'] },
         { case: 'available in the host process but absent from the workspace', base: {}, executor: `${manifest.name}:clean`, installed: [] },
     ])('targets keep their stated inputs and hash a versioned executor package $case', async ({ base, executor, installed, externalDependencies = [] }, { workspace }) => {
         const graph = await workspace
@@ -124,77 +126,100 @@ describe('executor inputs', () => {
 
         expect(graph.nodes['app']?.data.targets).toMatchObject({ check: { inputs }, 'check--runner': { inputs }, 'nx-release-publish': { inputs } });
     });
+});
 
-    it('includes nested tsconfig extends-chain inputs and the projects that own codegen dependencies', ({ workspace }) => {
+describe('Plugin.configInputs', () => {
+    it('tracks every file a config loads outside its folder, each tsconfig it extends, and the projects generating code for it', ({ workspace }) => {
         workspace.write({
             'tsconfig.base.json': '{ "compilerOptions": { "strict": true } }',
             'shared/tsconfig.shared.json': '{ "extends": "../tsconfig.base.json", "compilerOptions": { "target": "es2024" } }',
             'app/sub/tsconfig.json': '{ "extends": "../../shared/tsconfig.shared.json", "compilerOptions": { "jsx": "react-jsx" } }',
             'app/tsconfig.json': '{ "extends": "./sub/tsconfig.json" }',
-            'app/sub/index.ts': 'export const s = 1;\n',
-            'extra/helper.ts': 'export const h = 1;\n',
         });
 
-        const plan = Plugin.configInputs({ workspaceRoot: workspace.root, root: 'app', input: 'default', loaded: ['app/vite.config.ts', 'app/sub/index.ts', 'extra/helper.ts'], packages: ['vite'], codegen: 'codegen' });
+        const { dependsOn, inputs } = Plugin.configInputs({ workspaceRoot: workspace.root, root: 'app', input: 'default', loaded: ['app/vite.config.ts', 'app/sub/index.ts', 'extra/settings.ts'], packages: ['vite'], codegen: 'codegen' });
 
-        expect(plan.dependsOn).toStrictEqual(['codegen', '^codegen']);
-        expect(plan.inputs).toContain('{workspaceRoot}/extra/helper.ts');
-        expect(plan.inputs).toContain('{workspaceRoot}/app/sub/index.ts');
-        expect(plan.inputs).toContainEqual({ json: '{workspaceRoot}/app/sub/tsconfig.json', fields: ['compilerOptions'] });
-        expect(plan.inputs).toStrictEqual(expect.arrayContaining([{ json: '{workspaceRoot}/shared/tsconfig.shared.json', fields: ['compilerOptions'] }, { dependentTasksOutputFiles: '**/*', transitive: true }, { externalDependencies: ['vite'] }]));
+        expect(dependsOn).toStrictEqual(['codegen', '^codegen']);
+        expect(inputs).toStrictEqual([
+            '^default',
+            '{workspaceRoot}/app/sub/index.ts',
+            '{workspaceRoot}/extra/settings.ts',
+            { json: '{workspaceRoot}/app/sub/tsconfig.json', fields: ['compilerOptions'] },
+            { json: '{workspaceRoot}/shared/tsconfig.shared.json', fields: ['compilerOptions'] },
+            { dependentTasksOutputFiles: '**/*', transitive: true },
+            { externalDependencies: ['vite'] },
+        ]);
     });
 });
 
-describe('cache passes', () => {
+describe('Plugin.imports', () => {
     it.for([
-        { location: 'shared', directory: (root: string) => join(root, 'tmp/project-graph-cache'), written: [true, false, false] },
-        { location: 'relative', directory: () => 'tmp/project-graph-cache', written: [false, true, true] },
-    ])('keeps cache entries for each Nx context root under a $location data directory, skipping disk writes on warm hits', async ({ directory, written }, { workspace }) => {
+        { source: "import './a.ts';", reached: ['app/a.ts'] },
+        { source: "export const late = import('./a.ts');", reached: ['app/a.ts'] },
+        { source: "import './ambient.d.ts';", reached: [] },
+        { source: "import type { A } from './a.ts';", reached: [] },
+        { source: "import type {\n    A,\n} from './a.ts';", reached: [] },
+        { source: "import { type A } from './a.ts';", reached: [] },
+        { source: "import { type A, live } from './a.ts';", reached: ['app/a.ts'] },
+        { source: "import type * as A from './a.ts';", reached: [] },
+        { source: "import type from './a.ts';", reached: ['app/a.ts'] },
+        { source: "export type Local = string;\nexport { live } from './a.ts';", reached: ['app/a.ts'] },
+        { source: "const quoted = `\nimport type { A } from './a.ts';\n`;\nexport { live } from './a.ts';", reached: ['app/a.ts'] },
+        { source: "const address = 'https://example.com/*';\nexport { live } from './a.ts';", reached: ['app/a.ts'] },
+        { source: "import type { A } from './a.ts';\nexport { live } from '../a.ts';", reached: ['a.ts'] },
+    ])('reaches $reached at runtime from $source', ({ source, reached }, { workspace }) => {
+        workspace.write({ 'package.json': '{ "name": "repo" }', 'a.ts': 'export const live = 1;\n', 'app/a.ts': 'export const live = 1;\n', 'app/ambient.d.ts': 'export type Ambient = boolean;\n', 'app/entry.ts': `${source}\n` });
+
+        const { files } = Plugin.imports({ workspaceRoot: workspace.root, file: 'app/entry.ts', follow: true });
+
+        expect(files.map((at) => NxWorkspace.relativize(workspace.root, at)).filter((at) => at !== 'app/entry.ts')).toStrictEqual(reached);
+    });
+});
+
+describe('cached entries', () => {
+    it.for([
+        { location: 'shared', directory: (root: string) => join(root, 'data'), written: [true, false, false] },
+        { location: 'relative', directory: () => 'data', written: [false, true, true] },
+    ])('serve the workspace they were read from under a $location data directory, and a hit writes nothing', async ({ directory, written }, { workspace }) => {
         const first = join(workspace.root, 'first');
         const second = join(workspace.root, 'second');
         workspace.write({ 'first/nx.json': '{}', 'first/read.txt': 'first', 'first/tool.lock': '1', 'second/nx.json': '{}', 'second/read.txt': 'second', 'second/tool.lock': '1' });
         vi.stubEnv('NX_WORKSPACE_DATA_DIRECTORY', directory(workspace.root));
-        const read = reading(['tool.lock']).createNodes?.[1];
+        const plugin = reading(['tool.lock']);
+        const read = (root: string) => inferred(plugin, root, 'tool.lock').then((lib) => lib?.metadata?.description);
 
-        expect(read).toBeDefined();
-
-        const inWorkspace = (workspaceRoot: string) => read?.(['tool.lock'], {}, { workspaceRoot, nxJsonConfiguration: {} }) ?? Promise.resolve([]);
-
-        const initial = await inWorkspace(first);
-        const other = await inWorkspace(second);
-        const hashFile = resolve(first, directory(workspace.root), 'test-nx.hash');
-        utimesSync(hashFile, 1000, 1000);
+        const initial = [await read(first), await read(second)];
+        const cached = resolve(first, directory(workspace.root), 'reading.hash');
+        utimesSync(cached, 1000, 1000);
         workspace.write({ 'first/read.txt': 'edited', 'second/read.txt': 'edited' });
-        const warm = await inWorkspace(first);
-        const warmMtime = statSync(hashFile).mtimeMs;
+        const warm = await read(first);
+        const { mtimeMs } = statSync(cached);
         workspace.write({ 'first/installed.json': '1' });
-        const moved = await inWorkspace(first);
-        workspace.write({ 'first/installed.json': '2' });
-        await inWorkspace(first);
-        const kept = await inWorkspace(second);
+        const moved = [await read(first), await read(second)];
 
-        expect(warmMtime).toBe(1_000_000);
-        expect([initial, other, warm, moved, kept].map((rows) => rows[0]?.[1].projects?.['lib']?.metadata?.description)).toStrictEqual(['first', 'second', 'first', 'edited', 'second']);
-        expect([workspace.root, first, second].map((root) => existsSync(join(root, 'tmp/project-graph-cache/test-nx.hash')))).toStrictEqual(written);
+        expect([initial, warm, mtimeMs, moved]).toStrictEqual([['first', 'second'], 'first', 1_000_000, ['edited', 'second']]);
+        expect([workspace.root, first, second].map((root) => existsSync(join(root, 'data/reading.hash')))).toStrictEqual(written);
     });
 
-    it('invalidates cached entries when an exact or prefix-wildcard environment variable changes', async ({ workspace }) => {
-        workspace.write({ 'nx.json': '{}', 'tool.lock': '1', 'read.txt': 'first' });
+    it.for([
+        { case: 'a named variable changes', set: { PLUGIN_MODE: 'release' }, description: 'second' },
+        { case: 'a variable of a named prefix appears', set: { PLUGIN_EXTRA_B: '2' }, description: 'second' },
+        { case: 'an unnamed variable appears', set: { PLUGIN_OTHER: '1' }, description: 'first' },
+    ])('answer $description after $case', async ({ set, description }, { workspace }) => {
         vi.stubEnv('PLUGIN_MODE', 'dev');
         vi.stubEnv('PLUGIN_EXTRA_A', '1');
-        const read = reading(['tool.lock'], import.meta.url, ['PLUGIN_MODE', 'PLUGIN_EXTRA_*']).createNodes?.[1];
-        const call = () => read?.(['tool.lock'], {}, { workspaceRoot: workspace.root, nxJsonConfiguration: {} }) ?? Promise.resolve([]);
+        const plugin = reading(['tool.lock'], import.meta.url, ['PLUGIN_MODE', 'PLUGIN_EXTRA_*']);
+        await inferred(plugin, workspace.write({ 'nx.json': '{}', 'tool.lock': '1', 'read.txt': 'first' }).root, 'tool.lock');
 
-        const first = await call();
         workspace.write({ 'read.txt': 'second' });
-        const warm = await call();
-        vi.stubEnv('PLUGIN_EXTRA_B', '2');
-        const invalidated = await call();
+        Record.toEntries<string, string>(set).forEach(([name, value]) => {
+            vi.stubEnv(name, value);
+        });
 
-        expect([first, warm, invalidated].map((rows) => rows[0]?.[1].projects?.['lib']?.metadata?.description)).toStrictEqual(['first', 'first', 'second']);
+        await expect(inferred(plugin, workspace.root, 'tool.lock')).resolves.toMatchObject({ metadata: { description } });
     });
 
-    it('keeps warm cache hits when a listings-matched file content changes, and invalidates when a matching file is added or removed', async ({ workspace }) => {
+    it('outlive an edit to a listed file and end once a listed file is added or removed', async ({ workspace }) => {
         const calls = MutableRef.make(0);
         const listed = Plugin({ name: 'test-listings', module: import.meta.url, glob: 'tool.lock', options: Schema.Struct({}), nodes: () => () => ({ sources: ['tool.lock'], listings: ['specs/*.spec.ts'], projects: { lib: { name: 'lib', metadata: { description: `run:${MutableRef.incrementAndGet(calls)}` } } } }) });
         workspace.write({ 'nx.json': '{}', 'tool.lock': '1', 'specs/a.spec.ts': 'export const a = 1;\n' });
@@ -215,7 +240,7 @@ describe('cache passes', () => {
         { edited: { 'plugin/index.ts': "export { nested } from './nested/index.ts';\nexport const plugin = 2;\n" }, rereads: true },
         { edited: { 'plugin/nested/index.ts': 'export const nested = 2;\n' }, rereads: true },
         { edited: { 'plugin/worker.ts': 'export const worker = 2;\n' }, rereads: true },
-    ])('reads an entry holding tools/shared/index.ts and keyed by the modules plugin/index.ts reaches anew ($rereads) after writing $edited', async ({ edited, rereads }, { workspace }) => {
+    ])('are read anew ($rereads) after writing $edited', async ({ edited, rereads }, { workspace }) => {
         const modules = { 'plugin/index.ts': "export { nested } from './nested/index.ts';\n", 'plugin/nested/index.ts': "export const nested = require.resolve('../worker.ts');\n", 'plugin/worker.ts': 'export const worker = 1;\n' };
         workspace.write({ ...provider, ...modules, 'plugin/unread.ts': 'export const unread = 1;\n', 'pnpm-lock.yaml': 'lockfileVersion: 9.0\n', 'tool.lock': 'first\n', 'read.txt': 'first', 'lib/index.ts': '' });
         Record.keys(modules).forEach((file) => {
@@ -232,64 +257,59 @@ describe('cache passes', () => {
 });
 
 describe('inferred projects', () => {
-    it('omits createDependencies, preTasksExecution, and postTasksExecution unless declared', () => {
-        const minimal = Plugin({ name: 'minimal', glob: '**/package.json', options: Schema.Struct({}), nodes: () => () => undefined });
-        const hooked = Plugin({ name: 'hooked', glob: '**/package.json', dependencies: true, hooks: { preTasksExecution: () => undefined, postTasksExecution: () => undefined }, options: Schema.Struct({}), nodes: () => () => undefined });
+    it('tag a release project, give it the version actions of the plugin, and attach what its release targets write', async ({ workspace }) => {
+        const releasable: Plugin['ProjectDefinition'] = { release: {}, targets: [{ verb: 'build', release: true, target: { command: 'true', outputs: ['{projectRoot}/dist'] } }] };
+        workspace.write(provider);
 
-        expect(['createDependencies' in minimal, 'preTasksExecution' in minimal, 'postTasksExecution' in minimal]).toStrictEqual([false, false, false]);
-        expect(['createDependencies' in hooked, 'preTasksExecution' in hooked, 'postTasksExecution' in hooked]).toStrictEqual([true, true, true]);
+        const released = await inferred(inferring(releasable, { versionActions: '@acme/version-actions' }), workspace.root, 'app/package.json', { buildTargetName: 'compile' });
+        const unversioned = await inferred(inferring(releasable), workspace.root, 'app/package.json');
+
+        expect(released).toMatchObject({ tags: ['release'], release: { version: { versionActions: '@acme/version-actions' } }, targets: { compile: { command: 'true' }, attach: { executor: `${manifest.name}:attach`, dependsOn: ['...', 'compile'] } } });
+        expect(unversioned?.tags).toBeUndefined();
     });
 
-    it('emits only the bare release tag when project.release is configured, never technology:* tags, and auto-infers bare attach and merged clean', async ({ workspace }) => {
+    it('take the name and version actions of the package holding the plugin', async ({ workspace }) => {
         const plugin = Plugin({
-            name: 'packaged',
-            module: import.meta.url,
+            module: import.meta.resolve('@rasm/nx/plugin'),
             glob: 'app/package.json',
-            options: Schema.Struct({ buildTargetName: Schema.optionalKey(Schema.String) }),
-            technology: 'rust',
-            versionActions: '@fixture/rust/version-actions',
-            nodes: (missed) => () => ({
-                projects: {
-                    app: {
-                        release: {},
-                        metadata: { description: `prepared:${missed.length}` },
-                        clean: { commands: [['rm', '-rf', 'tmp']], cachePatterns: ['app/*.cache'] },
-                        targets: [
-                            { verb: 'build', release: true, target: { command: 'echo build', outputs: ['{projectRoot}/dist'] } },
-                            { verb: 'check', merge: true, target: { executor: '@rasm/nx:run', options: { commands: [['echo', 'check']] } } },
-                        ],
-                    },
-                },
-            }),
+            versionActions: true,
+            options: Schema.Struct({}),
+            nodes:
+                (_missed, { executor }) =>
+                () => ({ projects: { app: { release: {}, targets: { serve: { executor: executor('serve') } } } } }),
         });
 
-        const graph = await workspace.write(provider).graph(plugin, { buildTargetName: 'compile' });
-        const app = graph.nodes['app']?.data;
-
-        expect(app?.tags).toStrictEqual(['release', 'npm:private']);
-        expect(app).toMatchObject({
-            metadata: { technologies: ['rust'], description: 'prepared:1' },
-            release: { version: { versionActions: '@fixture/rust/version-actions' } },
-            targets: {
-                attach: { executor: '@rasm/nx:attach', dependsOn: ['compile'], configurations: { release: {} } },
-                clean: { executor: '@rasm/nx:clean', options: { commands: [['rm', '-rf', 'tmp']], cachePatterns: ['app/*.cache'] }, configurations: { cache: { cache: true } } },
-                check: { executor: '@rasm/nx:run', options: { commands: [['echo', 'check']] } },
-            },
-        });
+        await expect(inferred(plugin, workspace.write(provider).root, 'app/package.json')).resolves.toMatchObject({ release: { version: { versionActions: `${manifest.name}/version-actions` } }, targets: { serve: { executor: `${manifest.name}:serve` } } });
     });
 
-    it('selects tests and benchmarks through a changed tool input and runs every contributing plugin', ({ workspace }) => {
+    it('rename a target and the tool of a target as the options of the plugin state', async ({ workspace }) => {
+        const plugin = inferring({
+            targets: [
+                { verb: 'build', target: { command: 'true' } },
+                { verb: 'pack', tool: 'npm', target: { command: 'true' } },
+            ],
+        });
+
+        const app = await inferred(plugin, workspace.write(provider).root, 'app/package.json', { buildTargetName: 'compile', packNpmTargetName: 'tarball' });
+
+        expect(Record.keys(app?.targets ?? {}).toSorted()).toStrictEqual(['compile', 'tarball']);
+    });
+
+    it('refuse an empty target name, naming the option', async ({ workspace }) => {
+        await expect(inferred(inferring({}), workspace.write(provider).root, 'app/package.json', { buildTargetName: '' })).rejects.toThrow(/at \["buildTargetName"\]/v);
+    });
+
+    it('run the target of every plugin under a verb where an input of one plugin changed', ({ workspace }) => {
         workspace.install(import.meta.resolve('nx/package.json')).write({ ...provider, ...scopedPlugins, ...Record.fromIterableWith(SCOPES, (scope) => [linked(scope), scope]), 'nx.json': Formatter.formatJson({ plugins: Record.keys(scopedPlugins) }) });
 
-        const nx = fileURLToPath(import.meta.resolve('nx/bin/nx'));
-        const json = execFileSync(...workspace.spawned(execPath, [nx, 'affected', '-t', AGGREGATES.join(','), `--files=${linked('first')}`, '--graph=stdout'], { encoding: 'utf-8', env: { NX_ISOLATE_PLUGINS: 'false' } }));
+        const json = execFileSync(...workspace.spawned(execPath, [NX, 'affected', '-t', AGGREGATES.join(','), `--files=${linked('first')}`, '--graph=stdout'], { encoding: 'utf-8', env: { NX_ISOLATE_PLUGINS: 'false' } }));
 
         const { tasks } = parseJson<GraphJson>(json);
 
         expect(Record.keys(tasks?.tasks ?? {}).toSorted()).toStrictEqual(['app:bench', 'app:bench--first', 'app:bench--second', 'app:test', 'app:test--first', 'app:test--second']);
     });
 
-    it('keeps the projects of every other file beside each file it refuses or whose manifest Nx cannot read, under the root and named inputs of its Nx context', async ({ workspace }) => {
+    it('survive a file the plugin refuses or whose manifest is unreadable, and each such file is named', async ({ workspace }) => {
         workspace.write({ 'nested/broken/project.json': '{', 'lib/project.json': '{ "namedInputs": { "default": ["{projectRoot}/**/*"] } }', 'nested/nx.json': '{}', 'nested/lib/project.json': '{ "namedInputs": { "production": ["{projectRoot}/src/**"] } }' });
 
         const nodes = refusing.createNodes?.[1];
@@ -305,7 +325,7 @@ describe('inferred projects', () => {
         { sourceFile: 'lib/index.ts', type: DependencyType.static },
         { sourceFile: 'lib/ignored.ts', type: DependencyType.implicit },
         { sourceFile: 'app/index.ts', type: DependencyType.implicit },
-    ])('links a project by its edge from $sourceFile as Nx accepts it: $type', async ({ sourceFile, type }, { workspace }) => {
+    ])('depend on each other by a $type edge where $sourceFile states it', async ({ sourceFile, type }, { workspace }) => {
         const graph = await workspace
             .write({ '.gitignore': 'ignored.ts\n', 'app/project.json': '{ "name": "app" }', 'app/index.ts': '', 'lib/project.json': '{ "name": "lib" }', 'lib/index.ts': '', 'lib/ignored.ts': '' })
             .graph(Plugin({ name: 'linker', module: import.meta.url, glob: '**/project.json', dependencies: true, options: Schema.Struct({}), nodes: () => (file) => ({ projects: { [dirname(file)]: {} }, edges: [{ source: 'lib', target: 'app', type: DependencyType.static, sourceFile }] }) }));
@@ -313,151 +333,142 @@ describe('inferred projects', () => {
         expect(graph.dependencies['lib']).toStrictEqual([{ source: 'lib', target: 'app', type }]);
     });
 
-    it('forwards CLI arguments to checkers and keeps them out of compiler invocations', async ({ workspace }) => {
-        const targets = await inferred(stating({ 'check--tsc': { command: 'tsc' }, 'build--tsc': { command: 'tsc' } }), workspace.write(provider).root);
+    it('forward the words of a run to checkers and keep them from compilers', async ({ workspace }) => {
+        const app = await inferred(inferring({ targets: { 'check--tsc': { command: 'tsc' }, 'build--tsc': { command: 'tsc' } } }), workspace.write(provider).root, 'app/package.json');
 
-        expect(targets['check']?.dependsOn).toStrictEqual([{ target: 'check--*', params: 'forward' }]);
-        expect(targets['build']?.dependsOn).toStrictEqual([{ target: 'build--*' }]);
+        expect([app?.targets?.['check']?.dependsOn, app?.targets?.['build']?.dependsOn]).toStrictEqual([[{ target: 'check--*', params: 'forward' }], [{ target: 'build--*' }]]);
     });
 
-    it('gives a project whose targets declare outputs one merged clean target with no targets list', async ({ workspace }) => {
-        const targets = await inferred(stating({ 'build--tsc': { command: 'tsc', outputs: ['{projectRoot}/dist'] }, 'build--vite': { command: 'vite' }, 'test--vitest': { command: 'vitest', outputs: [] }, 'pack--npm': { command: 'npm', outputs: ['{projectRoot}/*.tgz'] } }), workspace.write(provider).root);
+    it.for([
+        { stated: {}, keepGoing: true },
+        { stated: { keepGoing: false }, keepGoing: false },
+    ])('run every command of a check past a failure ($keepGoing) where it states $stated', async ({ stated, keepGoing }, { workspace }) => {
+        const plugin = inferring({ targets: [{ verb: 'check', target: { executor: `${manifest.name}:run`, options: { commands: [['lint'], ['types']], ...stated } } }] });
 
-        expect(targets['clean']).toMatchObject({ executor: '@rasm/nx:clean' });
-        expect(targets['clean']?.options).toBeUndefined();
-        expect(targets['clean--fixture']).toBeUndefined();
+        await expect(inferred(plugin, workspace.write(provider).root, 'app/package.json')).resolves.toHaveProperty('targets.check.options.keepGoing', keepGoing);
     });
 
-    it('merges clean (-c cache) and @rasm/nx:run targets across multiple plugins through Nx target-merging', ({ workspace }) => {
-        workspace.install(import.meta.resolve('nx/package.json')).write({ ...provider, './alpha.mjs': mergedPluginSource('alpha'), './beta.mjs': mergedPluginSource('beta'), 'nx.json': Formatter.formatJson({ plugins: ['./alpha.mjs', './beta.mjs'] }) });
+    it.for([
+        { case: 'a target declares outputs', app: { targets: { build: { command: 'tsc', outputs: ['{projectRoot}/dist'] } } }, clean: { executor: `${manifest.name}:clean` } },
+        { case: 'the plugin contributes cache patterns', app: { clean: { cachePatterns: ['app/*.cache'] } }, clean: { executor: `${manifest.name}:clean`, configurations: { cache: { cache: true } } } },
+        { case: 'every target declares no or empty outputs', app: { targets: { build: { command: 'vite' }, test: { command: 'vitest', outputs: [] } } }, clean: undefined },
+    ])('hold the clean target $clean where $case', async ({ app, clean }, { workspace }) => {
+        const project = await inferred(inferring(app), workspace.write(provider).root, 'app/package.json');
 
-        const nx = fileURLToPath(import.meta.resolve('nx/bin/nx'));
-        const json = execFileSync(...workspace.spawned(execPath, [nx, 'show', 'project', 'app', '--json'], { encoding: 'utf-8', env: { NX_ISOLATE_PLUGINS: 'false' } }));
-        const project = parseJson<{ readonly targets?: Readonly<Record<string, TargetConfiguration>> }>(json);
+        expect(project?.targets?.['clean']).toStrictEqual(clean === undefined ? undefined : expect.objectContaining(clean));
+    });
 
-        expect(project.targets?.['clean']).toMatchObject({
-            executor: '@rasm/nx:clean',
-            options: {
-                commands: [
-                    ['echo', 'clean-alpha'],
-                    ['echo', 'clean-beta'],
-                ],
-                cachePatterns: ['app/*.alpha', 'app/*.beta'],
+    it('join the clean, check, and upgrade commands every plugin contributes to a project, running upgrades alone where one plugin asks for it', ({ workspace }) => {
+        workspace.install(import.meta.resolve('nx/package.json')).write({ ...provider, './alpha.mjs': contributing('alpha', { parallelism: false }), './beta.mjs': contributing('beta', {}), 'nx.json': Formatter.formatJson({ plugins: ['./alpha.mjs', './beta.mjs'] }) });
+
+        const { targets } = parseJson<{ readonly targets?: Readonly<Record<string, TargetConfiguration>> }>(execFileSync(...workspace.spawned(execPath, [NX, 'show', 'project', 'app', '--json'], { encoding: 'utf-8', env: { NX_ISOLATE_PLUGINS: 'false' } })));
+
+        expect(targets).toMatchObject({
+            clean: {
+                options: {
+                    commands: [
+                        ['alpha', 'clean'],
+                        ['beta', 'clean'],
+                    ],
+                    cachePatterns: ['app/*.alpha', 'app/*.beta'],
+                },
+                configurations: { cache: { cache: true } },
             },
-            configurations: { cache: { cache: true } },
-        });
-        expect(project.targets?.['check']).toMatchObject({
-            executor: '@rasm/nx:run',
-            options: {
-                commands: [
-                    ['echo', 'check-alpha'],
-                    ['echo', 'check-beta'],
-                ],
+            check: {
+                options: {
+                    commands: [
+                        ['alpha', 'check'],
+                        ['beta', 'check'],
+                    ],
+                },
             },
+            upgrade: { parallelism: false, options: { commands: [{ apply: ['alpha', 'upgrade'] }, { apply: ['beta', 'upgrade'] }] } },
         });
     });
 
-    it('derives plugin name and versionActions from module metadata and exposes manifest, output, and unregistered helpers on PluginContext', async ({ workspace }) => {
+    it.for([
+        { case: 'project.json over package.json', files: { 'web/project.json': '{ "name": "stated" }', 'web/package.json': '{ "name": "@acme/web", "nx": { "name": "web-app" } }' }, name: 'stated' },
+        { case: 'the nx entry of package.json over its name', files: { 'web/package.json': '{ "name": "@acme/web", "nx": { "name": "web-app" } }' }, name: 'web-app' },
+        { case: 'package.json where its nx entry is empty', files: { 'web/package.json': '{ "name": "@acme/web", "nx": { "name": "" } }' }, name: '@acme/web' },
+        { case: 'the folder where every manifest leaves the name empty', files: { 'web/project.json': '{ "name": "" }', 'web/package.json': '{ "name": "" }' }, name: 'web' },
+        { case: 'the folder where a manifest is unreadable', files: { 'web/project.json': '{' }, name: 'web' },
+    ])('are named $name by $case', async ({ files, name }, { workspace }) => {
         const plugin = Plugin({
-            module: import.meta.url,
-            glob: '**/marker.txt',
-            versionActions: true,
-            options: Schema.Struct({ buildTargetName: Schema.optionalKey(Schema.NonEmptyString), checkLintTargetName: Schema.optionalKey(Schema.NonEmptyString) }),
-            nodes: (_missed, context) => (file) => {
-                const root = dirname(file);
-                return context.isProject(root)
-                    ? {
-                          projects: {
-                              [root]: {
-                                  release: {},
-                                  metadata: {
-                                      description: Formatter.formatJson({
-                                          pluginName: context.pluginName,
-                                          ownExec: context.executor('serve'),
-                                          nxExec: context.nxExecutor('run'),
-                                          buildTarget: context.targetName('build'),
-                                          lintTarget: context.targetName('check', 'lint'),
-                                          projectName: context.readProjectName(root),
-                                          manifestPresent: Option.isSome(context.readJson(`${root}/package.json`, Schema.Struct({ name: Schema.String }))),
-                                          output: context.resolveOutput('/{workspaceRoot}/.artifacts/out/{projectName}/', root),
-                                          rootOutput: context.resolveOutput('/', root),
-                                      }),
-                                  },
-                              },
-                          },
-                      }
-                    : context.unregistered(root);
-            },
-        });
-
-        workspace.write({ 'package.json': '{ "name": "repo", "private": true, "workspaces": ["apps/*"] }', 'apps/web/package.json': '{ "name": "@scope/web", "nx": { "name": "web-app" } }', 'apps/web/marker.txt': '', 'loose/marker.txt': '' });
-
-        const nodes = plugin.createNodes?.[1];
-        const results = (await nodes?.(['apps/web/marker.txt', 'loose/marker.txt'], { buildTargetName: 'compile' }, { workspaceRoot: workspace.root, nxJsonConfiguration: {} })) ?? [];
-        const web = results.find(([file]) => file === 'apps/web/marker.txt')?.[1].projects?.['apps/web'];
-        const loose = results.find(([file]) => file === 'loose/marker.txt')?.[1];
-
-        expect(plugin.name).toBe('@rasm/test-nx');
-        expect(web?.release).toStrictEqual({ version: { versionActions: '@rasm/test-nx/version-actions' } });
-        expect(Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))(web?.metadata?.description)).toStrictEqual(
-            Option.some({ pluginName: '@rasm/test-nx', ownExec: '@rasm/test-nx:serve', nxExec: '@rasm/nx:run', buildTarget: 'compile', lintTarget: 'check--lint', projectName: 'web-app', manifestPresent: true, output: '.artifacts/out/web-app', rootOutput: '.' }),
-        );
-        expect(loose).toStrictEqual({});
-    });
-
-    it('re-evaluates workspace matchers when root workspaces change, normalizes roots in readProjectName/resolveOutput, and tolerates empty or null sibling name fields', async ({ workspace }) => {
-        const plugin = Plugin({
-            name: 'test-unregistered-refresh',
+            name: 'naming',
             module: import.meta.url,
             glob: '**/marker.txt',
             options: Schema.Struct({}),
-            nodes: (_missed, context) => (file) => {
-                const root = dirname(file);
-                return context.isProject(root)
-                    ? {
-                          sources: [file],
-                          projects: { [root]: { name: context.readProjectName(`./${root}/`), metadata: { description: Formatter.formatJson({ rootName: context.readProjectName(''), projectOutput: context.resolveOutput('{projectRoot}/dist', ''), leadingOutput: context.resolveOutput('/.artifacts/out', root) }) } } },
-                      }
-                    : context.unregistered(root);
-            },
+            nodes:
+                (_missed, { readProjectName }) =>
+                (file) => ({ projects: { [dirname(file)]: { name: readProjectName(`./${dirname(file)}/`) } } }),
         });
-        workspace.write({ 'nx.json': '{}', 'package.json': '{ "name": "repo", "private": true, "workspaces": ["apps/*"] }', 'loose/package.json': '{ "name": "", "nx": { "name": "promoted-loose" } }', 'loose/marker.txt': '' });
 
-        const before = await workspace.graph(plugin);
-        const after = await workspace.write({ 'package.json': '{ "name": "repo", "private": true, "workspaces": ["apps/*", "loose"] }' }).graph(plugin);
-
-        expect(before.nodes['promoted-loose']).toBeUndefined();
-        expect(Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))(after.nodes['promoted-loose']?.data.metadata?.description)).toStrictEqual(Option.some({ rootName: 'repo', projectOutput: 'dist', leadingOutput: '.artifacts/out' }));
+        await expect(inferred(plugin, workspace.write(files).root, 'web/marker.txt')).resolves.toHaveProperty('name', name);
     });
 
-    it('skips import type and .d.ts edges in Plugin.imports while preserving runtime imports', ({ workspace }) => {
-        workspace.write({
-            'package.json': '{ "name": "repo", "private": true }',
-            'app/entry.ts': "import type { OnlyType } from './types.ts';\nimport { type AlsoType } from './inline-type.ts';\nimport './ambient.d.ts';\nimport { live } from './runtime.ts';\nexport const out = (value: OnlyType & AlsoType) => [live, value];\n",
-            'app/types.ts': 'export type OnlyType = string;\n',
-            'app/inline-type.ts': 'export type AlsoType = number;\n',
-            'app/ambient.d.ts': 'export type Ambient = boolean;\n',
-            'app/runtime.ts': 'export const live = 1;\n',
+    it('appear once the workspace patterns of the root manifest match their folder', async ({ workspace }) => {
+        const plugin = Plugin({
+            name: 'members',
+            module: import.meta.url,
+            glob: '**/marker.txt',
+            options: Schema.Struct({}),
+            nodes:
+                (_missed, { isProject, unregistered }) =>
+                (file) =>
+                    isProject(dirname(file)) ? { sources: [file], projects: { [dirname(file)]: { metadata: { description: 'inferred' } } } } : unregistered(dirname(file)),
         });
+        const members = (...folders: readonly string[]) => Formatter.formatJson({ name: 'repo', private: true, workspaces: folders });
 
-        const walked = Plugin.imports({ workspaceRoot: workspace.root, file: 'app/entry.ts', follow: true });
+        const outside = await workspace.write({ 'nx.json': '{}', 'package.json': members('apps/*'), 'loose/package.json': '{ "name": "loose" }', 'loose/marker.txt': '' }).graph(plugin);
+        const inside = await workspace.write({ 'package.json': members('apps/*', 'loose') }).graph(plugin);
 
-        expect(walked.files.map((at) => NxWorkspace.relativize(workspace.root, at)).toSorted()).toStrictEqual(['app/entry.ts', 'app/runtime.ts']);
+        expect([outside.nodes['loose'], inside.nodes['loose']?.data.metadata?.description]).toStrictEqual([undefined, 'inferred']);
     });
 
-    it('disables any @scope/nx-<short> plugin generically via NX_DISABLE_PLUGINS', async ({ workspace, onTestFinished }) => {
-        onTestFinished(() => {
-            vi.unstubAllEnvs();
-        });
+    it.for(['@acme/nx-custom', 'acme-nx-custom', 'custom', 'other, custom'])('stop where NX_DISABLE_PLUGINS is %s', async (disabled, { workspace }) => {
+        const plugin = Plugin({ name: '@acme/nx-custom', module: import.meta.url, glob: 'app/package.json', options: Schema.Struct({}), nodes: () => () => ({ projects: { app: {} } }) });
         workspace.write(provider);
-        const scoped = Plugin({ name: '@acme/nx-custom', module: import.meta.url, glob: 'app/package.json', options: Schema.Struct({}), nodes: () => () => ({ projects: { app: { metadata: { description: 'active' } } } }) });
-        const run = () => scoped.createNodes?.[1]?.(['app/package.json'], {}, { workspaceRoot: workspace.root, nxJsonConfiguration: {} }) ?? Promise.resolve([]);
 
-        vi.stubEnv('NX_DISABLE_PLUGINS', 'custom');
-        const byShort = await run();
-        vi.stubEnv('NX_DISABLE_PLUGINS', undefined);
-        const enabled = await run();
+        vi.stubEnv('NX_DISABLE_PLUGINS', 'cust,nx-custom-other');
+        const enabled = await inferred(plugin, workspace.root, 'app/package.json');
+        vi.stubEnv('NX_DISABLE_PLUGINS', disabled);
+        const stopped = await inferred(plugin, workspace.root, 'app/package.json');
 
-        expect([byShort, enabled.map(([, { projects }]) => projects?.['app']?.metadata?.description)]).toStrictEqual([[], ['active']]);
+        expect([enabled, stopped]).toStrictEqual([{}, undefined]);
+    });
+});
+
+describe('pack target', () => {
+    const packing = (outputPath: string) =>
+        Plugin({
+            name: 'packing',
+            module: import.meta.url,
+            glob: '**/manifest.json',
+            options: Schema.Struct({}),
+            nodes:
+                (_missed, { pack }) =>
+                (file) => ({ projects: { [dirname(file)]: { targets: [pack(dirname(file), { name: 'web.zip', outputPath, dependsOn: ['build'], metadata: { description: 'Packs the project' } })] } } }),
+        });
+
+    it.for([
+        { outputPath: '{workspaceRoot}/.artifacts/{projectName}', archive: '{workspaceRoot}/.artifacts/web-app/web.zip' },
+        { outputPath: '/.artifacts/{projectName}/', archive: '{workspaceRoot}/.artifacts/web-app/web.zip' },
+        { outputPath: '{projectRoot}', archive: '{workspaceRoot}/apps/web/web.zip' },
+        { outputPath: '/', archive: '{workspaceRoot}/web.zip' },
+    ])('writes $archive where the output folder is $outputPath', async ({ outputPath, archive }, { workspace }) => {
+        workspace.write({ 'apps/web/package.json': '{ "name": "web-app" }' });
+
+        await expect(inferred(packing(outputPath), workspace.root, 'apps/web/manifest.json')).resolves.toHaveProperty('targets.pack.outputs', [archive]);
+    });
+
+    it.for([
+        { case: 'the project states production inputs', namedInputs: { default: ['{projectRoot}/**/*'], production: ['{projectRoot}/src/**'] }, input: 'production' },
+        { case: 'no production inputs are stated', namedInputs: { default: ['{projectRoot}/**/*'] }, input: 'default' },
+    ])('hashes $input inputs where $case', async ({ namedInputs, input }, { workspace }) => {
+        workspace.write({ 'apps/web/project.json': Formatter.formatJson({ name: 'web', namedInputs }) });
+
+        const web = await inferred(packing('dist'), workspace.root, 'apps/web/manifest.json');
+
+        expect(web?.targets?.['pack']?.inputs?.filter(Predicate.isString)).toStrictEqual([input, `^${input}`]);
     });
 });
