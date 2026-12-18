@@ -312,7 +312,8 @@ typedef enum rhino_display_event_kind : uint32_t {
     rhino_display_event_kind_transforming,
     rhino_display_event_kind_grips_deleted,
     rhino_display_event_kind_scrub,
-    rhino_display_event_kind_hovered
+    rhino_display_event_kind_hovered,
+    rhino_display_event_kind_adopted
 } rhino_display_event_kind;
 
 // --- [MODELS] --------------------------------------------------------------------------

@@ -244,7 +244,6 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
            let defined = from prior in channels.ValueIO
                          from held in Defined(source, document, store, history, shaping, hosting, new WidgetMotion(prior), (made, running, retired), refreshed)
                          from animated in channels.SwapIO(_ => held.State.Transitions.Channels)
-                         from captured in pictures.SwapIO(_ => held.Widget.Pictures)
                          from opened in menus.SwapIO(_ => held.Widget.Menus)
                          let displayed = from frame in motion.Value
                                          from draw in Transforming
@@ -253,14 +252,15 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                          from followed in pointing.SwapIO(_ => held.State.PointerObserved)
                          from advanced in when(held.State.Transitions.Moving, tick(unit, unit)).As()
                          select (Widget: displayed.IfNone(() => held.Widget + transient.Value), held.State)
+           let managed = defined.Bind(held => pictures.SwapIO(_ => held.Widget.Pictures).Map(_ => held))
            from first in defined
            let needs = Requirements | source.Host.Needs(first.Widget, source.Responses.GripsDeleted.IsSome)
            from hosted in Native.Available && (needs is not WidgetNeeds.None || source.Host is WidgetHost.Drawn)
-               ? DisplayList.Open(source, document, defined)
+               ? DisplayList.Open(source, document, defined, pictures)
                : source.Host switch {
                    WidgetHost.DocumentObject or WidgetHost.Unselectable => IO.fail<(ShownWidget Shown, IO<Unit> Refreshed)>(Fault.Of(RhinoReason.Unavailable, needs)),
-                   WidgetHost.Grips => GripHost<TState>.Open(source, document, defined, needs),
-                   WidgetHost.Overlay or WidgetHost.Drawn => OverlayHost<TState>.Open(source, document, defined, needs),
+                   WidgetHost.Grips => GripHost<TState>.Open(source, document, managed, needs),
+                   WidgetHost.Overlay or WidgetHost.Drawn => OverlayHost<TState>.Open(source, document, managed, needs),
                }
            from wired in refresh.SwapIO(_ => hosted.Refreshed)
            from sampled in CameraPicture.Shown(pictures, document)

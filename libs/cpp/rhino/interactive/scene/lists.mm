@@ -141,7 +141,13 @@ auto adopt(List& list, List_snapshot next, Clock::time_point now) -> void {
             next.settled = std::max(next.settled, Clock::after(start, burst.span));
         });
     });
+    const bool replacing = list.defined != 0U;
     static_cast<List_snapshot&>(list) = std::move(next);
+    if (replacing) {
+        rhino_display_event event{};
+        event.kind = rhino_display_event_kind_adopted;
+        list.registration.notify(event);
+    }
     const std::shared_ptr<const Scene> state = list.state.lock();
     std::ranges::for_each(values::borrowed(state.get()), [&list](const Scene& held) { std::ranges::for_each(hosts_of(held, list.handle) | std::views::values, &Host::redefined); });
 }

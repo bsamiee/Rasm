@@ -967,15 +967,11 @@ internal sealed unsafe class DisplayList {
         return status;
     }
 
-    public rhino_status Define(rhino_session* session, rhino_handle list, DisplayList prior, bool animate)
-        => (Shaped(prior), _values.Rows.SequenceEqual(prior._values.Rows), animate) switch {
-            (false, _, _) => Defined(session, list, prior),
-            (true, true, _) => rhino_status.done,
-            (true, false, true) => SetValues(session, list, _values.Rows, Transition),
-            (true, false, false) => SetValues(session, list, _values.Rows, default),
-        };
+    public rhino_status Revalue(rhino_session* session, rhino_handle list, DisplayList prior, bool animate)
+        => _values.Rows.SequenceEqual(prior._values.Rows) ? rhino_status.done
+            : SetValues(session, list, _values.Rows, animate ? Transition : default);
 
-    private rhino_status Defined(rhino_session* session, rhino_handle list, DisplayList prior) {
+    public rhino_status Define(rhino_session* session, rhino_handle list, DisplayList prior) {
         rhino_display_list rows = Headed(Some(prior));
         rhino_status status = HostNative.rhino_display_list_define(session, list, &rows);
         GC.KeepAlive(this);
@@ -1042,10 +1038,11 @@ internal sealed unsafe class DisplayList {
     // --- [HOSTING]
 
     internal static IO<(ShownWidget Shown, IO<Unit> Refreshed)> Open<TState>(
-        WidgetSource<TState>.State source, RhinoDoc document, IO<(Widget Widget, WidgetState<TState> State)> defined) where TState : notnull
+        WidgetSource<TState>.State source, RhinoDoc document, IO<(Widget Widget, WidgetState<TState> State)> defined,
+        Atom<Seq<CameraPicture>> pictures) where TState : notnull
         => Scopes.Owned(
                 from scope in IO.env
-                from peer in IO.lift(() => new WidgetPeer<TState>(source, document, defined, scope))
+                from peer in IO.lift(() => new WidgetPeer<TState>(source, document, defined, pictures, scope))
                 from shown in peer.Added
                 from attached in peer.Attached
                 from watched in peer.Watched

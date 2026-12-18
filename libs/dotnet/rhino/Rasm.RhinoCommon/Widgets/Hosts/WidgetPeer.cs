@@ -23,9 +23,11 @@ namespace Rasm.RhinoCommon.Widgets.Hosts;
 [SupportedOSPlatform("macos")]
 internal abstract unsafe class WidgetPeer : IDisposable {
     internal abstract IO<rhino_status> On(rhino_display_event raised);
+    internal abstract rhino_status Adopted();
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    protected static rhino_status Raised(void* context, rhino_display_event* raised) => Native.Dispatch<WidgetPeer>(context, peer => Session.Run(peer.On(*raised)));
+    protected static rhino_status Raised(void* context, rhino_display_event* raised) => Native.Dispatch<WidgetPeer>(context,
+        peer => raised->kind == rhino_display_event_kind.adopted ? Fin.Succ(peer.Adopted()) : Session.Run(peer.On(*raised)));
 
     public abstract void Dispose();
 
@@ -37,19 +39,23 @@ internal sealed unsafe class WidgetPeer<TState>(
     WidgetSource<TState>.State source,
     RhinoDoc document,
     IO<(Widget Widget, WidgetState<TState> State)> defined,
+    Atom<Seq<CameraPicture>> pictures,
     EnvIO scope) : WidgetPeer where TState : notnull {
 
     // --- [STATE]
 
-    private readonly Atom<Option<DisplayList>> _shown = Atom(Option<DisplayList>.None);
+    private sealed record Definition(DisplayList List, Seq<CameraPicture> Pictures, HashSet<DisplayImage> Images);
+
+    private readonly Atom<Option<Definition>> _shown = Atom(Option<Definition>.None);
     private readonly Atom<Option<DisplayList>> _spare = Atom(Option<DisplayList>.None);
     private readonly Atom<Option<StyleEnvironment>> _environment = Atom(Option<StyleEnvironment>.None);
     private readonly Atom<rhino_handle> _handle = Atom(default(rhino_handle));
     private readonly Atom<HashSet<Key>> _pressed = Atom(HashSet<Key>());
     private readonly Ref<HashMap<DisplayImage, Owned<rhino_handle>>> _images = Ref(HashMap<DisplayImage, Owned<rhino_handle>>());
     private readonly Ref<Option<Owned<Seq<rhino_handle>>>> _attached = Ref(Option<Owned<Seq<rhino_handle>>>.None);
+    private Definition? _pending;
 
-    private IO<DisplayList> Shown => IO.lift(() => _shown.Value.ToFin(Fault.Of(RhinoReason.Missing, typeof(TState))));
+    private IO<DisplayList> Shown => IO.lift(() => _shown.Value.Map(static held => held.List).ToFin(Fault.Of(RhinoReason.Missing, typeof(TState))));
 
     internal ShownWidget Widget
         => new(Native.Call<BoundingBox>(typeof(TState), (session, bounds) => HostNative.rhino_display_list_bounds_read(session, _handle.Value, bounds)), WidgetNeeds.None) {
@@ -63,22 +69,49 @@ internal sealed unsafe class WidgetPeer<TState>(
 
     internal IO<ShownWidget> Added
         => from first in Lowering
-           from registered in Listed(first,
+           from registered in Listed(first.List,
                Native.Register(typeof(TState), this, (session, context, list) =>
-                   first.Add(session, new rhino_display_callbacks { @on = &Raised, released = &Native.Released, context = context }, list)))
+                   first.List.Add(session, new rhino_display_callbacks { @on = &Raised, released = &Native.Released, context = context }, list)))
            from held in _handle.SwapIO(_ => registered)
-           from installed in _shown.SwapIO(_ => Some(first))
+           from installed in IO.lift(() => Publish(first))
            select Widget;
 
     internal IO<Unit> Refreshed
         => (from fresh in Lowering
             from prior in Shown
-            from defined in Listed(fresh, Native.Call<Unit>(typeof(TState), (session, _) => fresh.Define(session, _handle.Value, prior, animate: _pressed.Value.IsEmpty)))
-            from installed in _shown.SwapIO(_ => Some(fresh))
-            let cleared = prior.Cleared()
-            from recycled in _spare.SwapIO(_ => Some(cleared))
+            from defined in Listed(fresh.List, Native.Call<Unit>(typeof(TState), (session, _) => Define(session, fresh, prior)))
+            from retired in RetiredImages
             from redrawn in Redrawn
             select unit).OnMainThread;
+
+    private rhino_status Define(rhino_session* session, Definition fresh, DisplayList shown) {
+        if (_pending is null && fresh.List.Shaped(shown)) {
+            rhino_status valued = fresh.List.Revalue(session, _handle.Value, shown, animate: _pressed.Value.IsEmpty);
+            return valued is rhino_status.done ? Publish(fresh) : valued;
+        }
+
+        Definition? prior = Interlocked.Exchange(ref _pending, fresh);
+        bool accepted = false;
+        try {
+            rhino_status status = fresh.List.Define(session, _handle.Value, prior?.List ?? shown);
+            accepted = status is rhino_status.done;
+            return status;
+        } finally {
+            if (!accepted)
+                ignore(Interlocked.CompareExchange(ref _pending, prior, fresh));
+        }
+    }
+
+    internal override rhino_status Adopted()
+        => Interlocked.Exchange(ref _pending, null) is { } adopted ? Publish(adopted) : rhino_status.done;
+
+    private rhino_status Publish(Definition fresh) {
+        Option<Definition> prior = _shown.Value;
+        _shown.Swap(_ => Some(fresh));
+        pictures.Swap(_ => fresh.Pictures);
+        prior.Map(static held => held.List.Cleared()).Iter(cleared => ignore(_spare.Swap(_ => Some(cleared))));
+        return rhino_status.done;
+    }
 
     private static IO<T> Listed<T>(DisplayList list, IO<T> sent)
         => sent.Catch(error =>
@@ -87,11 +120,11 @@ internal sealed unsafe class WidgetPeer<TState>(
             from failed in IO.fail<T>(error)
             select failed).As();
 
-    public override void Dispose() => ignore((_shown.Swap(static _ => None), _spare.Swap(static _ => None), _environment.Swap(static _ => None)));
+    public override void Dispose() => ignore((Interlocked.Exchange(ref _pending, null), _shown.Swap(static _ => None), _spare.Swap(static _ => None), _environment.Swap(static _ => None)));
 
     // --- [LOWERING]
 
-    private IO<DisplayList> Lowering
+    private IO<Definition> Lowering
         => from held in defined
            from presence in source.Presence
            from environment in StyleEnvironment.Of(held.State.Theme, _environment.Value)
@@ -105,14 +138,20 @@ internal sealed unsafe class WidgetPeer<TState>(
                    .Match(Some: static owned => IO.pure(owned.Value), None: () => Scopes.Replace(_images, image, image.Added).Scoped(Some(scope)))
                    .Map(handle => (Image: image, Handle: handle)))
                .As()
-           from trimmed in toSeq(_images.Value.Keys).Filter(image => !images.Contains(image)).Traverse(image => Scopes.Clear(_images, image)).As()
            let lookup = toHashMap(handles.Map(static row => (row.Image, row.Handle)))
            let renewed = environment.Renewed(toHashMap(shadows.Map(shadow => (shadow.Key, lookup.Find(shadow.Image).IfNone(default(rhino_handle))))))
            from list in IO.lift(() => _spare.Value.IfNone(static () => new DisplayList()))
            from taken in _spare.SwapIO(static _ => None)
            from lowered in IO.lift(list.Lowered(widget, presence, source.Host, Stated(held.State), renewed, document, source.Controls.Value,
                image => lookup.Find(image).IfNone(default(rhino_handle))))
-           select list;
+           select new Definition(list, held.Widget.Pictures.Strict(), images);
+
+    private IO<Unit> RetiredImages
+        => from live in IO.lift(() => _shown.Value.Map(static held => held.Images).IfNone(HashSet<DisplayImage>()))
+           let pending = _pending?.Images ?? HashSet<DisplayImage>()
+           from retired in toSeq(_images.Value.Keys).Filter(image => !live.Contains(image) && !pending.Contains(image))
+               .Traverse(image => Scopes.Clear(_images, image)).As()
+           select unit;
 
     private rhino_presence_flags Stated(WidgetState<TState> state)
         => (source.Follows || state.Observed ? rhino_presence_flags.follows : rhino_presence_flags.none)
@@ -232,6 +271,7 @@ internal sealed unsafe class WidgetPeer<TState>(
 
     internal override IO<rhino_status> On(rhino_display_event raised)
         => IO.lift(Conversions.Known(raised.kind)).Bind(kind => kind switch {
+            rhino_display_event_kind.adopted => IO.lift(Adopted),
             rhino_display_event_kind.scrub => Shown.Bind(shown => IO.lift(shown.Scrubbed(raised.held, raised.point, source.Theme.Value))).Map(value => {
                 *raised.scrubbed = value;
                 return rhino_status.done;
