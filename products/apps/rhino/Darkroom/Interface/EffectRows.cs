@@ -267,7 +267,6 @@ internal static class EffectRows {
                     ("width", frame.Extent.Width), ("height", frame.Extent.Height))) { Role = TypeRole.Note }).ToSeq(),
             ]) { Gap = Gap.Inner }.Stretched(PhysicalAxis.Horizontal),
             new ViewRows.Plan(room) {
-                BoxSizing = new BoxSizing(DarkroomInterface.Fixed(98f), DarkroomInterface.Fixed(72f)),
                 Behavior = Behavior.None with {
                     Part = new Part.Press(_ => DarkroomState.Write(room.Document, static view => view with { Wall = new WallState.Every(view.Wall.Seen) })),
                     Help = new View.Text(cameras),

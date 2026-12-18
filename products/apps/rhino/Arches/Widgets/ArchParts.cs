@@ -430,7 +430,7 @@ internal static class ArchParts {
             return state.Value.Relatives.IsSome && !state.Held
                 ? menu
                 : parts.Of(state).Styled(s_figures) + menu + outline + Pressure(state)
-                    + (state.Held || state.Hovered.IsSome ? ArchDetail.Inspect(state) : Widget.Empty);
+                    + (state.Inspecting || state.Held || state.Hovered.IsSome ? ArchDetail.Inspect(state) : Widget.Empty);
         });
     }
 
