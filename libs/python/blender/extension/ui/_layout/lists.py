@@ -18,7 +18,7 @@ import msgspec
 from rasm.records import accumulated, combined, Fault, joined, Outcome, paired, Reason
 
 from ...commands._modal import Gesture, Modal, Travel
-from ...commands.operators import Answer, Call, Done, Empty, Operator
+from ...commands.operators import Answer, Call, Done, Empty, Operation, Operator, Placement
 from ...data._lifecycle.identity import Identity, Key
 from ...data._lifecycle.registration import acquired_rows, Acquisitions, Classes, Declaration, Tier
 from ...data._lifecycle.reports import Refusal
@@ -29,7 +29,7 @@ from ...data._rna.properties import annotated, Callbacks, pointed, replaced_keyw
 from ...settings._attachments import Attached, Attachment
 from .._resources.theme import Metrics
 from .members import At, Member, owner_key, ResolvedMember
-from .rows import ConditionalRow, FUNCTIONS, Keywords, Property, realized, RowContent, RowDraw
+from .rows import ConditionalRow, FUNCTIONS, Keywords, operator_button, Property, realized, RowContent, RowDraw
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -46,7 +46,7 @@ class ItemList(ConditionalRow, Generic[_T_co, _O_contra], frozen=True, kw_only=T
 
     Without `active` the list declares its own selection index. A `bpy.props` collection drags its active item by rows, and takes the host's add, remove, and move buttons unless `move` states the reorder.
     `filters` declares per-list filter properties drawn under the stock filter options, which `where` reads from the list, and `enabled` refuses edits on the rows it fails.
-    `keywords` are `template_list` parameters, `sort_lock` held while the list drags and `rows` left to the host beside its entry buttons.
+    `keywords` are `template_list` parameters. Dragging locks the sort order. The host sets the initial height when `rows` is omitted.
     """
 
     # --- [STATE]
@@ -107,7 +107,7 @@ class ItemList(ConditionalRow, Generic[_T_co, _O_contra], frozen=True, kw_only=T
             keywords = {**self.keywords, **({"sort_lock": True} if _dragging(self.move, collection) else {})}
             tipped = tip.map(lambda held: {**keywords, **held.map(lambda bound: {"item_dyntip_propname": bound.descriptor.prop.identifier}).default_value({})})
             return combined(
-                lambda selected, *rest: partial(self.shown, collection, selected, identity.name(bpy.types.UIList, self.key), *rest),
+                lambda selected, *rest: partial(self.shown, identity, collection, selected, identity.name(bpy.types.UIList, self.key), *rest),
                 selection.resolved(bpy.types.IntProperty),
                 tipped,
                 realized(self.side, identity),
@@ -118,6 +118,7 @@ class ItemList(ConditionalRow, Generic[_T_co, _O_contra], frozen=True, kw_only=T
 
     def shown(
         self,
+        identity: Identity,
         collection: ResolvedMember[bpy.types.CollectionProperty],
         selection: ResolvedMember[bpy.types.IntProperty],
         name: str,
@@ -133,14 +134,24 @@ class ItemList(ConditionalRow, Generic[_T_co, _O_contra], frozen=True, kw_only=T
         found.map(lambda _: None).default_with(lambda: absent(layout, holder, context))
         match found, selection.at(holder, context):
             case Some(listing), Some(picking):
-                match tuple(path for owner, key in (listing, picking) for path in context_path(owner, key).to_list()):
-                    case (items, index) if collection.descriptor.prop.is_runtime and self.move.is_none():
-                        options = {key: value for key, value in keywords.items() if key != "rows"}
-                        column: bpy.types.UILayout = draw_ui_list(layout, context, name, unique_id=owner_key(listing[0]), list_path=items, active_index_path=index, **options)  # ty: ignore[invalid-argument-type]
+                paths = (
+                    tuple(path for member in (listing, picking) for path in context_path(*member).to_list())
+                    if collection.descriptor.prop.is_runtime and self.move.is_none()
+                    else ()
+                )
+                match paths:
+                    case (items, index) if "rows" not in keywords:
+                        column: bpy.types.UILayout = draw_ui_list(layout, context, name, unique_id=owner_key(listing[0]), list_path=items, active_index_path=index, **keywords)  # ty: ignore[invalid-argument-type]
                     case _:
                         row = layout.row()
-                        getattr(row, FUNCTIONS["template_list"].identifier)(name, owner_key(listing[0]), *listing, *picking, **keywords)
+                        options = {key: value for key, value in keywords.items() if key not in {"insertion_operators", "move_operators", "menu_class_name"}}
+                        getattr(row, FUNCTIONS["template_list"].identifier)(name, owner_key(listing[0]), *listing, *picking, **options)
                         column = row.column(align=True)
+                        match paths:
+                            case (items, index):
+                                _entry_buttons(identity, column, items, index, bool(getattr(*listing)), keywords)
+                            case _:
+                                pass
                 side(column, holder, context)
             case _:
                 return
@@ -326,6 +337,39 @@ class _Drag(msgspec.Struct, frozen=True, kw_only=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [DRAWING]
+
+
+def _entry_buttons(identity: Identity, column: bpy.types.UILayout, items: str, index: str, occupied: bool, keywords: Keywords, /) -> None:
+    values = {"list_path": items, "active_index_path": index}
+
+    def button(layout: bpy.types.UILayout, operation: Operation, icon: str, **properties: str) -> None:
+        identity.reports.faulted(operator_button(layout, identity, Placement(operation, values | properties), {"text": "", "icon": icon}))
+
+    def insertion() -> None:
+        button(column, bpy.ops.uilist.entry_add, "ADD")
+        removal = column.column(align=True)
+        removal.enabled = occupied
+        button(removal, bpy.ops.uilist.entry_remove, "REMOVE")
+        column.separator()
+
+    def menu(name: str) -> None:
+        column.menu(name, text="", icon="DOWNARROW_HLT")
+        column.separator()
+
+    seq.iter(lambda draw: draw())(
+        (
+            *((insertion,) if keywords.get("insertion_operators", True) else ()),
+            *(partial(menu, name) for name in (keywords.get("menu_class_name"),) if isinstance(name, str) and name),
+            *(
+                partial(button, column, bpy.ops.uilist.entry_move, icon, direction=direction)
+                for direction, icon in (("UP", "TRIA_UP"), ("DOWN", "TRIA_DOWN"))
+                if occupied and keywords.get("move_operators", True)
+            ),
+        )
+    )
+
 
 # --- [RESOLUTION]
 
