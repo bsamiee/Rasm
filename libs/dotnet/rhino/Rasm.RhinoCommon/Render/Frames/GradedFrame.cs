@@ -424,14 +424,10 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
                 > 0f and var luminance => float.Log2(luminance / Metering.MiddleGray),
                 _ => float.NegativeInfinity,
             },
-            DepthAt(point), @object, material);
+            Guided(GuideRole.Depth, point).Map(static texel => float.Abs(texel.X)).Filter(IsDepth)
+                .Map(distance => UnitsNet.Length.FromMeters(distance * LengthUnit.Scale(Camera.Unit, in LengthUnit.Meters))),
+            @object, material);
     }
-
-    private Option<UnitsNet.Length> DepthAt(UnitPoint point)
-        => from texel in Guided(GuideRole.Depth, point)
-           let distance = float.Abs(texel.X)
-           where IsDepth(distance)
-           select UnitsNet.Length.FromMeters(distance * LengthUnit.Scale(Camera.Unit, in LengthUnit.Meters));
 
     private static bool IsDepth(float distance) => distance is > 0f and <= 1e20f;
 
