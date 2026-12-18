@@ -6,6 +6,10 @@ import { run } from '@rasm/process/child/run';
 import { Array, Config, Effect, Equal, FileSystem, Function, Option, Record, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { Xml } from 'effect/encoding';
 
+// --- [CONSTANTS] ----------------------------------------------------------------------
+
+const CPU_SWITCH = /^(?:--?|\/)(?:m|maxcpucount)(?=[:=]|$)/iv;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const joinLines = (...parts: readonly string[]) => parts.filter(String.isNonEmpty).join('\n');
@@ -34,16 +38,11 @@ const build = executor.batch(
             return Option.getOrElse(Array.modify(grouped, at, Array.append(task)), () => [...grouped, Array.of(task)]);
         });
         return Effect.gen(function* () {
-            const { enableCheck, enableBinlog, maxCpuCount } = yield* Effect.all({
-                enableCheck: Config.Boolean('NX_DOTNET_BUILDCHECK').pipe(Config.withDefault(true)),
-                enableBinlog: Config.Boolean('NX_DOTNET_BINLOG').pipe(Config.option),
-                maxCpuCount: Config.schema(Schema.Int.check(Schema.isGreaterThan(0)), 'NX_DOTNET_MAX_CPU_COUNT').pipe(Config.option),
-            });
+            const { enableBinlog, maxCpuCount } = yield* Effect.all({ enableBinlog: Config.Boolean('NX_DOTNET_BINLOG').pipe(Config.option), maxCpuCount: Config.schema(Schema.Int.check(Schema.isGreaterThan(0)), 'NX_DOTNET_MAX_CPU_COUNT').pipe(Config.option) });
             const wantsBinlog = (group: (typeof batches)[number]) => {
                 const { __unparsed__ } = Array.headNonEmpty(group).options;
                 return Option.getOrElse(enableBinlog, () => group.length > 1 || __unparsed__.length > 0) && !__unparsed__.some((arg) => /^[\-\/](?:binarylogger|bl)(?:[:=]|$)/iv.test(arg));
             };
-            const cpuSwitch = Option.match(maxCpuCount, { onNone: () => '-m', onSome: (count) => `-m:${count}` });
             const analyzer = batches.some(wantsBinlog) ? yield* MSBuild.results(root) : undefined;
             return Stream.fromIterable(batches).pipe(
                 Stream.mapEffect(
@@ -57,9 +56,10 @@ const build = executor.batch(
                             solution = {},
                             __unparsed__,
                         } = Array.headNonEmpty(group).options;
-                        const stated = new Set([...switches, ...__unparsed__].flatMap((arg) => Array.fromNullishOr(/^(?:--?|\/)(?<name>[a-z]+)(?=[:=]|$)/iv.exec(arg)?.groups?.['name']?.toLowerCase())));
                         const read = wantsBinlog(group) ? analyzer : undefined;
-                        const added = [...(stated.isDisjointFrom(new Set(['m', 'maxcpucount'])) ? [cpuSwitch] : []), ...(enableCheck && !stated.has('check') ? ['-check'] : []), ...((enableCheck || stated.has('check')) && stated.isDisjointFrom(new Set(['mt', 'multithreaded'])) ? ['-mt:false'] : [])];
+                        const cpu = Option.toArray(maxCpuCount)
+                            .filter(() => ![...switches, ...__unparsed__].some((arg) => CPU_SWITCH.test(arg)))
+                            .map((count) => `-m:${count}`);
                         yield* fs.writeFileString(join(folder, 'projects'), projects.join('\n'));
                         const properties = yield* Array.match(
                             Record.collect(solution, (project, configuration) => ({ name: 'ProjectConfiguration', attributes: { Project: project, AbsolutePath: resolve(root, project) }, children: [configuration] })),
@@ -87,7 +87,7 @@ const build = executor.batch(
                                     <Import Project="$(MSBuildToolsPath)/NuGet.targets" />
                                 </Project>`,
                         );
-                        const args = ['dotnet', verb, join(folder, 'batch.proj'), ...switches, ...added, ...(read === undefined ? [] : [`-bl:${log}`]), ...__unparsed__] as const;
+                        const args = ['dotnet', verb, join(folder, 'batch.proj'), ...switches, ...cpu, ...(read === undefined ? [] : [`-bl:${log}`]), ...__unparsed__] as const;
                         const built = yield* run(args, { cwd: root, env: { DOTNET_EnableDiagnostics: '0' } }).pipe(
                             Effect.map(({ stdout, stderr }) => Result.succeed(joinLines(stdout, stderr))),
                             Effect.catchTag('ExitError', (error) => {

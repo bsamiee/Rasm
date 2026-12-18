@@ -225,14 +225,13 @@ Settings in force that depart from SDK defaults, root props meaning `Directory.B
 |  [22]   | `CopyToPublishDirectory` `IfDifferent`                           | Root targets    | Publish copies Nx-restored files by content  |
 |  [23]   | `build_check.BC0303` `error`                                     | `.editorconfig` | `WriteLinesToFile` without `Overwrite` fails |
 |  [24]   | `Microsoft.Testing.Platform` runner                              | `global.json`   | `dotnet test` in MTP mode                    |
-|  [25]   | `-check` on batched builds                                       | Build executor  | BuildCheck rules                             |
-|  [26]   | `DeterministicSourcePaths`                                       | Root props      | `/_/` source paths on every machine          |
+|  [25]   | `DeterministicSourcePaths`                                       | Root props      | `/_/` source paths on every machine          |
 
 Facts the files cannot show:
 - `.globalconfig` keeps that exact name, which gives it global level 100 over package configs (`Rasm.RhinoCommon.globalconfig`)
 - Debug and Release .NET load one optimized native library with its dSYM, and `xcode-asan` is the only other native preset
 - `tests/benchmarks/dotnet` sets `DebugType` `portable` in place of embedded PDBs
-- Workspaces building projects concurrently under `-check` set `build_check.BC0201` and `BC0202` to `none` until `PropertiesUsageCheck` is thread-safe
+- Pass `-check` to MSBuild to report BuildCheck diagnostics
 
 ## [05]-[TARGETS]
 
@@ -257,7 +256,7 @@ Graph evaluation:
 - Checkouts holding the analyzer project publish it once per SDK and source digest under `msbuild/dist/editable/`, and packages run their packaged DLL
 - Analyzer publishes hold a file lock every process shares and run with build servers off
 - `RunAnalyzers=false` drops the source-built `Taraz.CSharp` references from that build, so a broken analyzer leaves the graph intact
-- `NX_DOTNET_PROJECT_GRAPH_TIMEOUT` sets the time limit in seconds of each analyzer step: the lock wait, the publish, and the evaluation
+- `NX_DOTNET_PROJECT_GRAPH_TIMEOUT` sets one deadline in seconds for the lock wait, publish, and graph evaluation
 - Edits to an ancestor `*.props`, `*.targets`, `global.json`, or `NuGet.config` of a project rebuild its graph node
 
 Inference rules:
