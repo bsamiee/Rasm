@@ -48,7 +48,7 @@ class Dropdown(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Submenus(msgspec.Struct, frozen=True, kw_only=True):
-    """Entries filed into one submenu per group key in the order keys first appear, each titled with its key's display name, a single group drawing as one searchable list."""
+    """Entries grouped by first appearance of each key, with native search when enabled and a flat menu for a single group."""
 
     entries: tuple[tuple[Key, RowContent], ...]
     search: bool = False
@@ -152,13 +152,13 @@ class Header(msgspec.Struct, frozen=True, kw_only=True):
 
     def acquisitions(self, identity: Identity) -> Acquisitions:
         """Returns the editor menus, row acquisitions, then the header class built when the interface tier opens."""
+        menus = self.menus.map(lambda menu: partial(_collapsed, identity, identity.name(bpy.types.Menu, menu.key)))
+        layout = Layout(rows=(*menus.to_list(), *self.rows), visible=self.condition)
 
         def built() -> Outcome[tuple[type, ...]]:
-            name, menus = identity.name(bpy.types.Header, self.key), self.menus.map(lambda menu: identity.name(bpy.types.Menu, menu.key))
-            members = {"bl_idname": name, "bl_space_type": self.space, "bl_region_type": self.region, **polled(self.condition)}
-            return realized(self.rows, identity).map(
-                lambda draw: (type(name, (bpy.types.Header,), {**members, "draw": layout_method(menus.map(lambda menu: partial(_collapsed, identity, menu, draw)).default_value(draw))}),)
-            )
+            name = identity.name(bpy.types.Header, self.key)
+            members = {"bl_idname": name, "bl_space_type": self.space, "bl_region_type": self.region}
+            return layout.drawn(identity).map(lambda draw: (type(name, (bpy.types.Header,), {**members, "draw": layout_method(draw)}),))
 
         return (*self.menus.to_list(), *acquired_rows(self.rows), (Tier.INTERFACE, Classes(build=built)))
 
@@ -184,7 +184,7 @@ class ContextMenu(msgspec.Struct, frozen=True, kw_only=True):
 
                 def operation() -> bpy.types.Struct:
                     module, _, name = dotted.partition(".")
-                    return rna_definition(getattr(getattr(bpy.ops, module), name).get_rna_type())
+                    return getattr(getattr(bpy.ops, module), name).get_rna_type()
 
                 return (
                     catch(operation, exception=KeyError)()
@@ -276,10 +276,9 @@ def _headed(heading: Option[RowDraw], draw: RowDraw, layout: bpy.types.UILayout,
     draw(layout, holder, context)
 
 
-def _collapsed(identity: Identity, menu: str, draw: RowDraw, layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
-    """Draws the editor menus through the host's collapsible header form, logging a menu `bpy.types` lacks, then the rows."""
+def _collapsed(identity: Identity, menu: str, layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
+    """Draw the host's collapsible header menu."""
     identity.reports.faulted(subclass(bpy.types.Menu, menu).map(lambda kind: kind.draw_collapsible(context, layout)))
-    draw(layout, holder, context)
 
 
 def _radial_drawing(identity: Identity, slots: tuple[Option[_Slot], ...]) -> Outcome[RowDraw]:
