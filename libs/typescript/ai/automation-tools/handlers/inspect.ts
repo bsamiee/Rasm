@@ -40,13 +40,14 @@ const Inspect = {
         const searched = find !== undefined || kind !== undefined || unopened;
         const before = yield* InterfaceIndex.lastOf(live.instance);
         const quiet = Option.none<typeof Event.InstanceEvent.Type>();
-        const attempt = (event: Option.Option<typeof Event.InstanceEvent.Type>) =>
-            InterfaceIndex.read(target).pipe(
-                Effect.map((read) => Option.some({ read, event })),
-                Effect.catchIf(AutomationError.refuses('Unanswered'), () => Effect.succeedNone),
+        const current = (event: typeof quiet) => Effect.map(InterfaceIndex.read(target), (read) => ({ read, event }));
+        const attempt = (event: typeof quiet) =>
+            current(event).pipe(
+                Effect.asSome,
+                Effect.catchIf(AutomationError.refuses('Unanswered'), () => Effect.succeed(Option.none<Effect.Success<ReturnType<typeof current>>>())),
             );
         const settle = UndefinedOr.match(wait, {
-            onUndefined: () => Effect.map(InterfaceIndex.read(target), (read) => ({ read, event: quiet })),
+            onUndefined: () => current(quiet),
             onDefined: Effect.fnUntraced(function* (bound) {
                 const wakes = yield* Queue.unbounded<Option.Option<typeof Event.InstanceEvent.Type>>();
                 yield* Stream.merge(
@@ -78,7 +79,7 @@ const Inspect = {
                                 Stream.runHead,
                                 Effect.timeoutOption(bound),
                                 Effect.map(Option.flatten),
-                                Effect.flatMap(Option.match({ onSome: Effect.succeed, onNone: () => Option.match(first, { onSome: Effect.succeed, onNone: () => Effect.map(InterfaceIndex.read(target), (read) => ({ read, event: quiet })) }) })),
+                                Effect.flatMap(Option.match({ onSome: Effect.succeed, onNone: () => Option.match(first, { onSome: Effect.succeed, onNone: () => current(quiet) }) })),
                             ),
                     }),
                 );
