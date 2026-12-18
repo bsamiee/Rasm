@@ -337,10 +337,10 @@ file sealed class LengthUnitJson : JsonConverter<LengthUnit> {
             : KnownUnit(JsonSerializer.Deserialize<UnitSystem>(ref reader, options));
 
     public override void Write(Utf8JsonWriter writer, LengthUnit value, JsonSerializerOptions options)
-        => JsonSerializer.Serialize<object>(writer, value.ToUnitSystem(out double metersPerUnit) switch {
-            UnitSystem.CustomUnits => new Custom(value.Name, metersPerUnit),
-            var system => system,
-        }, options);
+        => (value.ToUnitSystem(out double metersPerUnit) switch {
+            UnitSystem.CustomUnits => JsonSerializer.SerializeToElement(new Custom(value.Name, metersPerUnit), options),
+            var system => JsonSerializer.SerializeToElement(system, options),
+        }).WriteTo(writer);
 
     private static LengthUnit KnownUnit(UnitSystem system)
         => system switch {
