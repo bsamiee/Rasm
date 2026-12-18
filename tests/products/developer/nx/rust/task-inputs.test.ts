@@ -21,9 +21,9 @@ describe('sources', () => {
     it.for([
         { case: 'the crate it depends on', project: 'app', target: 'build', files: {}, ignored: { 'crates/app/notes/plan.md': '# plan, revised\n' }, read: { 'crates/kit/src/lib.rs': 'pub fn one() -> u32 {\n    2 - 1\n}\n' } },
         {
-            case: 'the readme its manifest names',
-            project: 'kit',
-            target: 'build',
+            case: 'the readme packaged with its dependency',
+            project: 'app',
+            target: 'pack',
             files: { 'crates/kit/Cargo.toml': '[package]\nname = "kit"\nversion = "0.1.0"\nedition = "2024"\nreadme = "ABOUT.md"\n', 'crates/kit/ABOUT.md': '# kit\n' },
             ignored: { 'crates/kit/NOTES.md': '# notes\n' },
             read: { 'crates/kit/ABOUT.md': '# kit, revised\n' },

@@ -225,17 +225,20 @@ const plugin = Plugin({
                             Match.orElse(() => (has('build.rs') ? 'build.rs' : undefined)),
                         );
                         const targets = [...(own.lib !== undefined || has('src/lib.rs') ? [libRow] : []), ...scanned];
-                        const defaultReadme = README_NAMES.find(has);
-                        const rawReadme = Predicate.isObject(pkg.readme) ? workspace?.package?.readme : pkg.readme;
-                        const wsReadme = Predicate.isObject(pkg.readme) && Predicate.isString(workspace?.package?.readme) ? posix.join(cwd, workspace.package.readme) : undefined;
-                        const rawDeclaredReadme = Predicate.isString(pkg.readme) ? posix.join(root, pkg.readme) : (wsReadme ?? (rawReadme === true && defaultReadme !== undefined ? posix.join(root, defaultReadme) : undefined));
-                        const declaredReadme = rawDeclaredReadme !== undefined && NxWorkspace.isContained(rawDeclaredReadme) ? rawDeclaredReadme : undefined;
-                        const packReadme = declaredReadme === undefined && rawReadme === undefined && defaultReadme !== undefined ? posix.join(root, defaultReadme) : undefined;
+                        const inheritedReadme = Predicate.isObject(pkg.readme);
+                        const readme = inheritedReadme ? workspace?.package?.readme : pkg.readme;
+                        const readmes = Match.value(readme)
+                            .pipe(
+                                Match.when(false, Array.empty<string>),
+                                Match.when(Predicate.isString, (at) => [posix.join(inheritedReadme ? cwd : root, at)]),
+                                Match.orElse(() => README_NAMES.map((at) => posix.join(root, at))),
+                            )
+                            .filter(NxWorkspace.isContained);
                         const pathDependencies = dependencies.flatMap(({ path }) => Array.fromNullishOr(path));
                         const installable = targets.some(({ kind }) => kind.includes('bin')) && versioned;
                         const normalizable = dependencies.every(Struct.get('normalizable'));
                         const folders = Array.dedupe([...targets.map(({ srcPath }) => NxWorkspace.normalizeRoot(posix.dirname(srcPath))), ...Array.fromNullishOr(UndefinedOr.map(buildPath, (at) => NxWorkspace.normalizeRoot(posix.dirname(posix.join(root, at)))))]);
-                        return [{ name: pkg.name, version, manifestPath, root, publish, versioned, normalizable, installable, dependencies, pathDependencies, features: own.features ?? {}, targets, folders, declaredReadme, packReadme, metadata: pkg.metadata }];
+                        return [{ name: pkg.name, version, manifestPath, root, publish, versioned, normalizable, installable, dependencies, pathDependencies, features: own.features ?? {}, targets, folders, readmes, metadata: pkg.metadata }];
                     },
                 }),
             );
@@ -422,7 +425,7 @@ const plugin = Plugin({
                 const snapConfig = { commands: [{ args: Array.make('tree', '--locked', '--depth', '0') }, { args: Array.make('insta', 'test', ...FEATURES, '--test-runner', 'nextest', '--disable-nextest-doctest', '--check', '--unreferenced', 'reject') }] };
                 const testConfigs = { ...(nextested && snapshots.length > 0 && { snapshots: snapConfig }), ...mutantsConfig };
                 const checkConfigs = { clippy: { commands: [{ args: Array.make('clippy', ...selection) }] }, ...Record.fromIterableWith(released.has(root) ? strategies : [], (panicked) => [panicked, { commands: lint([...features, '--profile', panicked, ...COMPILER_FLAGS]) }]) };
-                const packInputs = [...SOURCES, ...Array.fromNullishOr(crate.packReadme).map((at) => NxWorkspace.fileset(at))];
+                const packInputs = [...SOURCES, ...Array.dedupe([crate, ...linked].flatMap(Struct.get('readmes'))).map((at) => NxWorkspace.fileset(at))];
                 const rows: readonly Plugin['TargetRow'][] = [
                     ...benchRows,
                     ...(built.length > 0 ? [{ verb: 'build', target: cargoTarget('build', { ...selected, commands: [{ args: Array.make('build', ...FEATURES, ...COMPILER_FLAGS) }], outputs: outputs(products, 'debug') }, { ...(artifacts.length > 0 && { cache: true }), configurations: buildConfigs }) }] : []),
@@ -455,11 +458,11 @@ const plugin = Plugin({
                     {
                         name: projectName,
                         metadata: { ...(nx.platforms.length > 0 && { platforms: nx.platforms }), ...Struct.pick(nx, ['host']) },
-                        namedInputs: { default: [...baseDefault, ...Array.fromNullishOr(crate.declaredReadme).map((at) => NxWorkspace.fileset(at)), ...workspaceNamedInputs] },
+                        namedInputs: { default: [...baseDefault, ...workspaceNamedInputs] },
                         implicitDependencies: [...nx.implicitDependencies.filter(Predicate.not(isForeignProject)), ...Array.dedupe(Array.intersection(crate.pathDependencies, manifestRoots)).map(NxWorkspace.projectAt)],
                         ...(versioned && { release: { version: { versionActionsOptions: { workspace: manifest, ...(registry !== undefined && { registry }) } } } }),
                         ...(nx.tags.length > 0 && { tags: Array.dedupe(nx.tags) }),
-                        clean: root === cwd ? clean : { cwd, commands: ['dev', 'release', ...profiles].map((held) => Array.make('cargo', 'clean', '--package', name, '--profile', held, '--locked')), parallelism: false, metadata: Struct.pick(clean.metadata, ['help']) },
+                        clean: root === cwd ? clean : { cwd, commands: [['cargo', 'clean', '--package', name, '--locked']], parallelism: false, metadata: Struct.pick(clean.metadata, ['help']) },
                         targets: [...mergedTargets, ...publishTargets],
                     },
                 ];
@@ -468,7 +471,7 @@ const plugin = Plugin({
             const listingDirs = workspace?.members === undefined ? roots.map(escapeGlob) : [...(rootManifest.package === undefined ? [] : [escapeGlob(cwd)]), ...workspace.members.map((member) => posix.join(escapeGlob(cwd), member))];
             const staticSources = [manifest, posix.join(cwd, 'project.json'), posix.join(cwd, 'package.json'), ...crates.map(Struct.get('manifestPath')), ...lintFolders.map((folder) => posix.join(folder, MANIFEST))].map(escapeGlob);
             const sources = Array.dedupe([...staticSources, ...(workspace?.members ?? []).map((pattern) => posix.join(escapeGlob(cwd), pattern, MANIFEST)), ...candidates]);
-            const listings = Array.dedupe(listingDirs.map((dir) => posix.join(dir, '{src/main.rs,src/lib.rs,src/bin/*.rs,src/bin/*/main.rs,examples/*.rs,examples/*/main.rs,tests/*.rs,tests/*/main.rs,benches/*.rs,benches/*/main.rs,build.rs,README,README.md,README.txt}')));
+            const listings = Array.dedupe(listingDirs.map((dir) => posix.join(dir, '{src/main.rs,src/lib.rs,src/bin/*.rs,src/bin/*/main.rs,examples/*.rs,examples/*/main.rs,tests/*.rs,tests/*/main.rs,benches/*.rs,benches/*/main.rs,build.rs}')));
             const foreignEdges = crates.flatMap(({ root, metadata }) => (metadata?.nx?.implicitDependencies ?? []).flatMap((target) => (isForeignProject(target) ? [{ source: root, target, type: DependencyType.implicit } satisfies RawProjectGraphDependency] : [])));
             return { manifest, manifests: [manifest, ...crates.map(Struct.get('manifestPath'))], result: { projects: { ...(isProject(cwd) && !roots.includes(cwd) && { [cwd]: { clean, targets: workspaceTargets(false) } }), ...projects }, edges: foreignEdges, sources, listings, environment: CargoConfig.envVars } };
         });
