@@ -75,6 +75,46 @@ public sealed record Widget(params Seq<WidgetPart> Parts) : Monoid<Widget> {
     internal HashMap<Key, Point3d> Targets(ScalarScope scope) => toHashMap(Parts.Choose(part => part.Keyed.Map(key => (key, part.Anchor(scope)))));
 }
 
+public sealed record PlotPoint(ScalarPoint At, params Seq<(WidgetPart Target, Readout Caption)> Links);
+
+public sealed record ViewportPlot(PartFrame Frame, params Seq<PlotPoint> Points) {
+    public double HoverRadius {
+        get;
+        init => field = Fault.Unless(value is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, value).Map(_ => value).ThrowIfFail();
+    } = 40d;
+
+    public Func<Scalar, Scalar> Emphasis { get; init; } = static distance => 1d - 0.5d * distance;
+    public Option<Func<WidgetPart, Scalar, WidgetPart>> Marker { get; init; }
+    public Option<(Readout Idle, Func<Readout, WidgetPart> Draw)> Caption { get; init; }
+
+    /// <summary>Builds marks in the plot frame. Include linked targets in the containing widget.</summary>
+    public Widget Draw(Func<PlotPoint, int, Scalar, Seq<WidgetPart>> marks) {
+        Seq<(WidgetPart Target, Readout Caption)> links = toSeq(Points.Bind(static point => point.Links).DistinctBy(static link => link.Target.Identity)).Strict();
+        Seq<Scalar> distances = links.Map<Scalar>(static link => new Scalar.Proximity(link.Target)).Strict();
+        Seq<Scalar> nearer = distances.Scan((Scalar)HoverRadius, static (best, distance) => best.Min(distance)).Strict();
+        Scalar nearest = nearer[^1];
+        Seq<Scalar> focus = links.Map(static link => link.Target.In(WidgetStyleState.Focused)).Strict();
+        Seq<Scalar> focused = focus.Scan((Scalar)0d, static (any, at) => any.Max(at)).Strict();
+        Seq<(Scalar Active, Scalar Strength)> states = distances.Map((distance, index) => {
+            Scalar pointer = distance.Is(nearest) * (distance < nearer[index]);
+            Scalar keyboard = (nearest >= HoverRadius) * focus[index] * (1d - focused[index]);
+            return (pointer + keyboard, pointer * Emphasis((distance / HoverRadius).Min(1d)) + keyboard * Emphasis(0d));
+        }).Strict();
+        HashMap<object, Scalar> strengths = toHashMap(links.Zip(states, static (link, state) => (link.Target.Identity, state.Strength)));
+        Seq<WidgetPart> drawing = Points.Map((point, index) => marks(point, index,
+            point.Links.Fold((Scalar)0d, (best, link) => best.Max(strengths.Find(link.Target.Identity).IfNone(0d)))))
+            .Flatten().Map(part => part with { Frame = Frame }).Strict();
+        Seq<WidgetPart> markers = Marker.Map(mark => links.Zip(states, (link, state) => mark(link.Target, state.Strength).While(state.Active))).IfNone([]);
+        Seq<WidgetPart> captions = Caption.Map(caption => {
+            Scalar idle = (nearest >= HoverRadius) * (1d - focused[^1]);
+            Readout text = links.Zip(states, static (link, state) => link.Caption.Shown(state.Active))
+                .Fold(caption.Idle.Shown(idle), static (line, context) => line + context);
+            return caption.Draw(text) with { Frame = Frame };
+        }).ToSeq();
+        return new Widget(drawing + markers + captions);
+    }
+}
+
 public sealed record WidgetPresence(bool Visible, bool Enabled, double Scale, WidgetStyleSheet StyleSheet) {
     public static readonly WidgetPresence Shown = new(Visible: true, Enabled: true, Scale: 1d, WidgetStyleSheet.Empty);
 

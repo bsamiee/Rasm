@@ -283,47 +283,54 @@ internal static class GuideDrawing {
         Scalar y = start.Y - middle.Y;
         PartFrame frame = new PartFrame.Facing(face.Origin);
         ColorBinding blue = new ColorBinding.Pair(Rgb(26, 72, 151), Rgb(148, 197, 255));
+        ColorBinding support = standing.Stands ? blue : Fault;
+        ColorBinding quiet = Ink.With(new ColorModifier.Mix(new ColorBinding.Inherit(new ThemeKey.Ground(), []), 0.22d));
         ScalarPoint pole = new(x - width / 2d, y + height / 2d, 0d);
-        ScalarPoint Edge(Scalar offset, Scalar down) => new(x + width / 2d + offset, y + height / 2d - down, 0d);
+        ScalarPoint Edge(Scalar down) => new(x + width / 2d, y + height / 2d - down, 0d);
         Seq<WidgetPart> anchors = joints.Map(joint => WidgetPart.Anchored(arch.At(joint.At))).Strict();
-        Seq<Scalar> distances = anchors.Map<Scalar>(static part => new Scalar.Proximity(part)).Strict();
-        Scalar nearest = distances.Fold((Scalar)42d, static (best, distance) => best.Min(distance));
-        Seq<Scalar> hits = distances.Map(distance => distance.Is(nearest) * (distance < 42d)).Strict();
-        Scalar emphasis = (1d - nearest / 64d).Max(0d);
-        Seq<WidgetPart> markers = anchors.Map((anchor, index) => new WidgetPart(new Primitive.Path(ScalarPoint.Of(anchor))) {
-            Role = WidgetRole.Modified, Shown = Some(shown * hits[index]),
-            Style = s_ink with { Stroke = Some<WidgetPaint>(blue), Fill = WidgetStyleSheet.Tint(blue, 0d), Extent = Some<Scalar>(8.4d), Width = Some<Scalar>(1.6d) },
-        });
-        int half = joints.Count / 2;
-        Widget rays = Monoid.combine(toSeq(Range(0, half + 1)).Map(index => {
-            int bed = half - index;
-            Scalar lit = (index is 0 && int.IsEvenInteger(joints.Count)) ? 0d : hits[bed].Max(hits[hits.Count - bed - 1]) * emphasis;
-            Scalar drop = index is 0 ? 0d : height * (2d * double.Abs(joints[bed].Force.Imaginary) / standing.Weight);
-            return new WidgetPart(new Primitive.Path(pole, Edge(0d, drop))) {
-                Frame = frame, Shown = Some(shown),
-                Style = s_ink with {
-                    Stroke = Some<WidgetPaint>(new WidgetPaint.Ramp(lit, [new GradientStop(0d, Ink), new GradientStop(1d, blue)])),
-                    Width = Some(1.05d + lit),
-                    Opacity = Some(lit.Max(index == half || index is 0 ? 0.82d : 0.42d)),
-                },
-            } + new WidgetPart(new Primitive.Path(Edge(-3d, drop), Edge(3d, drop))) {
-                Frame = frame, Shown = Some(shown), Style = s_ink with { Width = Some<Scalar>(1d), Opacity = Some(0.56d + 0.44d * lit) },
-            };
-        }));
-        Readout caption = ((Readout)"Half-ring forces").Shown(nearest >= 42d) + joints.Map((joint, index) =>
-            (joint.Normal <= 0d ? (Readout)"No compression at joint"
+        (WidgetPart Target, Readout Caption) Linked(int index) {
+            JointThrust joint = joints[index];
+            return (anchors[index], joint.Normal <= 0d ? (Readout)"No compression at joint"
                 : double.Abs(joint.Eccentricity) > 1d ? "Thrust outside joint"
-                : Readout.Of($"{Readout.Of(double.Abs(joint.Eccentricity) / 2d, Scale.Percent.Notation)} toward {(joint.Eccentricity < 0d ? "intrados" : "extrados")}")).Shown(hits[index]))
-            .Fold(new Readout(), static (held, offset) => held + offset);
-        return new Widget(Seq(foot, crown, left, right) + anchors + markers) + rays
-            + (Label(caption, new ScalarPoint(x, y - height / 2d - 16d, 0d), LabelPlace.Near) with { Frame = frame, Shown = Some(shown) })
-            + new WidgetPart(new Primitive.Path(Edge(0d, 0d), Edge(0d, height))) {
-                Frame = frame, Shown = Some(shown), Style = s_ink with { Width = Some<Scalar>(1.15d), Opacity = Some<Scalar>(0.85d) },
-            }
-            + new WidgetPart(new Primitive.Path(pole)) {
-                Frame = frame, Shown = Some(shown), Role = WidgetRole.Modified,
+                : Readout.Of($"{Readout.Of(double.Abs(joint.Eccentricity) / 2d, Scale.Percent.Notation)} toward {(joint.Eccentricity < 0d ? "intrados" : "extrados")}"));
+        }
+        int half = joints.Count / 2;
+        Seq<PlotPoint> points = toSeq(Range(0, half + 1)).Map(index => {
+            int bed = half - index;
+            Scalar ordinate = index is 0 ? 0d : height * (2d * double.Abs(joints[bed].Force.Imaginary) / standing.Weight);
+            return new PlotPoint(Edge(ordinate), index is 0 && int.IsEvenInteger(joints.Count)
+                ? [] : toSeq(Seq(bed, joints.Count - bed - 1).Distinct()).Map(Linked).Strict());
+        }).Strict();
+        ViewportPlot plot = new(frame, points) {
+            HoverRadius = 42d,
+            Marker = Some<Func<WidgetPart, Scalar, WidgetPart>>((anchor, lit) => new(new Primitive.Path(ScalarPoint.Of(anchor))) {
+                Role = WidgetRole.Modified,
+                Style = s_ink with { Stroke = Some<WidgetPaint>(blue), Fill = WidgetStyleSheet.Tint(blue, 0d), Extent = Some<Scalar>(8.4d), Width = Some(1.1d + 0.5d * lit) },
+            }),
+            Caption = Some<(Readout, Func<Readout, WidgetPart>)>(("Half-ring forces", caption =>
+                new(new Primitive.Label(caption, new ScalarPoint(x, y - height / 2d - 16d, 0d)) { Places = LabelPlace.Near, Priority = 40, Most = 40d }) {
+                    Role = WidgetRole.Content, Style = new WidgetStyle { FontSize = Some<Scalar>(11.5d), Weight = Font.FontWeight.Medium },
+                })),
+        };
+        Widget rays = plot.Draw((point, index, lit) => {
+            ColorBinding color = index == half ? support : index is 0 ? blue : quiet;
+            WidgetPaint paint = new WidgetPaint.Ramp(lit, [new GradientStop(0d, color), new GradientStop(1d, blue)]);
+            return [
+                new(new Primitive.Path(pole, point.At)) {
+                    Style = s_ink with { Stroke = Some<WidgetPaint>(paint), Width = Some(1d + lit), Opacity = Some(lit.Max(index == half || index is 0 ? 0.88d : 0.48d)) },
+                },
+                new(new Primitive.Path(point.At + new Vector3d(-3d, 0d, 0d), point.At + new Vector3d(3d, 0d, 0d))) {
+                    Style = s_ink with { Stroke = Some<WidgetPaint>(paint), Width = Some<Scalar>(1d), Opacity = Some(0.58d + 0.42d * lit) },
+                },
+            ];
+        });
+        return new Widget(Seq(foot, crown, left, right) + anchors) + (rays
+            + new WidgetPart(new Primitive.Path(Edge(0d), Edge(height))) {
+                Frame = frame, Style = s_ink with { Stroke = Some<WidgetPaint>(quiet), Width = Some<Scalar>(1.15d), Opacity = Some<Scalar>(0.64d) },
+            } + new WidgetPart(new Primitive.Path(pole)) {
+                Frame = frame, Role = WidgetRole.Modified,
                 Style = s_ink with { Stroke = Some<WidgetPaint>(blue), Fill = Some<WidgetPaint>(blue), Width = Some<Scalar>(1.1d), Extent = Some<Scalar>(4.8d) },
-            };
+            }).While(shown);
     }
 
     // --- [PLACEMENT]
