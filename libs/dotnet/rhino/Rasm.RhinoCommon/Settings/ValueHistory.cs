@@ -45,8 +45,7 @@ public sealed record ValueHistory(Seq<HistoryEntry> Done, Seq<HistoryEntry> Undo
         Seq<HistoryEntry> Append() => new HistoryEntry((Undone.Last || Done.Head).Map(static entry => entry.Serial + 1L).IfNone(0L), diff, at).Cons(Done);
     }
 
-    public ValueHistory Undo(long serial)
-        => Done.Head.Filter(entry => entry.Serial == serial).Match(Some: entry => new ValueHistory(Done.Tail, entry.Cons(Undone)), None: () => this);
+    public ValueHistory Undo(long serial) => Done.Head.Filter(entry => entry.Serial == serial).Match(Some: entry => new ValueHistory(Done.Tail, entry.Cons(Undone)), None: () => this);
 
     public ValueHistory Redo(long serial) => Swapped.Undo(serial).Swapped;
 
@@ -72,13 +71,12 @@ public closed record HistoryScope {
             DocumentScope { Doc: var doc } => Of(doc),
         };
 
-    internal static IO<Atom<HashMap<Guid, ValueHistory>>> Of(RhinoDoc doc)
-        => IO.lift(() => doc.RuntimeData.GetValue(typeof(ValueHistory), static _ => Atom(HashMap<Guid, ValueHistory>())));
+    internal static IO<Atom<HashMap<Guid, ValueHistory>>> Of(RhinoDoc doc) => IO.lift(() => doc.RuntimeData.GetValue(typeof(ValueHistory), static _ => Atom(HashMap<Guid, ValueHistory>())));
 }
 
 public sealed record HistoryFrame(HistoryLimits Limits, IO<Instant> Now)
     : ArchiveFrame<HashMap<Guid, ValueHistory>>(
-        0x4849_5354u, DictionaryCodec.Json<HashMap<Guid, ValueHistory>>(nameof(ValueHistory), 2), HashMap<Guid, ValueHistory>(), Histories, Restored) {
+        0x4849_5354u, DictionaryCodec.Json<HashMap<Guid, ValueHistory>>(nameof(ValueHistory), 3), HashMap<Guid, ValueHistory>(), Histories, Restored) {
     public HistoryBinding Bind(RhinoDoc doc, Guid id, string caption, BindingGroup group, Option<Redraw> redraw = default)
         => new(id, caption, group, new HistoryScope.DocumentScope(doc, redraw), Limits, Now);
 
@@ -88,8 +86,7 @@ public sealed record HistoryFrame(HistoryLimits Limits, IO<Instant> Now)
             false => HistoryScope.Of(doc).Bind(static registry => registry.ValueIO),
         };
 
-    private static IO<Unit> Restored(RhinoDoc doc, HashMap<Guid, ValueHistory> histories)
-        => HistoryScope.Of(doc).Bind(registry => registry.SwapIO(held => histories + held)).Map(unit);
+    private static IO<Unit> Restored(RhinoDoc doc, HashMap<Guid, ValueHistory> histories) => HistoryScope.Of(doc).Bind(registry => registry.SwapIO(held => histories + held)).Map(unit);
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -108,10 +105,24 @@ public sealed record HistoryBinding(Guid Id, string Caption, BindingGroup Group,
 
     public IO<ValueDiff> Commit(ValueSet incoming, HashSet<EntryKey> locks) => Serialized(history => Commit(history, incoming, locks));
 
-    private IO<ValueDiff> Commit(ValueHistory history, ValueSet incoming, HashSet<EntryKey> locks)
-        => Now.Bind(at => Write(history, incoming, locks, diff => history.Committed(diff, at, Limits)));
+    private IO<ValueDiff> Commit(ValueHistory history, ValueSet incoming, HashSet<EntryKey> locks) => Now.Bind(at => Write(history, incoming, locks, diff => history.Committed(diff, at, Limits)));
 
-    public IO<ValueDiff> Commit(ValueDiff diff) => Serialized(prior => Now.Bind(at => Move(prior, prior.Committed(diff, at, Limits))).Map(_ => diff));
+    public IO<ValueDiff> Commit(ValueDiff diff)
+        => Serialized(prior =>
+            from bindings in Group.Targets
+            let targets = bindings.ToLookup(static binding => binding.Owner, static binding => binding.Target, StringComparer.Ordinal)
+            from rows in IO.lift(toSeq(diff.Changes.AsIterable()).Traverse(entry =>
+                (entry.Key.Target.ToNullable(), toSeq(targets[entry.Key.Owner]).Strict()) switch {
+                    (Guid target, var ids) when ids.Exists(id => id == target) => Fin.Succ(entry),
+                    (null, [var only]) => (Key: entry.Key with { Target = only }, entry.Value),
+                    (null, [_, _, ..]) => Fault.Of(RhinoReason.Mismatched, entry.Key),
+                    _ => Fault.Of(RhinoReason.Missing, entry.Key),
+                }).As())
+            from unique in IO.lift(Conversions.Unique(rows, static row => row.Key))
+            let addressed = new ValueDiff(toHashMap(unique))
+            from at in Now
+            from moved in Move(prior, prior.Committed(addressed, at, Limits))
+            select addressed);
 
     public IO<Unit> Clear => Scope.Histories.Bind(histories => histories.SwapIO(held => held.Remove(Id))).Map(unit);
 
@@ -155,7 +166,7 @@ public sealed record HistoryBinding(Guid Id, string Caption, BindingGroup Group,
 
     public IO<ValueDiff> Revert(EntryKey key)
         => Taken(
-            history => history.Done.Find(entry => entry.Diff.Changes.ContainsKey(key)),
+            history => history.Done.Find(entry => entry.Diff.Changes.Keys.Any(key.Includes)),
             (history, entry) => Commit(history, entry.Diff.Before().Scoped(Some(IterableNE.singleton(key))), []));
 
     private IO<ValueDiff> Taken(Func<ValueHistory, Option<HistoryEntry>> entry, Func<ValueHistory, HistoryEntry, IO<ValueDiff>> step)

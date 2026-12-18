@@ -40,18 +40,17 @@ public sealed class DigitizerBody {
     public bool EnableDigitizer(bool enable)
         => Session.Run(
             (Scopes.Clear(_device) >> when(enable, Scopes.Replace(_device,
-                from valid in IO.lift(Fault.Unless(PointTolerance is > 0 and < double.PositiveInfinity, RhinoReason.OutOfRange, PointTolerance))
-                from disable in _definition.Enable(sample => sample.Send(_host))
-                from released in Scopes.Released(disable)
-                select unit)).As()).Scoped(),
+                IO.lift(Fault.Unless(PointTolerance is > 0 and < double.PositiveInfinity, RhinoReason.OutOfRange, PointTolerance))
+                    >> Scopes.Acquired(_definition.Enable(sample => sample.Send(_host)), static disable => disable).Map(unit))).As()).Scoped(),
             $"{nameof(DigitizerPlugIn)}.{nameof(EnableDigitizer)}").IsSucc;
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public static partial class PlugInShell {
-    public static (PlugInBody PlugIn, DigitizerBody Digitizer) Digitizer<TDefinition>(DigitizerPlugIn host, HostMembers members, Seq<Registration> registered) where TDefinition : IDefined<DigitizerDefinition> {
+    public static (PlugInBody PlugIn, DigitizerBody Digitizer) Digitizer<TDefinition>(DigitizerPlugIn host, HostMembers members, Seq<Registration> registered)
+        where TDefinition : IDefined<DigitizerDefinition> {
         DigitizerDefinition definition = TDefinition.Definition;
-        return (new(host, typeof(TDefinition).Assembly, definition.PlugIn, [], members, registered), new(definition, host));
+        return (new(host, typeof(TDefinition).Assembly, definition.PlugIn, members, registered), new(definition, host));
     }
 }

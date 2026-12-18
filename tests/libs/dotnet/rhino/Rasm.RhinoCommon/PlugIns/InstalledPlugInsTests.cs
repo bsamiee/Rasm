@@ -4,29 +4,33 @@ using System.Runtime.InteropServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
-#if !WINDOWS
 using Rhino;
-#endif
+using Rhino.ApplicationSettings;
 using Rhino.PlugIns;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.PlugIns;
 
 public sealed class InstalledPlugInsTests {
-#if !WINDOWS
     [Fact]
-    public async Task TheMacSchemeListIncludesTheActiveSchemeOrReportsEnumerationUnavailable() {
-        string current = await RhinoHost.RunAsync(IO.lift(static () => RhinoApp.SchemeName).OnMainThread);
-        Fin<Seq<Scheme>> installed = await RhinoHost.RunSafeAsync(Scheme.Installed.OnMainThread);
-        Scheme active = string.IsNullOrWhiteSpace(current) ? Scheme.Default : Scheme.Create(current);
+    public async Task InstalledSchemesListEachStoredSchemeAndTheActiveSchemeOnce() {
+        string name = $"{nameof(InstalledPlugInsTests)}-{Guid.NewGuid():N}";
+        Scheme stored = Scheme.Create(name.ToUpperInvariant());
+        (Seq<Scheme> installed, Scheme active) = await RhinoHost.RunAsync((
+            from folder in IO.lift(static () => Directory.CreateDirectory(Path.Join(FileSettings.GetDataFolder(currentUser: true), "settings")))
+            from written in use(IO.lift(() => {
+                string path = Path.Join(folder.FullName, $"settings-sCheme__{name}.xml");
+                using StreamWriter writer = new(File.Open(path, FileMode.CreateNew, FileAccess.Write));
+                writer.Write("<settings />");
+                return path;
+            }), static path => IO.lift(() => File.Delete(path)))
+            from rows in Scheme.Installed
+            let current = RhinoApp.SchemeName
+            select (rows, string.IsNullOrWhiteSpace(current) ? Scheme.Default : Scheme.Create(current))).Bracket().OnMainThread);
 
-        Assert.True(
-            installed.Match(
-                Succ: rows => rows.Exists(row => row == active),
-                Fail: error => error.Single<Fault<RhinoReason>>().Reason == Some(RhinoReason.Unavailable)),
-            installed.ToString());
+        Assert.Single(installed, scheme => scheme == stored);
+        Assert.Single(installed, scheme => scheme == active);
     }
-#endif
 
     [Fact]
     public void AssemblyWithoutAGuidDeclarationHasNoIdentity()
@@ -48,7 +52,6 @@ public sealed class InstalledPlugInsTests {
     [Fact]
     public async Task UnknownPlugInCannotBeLoadedOrHaveItsProtectionChanged() {
         Guid unknown = Guid.NewGuid();
-        Assert.Null(await RhinoHost.RunAsync(IO.lift(() => PlugIn.GetPlugInInfo(unknown)).OnMainThread));
         await Expect.FailReasonAsync(InstalledPlugIns.Load(unknown, new LoadOptions()).OnMainThread, RhinoReason.Missing);
         await Expect.FailReasonAsync(InstalledPlugIns.LoadsSilently(unknown).Write(value: true).OnMainThread, RhinoReason.Missing);
     }

@@ -36,7 +36,8 @@ public sealed record ViewConduit(params Seq<ConduitChannel> Channels) {
     // --- [ENABLE]
 
     public IO<Unit> Enable(Redraw redraw)
-        => (from scope in IO.env
+        => Scopes.Owned(
+            from scope in IO.env
             from ports in atomIO(Seq<Guid>())
             from hosts in IO.lift(static () => Ref(Option<Owned<Seq<rhino_handle>>>.None))
             from styles in IO.lift(static () => Ref(Option<Owned<Seq<rhino_handle>>>.None))
@@ -63,7 +64,7 @@ public sealed record ViewConduit(params Seq<ConduitChannel> Channels) {
                 HostEvent.Of(looks).Within(_ => restyled)
                 >> Selection.PerTurn.Signal.Within(_ => when(looks.Value.Exists(static look =>
                     look.Scope.Selection is not SelectionFilter.Any && !look.Effects.IsEmpty), restyled).As())).As()
-            select unit).BracketFail().OnMainThread;
+            select unit).Map(unit).OnMainThread;
 
     // --- [VIEWPORTS]
 

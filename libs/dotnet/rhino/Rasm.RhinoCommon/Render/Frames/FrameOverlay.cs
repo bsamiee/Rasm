@@ -13,7 +13,7 @@ namespace Rasm.RhinoCommon.Render.Frames;
 
 [Flags]
 public enum OverlayFeatures {
-    None = 0,
+    None = (int)rhino_overlay_features_flags.none,
     Points = (int)rhino_overlay_features_flags.points,
     Lights = (int)rhino_overlay_features_flags.lights,
     MeshWires = (int)rhino_overlay_features_flags.mesh_wires,

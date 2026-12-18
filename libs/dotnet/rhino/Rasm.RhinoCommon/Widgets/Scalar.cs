@@ -168,8 +168,7 @@ public closed record Scalar {
             Placed { Of: var part, Axis: var axis } => scope.Placed(part, axis),
             Proximity { Of: var part } => scope.Proximity(part),
             PointAt { Of: var part } => scope.PointAt(part),
-            State { Of: var part } => toSeq(WidgetStyleState.Items).Filter(state => scope.In(part, state))
-                .Fold(0d, static (held, state) => double.Max(held, (double)state.Lowered)),
+            State { Of: var part } => toSeq(WidgetStyleState.Items).Filter(state => scope.In(part, state)).Map(static state => (double)state.Lowered).Max(0d),
             Seen { Of: var part } => scope.Seen(part),
             Taken { First: var first, Second: var second } => scope.Taken(first, second),
             Applied { Operation: var operation, Left: var left, Right: var right } => Evaluated(operation, left.Value(scope), right.Value(scope)).IfNone(double.NaN),
@@ -179,8 +178,7 @@ public closed record Scalar {
 }
 
 public sealed record ScalarPoint(Scalar X, Scalar Y, Scalar Z) {
-    public static ScalarPoint AtPane(Key pane, Key control, UnitPoint at)
-        => new(new Scalar.Pane(pane, control, at, 0), new Scalar.Pane(pane, control, at, 1), new Scalar.Pane(pane, control, at, 2));
+    public static ScalarPoint AtPane(Key pane, Key control, UnitPoint at) => new(new Scalar.Pane(pane, control, at, 0), new Scalar.Pane(pane, control, at, 1), new Scalar.Pane(pane, control, at, 2));
 
     public static ScalarPoint Origin { get; } = Point3d.Origin;
 
@@ -257,12 +255,14 @@ public abstract record BoundComponents {
     internal abstract Seq<ReadoutFormat> Formats(Bound bound);
 
     public static Fin<Seq<double>> Of<T>(T value) where T : notnull
-        => BoundComponents<T>.Typed.ToFin(Fault.Of(RhinoReason.Unsupported, typeof(T))).Map(codec => codec.Split(new Domain<T>.Any(), value));
+        => BoundComponents<T>.Typed.Filter(static codec => codec.Represents(new Domain<T>.Any()))
+            .ToFin(Fault.Of(RhinoReason.Unsupported, typeof(T))).Map(codec => codec.Split(new Domain<T>.Any(), value));
 
     public static Fin<T> With<T>(T value, Seq<double> components) where T : notnull
-        => BoundComponents<T>.Typed.ToFin(Fault.Of(RhinoReason.Unsupported, typeof(T))).Bind(codec => codec.Joined(new Domain<T>.Any(), Some(value), components));
+        => BoundComponents<T>.Typed.Filter(static codec => codec.Represents(new Domain<T>.Any()))
+            .ToFin(Fault.Of(RhinoReason.Unsupported, typeof(T))).Bind(codec => codec.Joined(new Domain<T>.Any(), Some(value), components));
 
-    internal static Fin<BoundComponents> For(Bound bound) => bound.Read(new Opened(bound)).ToFin(Fault.Of(RhinoReason.Unsupported, bound.GetType()));
+    public static Fin<BoundComponents> For(Bound bound) => bound.Read(new Opened(bound)).ToFin(Fault.Of(RhinoReason.Unsupported, bound.GetType()));
 
     private sealed record Opened(Bound Bound) : IShapeReader<Option<BoundComponents>> {
         public Option<BoundComponents> Read<T>() where T : notnull
@@ -352,8 +352,7 @@ internal sealed record BoundComponents<T>(
         => items.Map(static (item, index) => (Item: item, Index: (double)index))
             .Find(row => EqualityComparer<T>.Default.Equals(row.Item, value)).Map(static row => row.Index).ToSeq();
 
-    private static Fin<T> Picked(Seq<T> items, Seq<double> values)
-        => items.Nearest(values[0]).ToFin(Fault.Of(RhinoReason.OutOfRange, values[0]));
+    private static Fin<T> Picked(Seq<T> items, Seq<double> values) => items.Nearest(values[0]).ToFin(Fault.Of(RhinoReason.OutOfRange, values[0]));
 
     private static (Scale Scale, ReadoutFormat Format) Counted(Bound<T> bound, Seq<T> items)
         => (Scale.Count.Within(0d, double.Max(0d, items.Count - 1d)), new ReadoutFormat.Named(items.Map(item => (bound with { Value = Some(item), Mixed = false }).Text).Somes()));
@@ -384,7 +383,7 @@ internal sealed record BoundComponents<T>(
             : Fault.Of(RhinoReason.Mismatched, (bound.GetType(), typeof(Bound<T>)));
 
     internal override Seq<double> Values(Bound bound)
-        => (bound is Bound<T> { Mixed: false, Value: { IsSome: true } held } typed ? held.Map(value => Split(typed.Domain, value)).IfNone([]) : Seq<double>()) switch {
+        => (bound is Bound<T> { Mixed: false } typed ? typed.Value.Map(value => Split(typed.Domain, value)).IfNone([]) : Seq<double>()) switch {
             { Count: var count } values when count == Width => values,
             _ => toSeq(Enumerable.Repeat(RhinoMath.UnsetValue, Width)),
         };
@@ -417,6 +416,7 @@ public static class Scalars {
     extension<T>(Bound<T> value) where T : notnull {
         public Scalar Is(T item)
             => BoundComponents<T>.Typed
+                .Filter(codec => codec.Represents(value.Domain))
                 .Map(codec => (codec.Width, Components: codec.Split(value.Domain, item)))
                 .Filter(static split => split.Components.Count == split.Width)
                 .Map(split => split.Components.Map((component, index) => value.Number(index).Is(component)).Fold((Scalar)1d, static (all, next) => all * next))

@@ -100,10 +100,7 @@ public static class RhinoAppearance {
             .OnMainThread;
 
     public static IO<Unit> Applied(Option<Eto.Forms.Control> owner, IO<Unit> apply)
-        => (from watched in Changed.Within(_ => apply)
-            from owned in owner.Traverse(control => Watching(control, apply)).As()
-            from applied in apply
-            select unit).BracketFail().OnMainThread;
+        => Scopes.Owned(Changed.Within(_ => apply) >> owner.Traverse(control => Watching(control, apply)).As() >> apply).Map(unit).OnMainThread;
 
     private static IO<SolvedTheme> Hosted(RhinoDoc doc, Shaping shaping, Eto.Forms.Window main)
         => from platform in EtoAppearance.Read(main, shaping)

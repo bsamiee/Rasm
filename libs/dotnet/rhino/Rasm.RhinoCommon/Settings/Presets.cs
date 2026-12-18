@@ -107,8 +107,7 @@ public sealed record PresetShelf(Seq<(PresetTier Tier, Seq<Preset> Presets)> Tie
     public static bool Matches(ValueSet values, ValueSet captured, HashSet<EntryKey> locks)
         => Common(values, captured, locks) is { IsEmpty: false } shared && shared == captured.Entries.Intersect(shared.Keys);
 
-    private static HashMap<EntryKey, string> Common(ValueSet values, ValueSet captured, HashSet<EntryKey> locks)
-        => values.Entries.Filter((key, _) => !locks.Contains(key) && captured.Entries.ContainsKey(key));
+    private static HashMap<EntryKey, string> Common(ValueSet values, ValueSet captured, HashSet<EntryKey> locks) => values.Addressed(captured.Targets, locks).Intersect(captured.Entries.Keys);
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -139,10 +138,14 @@ public sealed record PresetBinding(
            from locks in Locked
            select shelf.Current(captured, locks);
 
-    public IO<ValueDiff> Apply(Preset preset) => Locked.Bind(locks => Apply(preset, locks));
+    public IO<ValueDiff> Apply(Preset preset)
+        => from captured in Shown
+           from locks in Locked
+           from diff in Apply(preset, captured, locks)
+           select diff;
 
-    private IO<ValueDiff> Apply(Preset preset, HashSet<EntryKey> locks)
-        => IO.lift(preset.Values).Bind(values => values.Entries.Except(locks) switch {
+    private IO<ValueDiff> Apply(Preset preset, ValueSet captured, HashSet<EntryKey> locks)
+        => IO.lift(preset.Values).Bind(values => values.Addressed(captured.Targets, locks) switch {
             { IsEmpty: true } => IO.pure(ValueDiff.Unchanged),
             var entries => Commit(new ValueSet(entries)),
         });
@@ -155,17 +158,18 @@ public sealed record PresetBinding(
            let current = shelf.Current(captured, locks)
            let at = current.Map(held => listed.TakeWhile(preset => preset.Name != held.Name).Count).IfNone(steps > 0 ? -1 : 0)
            from diff in listed.At((int)Euclid.Modulus((long)at + steps, int.Max(listed.Count, 1))).Match(
-               Some: preset => Apply(preset, locks),
+               Some: preset => Apply(preset, captured, locks),
                None: static () => IO.pure(ValueDiff.Unchanged))
            select diff;
 
     // --- [WRITES]
 
-    public IO<Preset> Save(PresetName name, PresetTier.Stored tier) => Shown.Bind(values => Create(name, tier, values));
+    public IO<Preset> Save(PresetName name, PresetTier.Stored tier) => Shown.Bind(static shown => IO.lift(shown.Shared())).Bind(values => Create(name, tier, values));
 
     public IO<Preset> Replace(Preset preset)
         => from tier in IO.lift(preset.Storage)
-           from values in Shown
+           from shown in Shown
+           from values in IO.lift(shown.Shared())
            from replaced in tier.Address.Use(Now, store => tier.Put(store, preset.Name, values, preset.Condition))
            select replaced;
 

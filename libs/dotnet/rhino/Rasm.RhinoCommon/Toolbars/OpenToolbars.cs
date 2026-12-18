@@ -69,8 +69,7 @@ public sealed record OpenToolbarFile(Guid Id, string Name, FilePath Path) {
 
     public IO<Option<string>> Icon(Guid imageId, bool darkMode) => Host.Map(file => Conversions.Present(file.GetSvg(imageId, darkMode))).OnMainThread;
 
-    public IO<Unit> Save(Option<FilePath> copy = default)
-        => Host.Bind(file => Calls.Accepted(() => copy.Match(Some: path => file.SaveAs(path.To()), None: file.Save))).OnMainThread;
+    public IO<Unit> Save(Option<FilePath> copy = default) => Host.Bind(file => Calls.Accepted(() => copy.Match(Some: path => file.SaveAs(path.To()), None: file.Save))).OnMainThread;
 
     public IO<Unit> Close(bool prompt) => Host.Bind(file => Calls.Accepted(() => file.Close(prompt))).OnMainThread;
 
@@ -85,8 +84,7 @@ public sealed record OpenContainer(Guid Id, string Name, Option<Guid> DockBar) {
     private static readonly NamedCallback s_active = new("Rhino.UI.Internal.TabPanels.NamedCallbacks.AtiveContainerItem");
     private static readonly NamedCallback s_activated = new("Rhino.UI.Internal.TabPanels.NamedCallbacks.SetAtiveContainerItem");
 
-    public Preference<bool> Visible
-        => Preference.Of(Group.Map(static group => group.Visible).OnMainThread, shown => Group.Bind(group => OpenToolbars.Show(group, shown)).OnMainThread);
+    public Preference<bool> Visible => Preference.Of(Group.Map(static group => group.Visible).OnMainThread, shown => Group.Bind(group => OpenToolbars.Show(group, shown)).OnMainThread);
 
     public Preference<Guid> Active
         => Preference.Of(
@@ -133,8 +131,7 @@ public sealed record WindowLayout(string Name) {
 
     public IO<Unit> Delete(RhinoDoc doc) => Answered(s_deleted, doc, args => args.Set("name", Name), Name);
 
-    private Macro Scripted(string command)
-        => new(command, [new MacroStep.Literal(new ScriptValue.Quoted(Name)), new MacroStep.Enter()]) { Entry = MacroEntry.Input, Scripted = true };
+    private Macro Scripted(string command) => new(command, [new MacroStep.Literal(new ScriptValue.Quoted(Name)), new MacroStep.Enter()]) { Entry = MacroEntry.Input, Scripted = true };
 
     private static IO<Unit> Answered(NamedCallback callback, RhinoDoc doc, Action<NamedParametersEventArgs> enter, object subject)
         => callback.Call(
@@ -181,11 +178,14 @@ public static class OpenToolbars {
         => IO.lift(() => file switch {
             ToolbarLocator.Path { File: var path } => Conversions.Required(RhinoApp.ToolbarFiles.FindByPath(path.To()) ?? RhinoApp.ToolbarFiles.Open(path.To()), subject: path),
             ToolbarLocator.Name { Text: var text, IgnoringCase: var ignoring } => Conversions.Required(RhinoApp.ToolbarFiles.FindByName(text, ignoring), subject: text),
-            ToolbarLocator.Own => RuiFile.Identity.Bind(static id => Files.Find(held => held.Id == id).Match<Fin<ToolbarFile>>(
-                Some: static held => held,
-                None: () => FilePath.From(System.IO.Path.ChangeExtension(PlugIn.PathFromId(id), ".rui"))
-                    .Bind<ToolbarFile>(static path => Conversions.Required(RhinoApp.ToolbarFiles.Open(path.To()), subject: path)))),
+            ToolbarLocator.Own => RuiFile.Identity.Bind(Owned),
         }).Bind(static found => IO.lift(OpenToolbarFile.Of(found))).OnMainThread;
+
+    private static Fin<ToolbarFile> Owned(Guid id)
+        => Files.Find(held => held.Id == id).Match(
+            Some: static held => held,
+            None: () => FilePath.From(Path.ChangeExtension(PlugIn.PathFromId(id), ".rui"))
+                .Bind(static path => Conversions.Required(RhinoApp.ToolbarFiles.Open(path.To()), subject: path)));
 
     public static IO<Unit> PopUp(RhinoDoc doc, PopUpTarget target, Option<System.Drawing.Point> at = default)
         => s_popUp.Call(
@@ -209,6 +209,5 @@ public static class OpenToolbars {
             return Fault.Unless(group.Visible == shown, RhinoReason.Declined, (group.Id, shown));
         }).OnMainThread;
 
-    private static Preference<T> Hosted<T>(Func<T> read, Action<T> write) where T : notnull
-        => Preference.Of(IO.lift(read).OnMainThread, value => IO.lift(() => write(value)).OnMainThread);
+    private static Preference<T> Hosted<T>(Func<T> read, Action<T> write) where T : notnull => Preference.Of(IO.lift(read).OnMainThread, value => IO.lift(() => write(value)).OnMainThread);
 }

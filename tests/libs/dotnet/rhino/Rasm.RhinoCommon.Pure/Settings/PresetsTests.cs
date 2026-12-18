@@ -115,18 +115,30 @@ public sealed class PresetsTests(Fixtures fixtures) {
         CancellationToken token = TestContext.Current.CancellationToken;
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         PresetTier.Stored tier = new(new FolderAddress(FolderPath.From(folder.FullName).ThrowIfFail()), "looks");
+        Guid camera = Guid.NewGuid();
         Preset stock = new(PresetName.Validated("Day").ThrowIfFail(), ValueSet.Fields("gain", 3));
         Atom<Seq<ValueSet>> applied = Atom(Seq<ValueSet>());
         PresetBinding binding = new([new PresetTier.Stock([stock]), tier], IO.pure(Instant.FromUnixTimeSeconds(0)),
-            IO.pure(ValueSet.Fields("gain", 3)), IO.pure(HashSet(new EntryKey("iso", []))),
+            IO.pure(ValueSet.Fields("gain", 3, target: camera)), IO.pure(HashSet(new EntryKey("iso", []))),
             values => applied.SwapIO(held => held.Add(values)).Map(static _ => ValueDiff.Unchanged));
         string path = await fixtures.PathAsync("Night.json");
         FilePath file = FilePath.From(path).ThrowIfFail();
-        await File.WriteAllTextAsync(path, """{"gain":9,"iso":400}""", token);
+        await File.WriteAllTextAsync(path, JsonSerializer.Serialize(new { gain = 9, iso = 400 }), token);
         await binding.Import(file, tier).RunAsync(token);
 
         await binding.Stepped(-1).RunAsync(token);
-        Assert.Equal(HashMap((new EntryKey("gain", []), "9")), Assert.Single(applied.Value).Entries);
+        Assert.Equal(HashMap((new EntryKey("gain", [], camera), "9")), Assert.Single(applied.Value).Entries);
+    }
+
+    [Fact]
+    public void ASharedPresetMustMatchEveryUnlockedCamera() {
+        Guid dim = Guid.NewGuid();
+        Guid bright = Guid.NewGuid();
+        ValueSet selected = new(HashMap((new EntryKey("gain", [], dim), "2"), (new EntryKey("gain", [], bright), "7")));
+        ValueSet preset = ValueSet.Fields("gain", 2);
+        Assert.False(PresetShelf.Matches(preset, selected, []));
+        Assert.True(PresetShelf.Matches(preset, selected, HashSet(new EntryKey("gain", [], bright))));
+        Assert.False(PresetShelf.Matches(preset, selected, HashSet(new EntryKey("gain", []))));
     }
 
     [Fact]

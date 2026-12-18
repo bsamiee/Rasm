@@ -7,19 +7,11 @@ using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.UI.Editing;
-using Rasm.UI.Editing.Properties;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 
 namespace Rasm.RhinoCommon.Benchmarks.Widgets;
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-public enum RedrawScope {
-    Overlays = 0,
-    FullView = 1,
-}
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -33,15 +25,11 @@ public class ShownWidgetBenchmarks {
     private EnvIO? _documentScope;
     private EnvIO? _widgetsScope;
     private RhinoDoc? _document;
-    private Seq<ShownWidget> _shown;
-    private Action? _redraw;
+    private IO<Seq<BoundingBox>>? _bounds;
     private ulong _expectedBounds;
 
     [Params(4, 16, 64, 256)]
     public int Widgets { get; init; }
-
-    [ParamsAllValues]
-    public RedrawScope Scope { get; init; }
 
     [GlobalSetup]
     public void Prepare() {
@@ -54,10 +42,12 @@ public class ShownWidgetBenchmarks {
             RhinoView view = DisplayBenchHarness.OpenViewport(
                 document, new ViewportSpec(nameof(ShownWidgetBenchmarks), new Size(1_280, 720), ViewportDisplayMode.Shaded), scene.Bounds);
             uint serial = RhinoBenchHost.OnMainThread(() => view.RuntimeSerialNumber);
+            _ = DisplayBenchHarness.WarmUp(view);
+            ulong bare = Captured(view);
             int columns = (int)double.Ceiling(double.Sqrt(Widgets));
             double width = scene.Bounds.Max.X - scene.Bounds.Min.X;
             double depth = scene.Bounds.Max.Y - scene.Bounds.Min.Y;
-            (_shown, _widgetsScope) = RhinoBenchHost.OpenSession(toSeq(Range(0, Widgets)).MapM(index => {
+            (Seq<ShownWidget> shown, _widgetsScope) = RhinoBenchHost.OpenSession(toSeq(Range(0, Widgets)).MapM(index => {
                 Point3d origin = new(
                     scene.Bounds.Min.X + (index % columns + 0.5d) / columns * width,
                     scene.Bounds.Min.Y + (index / columns + 0.5d) / columns * depth,
@@ -72,13 +62,13 @@ public class ShownWidgetBenchmarks {
                             View = new ViewScope.One(new ViewportTarget.Serial(serial)),
                         }));
             }));
-            _redraw = Scope switch {
-                RedrawScope.Overlays => view.RedrawOverlays,
-                RedrawScope.FullView => view.Redraw,
-            };
-            _ = DisplayBenchHarness.WarmUp(view);
-            _ = Redraw();
+            DigestValidator.Require(nameof(Bounds), shown.Count == Widgets && shown.ForAll(static widget => widget.Unserved is WidgetNeeds.None));
+            _bounds = shown.MapM(static widget => widget.Bounds).OnMainThread;
+            _ = RhinoBenchHost.OnMainThread(view.RedrawOverlays);
+            DigestValidator.Require(nameof(Bounds), Captured(view) != bare);
             _expectedBounds = BoundsDigest();
+            _ = RhinoBenchHost.OnMainThread(view.Redraw);
+            DigestValidator.RequireEqual(nameof(Bounds), _expectedBounds, BoundsDigest());
         } catch {
             CloseScopes();
             throw;
@@ -86,25 +76,31 @@ public class ShownWidgetBenchmarks {
     }
 
     [Benchmark]
-    public Unit Redraw() => RhinoBenchHost.OnMainThread(DigestValidator.Required(_redraw));
+    public Seq<BoundingBox> Bounds() => RhinoBenchHost.Run(DigestValidator.Required(_bounds));
 
     [GlobalCleanup]
     public void Verify() {
         try {
-            _ = Redraw();
-            DigestValidator.RequireEqual(nameof(Redraw), _expectedBounds, BoundsDigest());
-            _ = DisplayBenchHarness.RequireCleanAudit(DigestValidator.Required(_document), nameof(Redraw));
+            DigestValidator.RequireEqual(nameof(Bounds), _expectedBounds, BoundsDigest());
+            _ = DisplayBenchHarness.RequireCleanAudit(DigestValidator.Required(_document), nameof(Bounds));
         } finally {
             CloseScopes();
         }
     }
 
     private ulong BoundsDigest() {
-        DigestValidator.Require(nameof(Redraw), _shown.Count == Widgets && _shown.ForAll(static widget => widget.Unserved is WidgetNeeds.None));
-        BoundingBox[] boxes = [.. RhinoBenchHost.Run(_shown.MapM(static widget => widget.Bounds))];
-        DigestValidator.Require(nameof(Redraw), System.Array.TrueForAll(boxes, static box => box.IsValid));
-        return DigestValidator.RequireNonZeroDigest(nameof(Redraw), DigestValidator.HashSpan<BoundingBox>(boxes));
+        Seq<BoundingBox> boxes = Bounds();
+        DigestValidator.Require(nameof(Bounds), boxes.ToImmutableHashSet().Count == Widgets && boxes.ForAll(static box => box.IsValid));
+        return DigestValidator.RequireNonZeroDigest(nameof(Bounds), DigestValidator.HashSpan(boxes.AsSpan()));
     }
+
+    private static ulong Captured(RhinoView view)
+        => RhinoBenchHost.OnMainThread(() => {
+            using Bitmap capture = view.CaptureToBitmap() ?? throw new InvalidDataException("The viewport capture is empty.");
+            return DigestValidator.HashSpan([.. from y in Enumerable.Range(0, capture.Height)
+                                                      from x in Enumerable.Range(0, capture.Width)
+                                                      select capture.GetPixel(x, y).ToArgb()]);
+        });
 
     private void CloseScopes() {
         _ = Optional(Interlocked.Exchange(ref _widgetsScope, value: null)).Map(static widgets => RhinoBenchHost.OnMainThread(widgets.Dispose));

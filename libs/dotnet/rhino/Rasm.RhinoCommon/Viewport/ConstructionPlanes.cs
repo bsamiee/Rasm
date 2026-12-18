@@ -127,8 +127,7 @@ public sealed class ConstructionPlanes : NamedTable {
             >> ViewportLook.Axes.Write(viewport, plane.ShowAxes)
             >> ViewportLook.ConstructionZAxis.Write(viewport, plane.ShowZAxis);
 
-    internal static IO<NamedWrite> Held(RhinoDoc doc, ViewportSet set, Option<Func<RhinoViewport, IO<Unit>>> apply = default)
-        => Viewports.Held<ConstructionPlane>(doc, set, Read, Write, apply);
+    internal static IO<NamedWrite> Held(RhinoDoc doc, ViewportSet set, Option<Func<RhinoViewport, IO<Unit>>> apply = default) => Viewports.Held(doc, set, Read, Write, apply);
 
     // --- [EXCHANGE]
 

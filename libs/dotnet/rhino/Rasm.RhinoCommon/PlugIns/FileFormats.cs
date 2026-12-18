@@ -104,7 +104,7 @@ public static partial class PlugInShell {
         where TDefinition : IDefined<FileDefinition<FileReadOptions>> {
         FileDefinition<FileReadOptions> definition = TDefinition.Definition;
         FileTypes<FileReadOptions> types = new(toSeq(definition.Formats).Strict());
-        return (new(host, typeof(TDefinition).Assembly, definition.PlugIn, types.Dialogs, members, registered),
+        return (new(host, typeof(TDefinition).Assembly, definition.PlugIn with { Views = definition.PlugIn.Views + types.Dialogs }, members, registered),
             _ => types.AddFileTypes(), (_, description, extension) => types.DisplayOptionsDialog(description, extension),
             (filename, index, doc, options) => types.Run(filename, index, doc, options, name => makeReferenceTableName(doc, name)) is WriteFileResult.Success);
     }
@@ -114,7 +114,7 @@ public static partial class PlugInShell {
         FileExportPlugIn host, HostMembers members, Seq<Registration> registered) where TDefinition : IDefined<FileDefinition<FileWriteOptions>> {
         FileDefinition<FileWriteOptions> definition = TDefinition.Definition;
         FileTypes<FileWriteOptions> types = new(toSeq(definition.Formats).Strict());
-        return (new(host, typeof(TDefinition).Assembly, definition.PlugIn, types.Dialogs, members, registered),
+        return (new(host, typeof(TDefinition).Assembly, definition.PlugIn with { Views = definition.PlugIn.Views + types.Dialogs }, members, registered),
             _ => types.AddFileTypes(), (_, description, extension) => types.DisplayOptionsDialog(description, extension), !types.Dialogs.IsEmpty,
             (filename, index, doc, options) => types.Run(filename, index, doc, options, identity));
     }

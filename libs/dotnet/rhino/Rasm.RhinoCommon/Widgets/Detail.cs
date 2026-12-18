@@ -3,7 +3,6 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.UI;
-using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Layout;
 using Rasm.UI.Media;

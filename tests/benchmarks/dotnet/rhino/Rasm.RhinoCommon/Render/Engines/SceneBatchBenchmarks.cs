@@ -58,8 +58,8 @@ public class SceneBatchBenchmarks {
             && _pending.Materials.ForAll(row => merged.Materials[row.Key] == _changes.Materials.Find(row.Key).IfNone(row.Value)));
         Transform[] poses = [.. Enumerable.Range(0, Instances).Select(index => merged.Transforms[(uint)index])];
         uint[] materials = [.. Enumerable.Range(0, Instances).Select(index => merged.Materials[(uint)index])];
-        ulong poseDigest = DigestValidator.HashSpan<Transform>(poses);
-        ulong materialDigest = DigestValidator.HashSpan<uint>(materials);
-        return DigestValidator.RequireNonZeroDigest(nameof(Combine), DigestValidator.HashSpan<ulong>([poseDigest, materialDigest]));
+        ulong poseDigest = DigestValidator.HashSpan(poses);
+        ulong materialDigest = DigestValidator.HashSpan(materials);
+        return DigestValidator.RequireNonZeroDigest(nameof(Combine), DigestValidator.HashSpan([poseDigest, materialDigest]));
     }
 }

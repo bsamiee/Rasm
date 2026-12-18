@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Drawing;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -180,10 +181,12 @@ public sealed record SettingsAddress(PersistentSettings Settings, Option<PlugIn>
 
 internal sealed class SettingsConfigurationProvider(SettingsNode node) : ConfigurationProvider {
     public override void Load()
-        => Data = new Dictionary<string, string?>(Session.Run(node.Existing.Map(static found => found.Map(static settings => Rows(settings, [])).IfNone([]))).ThrowIfFail(), StringComparer.OrdinalIgnoreCase);
+        => Data = new Dictionary<string, string?>(
+            Session.Run(node.Existing.Map(static found => found.Map(static settings => Rows(settings, [])).IfNone([]))).ThrowIfFail(), StringComparer.OrdinalIgnoreCase);
 
     private static Seq<KeyValuePair<string, string?>> Rows(PersistentSettings settings, Seq<string> path)
-        => toSeq(settings.Keys).Choose(key => settings.TryGetString(key, out string value) ? Some(KeyValuePair.Create(ConfigurationPath.Combine(path.Add(key)), (string?)value)) : None)
+        => toSeq(settings.Keys)
+            .Choose(key => settings.TryGetString(key, out string value) ? Some(KeyValuePair.Create(ConfigurationPath.Combine(path.Add(key)), (string?)value)) : None)
             + toSeq(settings.ChildKeys).Choose(key => Conversions.Present(settings.TryGetChild(key, out PersistentSettings child), (Key: key, Child: child)))
                 .Bind(row => Rows(row.Child, path.Add(row.Key)));
 }
@@ -207,7 +210,8 @@ internal sealed class SettingsInterpreter(IO<Instant> now, SettingsAddress addre
         => (when, expiry, value.Kind == CodecKind.Json) switch {
             ( { IsSome: true }, _, _) or (_, { IsSome: true }, _) or (_, _, false)
                 => Fault.Of(DataReason.Unsupported, (address, Keyspace: keyspace, Key: key, When: when, Expiry: expiry, Content: value.Kind)),
-            (_, _, true) => Written(keyspace, key, Encoding.UTF8.GetString(value.Bytes.Span)).OnMainThread.Map(_ => IO.pure(Revision.Of(ContentDigest.Compute(DigestKind.Xxh128, value.Bytes.Span)))),
+            (_, _, true) => Written(keyspace, key, Encoding.UTF8.GetString(value.Bytes.Span)).OnMainThread
+                .Map(_ => IO.pure(Revision.Of(ContentDigest.Compute(DigestKind.Xxh128, value.Bytes.Span)))),
         };
 
     protected override Fin<IO<IO<bool>>> RemoveValue(string keyspace, string key, Option<Precondition> when)
@@ -252,6 +256,7 @@ internal sealed class SettingsInterpreter(IO<Instant> now, SettingsAddress addre
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class SettingAccess {
+    private static readonly TypeConverter s_points = TypeDescriptor.GetConverter(typeof(System.Drawing.Point));
     private static readonly FrozenDictionary<Type, object> s_types = new KeyValuePair<Type, object>[] {
         Typed<bool>(static (node, key, out value) => node.TryGetBool(key, out value), static (node, key, value) => node.SetBool(key, value),
             static (node, key, value) => node.SetDefault(key, value), static (node, key, out value) => node.TryGetDefault(key, out value)),
@@ -268,16 +273,19 @@ internal static class SettingAccess {
             static (node, key, value) => node.SetDefault(key, value), static (node, key, out value) => node.TryGetDefault(key, out value)),
         Typed<string[]>(static (node, key, out value) => node.TryGetStringList(key, out value), static (node, key, value) => node.SetStringList(key, value),
             static (node, key, value) => node.SetDefault(key, value), static (node, key, out value) => node.TryGetDefault(key, out value)),
-        Typed<KeyValuePair<string, string>[]>(static (node, key, out value) => node.TryGetStringDictionary(key, out value), static (node, key, value) => node.SetStringDictionary(key, value),
-            static (node, key, value) => node.SetDefault(key, value)),
-        Typed<Guid>(static (node, key, out value) => node.TryGetGuid(key, out value), static (node, key, value) => node.SetGuid(key, value),
-            static (node, key, value) => node.SetDefault(key, value)),
+        Typed(static (node, key, out value) => node.TryGetStringDictionary(key, out value),
+            static (node, key, value) => node.SetStringDictionary(key, value), static (node, key, value) => node.SetDefault(key, value),
+            parseDefault: static text => Conversions.Present(PersistentSettingsConverter.TryParseStringDictionary(text, out KeyValuePair<string, string>[] pairs), pairs)),
+        Typed(static (node, key, out value) => node.TryGetGuid(key, out value), static (node, key, value) => node.SetGuid(key, value),
+            static (node, key, value) => node.SetDefault(key, value), parseDefault: static text => Conversions.Present(Guid.TryParse(text, out Guid id), id)),
         Typed<DateTime>(static (node, key, out value) => node.TryGetDate(key, out value), static (node, key, value) => node.SetDate(key, value),
             static (node, key, value) => node.SetDefault(key, value), static (node, key, out value) => node.TryGetDefault(key, out value)),
         Typed<Color>(static (node, key, out value) => node.TryGetColor(key, out value), static (node, key, value) => node.SetColor(key, value),
             static (node, key, value) => node.SetDefault(key, value), static (node, key, out value) => node.TryGetDefault(key, out value)),
-        Typed<System.Drawing.Point>(static (node, key, out value) => node.TryGetPoint(key, out value), static (node, key, value) => node.SetPoint(key, value),
-            static (node, key, value) => node.SetDefault(key, value)),
+        Typed(static (node, key, out value) => node.TryGetPoint(key, out value), static (node, key, value) => node.SetPoint(key, value),
+            static (node, key, value) => node.SetDefault(key, value),
+            parseDefault: static text => Conversions.Present(s_points.IsValid(text), text)
+                .Bind(static held => Conversions.Cast<System.Drawing.Point>(s_points.ConvertFromInvariantString(held), held).ToOption())),
         Typed<Point3d>(static (node, key, out value) => node.TryGetPoint3d(key, out value), static (node, key, value) => node.SetPoint3d(key, value),
             static (node, key, value) => node.SetDefault(key, value), static (node, key, out value) => node.TryGetDefault(key, out value)),
         Typed<Size>(static (node, key, out value) => node.TryGetSize(key, out value), static (node, key, value) => node.SetSize(key, value),
@@ -290,16 +298,11 @@ internal static class SettingAccess {
         => (s_types.GetValueOrDefault(typeof(T)), typeof(T).IsEnum) switch {
             (SettingAccess<T> typed, _) => typed,
             (_, true) => new(
-                static (node, key) => (node.TryGetString(key, out string text), text) switch {
-                    (true, { Length: > 0 }) when Enum.TryParse(typeof(T), text, out object? value) => Conversions.Cast<T>(value, key).Map(static held => Some(held)),
-                    (true, { Length: > 0 }) => Fault.Of(RhinoReason.Unreadable, (key, text)),
-                    _ => Option<T>.None,
-                },
-                static (node, key) => node.TryGetDefault(key, out int value) ? Some((T)Enum.ToObject(typeof(T), value)) : Option<T>.None,
+                static (node, key) => Text(node.TryGetString(key, out string text) ? text : null, Enumerated<T>(key)),
+                static (node, key) => Text(node.TryGetDefault(key, out string text) ? text : null, Enumerated<T>(key)),
                 static (node, key, value) => node.SetString(key, Enum.Format(typeof(T), value, "G")),
                 static (node, key, value) => node.SetDefault(key, Enum.Format(typeof(T), value, "D")),
-                static (node, key, check) => node.RegisterSettingsValidator<string>(key, (_, args) =>
-                    args.Cancel = !Enum.TryParse(typeof(T), args.NewValue, out object? value) || !check((T)value))),
+                static (node, key, check) => node.RegisterSettingsValidator<string>(key, (_, args) => args.Cancel = !Enumerated<T>(key)(args.NewValue).Exists(check))),
             _ => new(
                 (node, key) => Text(node.TryGetString(key, out string value) ? value : null, decode),
                 (node, key) => Text(node.TryGetDefault(key, out string value) ? value : null, decode),
@@ -310,12 +313,16 @@ internal static class SettingAccess {
 
     private static Fin<Option<T>> Text<T>(string? value, Func<string, Fin<T>> decode) => Conversions.Present(value).Traverse(decode).As();
 
+    private static Func<string, Fin<T>> Enumerated<T>(string key) where T : notnull
+        => text => Enum.TryParse(typeof(T), text, out object? value) ? Conversions.Cast<T>(value, key) : Fault.Of(RhinoReason.Unreadable, (key, text));
+
     private static KeyValuePair<Type, object> Typed<T>(
-        SettingRead<T> read, Action<PersistentSettings, string, T> write, Action<PersistentSettings, string, T>? setDefault = null, SettingRead<T>? getDefault = null)
-        where T : notnull
+        SettingRead<T> read, Action<PersistentSettings, string, T> write, Action<PersistentSettings, string, T>? setDefault = null, SettingRead<T>? getDefault = null,
+        Func<string, Option<T>>? parseDefault = null) where T : notnull
         => KeyValuePair.Create<Type, object>(typeof(T), new SettingAccess<T>(
             (node, key) => read(node, key, out T? value) && value is not null ? Some(value) : Option<T>.None,
-            (node, key) => getDefault is not null && getDefault(node, key, out T? value) && value is not null ? Some(value) : Option<T>.None,
+            (node, key) => getDefault is not null && getDefault(node, key, out T? value) && value is not null ? Some(value)
+                : parseDefault is not null && node.TryGetDefault(key, out string text) ? parseDefault(text) : Option<T>.None,
             write,
             setDefault,
             static (node, key, check) => node.RegisterSettingsValidator<T>(key, (_, args) => args.Cancel = !check(args.NewValue))));

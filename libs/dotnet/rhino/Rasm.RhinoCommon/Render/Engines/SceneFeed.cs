@@ -41,8 +41,7 @@ public sealed class SceneFeed : ChangeQueue {
     private readonly Ref<Option<Batches>> _batches = Ref(Some(new Batches(SceneBatch.Unchanged, [], SceneBatch.Unchanged, [], [])));
 
     private SceneFeed(Guid plugIn, FeedSource.Document source, FeedPolicy policy, Option<IO<Unit>> wake)
-        : base(plugIn, source.Value.RuntimeSerialNumber, source.View, source.Attributes.ValueUnsafe(), policy.RespectDisplayAttributes, policy.NotifyChanges)
-        => (_policy, _wake) = (policy, wake);
+        : base(plugIn, source.Value.RuntimeSerialNumber, source.View, source.Attributes.ValueUnsafe(), policy.RespectDisplayAttributes, policy.NotifyChanges) => (_policy, _wake) = (policy, wake);
 
     private SceneFeed(Guid plugIn, FeedSource.Preview source, FeedPolicy policy, Option<IO<Unit>> wake) : base(plugIn, source.Request) => (_policy, _wake) = (policy, wake);
 
@@ -116,8 +115,7 @@ public sealed class SceneFeed : ChangeQueue {
 
     protected override void ApplyViewChange(ViewInfo viewInfo) => Collect(use(() => new ViewportInfo(viewInfo.Viewport)).Map(static view => new SceneBatch { View = Some(view) }));
 
-    protected override void ApplyLinearWorkflowChanges(LinearWorkflow lw)
-        => Collect(use(() => new LinearWorkflow(lw)).Map(static workflow => new SceneBatch { Workflow = Some(workflow) }));
+    protected override void ApplyLinearWorkflowChanges(LinearWorkflow lw) => Collect(use(() => new LinearWorkflow(lw)).Map(static workflow => new SceneBatch { Workflow = Some(workflow) }));
 
     protected override void ApplyDynamicObjectTransforms(List<DynamicObjectTransform> dynamicObjectTransforms)
         => Collect(IO.lift(() => new SceneBatch { Transforms = new(toSeq(dynamicObjectTransforms).Map(static moved => (moved.MeshInstanceId, moved.Transform)), tryAdd: false) }));
@@ -126,8 +124,7 @@ public sealed class SceneFeed : ChangeQueue {
         => Collect(toSeq(dynamicLightChanges).MapM(static lent => Calls.Copied(lent))
             .Map(static copies => new SceneBatch { DynamicLights = new(copies.Map(static copy => (copy.Id, copy)), tryAdd: false) }));
 
-    protected override void ApplyRenderSettingsChanges(RenderSettings rs)
-        => Collect(use(() => new RenderSettings(rs)).Map(static settings => new SceneBatch { Settings = Some(settings) }));
+    protected override void ApplyRenderSettingsChanges(RenderSettings rs) => Collect(use(() => new RenderSettings(rs)).Map(static settings => new SceneBatch { Settings = Some(settings) }));
 
     protected override void ApplySkylightChanges(Rhino.Render.ChangeQueue.Skylight skylight)
         => Collect(IO.lift(() => new SceneBatch { Skylight = Some(new SceneSkylight(skylight.Enabled, skylight.UsesCustomEnvironment, skylight.ShadowIntensity)) }));
@@ -163,7 +160,7 @@ public sealed class SceneFeed : ChangeQueue {
                .Bracket())
            select (source.Id(), new SceneMesh(meshes, mappings, source.OcsTransform, attributes, original));
 
-    private static IO<TexturePlacement> Copied(Rhino.Render.ChangeQueue.MappingChannel channel)
+    private static IO<TexturePlacement> Copied(MappingChannel channel)
         => from mapping in Scopes.Acquired(Calls.Of(() => channel.Mapping))
            from shape in TextureShape.Of(mapping)
            select new TexturePlacement(channel.Channel, shape) { Local = Some(channel.Local) };

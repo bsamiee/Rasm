@@ -41,19 +41,18 @@ public readonly ref struct PixelView {
 }
 
 [SupportedOSPlatform("macos")]
-public sealed record MetalFrame {
+public sealed class MetalFrame {
+
+    private MetalFrame() { }
 
     // --- [FACTS]
 
-    private nint DeviceHandle { get; init; }
-    private nint QueueHandle { get; init; }
-    private nint EncoderHandle { get; init; }
     private rhino_frame_flags Flags { get; init; }
     private double Scale { get; init; }
 
-    public Option<IMTLDevice> Device => Optional(Runtime.GetINativeObject<IMTLDevice>(DeviceHandle, owns: false));
-    public Option<IMTLCommandQueue> Queue => Optional(Runtime.GetINativeObject<IMTLCommandQueue>(QueueHandle, owns: false));
-    public Option<IMTLRenderCommandEncoder> Encoder => Optional(Runtime.GetINativeObject<IMTLRenderCommandEncoder>(EncoderHandle, owns: false));
+    public Option<IMTLDevice> Device { get; private init; }
+    public Option<IMTLCommandQueue> Queue { get; private init; }
+    public Option<IMTLRenderCommandEncoder> Encoder { get; private init; }
     public Option<ViewCaptureSettings> Print { get; private init; }
     public Option<double> ThicknessScale => Flags.HasFlag(rhino_frame_flags.thick_display_active) ? Scale : None;
     public bool Imprecise => Flags.HasFlag(rhino_frame_flags.display_precision_error_greater);
@@ -84,11 +83,14 @@ public sealed record MetalFrame {
     public static unsafe IO<MetalFrame> Read(DisplayPipeline pipeline, double tolerance)
         => from facts in IO.lift(() => Native.Value<rhino_frame>(
                pipeline.Viewport.Id, frame => HostNative.rhino_frame_read((void*)Interop.NativeNonConstPointer(pipeline), tolerance, frame), pipeline))
-           from print in Scopes.Acquired(IO.lift(() => Optional(Interop.ViewCaptureFromPointer((nint)facts.print_info))))
+           from device in Scopes.Acquired(Calls.Maybe(() => Runtime.GetINativeObject<IMTLDevice>((nint)facts.device, owns: false)))
+           from queue in Scopes.Acquired(Calls.Maybe(() => Runtime.GetINativeObject<IMTLCommandQueue>((nint)facts.command_queue, owns: false)))
+           from encoder in Scopes.Acquired(Calls.Maybe(() => Runtime.GetINativeObject<IMTLRenderCommandEncoder>((nint)facts.render_encoder, owns: false)))
+           from print in Scopes.Acquired(Calls.Maybe(() => Interop.ViewCaptureFromPointer((nint)facts.print_info)))
            select new MetalFrame {
-               DeviceHandle = (nint)facts.device,
-               QueueHandle = (nint)facts.command_queue,
-               EncoderHandle = (nint)facts.render_encoder,
+               Device = device,
+               Queue = queue,
+               Encoder = encoder,
                Flags = facts.flags,
                Scale = facts.thickness_scale,
                Print = print,

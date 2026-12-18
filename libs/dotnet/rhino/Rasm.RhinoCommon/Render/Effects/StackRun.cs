@@ -84,7 +84,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
            }, static (context, samples) => context with { Samples = samples });
 
     private static Fin<CameraView> Windowed(CameraView camera, PixelExtent source, PixelExtent size, Option<Rectangle> window)
-        => window.Match<Fin<CameraView>>(
+        => window.Match(
             Some: crop => camera with {
                 Pixels = crop.Size,
                 Window = camera.Window with {
@@ -129,8 +129,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
     internal static PixelPass Scaled(PixelPass pass, PixelExtent source, PixelExtent size, Sampling sampling)
         => source.Equals(size) ? pass : new PixelPass.Filtered(pass, new ImageFilter.Scale(size, sampling));
 
-    internal static Sampling Sampled(GuideRole role)
-        => role.Map(depth: Sampling.Linear, normal: Sampling.Linear, albedo: Sampling.Linear, objectId: Sampling.Nearest, materialId: Sampling.Nearest);
+    internal static Sampling Sampled(GuideRole role) => role.Map(depth: Sampling.Linear, normal: Sampling.Linear, albedo: Sampling.Linear, objectId: Sampling.Nearest, materialId: Sampling.Nearest);
 
     // --- [PASSES]
 

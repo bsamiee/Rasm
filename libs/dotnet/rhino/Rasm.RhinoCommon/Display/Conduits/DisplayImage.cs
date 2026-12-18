@@ -86,7 +86,7 @@ public closed record DisplayImage {
             SKImageInfo info = new(bitmap.Width, bitmap.Height, layout, rows.PremultipliedAlpha ? SKAlphaType.Premul : SKAlphaType.Unpremul);
             using SKImage? image = rows.BytesPerPixel == layout.GetBytesPerPixel() && rows.ScanWidth >= info.RowBytes
                 ? SKImage.FromPixels(info, rows.Data, rows.ScanWidth) : null;
-            return Optional(image).Match<Fin<Pixels>>(Some: static held => Of(held), None: () => {
+            return Optional(image).Match(Some: static held => Of(held), None: () => {
                 int[] colors = [.. rows.GetPixels().Select(static pixel => pixel.ToArgb())];
                 return new Pixels(System.Runtime.InteropServices.MemoryMarshal.AsBytes(colors.AsSpan()).ToArray(), new Size(bitmap.Width, bitmap.Height));
             });
@@ -97,9 +97,9 @@ public closed record DisplayImage {
             Some: static bytes => (nuint)bytes, None: () => (nuint)Size.Width * (nuint)Format.Layout.GetBytesPerPixel()), (nuint)Data.Length);
 
         internal Fin<DisplayBitmap> Bitmap()
-            => Stride.Bind(stride => Try.lift<DisplayBitmap>(() => {
+            => Stride.Bind(stride => Try.lift(() => {
                 SKImageInfo info = new(Size.Width, Size.Height, Format.Layout, SKAlphaType.Unpremul);
-                using System.Drawing.Bitmap bitmap = new(Size.Width, Size.Height, PixelFormat.Format32bppArgb);
+                using Bitmap bitmap = new(Size.Width, Size.Height, PixelFormat.Format32bppArgb);
                 BitmapData rows = bitmap.LockBits(new Rectangle(System.Drawing.Point.Empty, Size), ImageLockMode.WriteOnly, bitmap.PixelFormat);
                 bool copied;
                 try {

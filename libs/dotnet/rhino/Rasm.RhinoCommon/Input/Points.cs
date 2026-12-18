@@ -48,33 +48,33 @@ public sealed record FaceHit(RhinoObject Object, ComponentIndex Face, Plane Fram
            from hit in Sampled(face, near, Some(tolerance))
            select new FaceHit(found, reference.GeometryComponentIndex, hit.Frame) { Plane = hit.Plane };
 
-    internal static Option<Rhino.Geometry.Plane> Framed(GeometryBase geometry, Point3d at) => Sampled(geometry, at, None).Map(static hit => hit.Frame);
+    internal static Option<Plane> Framed(GeometryBase geometry, Point3d at) => Sampled(geometry, at, None).Map(static hit => hit.Frame);
 
-    private static Option<(Rhino.Geometry.Plane Frame, Option<Rhino.Geometry.Plane> Plane)> Sampled(GeometryBase geometry, Point3d at, Option<double> tolerance)
+    private static Option<(Plane Frame, Option<Plane> Plane)> Sampled(GeometryBase geometry, Point3d at, Option<double> tolerance)
         => geometry switch {
-            Curve curve when curve.ClosestPoint(at, out double t) && curve.FrameAt(t, out Rhino.Geometry.Plane frame)
-                => Some((frame, Option<Rhino.Geometry.Plane>.None)),
-            Surface surface when surface.ClosestPoint(at, out double u, out double v) && surface.FrameAt(u, v, out Rhino.Geometry.Plane frame)
-                => Some((Oriented(surface, frame), tolerance.Bind(distance => surface.TryGetPlane(out Rhino.Geometry.Plane flat, distance)
+            Curve curve when curve.ClosestPoint(at, out double t) && curve.FrameAt(t, out Plane frame)
+                => Some((frame, Option<Plane>.None)),
+            Surface surface when surface.ClosestPoint(at, out double u, out double v) && surface.FrameAt(u, v, out Plane frame)
+                => Some((Oriented(surface, frame), tolerance.Bind(distance => surface.TryGetPlane(out Plane flat, distance)
                     ? Some(Oriented(surface, flat) with { Origin = frame.Origin }) : None))),
             Brep brep when brep.ClosestPoint(at, out Point3d point, out ComponentIndex component, out double _, out double _, 0d, out Vector3d _)
                     && component.ComponentIndexType is ComponentIndexType.BrepFace
                 => Sampled(brep.Faces[component.Index], point, tolerance),
             SubD subd when subd.ClosestPoint(at, out Point3d _, out SubDComponentParameter parameter)
                     && subd.Evaluate(parameter, out Point3d point, out Vector3d normal)
-                => Some((new Rhino.Geometry.Plane(point, normal), Option<Rhino.Geometry.Plane>.None)),
+                => Some((new Plane(point, normal), Option<Plane>.None)),
             Mesh mesh => Optional(mesh.ClosestMeshPoint(at, 0d)).Map(hit => (
-                new Rhino.Geometry.Plane(hit.Point, mesh.NormalAt(hit)),
+                new Plane(hit.Point, mesh.NormalAt(hit)),
                 tolerance.Bind(distance => {
                     MeshFace corners = mesh.Faces[hit.FaceIndex];
-                    Rhino.Geometry.Plane flat = new(mesh.Vertices[corners.A], mesh.Vertices[corners.B], mesh.Vertices[corners.C]);
+                    Plane flat = new(mesh.Vertices[corners.A], mesh.Vertices[corners.B], mesh.Vertices[corners.C]);
                     return Conversions.Present(flat.IsValid && (corners.IsTriangle || double.Abs(flat.DistanceTo(mesh.Vertices[corners.D])) <= distance),
                         flat with { Origin = hit.Point });
                 }))),
             _ => None,
         };
 
-    private static Rhino.Geometry.Plane Oriented(Surface surface, Rhino.Geometry.Plane plane) {
+    private static Plane Oriented(Surface surface, Plane plane) {
         if (surface is BrepFace { OrientationIsReversed: true }) plane.Flip();
 
         return plane;
@@ -132,7 +132,8 @@ public sealed record PointPick(Point3d Point, LengthUnit Unit, Option<ViewFrame>
            let point = getter.Point()
            let tolerance = doc.ModelAbsoluteTolerance
            let view = viewport.Map(ViewFrame.Of)
-           let landed = last.Filter(move => Conversions.Present(point).Exists(held => move.Pointer.DistanceTo(held) <= tolerance) && view.Exists(frame => frame.Viewport == move.View.Viewport))
+           let landed = last.Filter(move =>
+               Conversions.Present(point).Exists(held => move.Pointer.DistanceTo(held) <= tolerance) && view.Exists(frame => frame.Viewport == move.View.Viewport))
            from touched in Scopes.Acquired(Calls.Maybe(() => getter.PointOnObject())).Scoped(Some(scope))
            from snap in PointSnap.Read(getter, point, touched)
            let face = landed.Bind(static move => move.Face) || touched.Bind(reference => FaceHit.Of(reference, point, tolerance))

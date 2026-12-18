@@ -1,9 +1,12 @@
 using System.Drawing;
+using System.Numerics;
 using System.Runtime.InteropServices;
+using CommunityToolkit.HighPerformance;
 using Rasm.Data.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
+using Rhino.Display;
 using Rhino.Render;
 using Xunit;
 
@@ -14,24 +17,23 @@ public sealed class FrameFileTests(Fixtures fixtures) {
     public async Task ReopeningSeparateColorPlanesPreservesTransparencyOnlyWhenAlphaWasRequested() {
         string path = await fixtures.PathAsync("colored.rimage");
         Size size = new(3, 2);
-        System.Numerics.Vector4[] colors = PixelSamples.Create(size.Width, size.Height,
+        Vector4[] colors = PixelSamples.Create(size.Width, size.Height,
             static at => new((at.X + 1) / 4f, at.Y / 2f, 0.875f, at.Index / 8f));
         await RhinoHost.RunAsync(IO.lift(() => {
             using RenderWindow window = Assert.IsType<RenderWindow>(RenderWindow.Create(size));
-            float[] samples = GC.AllocateArray<float>(4 * colors.Length, pinned: true);
-            MemoryMarshal.Cast<System.Numerics.Vector4, float>(colors).CopyTo(samples);
-            using (RenderWindow.Channel plane = Assert.IsType<RenderWindow.Channel>(window.OpenChannel(RenderWindow.StandardChannels.RGBA), exactMatch: false))
-                plane.SetValues(new Rectangle(System.Drawing.Point.Empty, size), size, new PixelBuffer(Marshal.UnsafeAddrOfPinnedArrayElement(samples, 0)));
+            window.SetRGBAChannelColors(size, [.. colors.Select(static pixel => new Color4f(pixel.X, pixel.Y, pixel.Z, pixel.W))]);
             window.SaveRenderImageAs(path, saveAlpha: true);
         }).OnMainThread);
         FrameFile file = await RhinoHost.RunAsync(FrameFile.Open(FilePath.From(path).ThrowIfFail()));
-        CommunityToolkit.HighPerformance.Memory2D<float> rgba = await RhinoHost.RunAsync(file.Read(RenderWindow.StandardChannels.RGBA).OnMainThread);
-        CommunityToolkit.HighPerformance.Memory2D<float> rgb = await RhinoHost.RunAsync(file.Read(RenderWindow.StandardChannels.RGB).OnMainThread);
-        Assert.All(Enumerable.Range(0, size.Height), row => {
-            ReadOnlySpan<System.Numerics.Vector4> expected = colors.AsSpan(row * size.Width, size.Width);
-            Expect.Close(expected, MemoryMarshal.Cast<float, System.Numerics.Vector4>(rgba.Span.GetRowSpan(row)), 0f);
-            Expect.Close(expected.ToArray().Select(static pixel => pixel with { W = 1f }).ToArray(),
-                MemoryMarshal.Cast<float, System.Numerics.Vector4>(rgb.Span.GetRowSpan(row)), 0f);
+        Memory2D<float> rgba = await RhinoHost.RunAsync(file.Read(RenderWindow.StandardChannels.RGBA).OnMainThread);
+        Memory2D<float> rgb = await RhinoHost.RunAsync(file.Read(RenderWindow.StandardChannels.RGB).OnMainThread);
+        Assert.Equal((size.Width * 4, size.Height), (rgba.Width, rgba.Height));
+        Assert.Equal((rgba.Width, rgba.Height), (rgb.Width, rgb.Height));
+        Assert.All(colors, (pixel, index) => {
+            int row = index / size.Width;
+            int column = index % size.Width;
+            Assert.Equal(pixel, MemoryMarshal.Cast<float, Vector4>(rgba.Span.GetRowSpan(row))[column]);
+            Assert.Equal(pixel with { W = 1f }, MemoryMarshal.Cast<float, Vector4>(rgb.Span.GetRowSpan(row))[column]);
         });
     }
 

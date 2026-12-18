@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
 using Rhino.DocObjects;
@@ -22,15 +23,21 @@ public closed record ReadoutRun {
     public sealed record Field(Bound Of, ReadoutFormat Format) : ReadoutRun {
         public Option<char> Accelerator { get; init; }
     }
+
     public sealed record Displacement : ReadoutRun;
 }
 
 public sealed record Readout(params Seq<ReadoutRun> Runs) {
     private static readonly ReadoutFormat s_length = Scale.Length.Notation;
+    private static readonly ReadoutFormat s_angle = new Notation.Angle();
 
     public static Readout Of(ReadoutText text) => new(text.Runs);
 
-    public static Readout Length(Scalar value) => new(new ReadoutRun.Value(value, s_length));
+    public static Readout Length(Scalar value, Option<int> places = default)
+        => new(new ReadoutRun.Value(value, places.Map<ReadoutFormat>(static digits => new ReadoutFormat.Measured(new Notation.Spatial { Places = digits })).IfNone(s_length)));
+
+    public static Readout Angle(Scalar value, Option<int> places = default)
+        => new(new ReadoutRun.Value(value, places.Map<ReadoutFormat>(static digits => new ReadoutFormat.Measured(new Notation.Angle { Places = digits })).IfNone(s_angle)));
 
     public static implicit operator Readout(string text) => new(new ReadoutRun.Text(text));
 
@@ -40,28 +47,17 @@ public sealed record Readout(params Seq<ReadoutRun> Runs) {
 
     public Readout Shown(Scalar when) => new(Runs.Map(run => run with { When = run.When * when }).Strict());
 
-    public Readout Sized(Scalar points) => new(Runs.Map(run => run with { Size = Some(points) }).Strict());
+    public Readout Sized(Scalar points) => new(Runs.Map(run => run with { Size = points }).Strict());
 
     public Readout Weighted(Font.FontWeight weight) => new(Runs.Map(run => run with { Weight = weight }).Strict());
 
-    internal string Written(QuantityFormat format, ScalarScope scope)
+    public string Written(QuantityFormat format, ScalarScope scope)
         => string.Concat(Runs.Filter(run => run.When.Value(scope) > 0d).Choose(run => run switch {
             ReadoutRun.Text { Content: var content } => Some(content),
-            ReadoutRun.Value { Of: var value, Format: var shown } => Some(value.Value(scope)).Filter(Rhino.RhinoMath.IsValidDouble).Bind(at => shown switch {
-                ReadoutFormat.Measured { Notation: var notation } => Some(format.Write(notation, at)),
-                ReadoutFormat.Named { Labels: var labels } => labels.Nearest(at),
-                ReadoutFormat.Split { Pieces: var pieces } => Some(Pieced(format, at, pieces)),
-            }),
-            ReadoutRun.Field field => Some(new Readout(new ReadoutRun.Value(field.Of.Number(), field.Format)).Written(format, scope)),
+            ReadoutRun.Value { Of: var value, Format: var shown } => shown.Written(format, value.Value(scope)),
+            ReadoutRun.Field { Of: var value, Format: var shown } => shown.Written(format, scope.Component(value, 0)),
             ReadoutRun.Displacement => None,
         }));
-
-    private static string Pieced(QuantityFormat format, double value, Seq<SplitPiece> pieces)
-        => pieces.Fold((Text: "", Rest: double.Round(double.Abs(value), MidpointRounding.AwayFromZero)), (held, piece) => (
-                Text: string.Concat(piece.Separator, double.Floor(held.Rest % piece.Radix).ToString("F0", format.Culture).PadLeft(piece.Padding, '0'), held.Text),
-                Rest: double.Floor(held.Rest / piece.Radix))) switch {
-            var (text, rest) => string.Concat(double.Round(value, MidpointRounding.AwayFromZero) < 0d ? format.Culture.NumberFormat.NegativeSign : "", rest.ToString("F0", format.Culture), text),
-        };
 }
 
 [InterpolatedStringHandler]
@@ -104,8 +100,25 @@ public closed record ReadoutFormat {
 
     public static implicit operator ReadoutFormat(Notation notation) => new Measured(notation);
 
-    internal static Seq<SplitPiece> Clock { get; } = [new SplitPiece(NodaTime.Duration.FromMinutes(1).TotalSeconds, ":"),
-        new SplitPiece(NodaTime.Duration.FromHours(1).TotalMinutes, ":")];
+    public static Seq<SplitPiece> Clock { get; } = [
+        new SplitPiece(NodaTime.Duration.FromHours(1).TotalMinutes, ":"),
+        new SplitPiece(NodaTime.Duration.FromMinutes(1).TotalSeconds, ":"),
+    ];
+
+    internal Option<string> Written(QuantityFormat format, double value)
+        => Conversions.Present(value).Bind(at => this switch {
+            Measured { Notation: var notation } => Some(format.Write(notation, at)),
+            Named { Labels: var labels } => labels.Nearest(at),
+            Split { Pieces: var pieces } => Some(Pieced(format, at, pieces)),
+        });
+
+    private static string Pieced(QuantityFormat format, double value, Seq<SplitPiece> pieces) {
+        double rounded = double.Round(value, MidpointRounding.AwayFromZero);
+        (string text, double rest) = pieces.FoldBack((Text: "", Carry: double.Abs(rounded)), (held, piece) => (
+            Text: string.Concat(piece.Separator, double.Floor(held.Carry % piece.Radix).ToString("F0", format.Culture).PadLeft(piece.Padding, '0'), held.Text),
+            Carry: double.Floor(held.Carry / piece.Radix)));
+        return string.Concat(rounded < 0d ? format.Culture.NumberFormat.NegativeSign : "", rest.ToString("F0", format.Culture), text);
+    }
 }
 
 public sealed record SplitPiece {

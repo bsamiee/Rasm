@@ -107,12 +107,17 @@ public static class Picks {
 
     private static IO<T> Framed<T>(RhinoView view, RhinoViewport viewport, PickRequest request, Func<PickContext, IO<T>> body)
         => (from frame in IO.lift(() => Frame(viewport, request.Region))
+            from mode in request.PickMode.Match(
+                Some: IO.pure,
+                None: () => Scopes.Acquired(IO.lift(() => Optional(viewport.DisplayMode)))
+                    .Map(static display => display.Exists(static held => held.SupportsShading) ? PickMode.Shaded : PickMode.Wireframe)
+                    .Bracket())
             from context in use(static () => new PickContext())
             from configured in IO.lift(() => {
                 context.View = view;
                 context.PickStyle = frame.Style;
                 context.PickLine = frame.Ray;
-                context.PickMode = request.PickMode.IfNone(() => viewport.DisplayMode.SupportsShading ? PickMode.Shaded : PickMode.Wireframe);
+                context.PickMode = mode;
                 request.PickGroupsEnabled.Iter(enabled => context.PickGroupsEnabled = enabled);
                 request.SubObjectSelectionEnabled.Iter(enabled => context.SubObjectSelectionEnabled = enabled);
                 context.SetPickTransform(frame.Transform);
@@ -186,7 +191,7 @@ public static class Picks {
     public static unsafe IO<Option<PickChoice>> Choose(
         RhinoDoc doc, ViewportTarget viewport, System.Drawing.Point at, Seq<ObjRef> candidates, bool offersAll = false, Option<int> preferred = default)
         => IO.lift(() => Fault.Unless(Native.Available, RhinoReason.Unavailable, viewport))
-            .Bind(_ => Viewports.With<Option<PickChoice>>(doc, viewport, row => InViewport(row.View, row.Viewport, row.Pending,
+            .Bind(_ => Viewports.With(doc, viewport, row => InViewport(row.View, row.Viewport, row.Pending,
                 IO.lift(() => Native.Value<rhino_choice>(candidates.Count,
                         choice => Chosen(candidates.Map(static candidate => SnapReference.Of(candidate).Lowered), at, row.View.RuntimeSerialNumber, offersAll, preferred, choice),
                         candidates).Found)

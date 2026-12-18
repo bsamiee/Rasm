@@ -47,9 +47,9 @@ internal sealed class EnginePipeline : RenderPipeline {
 
         private Unit Rendered(RenderWindow window, IO<Unit> render, Option<ExecutionControl> control, string caption)
             => ignore(Session.Run(
-                from answer in IO.liftVAsync(() => render.RunAsync(_cancellation.Token)).Map(static _ => Rhino.Render.RenderWindow.RenderSuccessCode.Completed)
-                    | @catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure(Rhino.Render.RenderWindow.RenderSuccessCode.Completed))
-                    | @catch(error => IO.lift(() => Session.Failed(error, caption)).Map(static _ => Rhino.Render.RenderWindow.RenderSuccessCode.Failed))
+                from answer in IO.liftVAsync(() => render.RunAsync(_cancellation.Token)).Map(static _ => RenderWindow.RenderSuccessCode.Completed)
+                    | @catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure(RenderWindow.RenderSuccessCode.Completed))
+                    | @catch(error => IO.lift(() => Session.Failed(error, caption)).Map(static _ => RenderWindow.RenderSuccessCode.Failed))
                 from ended in Calls.Each(Seq(IO.lift(() => window.SetProgress(caption, 1f)), IO.lift(() => window.EndAsyncRender(answer))))
                 from kept in IO.lift(() => control.Iter(GC.KeepAlive))
                 select unit));

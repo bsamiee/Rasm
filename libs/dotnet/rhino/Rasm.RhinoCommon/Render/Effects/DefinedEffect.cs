@@ -121,11 +121,11 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
 
         IO<Unit> Cpu(PostEffectChannel read, PostEffectChannel write, HashMap<Guid, Memory2D<byte>> custom, HashMap<Guid, Memory2D<byte>> fills)
             => from cpu in IO.lift(_definition.Cpu.ToFin(Fault.Of(RhinoReason.Unsupported, (typeof(TSelf), pipeline.GPUAllowed))))
-               from source in use(Calls.Of(read.CPU))
-               from target in use(Calls.Of(write.CPU))
+               from source in Calls.Of(read.CPU)
+               from target in Calls.Of(write.CPU)
                from samples in IO.lift(RenderChannel.Samples(source, rect))
                let output = new Memory2D<float>(samples.Span.ToArray())
-               from guides in Guides(pipeline, standards, (opened, _) => use(Calls.Of(opened.CPU)).Bind(held => IO.lift(RenderChannel.Samples(held, rect))))
+               from guides in Guides(pipeline, standards, (opened, _) => Calls.Of(opened.CPU).Bind(held => IO.lift(RenderChannel.Samples(held, rect))))
                from frame in Framed(pipeline, rect, samples, output, guides, custom, fills, open)
                from ran in cpu(state, frame)
                from written in IO.lift(() => RenderChannel.Written(target, rect, output))
@@ -215,8 +215,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
     public sealed override void AddUISections(PostEffectUI ui)
         => ignore(Session.Run(_definition.Sections.MapM(build => IO.lift(() => ui.AddSection(new EffectSection<TState>(this, _definition.Codec, build))))));
 
-    public sealed override bool DisplayHelp()
-        => Session.Run(_definition.Help.Map(static topic => topic.Show.Map(static _ => true)).IfNone(IO.pure(value: false))).IfFail(alternative: false);
+    public sealed override bool DisplayHelp() => Session.Run(_definition.Help.Map(static topic => topic.Show.Map(static _ => true)).IfNone(IO.pure(value: false))).IfFail(alternative: false);
 
     // --- [RELEASE]
 

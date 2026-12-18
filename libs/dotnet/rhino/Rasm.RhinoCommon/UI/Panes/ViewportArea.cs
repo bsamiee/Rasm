@@ -148,7 +148,7 @@ internal sealed partial class ViewportArea : IDisposable {
     }
 
     [SupportedOSPlatform("macos")]
-    private IO<bool> Printed(DisplayPipeline display) => MetalFrame.Read(display, _doc.ModelAbsoluteTolerance).Map(static frame => frame.Print.IsSome);
+    private IO<bool> Printed(DisplayPipeline display) => MetalFrame.Read(display, _doc.ModelAbsoluteTolerance).Map(static frame => frame.Print.IsSome).Bracket();
 
     private static IO<Unit> Placed(DisplayPipeline display, MountedPane pane, SKRect frame, float scale) {
         SKRect clip = SKRect.Create(pane.Clip.Location - pane.Frame.Location, pane.Clip.Size);
@@ -264,15 +264,19 @@ internal sealed partial class ViewportArea : IDisposable {
                 (float)rect.Height));
 
     private static (float Darkest, float Lightest) Shades(RhinoView view) {
-        DisplayPipelineAttributes mode = view.ActiveViewport.DisplayMode.DisplayAttributes;
-        mode.GetFill(out System.Drawing.Color topLeft, out System.Drawing.Color bottomLeft, out System.Drawing.Color topRight, out System.Drawing.Color bottomRight);
-        Seq<System.Drawing.Color> fill = mode.FillMode switch {
-            DisplayPipelineAttributes.FrameBufferFillMode.SolidColor => [topLeft],
-            DisplayPipelineAttributes.FrameBufferFillMode.Gradient2Color => [topLeft, bottomLeft],
-            DisplayPipelineAttributes.FrameBufferFillMode.Gradient4Color => [topLeft, bottomLeft, topRight, bottomRight],
-            _ => [AppearanceSettings.ViewportBackgroundColor],
-        };
-        return fill.Add(mode.ObjectColor).Distinct()
+        using DisplayModeDescription? display = view.ActiveViewport.DisplayMode;
+        Seq<System.Drawing.Color> colors = Optional(display).Map(static held => {
+            DisplayPipelineAttributes mode = held.DisplayAttributes;
+            mode.GetFill(out System.Drawing.Color topLeft, out System.Drawing.Color bottomLeft, out System.Drawing.Color topRight, out System.Drawing.Color bottomRight);
+            Seq<System.Drawing.Color> fill = mode.FillMode switch {
+                DisplayPipelineAttributes.FrameBufferFillMode.SolidColor => [topLeft],
+                DisplayPipelineAttributes.FrameBufferFillMode.Gradient2Color => [topLeft, bottomLeft],
+                DisplayPipelineAttributes.FrameBufferFillMode.Gradient4Color => [topLeft, bottomLeft, topRight, bottomRight],
+                _ => [AppearanceSettings.ViewportBackgroundColor],
+            };
+            return fill.Add(mode.ObjectColor);
+        }).IfNone(static () => Seq(AppearanceSettings.ViewportBackgroundColor));
+        return colors.Distinct()
             .Map(static color => (float)RhinoTheme.ToUnicolour(color).RelativeLuminance)
             .Fold((Darkest: 1f, Lightest: 0f), static (range, tone) => (float.Min(range.Darkest, tone), float.Max(range.Lightest, tone)));
     }

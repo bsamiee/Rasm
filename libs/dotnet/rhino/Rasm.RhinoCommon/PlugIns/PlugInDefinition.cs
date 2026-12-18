@@ -1,12 +1,15 @@
+using Rasm.Data.Files;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns.Licenses;
+using Rasm.RhinoCommon.Render.Effects;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Toolbars;
 using Rasm.RhinoCommon.UI.Views;
+using Rasm.Traversals;
 using Rhino.PlugIns;
 using Rhino.Runtime;
 
@@ -27,6 +30,9 @@ public sealed record ComputeEndpoint(string Path, Type Type) {
 }
 
 public sealed record PlugInDefinition {
+
+    // --- [CONTENTS]
+
     public Option<Presentation> Presentation { get; init; }
     public Option<PlugInLoadTime> LoadTime { get; init; }
     public Option<LicenseDefinition> License { get; init; }
@@ -45,4 +51,26 @@ public sealed record PlugInDefinition {
     public Option<HelpTopic> Help { get; init; }
     public Option<Func<nint, IO<Unit>>> HelpWindow { get; init; }
     public Option<object> Published { get; init; }
+
+    // --- [APPLICATION]
+
+    public IO<Unit> Apply(Seq<Registration> registered)
+        => from plugIn in IO.lift(static () => Session.PlugIn)
+           from body in IO.lift(static () => Session.Assembly)
+           from dependencies in toSeq(Dependencies.Distinct()).MapM(static reference => InstalledPlugIns.Load(reference, new LoadOptions()))
+           let location = FilePath.From(body.Location).ToOption()
+           from folders in IO.lift(AssemblyFolders.Traverse(folder => folder.Of(location)).As())
+           from searched in IO.lift(() => toSeq(folders.Distinct()).Iter(static folder => AssemblyResolver.AddSearchFolder(folder.To())))
+           from scanned in Registrations.Register(plugIn, body, registered)
+           from endpoints in ComputeEndpoint.Register(Endpoints)
+           from commands in Calls.Each(Commands.Map((command, index) => command.Register(plugIn, index)))
+           from views in ViewCatalog.Load(new ViewCatalog(Views) { Help = Help })
+           from toolbars in Toolbars.Traverse(static file => file.Register).As()
+           from effects in EffectList.Following
+           from modes in Modes.Traverse(DisplayModes.Declared).As()
+           from themes in when(!Themes.IsEmpty, RhinoTheme.Following(Themes)).As()
+           let scheme = Scheme.Current
+           from schemes in Schemes(scheme).Applied(scheme, Toolbars, body)
+           from loaded in Load.MapM(identity).Scoped()
+           select unit;
 }

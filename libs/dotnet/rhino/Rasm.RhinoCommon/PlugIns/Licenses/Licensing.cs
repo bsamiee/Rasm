@@ -55,10 +55,9 @@ public static class Licensing {
     private static readonly Atom<Option<(HostMembers Members, Option<LicenseDefinition> License)>> s_bound = Atom(Option<(HostMembers Members, Option<LicenseDefinition> License)>.None);
 
     internal static IO<Unit> Held(HostMembers members, Option<LicenseDefinition> license)
-        => s_bound.SwapIO(_ => Some((members, license))).Bind(static _ => Scopes.Released(IO.lift(static () => ignore(s_bound.Swap(static _ => None)))));
+        => Scopes.Acquired(s_bound.SwapIO(_ => Some((members, license))), static _ => s_bound.SwapIO(static _ => None).Map(unit)).Map(unit);
 
-    private static IO<(HostMembers Members, Option<LicenseDefinition> License)> Bound
-        => IO.lift(static () => s_bound.Value.ToFin(Fault.Of(RhinoReason.Unavailable, typeof(HostMembers))));
+    private static IO<(HostMembers Members, Option<LicenseDefinition> License)> Bound => IO.lift(static () => s_bound.Value.ToFin(Fault.Of(RhinoReason.Unavailable, typeof(HostMembers))));
 
     // --- [REQUESTS]
 

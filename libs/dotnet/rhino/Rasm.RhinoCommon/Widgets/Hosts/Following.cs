@@ -13,9 +13,9 @@ internal static class Following {
     internal static IO<ShownWidget> Show<TState>(WidgetDefinition<TState> definition, WidgetSource<TState>.Each each) where TState : notnull
         => from shown in IO.lift(static () => Ref(HashMap<uint, Owned<ShownWidget>>()))
            from followed in DocumentEvents.Each(doc =>
-               from opened in Scopes.Replace(shown, doc.RuntimeSerialNumber, definition.Shown(each.In(doc)))
-               from closed in Scopes.Released(Scopes.Clear(shown, doc.RuntimeSerialNumber).Map(static _ => unit))
-               select unit)
+               Scopes.Acquired(
+                   Scopes.Replace(shown, doc.RuntimeSerialNumber, definition.Shown(each.In(doc))),
+                   _ => Scopes.Clear(shown, doc.RuntimeSerialNumber)).Map(unit))
            from joined in Joined(shown)
            select joined;
 
@@ -26,11 +26,13 @@ internal static class Following {
            select joined;
 
     private static IO<ShownWidget> Joined<TKey>(Ref<HashMap<TKey, Owned<ShownWidget>>> children) where TKey : notnull
-        => from tones in atomIO(HashMap<uint, ToneField.Grid>())
+        => from scope in IO.env
+           from tones in atomIO(HashMap<uint, ToneField.Grid>())
            from watch in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
            let widgets = IO.lift(() => toSeq(children.Value.Values))
-           from installed in HostEvent.Of(children).Within(_ => Scopes.Replace(watch, widgets.Bind(rows => Merged(rows, tones))))
-           from initial in Scopes.Replace(watch, widgets.Bind(rows => Merged(rows, tones)))
+           let merge = Scopes.Replace(watch, widgets.Bind(rows => Merged(rows, tones))).Scoped(Some(scope))
+           from installed in HostEvent.Of(children).Within(_ => merge)
+           from initial in merge
            select new ShownWidget(
                widgets.Bind(static shown => shown.Traverse(static owned => owned.Value.Bounds).As()).Map(static boxes => boxes.Fold(BoundingBox.Empty, BoundingBox.Union)),
                WidgetNeeds.None) {
@@ -51,10 +53,10 @@ internal static class Following {
         where TState : notnull
         => from scope in IO.env
            let synced = Synced(doc, definition, following, widgets).Scoped(Some(scope))
-           from watched in (DocumentEvents.SelectionChanged.In(doc).Signal + DocumentEvents.ObjectReplaced.In(doc).Signal).PerTurn.Within(_ => synced)
-           from first in synced
            from cleared in Scopes.Released(IO.lift(() => toSeq(widgets.Value.Keys).Filter(key => key.Document == doc.RuntimeSerialNumber))
                .Bind(keys => keys.Traverse(key => Scopes.Clear(widgets, key)).As().Map(static _ => unit)))
+           from watched in (DocumentEvents.SelectionChanged.In(doc).Signal + DocumentEvents.ObjectReplaced.In(doc).Signal).PerTurn.Within(_ => synced)
+           from first in synced
            select unit;
 
     private static IO<Unit> Synced<TState>(

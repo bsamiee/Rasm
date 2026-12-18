@@ -32,17 +32,16 @@ public sealed class EffectListTests(Fixtures fixtures) {
             from snapshot in use(saved.Duplicate)
             from original in use(() => snapshot.PostEffects)
             from rows in Scopes.Acquired(Calls.Many(() => original))
-            let pair = rows.Where(static row => row.Type is not PostEffectType.ToneMapping)
-                .GroupBy(static row => row.Type).First(static same => same.Skip(1).Any()).Take(2).ToArray()
-            let first = pair[0].Id
-            let second = pair[1].Id
+            let before = rows.Map(static row => (row.Id, row.Type, row.On, row.Shown)).Strict()
+            let pair = before.Zip(before.Skip(1)).First(static pair => pair.First.Type == pair.Second.Type && pair.First.Type is not PostEffectType.ToneMapping)
+            let toggled = pair.First with { On = !pair.First.On, Shown = !pair.First.Shown }
+            let expected = before.Map(row => row == pair.First ? pair.Second : row == pair.Second ? toggled : row)
             from modified in IO.lift(() => {
-                pair[0].On = !pair[0].On;
-                pair[0].Shown = !pair[0].Shown;
-                Assert.True(original.MovePostEffectBefore(second, first));
+                PostEffectData target = rows.First(row => row.Id == toggled.Id);
+                target.On = toggled.On;
+                target.Shown = toggled.Shown;
+                Assert.True(original.MovePostEffectBefore(pair.Second.Id, target.Id));
             })
-            from changed in Scopes.Acquired(Calls.Many(() => original))
-            let expected = changed.Map(static row => (row.Id, row.Type, row.On, row.Shown)).Strict()
             from copied in EffectList.Edit(doc, new ListEdit.CopiedFrom(snapshot))
             from restored in use(() => doc.RenderSettings)
             from effects in use(() => restored.PostEffects)

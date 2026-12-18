@@ -3,7 +3,6 @@ using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Render.Views;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.Traversals;
@@ -16,7 +15,9 @@ namespace Rasm.RhinoCommon.UI.Views;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record ViewCatalog(PlugInDefinition Definition, Seq<HostView> Rows) {
+public sealed record ViewCatalog(Seq<HostView> Rows) {
+    public Option<HelpTopic> Help { get; init; }
+
     private static readonly Atom<Option<ViewCatalog>> s_loaded = Atom(Option<ViewCatalog>.None);
 
     internal static Fin<ViewCatalog> Current => s_loaded.Value.ToFin(Fault.Of(RhinoReason.Unavailable, typeof(ViewCatalog)));
@@ -47,8 +48,10 @@ public sealed record ViewCatalog(PlugInDefinition Definition, Seq<HostView> Rows
     private IO<Unit> Registered
         => from panels in IO.lift(() => Conversions.Unique(Listed<HostView.Panel>(), static panel => panel.Identity.GUID))
            from sections in IO.lift(Listed<HostView.ContentSection>)
-           from registered in Register(panels, static (panel, plugIn) =>
-               (panel.Presentation.Icon || IconResource.PlugIn(plugIn.Assembly)).Traverse(static icon => Icons.DrawingIcon(icon, IconSlot.PanelTab)).As()
+           from fallback in iff(panels.Exists(static panel => panel.Presentation.Icon.IsNone),
+               IO.lift(static () => Session.Assembly.Map(IconResource.PlugIn)), IO.pure(Option<IconResource>.None)).As()
+           from registered in Register(panels, (panel, plugIn) =>
+               (panel.Presentation.Icon | fallback).Traverse(static art => Icons.DrawingIcon(art, IconSlot.PanelTab)).As()
                    .Bind(icon => Register(panel, () => Panels.RegisterPanel(plugIn, panel.Identity, panel.Title.Local, icon.ValueUnsafe(), panel.Kind.IfNone(PanelType.PerDoc)))))
            from embedded in when(!sections.IsEmpty,
                HostEvent.Of<AddCustomUISectionsEventArgs>(static h => AddCustomUISections.OnAddCustomUISections += h, static h => AddCustomUISections.OnAddCustomUISections -= h)

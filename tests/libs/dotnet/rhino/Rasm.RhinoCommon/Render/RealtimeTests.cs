@@ -51,24 +51,25 @@ public sealed class RealtimeTests(Fixtures fixtures) {
 
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-    public async Task StoppingACaptureOfAViewportLeavesTheEngineRenderingThatViewportFound() {
+    public async Task StoppingACaptureKeepsTheLiveViewportRendererRegistered() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         Size size = new(64, 48);
         Probe live = new();
         Probe capture = new();
         Option<Probe> found = await RhinoHost.RunAsync(RhinoHost.Native(
             from view in RhinoHost.View(doc, nameof(RealtimeTests), DefinedViewportProjection.Perspective, size)
-            from info in use(() => new ViewInfo(view.ActiveViewport))
-            from port in use(() => new ViewportInfo(view.ActiveViewport))
+            let port = view.ActiveViewport
+            from info in use(() => new ViewInfo(port))
+            from camera in use(() => new ViewportInfo(port))
             from shown in use(() => Assert.IsType<RenderWindow>(RenderWindow.Create(size)))
             from captured in use(() => Assert.IsType<RenderWindow>(RenderWindow.Create(size)))
-            from started in live.Started(new RealtimeTarget(size, ForCapture: false, shown), doc, info, port, None, None, None)
-            from copied in capture.Started(new RealtimeTarget(size, ForCapture: true, captured), doc, info, port, None, None, None)
-            from ended in capture.Stopped
-            from held in RealtimeEngine.In<Probe>(doc, new ViewportTarget.Id(view.ActiveViewport.Id))
-            from stopped in live.Stopped
-            select held).Bracket());
-
+            from started in Calls.Accepted(() => live.StartRenderer(size.Width, size.Height, doc, info, camera, forCapture: false, shown))
+            from cleanup in Scopes.Released(live.ShutdownRenderer)
+            from copied in Calls.Accepted(() => capture.StartRenderer(size.Width, size.Height, doc, info, camera, forCapture: true, captured))
+            from ended in IO.lift(capture.ShutdownRenderer)
+            from stopped in IO.lift(() => Assert.False(capture.IsRendererStarted()))
+            from held in RealtimeEngine.In<Probe>(doc, new ViewportTarget.Id(port.Id))
+            select held));
         Assert.Same(live, Assert.Single(found.ToSeq()));
     }
 

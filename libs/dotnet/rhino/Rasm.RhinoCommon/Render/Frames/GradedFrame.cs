@@ -98,13 +98,11 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
 
     public Option<TextureLease> GuideTexture(GuideRole role) => _textures.TryGetValue(role, out TextureLease? held) ? held.Retain() : None;
 
-    public Fin<FramePrint> Print
-        => _run.Document.ToFin(Fault.Of(RhinoReason.Missing, nameof(StackRun.Document))).Map(doc => new FramePrint(this, doc, Camera) { Window = Some(_window) });
+    public Fin<FramePrint> Print => _run.Document.ToFin(Fault.Of(RhinoReason.Missing, nameof(StackRun.Document))).Map(doc => new FramePrint(this, doc, Camera) { Window = Some(_window) });
 
     IO<Size> IRenderedFrame.Size => IO.pure(new Size(Extent.Width, Extent.Height));
 
-    IO<FrameChannels> IRenderedFrame.Channels
-        => IO.pure(new FrameChannels(Channels.Map(static channel => channel.Id), toHashSet(Channels.Map(static channel => channel.Id)), Some(s_rgba.Id)));
+    IO<FrameChannels> IRenderedFrame.Channels => IO.pure(new FrameChannels(Channels.Map(static channel => channel.Id), toHashSet(Channels.Map(static channel => channel.Id)), Some(s_rgba.Id)));
 
     private Seq<GuideRole> Held => _guides.Map(static guide => guide.Role);
 
@@ -123,16 +121,16 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
            select graded;
 
     public static IO<GradedFrame> Read(StackRun run, FilePath layers)
-        => from metadata in Rasm.Imaging.Files.ImageFile.Metadata(layers)
+        => from metadata in Imaging.Files.ImageFile.Metadata(layers)
            from kept in IO.lift((run.Camera.Map(static camera => Fin.Succ(camera)).IfNone(() => Field<CameraView>(metadata, nameof(CameraView), layers)),
                    Field<Seq<GuideRole>>(metadata, nameof(GuideRole), layers),
                    Field<Rectangle>(metadata, nameof(RenderSession.DataWindow), layers))
                .Apply(static (camera, held, window) => (Camera: camera, Held: held, Window: window)).As())
            from stamp in IO.lift(metadata.Fields.Find(nameof(DocumentStamp)).Traverse(static text => Decoded<DocumentStamp>(text)).As())
            from previous in IO.lift(metadata.Fields.Find(nameof(StackRun.PreviousCamera)).Traverse(static text => Decoded<CameraView>(text)).As())
-           from light in Rasm.Imaging.Files.ImageFile.Read(layers, Some(Named(s_rgba)))
+           from light in Imaging.Files.ImageFile.Read(layers, Some(Named(s_rgba)))
            from working in IO.lift(light.Content.Encoding.Map(static encoding => encoding.Gamut).ToFin(Fault.Of(RhinoReason.Missing, (layers, nameof(StackRun.Working)))))
-           from guides in kept.Held.MapM(role => Rasm.Imaging.Files.ImageFile.Read(layers, Some(Named(role.Channel))).Map(frame => (role, frame)))
+           from guides in kept.Held.MapM(role => Imaging.Files.ImageFile.Read(layers, Some(Named(role.Channel))).Map(frame => (role, frame)))
            from graded in Made(run with { Working = working, PreviousCamera = run.PreviousCamera || previous }, kept.Camera, kept.Window, light, guides, stamp)
            select graded;
 
@@ -186,8 +184,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
 
     public IO<(TextureLease Picture, HashMap<PixelPass.Measured, MeasuredValue> Measured)> Run(
         EffectChain stack, PixelExtent size, Seq<PixelPass.Measured> measurements = default,
-        MTLPixelFormat format = MTLPixelFormat.RGBA16Float, Option<Rectangle> crop = default)
-        => Targeted(Pictured(stack, crop.IsSome ? Extent : size), size, measurements, format, crop);
+        MTLPixelFormat format = MTLPixelFormat.RGBA16Float, Option<Rectangle> crop = default) => Targeted(Pictured(stack, crop.IsSome ? Extent : size), size, measurements, format, crop);
 
     public IO<(TextureLease Picture, HashMap<PixelPass.Measured, MeasuredValue> Measured, T Value)> Run<T>(
         Func<EffectGraph, Fin<(PixelPass Output, Seq<PixelPass.Measured> Readings, T Value)>> choose, EffectChain stack, PixelExtent size,
@@ -203,8 +200,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
 
     public IO<(TextureLease Picture, HashMap<PixelPass.Measured, MeasuredValue> Measured)> Run(
         EffectChain stack, PixelExtent size, FrameKey key, Option<FramePicture> under, Seq<PixelPass.Measured> measurements = default,
-        MTLPixelFormat format = MTLPixelFormat.RGBA32Float, Option<Rectangle> crop = default)
-        => Targeted(Compared(stack, crop.IsSome ? Extent : size, key, under), size, measurements, format, crop);
+        MTLPixelFormat format = MTLPixelFormat.RGBA32Float, Option<Rectangle> crop = default) => Targeted(Compared(stack, crop.IsSome ? Extent : size, key, under), size, measurements, format, crop);
 
     private IO<PixelPass> Compared(EffectChain stack, PixelExtent size, FrameKey key, Option<FramePicture> under)
         => from root in Pictured(stack, size)
@@ -220,7 +216,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
                    Some(StackRun.Scaled(role.Measured(new PixelPass.Guide(role), Extent, Some((float)LengthUnit.Scale(Camera.Unit, in LengthUnit.Meters))),
                        Extent, size, StackRun.Sampled(role))),
                    Inverted: false)),
-               FrameKey.Line { Across: var across } => new Mask(MaskOperation.Multiply, new MaskKey.Alpha(), Some<PixelPass>(Halved(across, size)), Inverted: false),
+               FrameKey.Line { Across: var across } => new Mask(MaskOperation.Multiply, new MaskKey.Alpha(), Some(Halved(across, size)), Inverted: false),
            })
            from backdrop in under.Traverse(picture => Pictured(picture, size)).As()
            select backdrop.Match<PixelPass>(
@@ -468,8 +464,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
 
     private static string Named(RenderChannel.Standard channel) => channel.Channel.ToString();
 
-    private static Fin<string> Field<T>(T value)
-        => new StoreCodec<T>.Json(DictionaryCodec.Info<T>()).Encode(value).Map(static encoded => Encoding.UTF8.GetString(encoded.Bytes.Span));
+    private static Fin<string> Field<T>(T value) => new StoreCodec<T>.Json(DictionaryCodec.Info<T>()).Encode(value).Map(static encoded => Encoding.UTF8.GetString(encoded.Bytes.Span));
 
     private static Fin<T> Field<T>(FileMetadata metadata, string key, FilePath layers)
         => metadata.Fields.Find(key).ToFin(Fault.Of(RhinoReason.Missing, (layers, key)))

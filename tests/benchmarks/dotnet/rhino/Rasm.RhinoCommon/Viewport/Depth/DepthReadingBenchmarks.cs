@@ -59,7 +59,7 @@ public class DepthReadingBenchmarks {
             _hit = (x - area.X, y - area.Y, pixels.Span[hit]);
             double[] slice = new double[checked(area.Width * area.Height)];
             frame.Span.Slice(area.Y, area.X, area.Height, area.Width).CopyTo(slice);
-            _expected = DigestValidator.RequireNonZeroDigest(nameof(Read), DigestValidator.HashSpan<double>(slice));
+            _expected = DigestValidator.RequireNonZeroDigest(nameof(Read), DigestValidator.HashSpan(slice));
             _read = DepthReading.Read(document, source with { Region = Some(area) }, static reading => reading.Depths);
             Validate();
         } catch {

@@ -67,7 +67,7 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
             }),
             new FrustumWindow(Window.Left * scale, Window.Right * scale, Window.Bottom * scale, Window.Top * scale, Window.Near * scale, Window.Far * scale),
             Pixels,
-            unit) { Blur = Blur.Map(blur => blur with { Distance = blur.Distance * scale, Aperture = blur.Aperture * scale }) };
+            unit) { Blur = Blur.Map(blur => blur with { Distance = blur.Distance * scale }) };
     }
 
     public Fin<CameraView> Sized(Size pixels)
@@ -114,8 +114,7 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
                    }
                    from focus in metric.Blur.Filter(static blur => blur.Mode is not ViewInfoFocalBlurModes.None)
                        .Traverse(blur => metric.Pose.Lens.Focal(metric.Window.Aspect)
-                           .Bind(focal => focal.Traverse(length => LensFocus.Validated(length,
-                               UnitsNet.Length.FromMeters(blur.Distance), length.Meters.ToDouble() / blur.Aperture)).As()))
+                           .Bind(focal => focal.Traverse(length => LensFocus.Validated(length, UnitsNet.Length.FromMeters(blur.Distance), blur.Aperture)).As()))
                        .As().Map(static found => found.Bind(static value => value))
                    select new Camera(MemoryMarshal.Cast<float, System.Numerics.Matrix4x4>(toWorld.ToFloatArray(rowDominant: false))[0], lens, focus);
         }

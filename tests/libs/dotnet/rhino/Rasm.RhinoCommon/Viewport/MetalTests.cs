@@ -3,6 +3,7 @@ using System.Drawing;
 using System.Globalization;
 using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Display.Conduits;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Depth;
@@ -19,99 +20,72 @@ public sealed class MetalTests(Fixtures fixtures) {
     [Fact]
     public async Task TheNearMeshOccludesTheFarMeshInColorAndDepth() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        Size initial = new(240, 180);
+        BoundingBox bounds = new(-5, -5, -1, 5, 5, 3);
         await RhinoHost.RunAsync(RhinoHost.Native(
-            RhinoHost.View(doc, nameof(MetalTests), DefinedViewportProjection.Top, new Size(240, 180)).Bind(view => IO.lift(() => {
-                using RhinoViewport port = view.MainViewport;
-                using Mesh near = Colored(new Interval(0, 4), new Interval(0, 4), 2, Color.Red);
-                using Mesh far = Colored(new Interval(-4, 4), new Interval(-4, 4), 0, Color.Blue);
-                BoundingBox bounds = new(new Point3d(-5, -5, -1), new Point3d(5, 5, 3));
-                Assert.True(port.ZoomBoundingBox(bounds));
-                EventHandler<CalculateBoundingBoxEventArgs> include = (_, args) =>
-                    Conversions.Present(args.RhinoDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber, args).Iter(held => held.IncludeBoundingBox(bounds));
-                DisplayPipeline.CalculateBoundingBox += include;
-                try {
-                    Rectangle region = new(70, 25, 120, 110);
-                    ((Color Top, Color Left, Color Bottom) colors, (double Top, double Left, double Bottom, double Min, double Max) depths) =
-                        Capture(doc, view, near, far, region, new Size(240, 180));
-                    Assert.True(colors.Top.R > colors.Top.B && colors.Left.B > colors.Left.R && colors.Bottom.B > colors.Bottom.R, $"First capture colors {colors}");
-                    Assert.InRange(depths.Top, 0d, 1d);
-                    Assert.InRange(depths.Left, 0d, 1d);
-                    Assert.True(depths.Top < depths.Left,
-                        string.Create(CultureInfo.InvariantCulture, $"First capture top depth {depths.Top}, left {depths.Left}, bottom {depths.Bottom}"));
-                    Assert.Equal(depths.Left, depths.Bottom, precision: 5);
-                    Assert.Equal(depths.Top, depths.Min, precision: 5);
-                    Assert.Equal(depths.Left, depths.Max, precision: 5);
+            from view in RhinoHost.View(doc, nameof(MetalTests), DefinedViewportProjection.Top, initial)
+            from near in use(static () => Colored(new Interval(0, 4), 2, Color.Red))
+            from far in use(static () => Colored(new Interval(-4, 4), 0, Color.Blue))
+            from zoomed in Calls.Accepted(() => view.MainViewport.ZoomBoundingBox(bounds))
+            from included in HostEvent.Of<CalculateBoundingBoxEventArgs>(h => DisplayPipeline.CalculateBoundingBox += h, h => DisplayPipeline.CalculateBoundingBox -= h)
+                .Choose(args => Conversions.Present(args.RhinoDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber, args))
+                .Subscribe(args => args.IncludeBoundingBox(bounds))
+            from first in Capture(view, near, far, initial, 1)
+            from lowered in Calls.Accepted(() => near.Transform(Transform.Translation(0, -4, 1)))
+            from receded in Calls.Accepted(() => far.Transform(Transform.Translation(0, 0, -1)))
+            from second in Capture(view, near, far, new Size(260, 200), -1)
+            select unit));
 
-                    Assert.True(near.Transform(Transform.Translation(0, -4, 1)));
-                    Assert.True(far.Transform(Transform.Translation(0, 0, -1)));
-                    (colors, depths) = Capture(doc, view, near, far, region, new Size(260, 200));
-                    Assert.True(colors.Top.B > colors.Top.R && colors.Left.B > colors.Left.R && colors.Bottom.R > colors.Bottom.B, $"Second capture colors {colors}");
-                    Assert.True(depths.Bottom < depths.Left,
-                        string.Create(CultureInfo.InvariantCulture, $"Second capture top depth {depths.Top}, left {depths.Left}, bottom {depths.Bottom}"));
-                    Assert.Equal(depths.Left, depths.Top, precision: 5);
-                    Assert.Equal(depths.Bottom, depths.Min, precision: 5);
-                    Assert.Equal(depths.Left, depths.Max, precision: 5);
-                } finally {
-                    DisplayPipeline.CalculateBoundingBox -= include;
-                }
-            }))));
-    }
+        static Mesh Colored(Interval extent, double depth, Color color) {
+            Mesh mesh = Mesh.CreateFromPlane(new Plane(new Point3d(0, 0, depth), Vector3d.ZAxis), extent, extent, 1, 1);
+            mesh.VertexColors.CreateMonotoneMesh(color);
+            return mesh;
+        }
 
-    private static ((Color Top, Color Left, Color Bottom) Colors, (double Top, double Left, double Bottom, double Min, double Max) Depths) Capture(
-        RhinoDoc doc, RhinoView view, Mesh near, Mesh far, Rectangle region, Size pixels) {
-        Atom<Option<Rectangle>> samples = Atom(Option<Rectangle>.None);
-        EventHandler<DrawEventArgs> draw = (_, raised) => {
-            Option<Rectangle> drawn = Conversions.Present(
-                raised.RhinoDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber && raised.Display.FrameSize == pixels, raised).Map(args => {
-                    DrawState.Around([new DrawState.Testing(Enabled: false), new DrawState.Writing(Enabled: false)],
-                        DrawState.Around([new DrawState.Testing(Enabled: true), new DrawState.Writing(Enabled: true)], pipeline => {
-                            pipeline.DrawMeshFalseColors(near);
-                            pipeline.DrawMeshFalseColors(far);
-                        }))(args.Display);
-
-                    using RhinoViewport viewport = args.Viewport;
-                    return Samples(viewport);
-                });
-            _ = samples.Swap(held => drawn | held);
-        };
-        DisplayPipeline.PostDrawObjects += draw;
-        try {
-            return Session.Run(DepthReading.Read(doc, new DepthSource.Drawn(new ViewportTarget.Serial(view.RuntimeSerialNumber), Some(pixels), Some(region)), reading =>
-                from color in reading.Picture
-                from depths in reading.Depths
-                from range in reading.Range
-                from read in IO.lift(() => {
-                    Bitmap bitmap = color.IfNone(static () => throw new InvalidOperationException("The drawn depth reading holds no color"));
-                    (int _, double near, double far) = range.IfNone(static () => throw new InvalidOperationException("The drawn depth reading holds no hit"));
-                    Rectangle drawn = Assert.Single(samples.Value.ToSeq());
-                    Assert.Equal(pixels, bitmap.Size);
-                    Assert.Equal((region.Width, region.Height), (depths.Width, depths.Height));
-                    Assert.True(!drawn.IsEmpty && region.Contains(drawn), $"Samples {drawn} must lie within depth region {region}");
-                    int top = drawn.Top - region.Top;
-                    int bottom = drawn.Bottom - 1 - region.Top;
-                    int left = drawn.Left - region.Left;
-                    int right = drawn.Right - 1 - region.Left;
-                    return ((bitmap.GetPixel(drawn.Right - 1, drawn.Top), bitmap.GetPixel(drawn.Left, drawn.Top), bitmap.GetPixel(drawn.Right - 1, drawn.Bottom - 1)),
-                            (depths.Span[top, right], depths.Span[top, left], depths.Span[bottom, right], near, far));
-                })
-                select read)).ThrowIfFail();
-        } finally {
-            DisplayPipeline.PostDrawObjects -= draw;
+        IO<Unit> Capture(RhinoView view, Mesh near, Mesh far, Size pixels, int nearY) {
+            Rectangle region = new(70, 25, 120, 110);
+            DepthSource.Drawn source = new(new ViewportTarget.Serial(view.RuntimeSerialNumber), Some(pixels), Some(region));
+            Action<DisplayPipeline> draw = DrawState.Around([new DrawState.Testing(Enabled: false), new DrawState.Writing(Enabled: false)],
+                DrawState.Around([new DrawState.Testing(Enabled: true), new DrawState.Writing(Enabled: true)], pipeline => {
+                    pipeline.DrawMeshFalseColors(near);
+                    pipeline.DrawMeshFalseColors(far);
+                }));
+            return (
+                from samples in atomIO(Seq<(Point2d Pixel, bool Front)>())
+                from drawing in HostEvent.Of<DrawEventArgs>(h => DisplayPipeline.PostDrawObjects += h, h => DisplayPipeline.PostDrawObjects -= h)
+                    .Choose(args => Conversions.Present(args.RhinoDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber && args.Display.FrameSize == pixels, args))
+                    .Subscribe(args => {
+                        draw(args.Display);
+                        using RhinoViewport port = args.Viewport;
+                        samples.Swap(_ => Seq((port.WorldToClient(new Point3d(0.25, nearY, 0)), true),
+                            (port.WorldToClient(new Point3d(-2, 1, 0)), false), (port.WorldToClient(new Point3d(0.25, -nearY, 0)), false)));
+                    })
+                from captured in DepthReading.Read(doc, source, reading =>
+                    from color in reading.Picture
+                    from depths in reading.Depths
+                    from range in reading.Range
+                    from compared in IO.lift(() => {
+                        Bitmap bitmap = Assert.Single(color.ToSeq());
+                        (int _, double minimum, double maximum) = Assert.Single(range.ToSeq());
+                        Assert.Equal(pixels, bitmap.Size);
+                        Assert.Equal((region.Width, region.Height), (depths.Width, depths.Height));
+                        Assert.InRange(minimum, 0d, 1d);
+                        Assert.InRange(maximum, 0d, 1d);
+                        Assert.True(minimum < maximum);
+                        Assert.NotEmpty(samples.Value);
+                        Assert.All(samples.Value, sample => {
+                            int x = (int)sample.Pixel.X;
+                            int y = (int)sample.Pixel.Y;
+                            Assert.True(region.Contains(x, y), string.Create(CultureInfo.InvariantCulture, $"Sample {sample.Pixel} outside {region}"));
+                            Color pixel = bitmap.GetPixel(x, y);
+                            Assert.Equal(sample.Front ? 1 : -1, Math.Sign(pixel.R - pixel.B));
+                            Assert.Equal(sample.Front ? minimum : maximum, depths.Span[y - region.Top, x - region.Left], precision: 5);
+                        });
+                    })
+                    select unit)
+                select unit).Bracket();
         }
     }
-
-    private static Rectangle Samples(RhinoViewport viewport) {
-        Point2d nearPixel = viewport.WorldToClient(new Point3d(0.25, 1, 2));
-        Point2d leftPixel = viewport.WorldToClient(new Point3d(-2, 1, 0));
-        Point2d bottomPixel = viewport.WorldToClient(new Point3d(0.25, -1, 0));
-        return Rectangle.FromLTRB((int)leftPixel.X, (int)nearPixel.Y, (int)nearPixel.X + 1, (int)bottomPixel.Y + 1);
-    }
-
-    private static Mesh Colored(Interval horizontal, Interval vertical, double depth, Color color) {
-        Plane plane = new(new Point3d(0, 0, depth), Vector3d.ZAxis);
-        Mesh mesh = Mesh.CreateFromPlane(plane, horizontal, vertical, 1, 1);
-        mesh.VertexColors.CreateMonotoneMesh(color);
-        return mesh;
-    }
 }
+
 #endif

@@ -204,8 +204,7 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
                 : new Remedy(LocalText.Of("Locate linked block").Local, Relink())),
         };
 
-        IO<InstanceDefinition> Definition(Guid id)
-            => use(IO.lift(() => Conversions.Required(doc.InstanceDefinitions.Find(id, ignoreDeletedInstanceDefinitions: true), subject: id)));
+        IO<InstanceDefinition> Definition(Guid id) => use(IO.lift(() => Conversions.Required(doc.InstanceDefinitions.Find(id, ignoreDeletedInstanceDefinitions: true), subject: id)));
 
         IO<Unit> Reload()
             => definitions.MapM(id => Definition(id).Bind(row => Calls.Accepted(() => doc.InstanceDefinitions.RefreshLinkedBlock(row))))
@@ -280,34 +279,32 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
                 RhinoReason.Declined, folder)))
             .OnMainThread;
 
-    private static IO<Unit> Relink(RhinoDoc doc, string path, Seq<Guid> targets) {
-        bool Matches(Texture texture) => string.Equals(Utilities.ExpandEnvVarsInFileName(texture.FileName), path, StringComparison.OrdinalIgnoreCase);
+    private static IO<Unit> Relink(RhinoDoc doc, string path, Seq<Guid> targets)
+        => (from materials in IO.lift(() => Conversions.Rows(doc.Materials)
+                .Filter(static paint => !paint.IsDeleted && !paint.IsReference && paint.RenderMaterialInstanceId == Guid.Empty).Strict())
+            from rows in materials.MapM(paint => Scopes.Acquired(Calls.Many(paint.GetTextures, minimum: 0))
+                .Map(textures => (Original: paint, Missing: textures.Filter(texture =>
+                    string.Equals(Utilities.ExpandEnvVarsInFileName(texture.FileName), path, StringComparison.OrdinalIgnoreCase)).Strict())))
+            let legacy = rows.Filter(static row => !row.Missing.IsEmpty).Strict()
+            let filename = Path.GetFileName(path.Replace('\\', '/'))
+            from resolved in targets.IsEmpty && legacy.IsEmpty
+                ? Located(doc, LocalText.Of("Texture folder")) >> IO.lift(() => Conversions.Present(Utilities.FindFile(doc, filename)).ToFin(Fault.Of(RhinoReason.Missing, path)))
+                : new ValueDialog<FilePath>(LocalText.Of("Locate {0}", filename), ValueKind.File(new FileRules(FileChoice.Open))).Ask(Some(doc)).Map(static file => file.To())
+            from changed in targets.MapM(id => Calls.Of(() => RenderContent.FromId(doc, id)).Bind(texture =>
+                Contents.Edit(texture, RenderContent.ChangeContexts.Program,
+                    Step.Write<RenderContent>(content => IO.lift(() => ignore(content.Filename = resolved))))))
+            from written in unless(legacy.IsEmpty,
+                from reference in Scopes.Acquired(Calls.Of(() => FileReference.CreateFromFullPath(resolved)))
+                from applied in legacy.MapM(row => Relinked(doc, reference, row))
+                select unit).As()
+            select unit).Bracket().OnMainThread;
 
-        IO<Unit> Replaced(Material original, FileReference reference)
-            => (from staged in use(() => new Material(original))
-                from textures in Scopes.Acquired(Calls.Many(staged.GetTextures, minimum: 0))
-                let missing = textures.Filter(Matches).Strict()
-                from edited in IO.lift(() => missing.Iter(texture => texture.FileReference = reference))
-                from applied in unless(missing.IsEmpty, Calls.Accepted(() => doc.Materials.Modify(staged, original.Index, quiet: true))).As()
-                select unit).Bracket();
-
-        return (from legacy in IO.lift(() => Conversions.Rows(doc.Materials)
-                    .Filter(static paint => !paint.IsDeleted && !paint.IsReference && paint.RenderMaterialInstanceId == Guid.Empty)
-                    .Filter(paint => Conversions.Rows(paint.GetTextures()).Map(texture => {
-                        using (texture) return Matches(texture);
-                    }).Strict().Exists(identity)).Strict())
-                from resolved in targets.IsEmpty && legacy.IsEmpty
-                    ? Located(doc, LocalText.Of("Texture folder")) >> IO.lift(() => Conversions.Present(Utilities.FindFile(doc, Path.GetFileName(path.Replace('\\', '/'))))
-                        .ToFin(Fault.Of(RhinoReason.Missing, path)))
-                    : new ValueDialog<FilePath>(LocalText.Of("Locate {0}", Path.GetFileName(path)), ValueKind.File(new FileRules(FileChoice.Open))).Ask(Some(doc))
-                        .Map(static file => file.To())
-                from changed in targets.MapM(id => Calls.Of(() => RenderContent.FromId(doc, id)).Bind(texture =>
-                    Contents.Edit(texture, RenderContent.ChangeContexts.Program,
-                        Step.Write<RenderContent>(content => IO.lift(() => ignore(content.Filename = resolved))))))
-                from reference in use(Calls.Of(() => FileReference.CreateFromFullPath(resolved)))
-                from written in legacy.MapM(paint => Replaced(paint, reference))
-                select unit).Bracket().OnMainThread;
-    }
+    private static IO<Unit> Relinked(RhinoDoc doc, FileReference reference, (Material Original, Seq<Texture> Missing) row)
+        => (from staged in use(() => new Material(row.Original))
+            from edited in row.Missing.MapM(texture => IO.lift(() => ignore(texture.FileReference = reference))
+                >> Calls.Accepted(() => staged.SetTexture(texture, texture.TextureType)))
+            from stored in Calls.Accepted(() => doc.Materials.Modify(staged, row.Original.Index, quiet: true))
+            select unit).Bracket();
 
     public static RenderCheck FontsFound { get; } = new(static plan => Fonts.Missing(plan.Document).Map(static fonts =>
         fonts.RhinoCount.Filter(static count => count > 0u).Map(static count => Found(CheckGrade.Caution, RhinoReason.Missing, count)).ToSeq()

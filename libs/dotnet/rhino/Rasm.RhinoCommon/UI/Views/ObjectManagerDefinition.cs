@@ -45,8 +45,9 @@ public sealed record ObjectManagerDefinition(Presentation Presentation, Func<Opt
     internal IO<Unit> Registered
         => (from plugIn in IO.lift(static () => Session.PlugIn)
             from extension in Scopes.Acquired(IO.lift(() => new HostedExtension(this, plugIn.Id)), static held => IO.lift(held.Dispose).OnMainThread)
-            from registered in IO.lift(() => ObjectManager.RegisterExtension(extension))
-            from released in Scopes.Released(IO.lift(() => ObjectManager.UnregisterExtension(extension.Id)).OnMainThread)
+            from registered in Scopes.Acquired(
+                IO.lift(() => ObjectManager.RegisterExtension(extension)),
+                _ => IO.lift(() => ObjectManager.UnregisterExtension(extension.Id)).OnMainThread)
             select unit).Scoped().OnMainThread;
 }
 
@@ -87,8 +88,7 @@ internal sealed class HostedExtension(ObjectManagerDefinition definition, Guid p
             .Flatten()
             .ValueUnsafe();
 
-    internal ObjectManagerNode[] Listed(Option<NodeKey> parent, Option<HostedNode> owner)
-        => [.. Session.Run(definition.Children(parent)).IfFail([]).Map(child => Hosted(child, owner))];
+    internal ObjectManagerNode[] Listed(Option<NodeKey> parent, Option<HostedNode> owner) => [.. Session.Run(definition.Children(parent)).IfFail([]).Map(child => Hosted(child, owner))];
 
     private HostedNode Hosted(NodeDefinition node, Option<HostedNode> owner)
         => _nodes.FindOrAdd(node.Key, () => new Lazy<HostedNode>(() => new HostedNode(this, node, owner))).Value.Restated(node, owner);
@@ -147,8 +147,7 @@ internal sealed class HostedNode(HostedExtension extension, NodeDefinition defin
     public override ObjectManagerNodeQuickAccessProperty? LookupQuickAccessProperty(Guid property_id)
         => Definition.Parameters.Find(parameter => parameter.Id == property_id).Map(Property).ValueUnsafe();
 
-    public override object? GetParameter(string parameterName)
-        => Session.Run(Named(parameterName).Traverse(static parameter => parameter.Read).As()).ToOption().Flatten().ValueUnsafe();
+    public override object? GetParameter(string parameterName) => Session.Run(Named(parameterName).Traverse(static parameter => parameter.Read).As()).ToOption().Flatten().ValueUnsafe();
 
     public override bool SetParameter(string parameterName, object value)
         => Session.Run(Named(parameterName).Bind(static parameter => parameter.Write).Traverse(write => write(value switch {
@@ -163,8 +162,7 @@ internal sealed class HostedNode(HostedExtension extension, NodeDefinition defin
 
     private Option<NodeParameter> Named(string name) => Definition.Parameters.Find(parameter => string.Equals(parameter.Name, name, StringComparison.Ordinal));
 
-    private HostedParameter Property(NodeParameter parameter)
-        => _parameters.FindOrAdd(parameter.Id, () => new Lazy<HostedParameter>(() => new HostedParameter(parameter))).Value.Restated(parameter);
+    private HostedParameter Property(NodeParameter parameter) => _parameters.FindOrAdd(parameter.Id, () => new Lazy<HostedParameter>(() => new HostedParameter(parameter))).Value.Restated(parameter);
 
     // --- [COMMANDS]
 
@@ -200,8 +198,7 @@ internal sealed class HostedNode(HostedExtension extension, NodeDefinition defin
         => Definition.Sections.Filter(static section => section.Presentation.Platforms.IsCurrent).Iter(section => holder.Add(new DefinedSection(section, _ =>
             new DocumentSource.Modeless().Use(doc => HostedView.Opened(section, new RowScope(section.Identity, Some(doc), new CommitMode.Immediate()))))));
 
-    public override void HighlightInView(DisplayPipeline displayPipeline, uint channel, DisplayPen pen)
-        => ignore(Definition.Highlight.Map(draw => Session.Run(draw(displayPipeline, channel, pen))));
+    public override void HighlightInView(DisplayPipeline displayPipeline, uint channel, DisplayPen pen) => ignore(Definition.Highlight.Map(draw => Session.Run(draw(displayPipeline, channel, pen))));
 
     protected override void Dispose(bool disposing) {
         (disposing
@@ -245,8 +242,7 @@ internal sealed class HostedCommand(HostedNode node, MenuEntry<Func<Seq<NodeKey>
 
     public override int MenuOrder => _held.Value.Order;
 
-    public override Bitmap? Image(Size sz, ObjectManagerImageUsage usage)
-        => Session.Run(Presentation.Traverse(held => held.Raster(sz)).As()).ToOption().Flatten().Flatten().ValueUnsafe();
+    public override Bitmap? Image(Size sz, ObjectManagerImageUsage usage) => Session.Run(Presentation.Traverse(held => held.Raster(sz)).As()).ToOption().Flatten().Flatten().ValueUnsafe();
 
     // --- [KINDS]
 
@@ -310,8 +306,7 @@ internal sealed class HostedParameter(NodeParameter parameter) : ObjectManagerNo
 
     public override bool Editable => _held.Value.Write.IsSome;
 
-    public override Variant.Types ParameterType
-        => Session.Run(_held.Value.Read.Bind(static value => use(() => new Variant(value)).Map(static held => held.Type).Bracket())).IfFail(Variant.Types.Null);
+    public override Variant.Types ParameterType => Session.Run(_held.Value.Read.Bind(static value => use(() => new Variant(value)).Map(static held => held.Type).Bracket())).IfFail(Variant.Types.Null);
 
     public override Bitmap? Image(Size s, ObjectManagerImageUsage usage) => Session.Run(_held.Value.Presentation.Raster(s)).ToOption().Flatten().ValueUnsafe();
 }

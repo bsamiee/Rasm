@@ -3,6 +3,7 @@ using Rasm.Data;
 using Rasm.Data.Files;
 using Rasm.Drafting;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -108,11 +109,9 @@ public static class Layouts {
                    [Step.Set<RhinoPageView, int>(static view => view.PageNumber, static (view, number) => view.PageNumber = number, row.Number)]))
            select unit;
 
-    private static IO<RhinoPageView> Found(RhinoDoc doc, LayoutName name, IO<RhinoPageView> made)
-        => IO.lift(() => Find(doc, name)).Bind(found => found.Match(Some: IO.pure, None: () => made));
+    private static IO<RhinoPageView> Found(RhinoDoc doc, LayoutName name, IO<RhinoPageView> made) => IO.lift(() => Find(doc, name)).Bind(found => found.Match(Some: IO.pure, None: () => made));
 
-    private static Option<RhinoPageView> Find(RhinoDoc doc, LayoutName name)
-        => Optional(doc.Views.GetPageViews().Where(page => name == page.PageName).MinBy(static page => page.PageNumber));
+    private static Option<RhinoPageView> Find(RhinoDoc doc, LayoutName name) => Optional(doc.Views.GetPageViews().Where(page => name == page.PageName).MinBy(static page => page.PageNumber));
 
     // --- [GROUPS]
 
@@ -155,9 +154,11 @@ public static class Layouts {
                    .Map(static _ => unit)).As()
            from cleared in when(!stale.IsEmpty, ObjectEdits.Remove(doc, new ObjectTarget.Ids(stale.Map(static mark => mark.Id)),
                Prune.Delete, Some(ObjectModes.Ignored)).Map(unit)).As()
-           from purged in Calls.Each(stale.Map(static mark => mark.Key).Distinct().Filter(key => !string.Equals(key, name, StringComparison.Ordinal)).Map(key =>
-               IO.lift(() => Optional(doc.InstanceDefinitions.Find(key)).Filter(static unused => !unused.InUse(0)))
-                   .Bind(found => found.Traverse(unused => Calls.Accepted(() => doc.InstanceDefinitions.Delete(unused.Index, deleteReferences: false, quiet: true))).As())))
+           let candidates = toHashMap(stale.Map(static mark => mark.Key).Distinct().Choose(key => Optional(doc.InstanceDefinitions.Find(key)))
+               .Filter(row => row.Index != definition && !row.IsReference).Map(static row => (row.Id, row.Index)))
+           from purged in unless(candidates.IsEmpty, DefinitionGraph.Read(doc).Bind(graph =>
+               Calls.Each(graph.Removable(toHashSet(candidates.Keys), rewritten: [])
+                   .Map(id => Calls.Accepted(() => doc.InstanceDefinitions.Delete(candidates[id], deleteReferences: false, quiet: true)))).Map(unit))).As()
            select unit;
 
     private static IO<int> Defined(RhinoDoc doc, string name, string key, int layer, Seq<IO<(GeometryBase Geometry, Option<double> Weight)>> marks)

@@ -122,7 +122,7 @@ public sealed class MotionHandle {
     // --- [FRAMES]
 
     private IO<Unit> Framed(Seq<ViewportMotion> viewports, EnvIO scope)
-        => from held in Viewport.Viewports.Views(viewports.Map(static leg => leg.Row)).MapM(static view => use(() => new RhinoViewDynamicChange(view)))
+        => from held in Viewports.Views(viewports.Map(static leg => leg.Row)).MapM(static view => use(() => new RhinoViewDynamicChange(view)))
            from linked in _frames(now => Tick(scope, now))
            select unit;
 

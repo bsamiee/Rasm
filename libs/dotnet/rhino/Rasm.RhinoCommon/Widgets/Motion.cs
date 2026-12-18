@@ -55,18 +55,17 @@ public sealed record Rail(Either<Curve, Primitive.Path> Shape, Scalar From, Scal
     public static Rail Around(Circle circle) => new(new ArcCurve(circle), 0d, double.Tau);
 
     public static Option<Rail> Through(Seq<(double At, Point3d Point)> stations)
-        => stations is [var first, .., var last] && stations.Zip(stations.Tail).ForAll(pair => (pair.Second.At - pair.First.At) * (last.At - first.At) > 0d)
-            ? Some(new Rail(Knotted(stations), first.At, last.At) { ByLength = false })
-            : None;
-
-    private static NurbsCurve Knotted(Seq<(double At, Point3d Point)> stations) {
-        NurbsCurve curve = new(3, rational: false, order: 2, pointCount: stations.Count);
-        stations.ToIterable().Iter((station, index) => {
-            curve.Points[index] = new ControlPoint(station.Point);
-            curve.Knots[index] = (station.At - stations[0].At) / (stations[^1].At - stations[0].At);
-        });
-        return curve;
-    }
+        => from ends in stations is [var first, .., var last]
+               && double.IsFinite(last.At - first.At)
+               && stations.ForAll(static station => station.Point.IsValid)
+               && stations.Zip(stations.Tail).ForAll(pair => (last.At > first.At && pair.Second.At > pair.First.At)
+                   || (last.At < first.At && pair.Second.At < pair.First.At))
+               ? Some((First: first.At, Last: last.At))
+               : None
+           let curve = new PolylineCurve(stations.Map(static station => station.Point))
+           select stations.ToIterable()
+               .Iter((station, index) => curve.SetParameter(index, (station.At - ends.First) / (ends.Last - ends.First)))
+               .Return(new Rail(curve, ends.First, ends.Last) { ByLength = false });
 
     // --- [PLACES]
 
@@ -106,7 +105,9 @@ public sealed record Rail(Either<Curve, Primitive.Path> Shape, Scalar From, Scal
     internal Fin<double> Closest(ScalarScope scope, Point3d to)
         => from curve in Shaped(scope)
            from parameter in curve.ClosestPoint(to, out double found) ? Fin.Succ(found) : Fault.Of(RhinoReason.Declined, to)
-           from value in Valued(scope, ByLength ? curve.GetLength(new Interval(curve.Domain.T0, parameter)) / curve.GetLength() : curve.Domain.NormalizedParameterAt(parameter))
+           from value in Valued(scope, ByLength && curve.GetLength() is > 0d and var whole
+               ? curve.GetLength(new Interval(curve.Domain.T0, parameter)) / whole
+               : curve.Domain.NormalizedParameterAt(parameter))
            select value;
 
     internal Option<Func<Scalar, ScalarPoint>> Place
@@ -133,15 +134,16 @@ public closed record Motion {
     public sealed record Rotate(Bound By, Plane Plane) : Motion {
         public Axes Axes { get; init; } = Axes.Z;
 
-        internal Plane Pivot(ScalarScope scope) => new(Origin.Map(origin => origin.Value(scope)).IfNone(Plane.Origin), Axes.Along(Plane).Head.IfNone(Plane.ZAxis));
+        internal Plane Pivot(ScalarScope scope) => new(Anchored(scope, Plane), Axes.Along(Plane).Head.IfNone(Plane.ZAxis));
 
-        internal Option<Circle> Turning(ScalarScope scope, Point3d at)
-            => Pivot(scope) switch {
-                var pivot => ((at - pivot.Origin) - (at - pivot.Origin) * pivot.ZAxis * pivot.ZAxis) switch {
-                    var reach when reach.Length > Rhino.RhinoMath.ZeroTolerance => Some(new Circle(new Plane(at - reach, reach, Vector3d.CrossProduct(pivot.ZAxis, reach)), reach.Length)),
-                    _ => None,
-                },
-            };
+        internal Option<Circle> Turning(ScalarScope scope, Point3d at) {
+            Plane pivot = Pivot(scope);
+            Vector3d offset = at - pivot.Origin;
+            Vector3d reach = offset - offset * pivot.ZAxis * pivot.ZAxis;
+            return reach.Length > Rhino.RhinoMath.ZeroTolerance
+                ? Some(new Circle(new Plane(at - reach, reach, Vector3d.CrossProduct(pivot.ZAxis, reach)), reach.Length))
+                : None;
+        }
     }
 
     public sealed record Scale(Bound By, Plane Plane, Axes Axes) : Motion;
@@ -190,14 +192,18 @@ public closed record Motion {
 
     // --- [PLACEMENT]
 
-    internal Seq<(Interval Range, double Value)> Held(ScalarScope scope, Seq<ComponentRow> rows)
-        => rows.Map((row, index) => (row.Range, Value: scope.Component(By, index))).Strict();
+    internal Seq<(Interval Range, double Value)> Held(ScalarScope scope, Seq<ComponentRow> rows) => rows.Map((row, index) => (row.Range, Value: scope.Component(By, index))).Strict();
+
+    private Point3d Anchored(ScalarScope scope, Plane plane) => Origin.Map(origin => origin.Value(scope)).IfNone(plane.Origin);
 
     private double Mapped(ScalarScope scope, int index, Interval range, double value)
         => Spans.At(index).Map(span => span.From.Value(scope) + (span.To.Value(scope) - span.From.Value(scope)) * range.Length switch {
             0d => 0d,
             var length => (value - range.T0) / length,
         }).IfNone(value);
+
+    private double Unmapped(ScalarScope scope, int index, Interval range, double value)
+        => Spans.At(index).Map(span => range.T0 + (value - span.From.Value(scope)) / Slope(scope, index, range)).IfNone(value);
 
     private double Slope(ScalarScope scope, int index, Interval range)
         => Spans.At(index).Map(span => (span.To.Value(scope) - span.From.Value(scope)) / range.Length).Filter(static slope => double.IsFinite(slope) && slope is not 0d).IfNone(1d);
@@ -209,11 +215,11 @@ public closed record Motion {
             Translate { Plane: var plane, Axes: var axes } => Transform.Translation(axes.Along(plane)
                 .Zip(held.Map((row, index) => Mapped(scope, index, row.Range, row.Value)))
                 .Fold(Vector3d.Zero, static (offset, pair) => offset + pair.First * pair.Second)),
-            Rotate turn => held.Head.Map(row => turn.Pivot(scope) switch {
-                    var pivot => Transform.Rotation(Mapped(scope, 0, row.Range, row.Value), pivot.ZAxis, pivot.Origin),
-                })
-                .ToFin(Fault.Of(RhinoReason.Missing, By.Key)),
-            Scale { Plane: var plane, Axes: var axes } => Scaled(plane, axes, held.Map((row, index) => Mapped(scope, index, row.Range, row.Value))),
+            Rotate turn => from row in held.Head.ToFin(Fault.Of(RhinoReason.Missing, By.Key))
+                           let pivot = turn.Pivot(scope)
+                           select Transform.Rotation(Mapped(scope, 0, row.Range, row.Value), pivot.ZAxis, pivot.Origin),
+            Scale { Plane: var plane, Axes: var axes } => Scaled(plane with { Origin = Anchored(scope, plane) }, axes,
+                held.Map((row, index) => Mapped(scope, index, row.Range, row.Value))),
             Along { Rail: var rail, FollowsTangent: true } => from row in held.Head.ToFin(Fault.Of(RhinoReason.Missing, By.Key))
                                                               from frame in rail.At(scope, Mapped(scope, 0, row.Range, row.Value))
                                                               select Transform.PlaneToPlane(Plane.WorldXY, frame),
@@ -226,8 +232,7 @@ public closed record Motion {
                                                                select follows ? raised * Transform.PlaneToPlane(Plane.WorldXY, station) : raised,
         };
 
-    private static Transform Scaled(Plane plane, Axes axes, Seq<double> factors)
-        => Transform.Scale(plane, Factor(axes, Axes.X, factors), Factor(axes, Axes.Y, factors), Factor(axes, Axes.Z, factors));
+    private static Transform Scaled(Plane plane, Axes axes, Seq<double> factors) => Transform.Scale(plane, Factor(axes, Axes.X, factors), Factor(axes, Axes.Y, factors), Factor(axes, Axes.Z, factors));
 
     private static double Factor(Axes axes, Axes axis, Seq<double> factors)
         => (axes.Mask & axis.Mask) switch {
@@ -235,7 +240,7 @@ public closed record Motion {
             _ => (factors.At(System.Numerics.BitOperations.PopCount(axes.Mask & (axis.Mask - 1u))) || factors.Last).IfNone(1d),
         };
 
-    internal Fin<Seq<double>> Moved(ScalarScope scope, Seq<(Interval Range, double Value)> held, Point3d start, Point3d end)
+    public Fin<Seq<double>> Moved(ScalarScope scope, Seq<(Interval Range, double Value)> held, Point3d start, Point3d end)
         => this switch {
             Translate { Plane: var plane, Axes: var axes } => axes.Along(plane)
                 .Zip(held)
@@ -245,17 +250,55 @@ public closed record Motion {
                            let angle = Vector3d.VectorAngle(start - pivot.Origin, end - pivot.Origin, pivot)
                            from turned in Fault.Unless(Rhino.RhinoMath.IsValidDouble(angle), RhinoReason.Declined, (start, end, pivot))
                            select Seq(row.Value + double.Ieee754Remainder(angle, double.Tau) / Slope(scope, 0, row.Range)),
-            Scale { Plane: var plane } => (start - plane.Origin).Length switch {
-                0d => held.Map(static row => row.Value),
-                var reach => held.Map(row => row.Value * (end - plane.Origin).Length / reach),
-            },
+            Scale { Plane: var plane, Axes: var axes } => Scaled(scope, plane, axes, held, start, end),
             Along { Rail: var rail } => from row in held.Head.ToFin(Fault.Of(RhinoReason.Missing, By.Key))
                                         from value in rail.Closest(scope, end)
-                                        select Spans.At(0).Map(span => row.Range.T0 + (value - span.From.Value(scope)) / Slope(scope, 0, row.Range)).IfNone(value)
-                                            .Cons(held.Tail.Map(static rest => rest.Value)),
+                                        select Unmapped(scope, 0, row.Range, value).Cons(held.Tail.Map(static rest => rest.Value)),
             Outward outward => from row in held.Head.ToFin(Fault.Of(RhinoReason.Missing, By.Key))
                                from station in outward.Station(scope, Some(start))
                                select Seq(row.Value + (end - start) * station.ZAxis / Slope(scope, 0, row.Range)),
+        };
+
+    private Seq<double> Scaled(ScalarScope scope, Plane plane, Axes axes, Seq<(Interval Range, double Value)> held, Point3d start, Point3d end) {
+        Point3d origin = Anchored(scope, plane);
+        Vector3d from = start - origin;
+        Vector3d to = end - origin;
+        return held switch {
+            [var single] => axes.Along(plane).Fold(Vector3d.Zero, (sum, axis) => sum + from * axis * axis) switch {
+                var radial when radial.Length > Rhino.RhinoMath.ZeroTolerance
+                    => Seq(Unmapped(scope, 0, single.Range, Mapped(scope, 0, single.Range, single.Value) * (to * radial / radial.SquareLength))),
+                _ => Seq(single.Value),
+            },
+            _ => axes.Along(plane).Zip(held).Map((pair, index) => (from * pair.First) switch {
+                var travel when double.Abs(travel) > Rhino.RhinoMath.ZeroTolerance
+                    => Unmapped(scope, index, pair.Second.Range, Mapped(scope, index, pair.Second.Range, pair.Second.Value) * (to * pair.First / travel)),
+                _ => pair.Second.Value,
+            }),
+        };
+    }
+
+    public Option<GuideConstraint> Path(ScalarScope scope, Point3d at)
+        => this switch {
+            Translate { Plane: var plane, Axes: var axes } => Spanned(at, axes.Along(plane)),
+            Rotate turn when uint.IsPow2(turn.Axes.Mask) => turn.Turning(scope, at)
+                .Map<GuideConstraint>(static circle => new GuideConstraint.OnCircle(circle))
+                .IfNone(() => new GuideConstraint.OnPlane(turn.Pivot(scope))),
+            Rotate => None,
+            Scale { Plane: var plane, Axes: var axes } when !uint.IsPow2(axes.Mask) && BoundComponents.For(By).ToOption().Exists(static codec => codec.Count is 1)
+                => Anchored(scope, plane) switch {
+                    var origin when at.DistanceTo(origin) > Rhino.RhinoMath.ZeroTolerance => new GuideConstraint.OnLine(new Line(origin, at)),
+                    _ => None,
+                },
+            Scale { Plane: var plane, Axes: var axes } => Spanned(Anchored(scope, plane), axes.Along(plane)),
+            Along { Rail: var rail } => rail.Shaped(scope).ToOption().Map<GuideConstraint>(static curve => new GuideConstraint.OnGeometry(curve)),
+            Outward outward => outward.Station(scope, Some(at)).ToOption().Map<GuideConstraint>(station => new GuideConstraint.OnLine(new Line(at, station.ZAxis))),
+        };
+
+    private static Option<GuideConstraint> Spanned(Point3d at, Seq<Vector3d> axes)
+        => axes switch {
+            [var along] => new GuideConstraint.OnLine(new Line(at, along)),
+            [var first, var second] => new GuideConstraint.OnPlane(new Plane(at, first, second)),
+            _ => None,
         };
 
     // --- [TIMING]
@@ -281,7 +324,7 @@ public closed record Motion {
             (TimingCurve.Spring { Response: var response, Bounce: var bounce, Rest: var rest, Initial: var initial }, _) => new rhino_transition {
                 seconds = response.TotalSeconds,
                 easing = rhino_easing.spring,
-                bounce = bounce,
+                bounce = (float)bounce,
                 velocity = initial,
                 rest = (float)rest,
             },
@@ -345,22 +388,47 @@ public sealed record Drag(params Seq<Motion> Motions) {
 
     internal Option<GuideConstraint> Path(ScalarScope scope, Point3d at)
         => Motions switch {
-            [Motion.Translate { Plane: var plane, Axes: var axes }] when axes.Along(plane) is [var along] => new GuideConstraint.OnLine(new Line(at, along)),
-            [Motion.Translate { Plane: var plane, Axes: var axes }] when axes.Along(plane) is [var first, var second] => new GuideConstraint.OnPlane(new Plane(at, first, second)),
-            [Motion.Rotate turn] => turn.Turning(scope, at).Map(static circle => (GuideConstraint)new GuideConstraint.OnCircle(circle))
-                .IfNone(() => new GuideConstraint.OnPlane(turn.Pivot(scope))),
-            [Motion.Along { Rail: var rail }] => rail.Shaped(scope).ToOption().Map<GuideConstraint>(static curve => new GuideConstraint.OnGeometry(curve)),
-            [Motion.Outward outward] => outward.Station(scope, Some(at)).ToOption().Map<GuideConstraint>(station => new GuideConstraint.OnLine(new Line(at, station.ZAxis))),
-            [Motion.Rotate { Plane: var plane }, Motion.Translate] => new GuideConstraint.OnPlane(plane with { Origin = at }),
+            [var motion] => motion.Path(scope, at),
+            [var first, ..] => Motions.Tail.Fold(Freedom(first.Path(scope, at), at), (held, motion) =>
+                from left in held
+                from right in Freedom(motion.Path(scope, at), at)
+                from combined in (left, right) switch {
+                    (GuideConstraint.OnLine { Line: var a }, GuideConstraint.OnLine { Line: var b }) when a.Direction.IsParallelTo(b.Direction) is not 0
+                        => Some<GuideConstraint>(new GuideConstraint.OnLine(new Line(at, a.Direction))),
+                    (GuideConstraint.OnLine { Line: var a }, GuideConstraint.OnLine { Line: var b })
+                        => new GuideConstraint.OnPlane(new Plane(at, a.Direction, b.Direction)),
+                    (GuideConstraint.OnPlane { Plane: var plane }, GuideConstraint.OnLine { Line: var line })
+                        when line.Direction.IsPerpendicularTo(plane.ZAxis) => new GuideConstraint.OnPlane(plane with { Origin = at }),
+                    (GuideConstraint.OnLine { Line: var line }, GuideConstraint.OnPlane { Plane: var plane })
+                        when line.Direction.IsPerpendicularTo(plane.ZAxis) => new GuideConstraint.OnPlane(plane with { Origin = at }),
+                    (GuideConstraint.OnPlane { Plane: var a }, GuideConstraint.OnPlane { Plane: var b })
+                        when a.ZAxis.IsParallelTo(b.ZAxis) is not 0 => new GuideConstraint.OnPlane(a with { Origin = at }),
+                    _ => None,
+                }
+                select combined),
             _ => None,
         };
+
+    private static Option<GuideConstraint> Freedom(Option<GuideConstraint> constraint, Point3d at)
+        => constraint.Bind(held => held switch {
+            GuideConstraint.OnLine { Line: var line } when line.Length > Rhino.RhinoMath.ZeroTolerance
+                => Some<GuideConstraint>(new GuideConstraint.OnLine(new Line(at, line.Direction))),
+            GuideConstraint.OnPlane { Plane: var plane } when plane.IsValid => new GuideConstraint.OnPlane(plane with { Origin = at }),
+            GuideConstraint.OnCircle { Circle: var circle } when circle.IsValid => new GuideConstraint.OnPlane(circle.Plane with { Origin = at }),
+            GuideConstraint.OnArc { Arc: var arc } when arc.IsValid => new GuideConstraint.OnPlane(arc.Plane with { Origin = at }),
+            GuideConstraint.OnGeometry { Geometry: Curve curve } when curve.TryGetPlane(out Plane flat) && flat.IsValid
+                => new GuideConstraint.OnPlane(flat with { Origin = at }),
+            GuideConstraint.OnLine or GuideConstraint.OnPlane or GuideConstraint.OnCircle or GuideConstraint.OnArc or GuideConstraint.OnGeometry
+                or GuideConstraint.OnSphere or GuideConstraint.OnCylinder or GuideConstraint.OnConstructionPlane or GuideConstraint.OnTargetPlane
+                or GuideConstraint.OnVirtualPlane => None,
+        });
 
     // --- [WRITES]
 
     internal (PointRequest Request, Func<PointPick, IO<Unit>> Commit) Requested(
         Rhino.RhinoDoc doc, ScalarScope scope, Point3d anchor, PickMoment moment, Func<IO<Unit>, IO<Unit>> together, Option<SolvedTheme> theme) {
         Option<GuideConstraint> path = Guide.Constraint || Path(scope, anchor);
-        Option<Rhino.Display.RhinoViewport> view = Optional(doc.Views.ActiveView).Map(static active => active.ActiveViewport);
+        Option<Rhino.Display.RhinoView> view = Optional(doc.Views.ActiveView);
         Option<Vector3d> along = path.Bind(constraint => constraint switch {
             GuideConstraint.OnLine line => Some(line.Line.UnitTangent),
             GuideConstraint.OnGeometry { Geometry: Curve curve } when curve.ClosestPoint(anchor, out double at) => Some(curve.TangentAt(at)),
@@ -369,7 +437,7 @@ public sealed record Drag(params Seq<Motion> Motions) {
         });
         Option<Line> grid = GridSnap && Motions is [Motion.Translate or Motion.Along]
                 && !path.Exists(static constraint => constraint is GuideConstraint.OnGeometry { Geometry: Curve curve } && !curve.IsLinear())
-            ? view.Bind(viewport => along.Bind(DraftingAids.Current(viewport).Lattice))
+            ? view.Bind(active => along.Bind(DraftingAids.Current(active.ActiveViewport).Lattice))
             : None;
         Point3d Snapped(Point3d point)
             => grid.Map(line => {
@@ -378,14 +446,15 @@ public sealed record Drag(params Seq<Motion> Motions) {
             }).IfNone(point);
         Option<Func<System.Drawing.Point, EditPhase, IO<Unit>>> lanes =
             from settings in Scrub
-            from viewport in view
+            from active in view
             from motion in Motions.Head
+            let viewport = active.ActiveViewport
             let origin = viewport.WorldToClient(anchor)
             let tangent = along.Map(direction => viewport.WorldToClient(anchor + direction) - origin).IfNone(Vector2d.Zero)
             let reversed = motion.Spans.Head.Exists(span => span.To.Value(scope) < span.From.Value(scope))
                 ^ (motion is Motion.Along slide && slide.Rail.To.Value(scope) < slide.Rail.From.Value(scope))
             let axis = tangent.Length > Rhino.RhinoMath.ZeroTolerance ? tangent * ((reversed ? -1d : 1d) / tangent.Length) : new Vector2d(1d, 0d)
-            let dpi = viewport.ParentView.DisplayPipeline.DpiScale
+            let dpi = active.DisplayPipeline.DpiScale
             let initial = scope.Component(motion.By, 0)
             let encoding = BoundComponents.For(motion.By).Map(held => (Codec: held, Tail: held.Values(motion.By).Tail.Strict()))
             select new Func<System.Drawing.Point, EditPhase, IO<Unit>>((at, phase) => {

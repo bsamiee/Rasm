@@ -63,8 +63,7 @@ public closed record Notice {
             Tray tray => Transient(Trayed(tray)),
         }).OnMainThread;
 
-    public static IO<Unit> Revise(Notification notification, Action<Notification> write)
-        => IO.lift(() => Notification.ExecuteAssemblyProtectedCode(() => write(notification))).OnMainThread;
+    public static IO<Unit> Revise(Notification notification, Action<Notification> write) => IO.lift(() => Notification.ExecuteAssemblyProtectedCode(() => write(notification))).OnMainThread;
 
     private static IO<Option<Notification>> Transient(IO<Unit> show) => show.Map(static _ => Option<Notification>.None);
 
@@ -129,7 +128,7 @@ public closed record Notice {
                 .Bind(members => Nested(choice.Presentation, members)),
             CommandItem<IO<Unit>>.Menu menu => Items(menu.Groups, (from outer in parent from inner in menu.Enabled select outer & inner) | parent | menu.Enabled)
                 .Bind(items => Nested(menu.Presentation, items)),
-            CommandItem<IO<Unit>>.Link link => link.Runs.Head.Map(run => Pressed(run.Within(parent)))
+            CommandItem<IO<Unit>>.Link link => link.Runs.Find(static run => run.Presentation.Platforms.IsCurrent).Map(run => Pressed(run.Within(parent)))
                 .IfNone(() => use(() => new Eto.Forms.ButtonMenuItem { Text = link.Presentation.Text, Enabled = false }).Map(static item => (Eto.Forms.MenuItem)item)),
         };
 
@@ -160,14 +159,14 @@ public closed record Notice {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class Writers(IO<Unit> clear) {
-    private readonly Atom<Seq<IO<Unit>>> _held = Atom(Seq<IO<Unit>>());
+    private readonly Atom<Seq<(object Holder, IO<Unit> Write)>> _held = Atom(Seq<(object Holder, IO<Unit> Write)>());
 
     internal IO<Unit> Held(IO<Unit> write)
-        => Scopes.Acquired(_held.SwapIO(held => write.Cons(held)), _ =>
-                _held.SwapIO(held => held.Filter(other => !ReferenceEquals(other, write)).Strict())
-                    .Bind(held => held.Head.IfNone(clear))
+        => Scopes.Acquired(IO.lift(static () => new object()).Bind(holder => _held.SwapIO(held => (holder, write).Cons(held)).Map(_ => holder)), holder =>
+                _held.SwapIO(held => held.Filter(other => !ReferenceEquals(other.Holder, holder)).Strict())
+                    .Bind(held => held.Head.Map(static top => top.Write).IfNone(clear))
                     .OnMainThread)
             .Bind(_ => write);
 
-    internal bool Leads(IO<Unit> write) => _held.Value.Head.Exists(top => ReferenceEquals(top, write));
+    internal bool Leads(IO<Unit> write) => _held.Value.Head.Exists(top => ReferenceEquals(top.Write, write));
 }

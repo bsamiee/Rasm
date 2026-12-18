@@ -109,8 +109,14 @@ public closed record Primitive {
         public Option<Gradient> Fill { get; init; }
         public Option<(double Pitch, double Angle)> Hatch { get; init; }
 
+        internal Seq<Point3d> Extent(ScalarScope scope) {
+            Arc arc = Swept(scope);
+            return arc.Center.Cons(toSeq(arc.BoundingBox().GetCorners()));
+        }
+
         internal Arc Swept(ScalarScope scope)
-            => new(new Circle(Plane with { Origin = Origin.Map(origin => origin.Value(scope)).IfNone(Plane.Origin) }, Outer.Value(scope)), new Interval(From.Value(scope), To.Value(scope)));
+            => new(new Circle(Plane with { Origin = Origin.Map(origin => origin.Value(scope)).IfNone(Plane.Origin) }, Outer.Value(scope)),
+                new Interval(From.Value(scope), To.Value(scope)));
     }
 
     public sealed record Path(params Seq<ScalarPoint> Through) : Primitive {
@@ -211,9 +217,7 @@ public closed record Primitive {
     internal Seq<Point3d> Positions(ScalarScope scope)
         => this switch {
             Path { Through: var through } => through.Map(place => place.Value(scope)),
-            Sector sector => sector.Swept(scope) switch {
-                var arc => arc.Center.Cons(toSeq(arc.BoundingBox().GetCorners())),
-            },
+            Sector sector => sector.Extent(scope),
             Label { At: var at } => [at.Value(scope)],
             Field surface => toSeq(new Rectangle3d(surface.Plane, surface.Bounds.X, surface.Bounds.Y).ToPolyline()),
             Burst burst => [burst.At.Value(scope)],

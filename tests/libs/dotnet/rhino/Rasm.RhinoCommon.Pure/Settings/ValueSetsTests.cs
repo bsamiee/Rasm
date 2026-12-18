@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using CsCheck;
+using NodaTime;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Settings;
 using Rasm.Testing;
@@ -35,17 +36,20 @@ public sealed class ValueSetsTests {
     }
 
     [Fact]
-    public Task APartialPresetPreservesEachSelectedCamerasOwnBias()
+    public Task APartialPresetKeepsEachCamerasBiasAndUndoRestoresEachOriginalGain()
         => Gen.Int.Select(Gen.Int, static (gain, bias) => new Exposure.Manual(gain, bias)).Array[2, 12]
             .Select(Gen.Int).SampleAsync(static async (cameras, gain) => {
                 CancellationToken token = TestContext.Current.CancellationToken;
-                StateSource<Exposure.Manual> selection = StateSource.Merged(toSeq(cameras).Map(static camera => StateSource.Held(camera)).Strict());
-                BindingGroup group = new([ValueBinding.Of("camera", cameras[0], selection)]);
-                ValueSet correction = new(HashMap((EntryKey.Named("camera", nameof(Exposure.Manual.Gain)), gain.ToString(CultureInfo.InvariantCulture))));
-
-                await group.Apply(correction, []).RunAsync(token);
-
-                Assert.Equal(cameras.Select(camera => camera with { Gain = gain }), await selection.Read.RunAsync(token));
+                Seq<StateSource<Exposure.Manual>> states = toSeq(cameras).Map(static camera => StateSource.Held(camera)).Strict();
+                IO<Seq<Exposure.Manual>> selection = StateSource.Merged(states).Read;
+                BindingGroup group = new(states.Map((state, index) => ValueBinding.Of("camera", Guid.NewGuid(), cameras[index], state)).Strict());
+                HistoryBinding history = new(Guid.NewGuid(), nameof(Exposure), group, new HistoryScope.ApplicationScope(Atom(HashMap<Guid, ValueHistory>())),
+                    HistoryLimits.Default, IO.pure(Instant.FromUnixTimeSeconds(0)));
+                ValueDiff changed = await history.Commit(ValueSet.Fields("camera", new { Gain = gain }), []).RunAsync(token);
+                Assert.Equal(cameras.Count(camera => camera.Gain != gain), changed.Changes.Count);
+                Assert.Equal(cameras.Select(camera => camera with { Gain = gain }), await selection.RunAsync(token));
+                await history.Undo.RunAsync(token);
+                Assert.Equal(cameras, await selection.RunAsync(token));
             });
 
     // --- [WRITES]
@@ -54,8 +58,8 @@ public sealed class ValueSetsTests {
     public async Task AnUnreadableFieldStopsTheWholeEditBeforeAnyPreferenceChanges() {
         Atom<Seq<int>> writes = Atom(Seq<int>());
         BindingGroup group = new([
-            ValueBinding.Of("gain", 0, Preference.Of(IO.pure(3), value => writes.SwapIO(log => log.Add(value)).Map(unit)).State),
-            ValueBinding.Of("iso", 0, Preference.Of(IO.pure(100), static _ => IO.fail<Unit>(Errors.Cancelled)).State),
+            ValueBinding.Of("gain", Guid.NewGuid(), 0, Preference.Of(IO.pure(3), value => writes.SwapIO(log => log.Add(value)).Map(unit)).State),
+            ValueBinding.Of("iso", Guid.NewGuid(), 0, Preference.Of(IO.pure(100), static _ => IO.fail<Unit>(Errors.Cancelled)).State),
         ]);
         ValueSet preset = new(HashMap((new EntryKey("gain", []), "7"), (new EntryKey("iso", []), "\"invalid\"")));
         await Expect.FailReasonAsync(group.Apply(preset, []), RhinoReason.Unreadable);
@@ -63,18 +67,23 @@ public sealed class ValueSetsTests {
     }
 
     [Fact]
-    public async Task ARejectedSecondBindingRestoresBothCamerasEvenWhenTheFirstEditMadeThemIndistinguishable() {
+    public async Task ARejectedWriteRestoresBothCamerasEvenWhenTheEditMadeThemIndistinguishable() {
         CancellationToken token = TestContext.Current.CancellationToken;
         Exposure.Manual dim = new(1, 0);
         Exposure.Manual bright = new(9, 0);
-        StateSource<Exposure.Manual> cameras = StateSource.Merged([StateSource.Held(dim), StateSource.Held(bright)]);
-        Preference<int> locked = Preference.Of(IO.pure(5), static _ => IO.fail<Unit>(Fault.Of(RhinoReason.Unwritable, "iso")));
-        BindingGroup group = new([ValueBinding.Of("camera", dim, cameras), ValueBinding.Of("iso", 5, locked.State)]);
+        StateSource<Exposure.Manual> first = StateSource.Held(dim);
+        StateSource<Exposure.Manual> second = StateSource.Held(bright);
+        IO<Seq<Exposure.Manual>> cameras = StateSource.Merged(Seq(first, second)).Read;
+        Preference<int> locked = Preference.Of(IO.pure(5), _ => cameras.Bind(held => IO.fail<Unit>(Fault.Of(RhinoReason.Unwritable, held))));
+        BindingGroup group = new([
+            ValueBinding.Of("camera", Guid.NewGuid(), dim, first),
+            ValueBinding.Of("camera", Guid.NewGuid(), bright, second),
+            ValueBinding.Of("iso", Guid.NewGuid(), 5, locked.State),
+        ]);
         ValueSet edit = ValueSet.Read("""{"camera":{"Gain":4},"iso":9}""").ThrowIfFail();
-
-        await Expect.FailReasonAsync(group.Apply(edit, []), RhinoReason.Unwritable);
-
-        Assert.Equal(Seq(dim, bright), await cameras.Read.RunAsync(token));
+        Fault<RhinoReason> refused = await Expect.FailReasonAsync(group.Apply(edit, []), RhinoReason.Unwritable);
+        Assert.Equal(Seq(dim with { Gain = 4 }, bright with { Gain = 4 }), Assert.IsType<Seq<Exposure.Manual>>(refused.Subject));
+        Assert.Equal(Seq(dim, bright), await cameras.RunAsync(token));
     }
 
     // --- [DIFFERENCES]

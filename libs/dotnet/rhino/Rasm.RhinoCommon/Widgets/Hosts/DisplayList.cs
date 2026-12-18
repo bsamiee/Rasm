@@ -31,8 +31,7 @@ internal abstract class Pool(rhino_display_pool kind) {
 
     public abstract bool Same(Pool other);
 
-    public static bool Equal<T>(in T left, in T right) where T : unmanaged
-        => MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in left)).SequenceEqual(MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in right)));
+    public static bool Equal<T>(in T left, in T right) where T : unmanaged => MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in left)).SequenceEqual(MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in right)));
 }
 
 internal sealed class Pool<T>(rhino_display_pool kind) : Pool(kind) where T : unmanaged {
@@ -380,8 +379,7 @@ internal sealed unsafe class DisplayList {
         return fallback;
     }
 
-    private static rhino_range Indexed<T>(Option<T> held, Func<T, uint> first)
-        => held.Map(value => new rhino_range { first = first(value), count = 1u }).IfNone(default(rhino_range));
+    private static rhino_range Indexed<T>(Option<T> held, Func<T, uint> first) => held.Map(value => new rhino_range { first = first(value), count = 1u }).IfNone(default(rhino_range));
 
     // --- [FORMATS]
 
@@ -406,17 +404,15 @@ internal sealed unsafe class DisplayList {
                 },
             },
             ReadoutFormat.Measured { Notation: Notation.Time } => Split(ReadoutFormat.Clock),
-            ReadoutFormat.Measured { Notation: Notation.Physical { Unit: var unit, Places: var places } } => UnitsNet.UnitsNetSetup.Default.Quantities.GetUnitInfo(unit) switch {
-                var info => new rhino_format {
-                    kind = rhino_format_kind.number,
-                    factor = info.ConversionFromBase switch {
-                        { NestedFunction: null, Exponent: 1 } conversion when conversion.ConstantTerm.ToDouble() is 0d => conversion.Coefficient.ToDouble(),
-                        var conversion => Failing(Fault.Of(RhinoReason.Unsupported, (unit, conversion)), 1d),
-                    },
-                    dimension = 1,
-                    digits = places.IfNone(-1),
-                    suffix = Lowered(UnitsNet.UnitsNetSetup.Default.UnitAbbreviations.GetDefaultAbbreviation(info, _culture)),
+            ReadoutFormat.Measured { Notation: Notation.Physical { Unit: var unit, Places: var places } } => new rhino_format {
+                kind = rhino_format_kind.number,
+                factor = UnitsNet.UnitsNetSetup.Default.Quantities.GetUnitInfo(unit).ConversionFromBase switch {
+                    { NestedFunction: null, Exponent: 1 } conversion when conversion.ConstantTerm.ToDouble() is 0d => conversion.Coefficient.ToDouble(),
+                    var conversion => Failing(Fault.Of(RhinoReason.Unsupported, (unit, conversion)), 1d),
                 },
+                dimension = 1,
+                digits = places.IfNone(-1),
+                suffix = Lowered(UnitsNet.UnitsNetSetup.Default.UnitAbbreviations.GetDefaultAbbreviation(unit, _culture)),
             },
             ReadoutFormat.Split { Pieces: var pieces } => Split(pieces),
             ReadoutFormat.Named { Labels: var labels } => new rhino_format {
@@ -900,8 +896,7 @@ internal sealed unsafe class DisplayList {
 
     private static (TRow Shown, TRow Alternate) Shared<TRow>(TRow row) => (row, row);
 
-    private static (TRow Shown, TRow Alternate) Each<T, TRow>((T Shown, T Alternate) pair, TRow row, Func<TRow, T, TRow> write)
-        => (write(row, pair.Shown), write(row, pair.Alternate));
+    private static (TRow Shown, TRow Alternate) Each<T, TRow>((T Shown, T Alternate) pair, TRow row, Func<TRow, T, TRow> write) => (write(row, pair.Shown), write(row, pair.Alternate));
 
     // --- [GEOMETRY]
 
@@ -995,7 +990,8 @@ internal sealed unsafe class DisplayList {
     private static rhino_range Dragged(rhino_part part) => new() { first = part.input.drag, count = part.input.kind is rhino_input_kind.hold ? 1u : 0u };
 
     private Option<string> Holding(uint row, Func<rhino_part, rhino_range> range)
-        => toSeq(_parts.Rows.ToArray()).Map((part, at) => (Range: range(part), At: at)).Find(held => row >= held.Range.first && row - held.Range.first < held.Range.count).Bind(held => Titled(held.At));
+        => toSeq(_parts.Rows.ToArray()).Map((part, at) => (Range: range(part), At: at))
+            .Find(held => row >= held.Range.first && row - held.Range.first < held.Range.count).Bind(held => Titled(held.At));
 
     private Option<string> Titled(int part)
         => toSeq(_laid).At(part)

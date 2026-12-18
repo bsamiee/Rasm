@@ -120,7 +120,8 @@ public closed record ColorBinding {
 public sealed partial class ColorChannel {
     public static readonly ColorChannel Lightness = new(static (color, delta) => new Unicolour(ColourSpace.Oklch, color.Oklch.L + delta, color.Oklch.C, color.Oklch.H, color.Alpha.A));
     public static readonly ColorChannel Chroma = new(static (color, factor) => new Unicolour(ColourSpace.Oklch, color.Oklch.L, color.Oklch.C * factor, color.Oklch.H, color.Alpha.A));
-    public static readonly ColorChannel Hue = new(static (color, degrees) => new Unicolour(ColourSpace.Oklch, color.Oklch.L, color.Oklch.C, Euclid.Modulus(color.Oklch.H + degrees, 360d), color.Alpha.A));
+    public static readonly ColorChannel Hue = new(static (color, degrees) => new Unicolour(
+        ColourSpace.Oklch, color.Oklch.L, color.Oklch.C, Euclid.Modulus(color.Oklch.H + degrees, 360d), color.Alpha.A));
     public static readonly ColorChannel Alpha = new(static (color, alpha) => new Unicolour(ColourSpace.Oklch, color.Oklch.L, color.Oklch.C, color.Oklch.H, alpha));
 
     [UseDelegateFromConstructor]
@@ -254,8 +255,7 @@ public sealed record RhinoTheme(string Name) {
             IO.lift(static () => SettingsNode.Current).Bind(static node => Stored(node).Read),
             static name => IO.lift(static () => SettingsNode.Current).Bind(node => Stored(node).Store(name)));
 
-    private static Preference<Option<string>> Stored(SettingsNode node)
-        => Preference.Stored<string>(new PreferenceSource.Node(node, Hidden: true), new Key.Named(nameof(RhinoTheme)));
+    private static Preference<Option<string>> Stored(SettingsNode node) => Preference.Stored<string>(new PreferenceSource.Node(node, Hidden: true), new Key.Named(nameof(RhinoTheme)));
 
     // --- [HOST_SETTINGS]
 
@@ -276,13 +276,15 @@ public sealed record RhinoTheme(string Name) {
 
     public static IO<Unit> Following(Seq<RhinoTheme> themes)
         => Scopes.Owned(
-            from listed in s_listed.SwapIO(held => held + themes)
-            from unlisted in Scopes.Released(s_listed.SwapIO(held => held.Filter(theme => !themes.Exists(added => ReferenceEquals(added, theme)))).Map(unit))
+            from scope in IO.env
+            from listed in Scopes.Acquired(
+                s_listed.SwapIO(held => held + themes),
+                _ => s_listed.SwapIO(held => held.Filter(theme => !themes.Exists(added => ReferenceEquals(added, theme)))).Map(unit))
             from slot in IO.lift(static () => Ref(Option<Owned<string>>.None))
-            from name in Current.Read
-            from loaded in Select(themes, slot, name)
+            let selectTheme = Current.Read.Bind(name => Select(themes, slot, name)).Scoped(Some(scope))
+            from loaded in selectTheme
             from node in IO.lift(static () => SettingsNode.Current)
-            from followed in (Current.Signal + node.SavedByAnotherRhino.Signal).Within(_ => Current.Read.Bind(chosen => Select(themes, slot, chosen).Scoped()))
+            from followed in (Current.Signal + node.SavedByAnotherRhino.Signal).Within(_ => selectTheme)
             select unit).Map(unit).Scoped();
 
     private static IO<Unit> Select(Seq<RhinoTheme> themes, Ref<Option<Owned<string>>> slot, Option<string> name)
@@ -291,19 +293,20 @@ public sealed record RhinoTheme(string Name) {
                 .Traverse(theme => Scopes.Replace(slot, theme.Painted(theme.Overrides).Map(_ => theme.Name))).As().Map(unit)).As());
 
     private IO<Unit> Painted(Seq<IO<IO<Unit>>> swaps)
-        => from latest in IO.lift(static () => Ref(Option<Owned<bool>>.None))
+        => from scope in IO.env
+           from latest in IO.lift(static () => Ref(Option<Owned<bool>>.None))
            from dark in Appearance.DarkMode.Read
            from colored in Scopes.Replace(latest, ColorsFor(dark))
-           from held in Preference.Swap(swaps).Bind(Scopes.Released)
+           from held in Scopes.Acquired(Preference.Swap(swaps), static restore => restore)
            from followed in Changed.PerTurn.Within(_ =>
                from mode in Appearance.DarkMode.Read
                from current in Current.Read
                from switched in when(current.Exists(named => string.Equals(named, Name, StringComparison.Ordinal)) && latest.Value.ForAll(owned => owned.Value != mode),
-                   Scopes.Clear(latest) >> Scopes.Replace(latest, ColorsFor(mode)).Map(unit)).As()
+                   Scopes.Clear(latest) >> Scopes.Replace(latest, ColorsFor(mode)).Scoped(Some(scope)).Map(unit)).As()
                select switched)
            select unit;
 
-    private IO<bool> ColorsFor(bool dark) => PaletteFor(dark).Bind(Swapped).Bind(Scopes.Released).Map(_ => dark);
+    private IO<bool> ColorsFor(bool dark) => PaletteFor(dark).Bind(static palette => Scopes.Acquired(Swapped(palette), static restore => restore)).Map(_ => dark);
 
     private static IO<IO<Unit>> Swapped(HashMap<ThemeKey, Color> palette)
         => Preference.Swap(toSeq(palette.AsIterable()).Map(static row => row.Key switch {
@@ -318,8 +321,7 @@ public sealed record RhinoTheme(string Name) {
             ThemeKey.Ground ground => IO.fail<IO<Unit>>(Fault.Of(RhinoReason.Unsupported, ground)),
         }));
 
-    private static IO<IO<Unit>> Moded(ThemeKey key, IO<IO<Unit>> swap)
-        => swap.Map(restore => Appearance.DarkMode.Read.Bind(dark => when(key.Dark.ForAll(mode => mode == dark), restore).As()));
+    private static IO<IO<Unit>> Moded(ThemeKey key, IO<IO<Unit>> swap) => swap.Map(restore => Appearance.DarkMode.Read.Bind(dark => when(key.Dark.ForAll(mode => mode == dark), restore).As()));
 
     private static readonly SettingsNode s_keys = SettingsNode.Application.Child("UI").Child(nameof(ThemeSettings));
 
@@ -364,8 +366,7 @@ public sealed record RhinoTheme(string Name) {
                 ? Fault.Of(RhinoReason.Unsupported, paint.Member)
                 : bound.Find(key).ToFin(Fault.Of(RhinoReason.Missing, key)).Bind(binding => binding.Resolved(source => Value(Source(source), known), dark, 0d));
 
-        Fin<Unicolour> Value(ThemeKey key, HashMap<ThemeKey, Fin<Unicolour>> known)
-            => known.Find(key).IfNone(() => live.Find(key).Map(ToUnicolour).ToFin(Fault.Of(RhinoReason.Missing, key)));
+        Fin<Unicolour> Value(ThemeKey key, HashMap<ThemeKey, Fin<Unicolour>> known) => known.Find(key).IfNone(() => live.Find(key).Map(ToUnicolour).ToFin(Fault.Of(RhinoReason.Missing, key)));
     }
 
     // --- [RESOLUTION]
@@ -394,7 +395,8 @@ public sealed record RhinoTheme(string Name) {
     // --- [SIGNALS]
 
     public static HostEvent<Unit> Changed { get; } =
-        HostEvent.Of<EventHandler, EventArgs>(static handler => ThemeSettings.ThemeChanged += handler, static handler => ThemeSettings.ThemeChanged -= handler, static react => (_, args) => react(args)).Signal
+        HostEvent.Of<EventHandler, EventArgs>(static handler => ThemeSettings.ThemeChanged += handler, static handler => ThemeSettings.ThemeChanged -= handler,
+                static react => (_, args) => react(args)).Signal
             + AppSettings.Changed;
 
     // --- [DERIVATION]

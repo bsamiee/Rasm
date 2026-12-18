@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.History;
@@ -15,7 +16,7 @@ using Rhino;
 using Rhino.Collections;
 using Rhino.Commands;
 using Rhino.DocObjects;
-using Rhino.Runtime;
+using Rhino.PlugIns;
 
 namespace Rasm.RhinoCommon.Commands;
 
@@ -32,40 +33,34 @@ public sealed record CommandDefinition(string EnglishName, CommandInput Input) {
     public Option<Func<Command>> Shell { get; init; }
     public CommandItem<Macro>.Run Item => new(Presentation, Macro.Of(this));
 
-    public IO<Unit> Dynamic => IO.lift(Session.PlugIn).Bind(owner => Registered(command => HostUtils.RegisterDynamicCommand(owner, command), None));
-
     public Fin<Unit> Accepts(MacroStep.Assign step) => Input.Properties.ToFin(Fault.Of(RhinoReason.Missing, step.Option)).Bind(properties => properties.Accepts(step));
 
-    internal Fin<Command> Realized()
-        => from named in Fault.Unless(Command.IsValidCommandName(EnglishName), RhinoReason.Invalid, EnglishName)
-           from bound in Session.PlugIn
-           let command = Shell.Map(static create => create()).IfNone(() => Input switch {
-               CommandInput.Document => new DocumentCommand(this),
-               CommandInput.Selection => new SelectionCommand(this),
-               CommandInput.Transformation => new TransformationCommand(this),
+    internal IO<Unit> Register(PlugIn owner, int index)
+        => from command in IO.lift(() =>
+               from named in Fault.Unless(Command.IsValidCommandName(EnglishName), RhinoReason.Invalid, EnglishName)
+               let made = Shell.Map(static create => create()).IfNone(() => Input switch {
+                   CommandInput.Document => new DocumentCommand(this),
+                   CommandInput.Selection => new SelectionCommand(this),
+                   CommandInput.Transformation => new TransformationCommand(this),
+               })
+               from fitted in (Input, made) switch {
+                   (CommandInput.Document, DocumentHost) or (CommandInput.Selection, SelectionHost) or (CommandInput.Transformation, TransformationHost)
+                       => Fin.Succ(unit),
+                   (CommandInput.Document or CommandInput.Selection or CommandInput.Transformation, _) => Mismatch(made),
+               }
+               select made)
+           from registered in IO.lift(() => Fault.Unless(RegisterCommand(owner, command), RhinoReason.Declined, EnglishName, index))
+           from replay in IO.lift(() => History.Iter(history => command.HistoryReplayOnObjectAttributeChange = history.ReplayOnAttributeChange))
+           from configured in IO.lift(() => (Input, command) switch {
+               (CommandInput.Selection selection, SelCommand selecting) => selection.Configure(selecting),
+               (CommandInput.Document or CommandInput.Selection or CommandInput.Transformation, _) => unit,
            })
-           from fitted in (Input, command) switch {
-               (CommandInput.Document, DocumentHost) or (CommandInput.Selection, SelectionHost) or (CommandInput.Transformation, TransformationHost)
-                   => Fin.Succ(unit),
-               (CommandInput.Document or CommandInput.Selection or CommandInput.Transformation, _) => Mismatch(command),
-           }
-           select command;
-
-    internal IO<Unit> Registered(Func<Command, bool> register, Option<int> index)
-        => from command in IO.lift(Realized)
-           from registered in IO.lift(() => Fault.Unless(register(command), RhinoReason.Declined, EnglishName, index))
-           from configured in IO.lift(() => Configured(command))
            select unit;
 
     internal Fault<RhinoReason> Mismatch(Command command) => Fault.Of(RhinoReason.Mismatched, (EnglishName, command.GetType()));
 
-    internal Unit Configured(Command command) {
-        History.Iter(history => command.HistoryReplayOnObjectAttributeChange = history.ReplayOnAttributeChange);
-        return (Input, command) switch {
-            (CommandInput.Selection selection, SelCommand selecting) => selection.Configure(selecting),
-            (CommandInput.Document or CommandInput.Selection or CommandInput.Transformation, _) => unit,
-        };
-    }
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = nameof(RegisterCommand))]
+    private static extern bool RegisterCommand(PlugIn plugIn, Command command);
 }
 
 public sealed class CommandProperties {

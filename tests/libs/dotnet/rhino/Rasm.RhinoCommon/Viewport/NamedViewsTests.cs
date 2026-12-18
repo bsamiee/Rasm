@@ -1,5 +1,5 @@
 using System.Drawing;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.States;
 using Rasm.RhinoCommon.Viewport;
 using Rhino;
@@ -8,27 +8,42 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Viewport;
 
+[Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 public sealed class NamedViewsTests(Fixtures fixtures) {
 
+    private static readonly Size s_wide = new(480, 240);
+    private static readonly Size s_tall = new(320, 480);
+
+    private static IO<(RhinoView View, NamedViewRestore Restore)> Saved(RhinoDoc doc)
+        => from wide in RhinoHost.View(doc, "Wide", DefinedViewportProjection.Perspective, s_wide)
+           from tall in RhinoHost.View(doc, "Tall", DefinedViewportProjection.Perspective, s_tall)
+           from sized in IO.lift(() => Viewports.Resize(wide, s_wide).Bind(_ => Viewports.Resize(tall, s_tall)))
+           let name = StateName.Validated(nameof(NamedViewsTests)).ThrowIfFail()
+           from stored in NamedStates.Apply(doc, [new NamedViewState(name, new ViewportTarget.Serial(wide.RuntimeSerialNumber))])
+           select (tall, new NamedViewRestore(name, new ViewportSet.One(new ViewportTarget.Serial(tall.RuntimeSerialNumber)), new RestorePacing.Immediate(MatchAspect: true)));
+
     [Fact]
-    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-    public async Task RestoringWithTheSavedAspectSizesTheViewToTheSavedFrustumAspect() {
+    public async Task RestoringAWideViewFitsItsFrustumInsideTheTallPort() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        StateName name = StateName.Validated(nameof(RestoringWithTheSavedAspectSizesTheViewToTheSavedFrustumAspect)).ThrowIfFail();
-        Size wideSize = new(480, 240);
-        Size tallSize = new(320, 480);
-        (double saved, double initial, double shown, int height) = await RhinoHost.RunAsync((
-            from wide in RhinoHost.View(doc, "Wide", DefinedViewportProjection.Perspective, wideSize)
-            from tall in RhinoHost.View(doc, "Tall", DefinedViewportProjection.Perspective, tallSize)
-            from sized in IO.lift(() => Viewports.Resize(wide, wideSize).Bind(_ => Viewports.Resize(tall, tallSize)))
-            let savedAspect = wide.ActiveViewport.FrustumAspect
-            let initialAspect = tall.ActiveViewport.FrustumAspect
-            from stored in NamedStates.Apply(doc, [new NamedViewState(name, new ViewportTarget.Serial(wide.RuntimeSerialNumber))])
-            from restored in NamedStates.Apply(doc, [
-                new NamedViewRestore(name, new ViewportSet.One(new ViewportTarget.Serial(tall.RuntimeSerialNumber)), new RestorePacing.Immediate(MatchAspect: true)),
-            ])
-            select (savedAspect, initialAspect, tall.ActiveViewport.FrustumAspect, tall.ActiveViewport.Size.Height)).Bracket().OnMainThread);
-        Assert.True(Math.Abs(saved - initial) > saved / height);
-        Assert.Equal(saved, shown, saved / height);
+        (Size size, double aspect) = await RhinoHost.RunAsync(RhinoHost.Native(
+            from saved in Saved(doc)
+            from restored in NamedStates.Apply(doc, [saved.Restore])
+            select (saved.View.MainViewport.Size, saved.View.MainViewport.FrustumAspect)));
+        Assert.Equal(new Size(320, 160), size);
+        Assert.Equal(2d, aspect, RhinoMath.SqrtEpsilon);
+    }
+
+    [Fact]
+    public async Task AFailedBatchRestoresThePortSizeFromBeforeTheAspectChange() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        Size restored = await RhinoHost.RunAsync(RhinoHost.Native(
+            from saved in Saved(doc)
+            let rejected = new NamedViewState(StateName.Validated("Rejected").ThrowIfFail(), new ViewportTarget.Serial(saved.View.RuntimeSerialNumber)) {
+                Stage = (_, _) => IO.fail<Unit>(Fault.Of(RhinoReason.Declined, saved.View.MainViewport.Size)),
+            }
+            from attempt in IO.liftVAsync(env => NamedStates.Apply(doc, [saved.Restore, rejected]).RunSafeAsync(env))
+            from failed in IO.lift(() => Assert.Equal(new Size(320, 160), Expect.FailedReason(attempt, RhinoReason.Declined).Subject))
+            select saved.View.MainViewport.Size));
+        Assert.Equal(s_tall, restored);
     }
 }

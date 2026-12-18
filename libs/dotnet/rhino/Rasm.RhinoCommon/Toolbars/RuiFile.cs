@@ -89,24 +89,20 @@ public sealed record RuiFile {
     // --- [REGISTRATION]
 
     public IO<Unit> Register
-        => (from headless in IO.lift(static () => RhinoApp.IsRunningHeadless)
-            from registered in unless(headless, Registered()).As()
-            select unit).OnMainThread.Scoped();
-
-    private IO<Unit> Registered()
-        => (from file in IO.lift(static () => Identity)
+        => unless(IO.lift(static () => RhinoApp.IsRunningHeadless), Scopes.Owned(
+            from file in IO.lift(static () => Identity)
             let items = (Extensions.Filter(static extension => extension.Platforms.IsCurrent).Bind(extension => MenuEntry.Of(file, extension))
                         + Menus.Filter(static menu => menu.Presentation.Platforms.IsCurrent).Bind(menu => MenuEntry.Of(file, menu)))
                     .Bind(static entry => entry.Items)
                     .Filter(static item => item.Run.Enabled.IsSome || item.Run.Marked.IsSome)
                     .Strict()
             from unique in IO.lift(Conversions.Unique(items, static item => item.Id))
-            from live in use(() => toAtomHashMap(unique.Map(static item => (item.Id, item))), static held => held.Clear())
-            let update = new RuiUpdateUi.UpdateMenuItemEventHandler((_, ui) => ignore(Session.Run(
-                live.Find(ui.MenuItemId).Traverse(item => Updated(item, ui)).As())))
+            from update in use(() => toAtomHashMap(unique.Map(static item => (item.Id, item))), static held => held.Clear())
+                .Map(static live => new RuiUpdateUi.UpdateMenuItemEventHandler((_, ui) =>
+                    live.Find(ui.MenuItemId).Iter(item => ignore(Session.Run(Updated(item, ui))))))
             from registered in IO.lift(() => Calls.Each(unique, (item, index) =>
                 Fault.Unless(RuiUpdateUi.RegisterMenuItem(file, item.Menu, item.Id, update), RhinoReason.Declined, item.Id, index)))
-            select unit).BracketFail();
+            select unit).Map(unit)).As().OnMainThread.Scoped();
 
     private static IO<Unit> Updated(MenuEntry<Macro>.Item item, RuiUpdateUi ui)
         => from doc in IO.lift(static () => Optional(RhinoDoc.ActiveDoc))

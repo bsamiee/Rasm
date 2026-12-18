@@ -8,9 +8,6 @@ namespace Rasm.RhinoCommon.Pure.Tests.Commands;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class ScriptsTests {
-
-    // --- [QUOTING]
-
     [Fact]
     public void AQuotedArgumentCannotSplitTheCommandOrRestartItsNestedContinuation() {
         Macro next = new("Zoom", [new MacroStep.Literal(new ScriptValue.Named("Extents"))]) { Entry = MacroEntry.Nested };
@@ -19,7 +16,7 @@ public sealed class ScriptsTests {
             new MacroStep.Enter(),
         ]) { Scripted = true, Then = Some(next) };
 
-        Assert.EndsWith("\"study 2 ! _Delete.3dm\" _Enter '_Zoom _Extents", macro.Text.ThrowIfFail(), StringComparison.Ordinal);
+        Assert.Equal("! _-SaveAs \"study 2 ! _Delete.3dm\" _Enter '_Zoom _Extents", macro.Text.ThrowIfFail());
     }
 
     public static TheoryData<string> Unquotable => ["", "a\"b", "a\rb", "a\nb", "a\0b"];

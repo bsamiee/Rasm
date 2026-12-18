@@ -71,7 +71,7 @@ internal sealed class ContentBody<TState> where TState : notnull {
     private static IO<Seq<(Field Field, ContentField<TState> Row)>> Bound(RenderContent content, ContentDefinition<TState> definition)
         => (from dynamic in when(
                 definition.Fields.Exists(static row => row.Limits.IsSome),
-                IO.lift(() => content.BeginCreateDynamicFields(automatic: false)) >> Scopes.Released(content.EndCreateDynamicFields)).As()
+                Scopes.Acquired(IO.lift(() => content.BeginCreateDynamicFields(automatic: false)), _ => IO.lift(content.EndCreateDynamicFields))).As()
             from bound in IO.lift(() => definition.Fields.Choose(row => row
                 .Bind(row, content, Conversions.Unset(row.Prompt.Map(static prompt => LocalText.Of(prompt).Local)), definition.Default)
                 .Map(field => Some((Field: field, Row: row)))
@@ -153,8 +153,7 @@ public abstract class DefinedMaterial<TSelf, TState> : RenderMaterial, IDefinedC
 
     protected sealed override bool OnGetDefaultsInteractive() => _body.Defaults();
 
-    protected sealed override uint CalculateRenderHash2(CrcRenderHashFlags flags, string[] excludeParameterNames)
-        => base.CalculateRenderHash2(flags, _body.Excluded(excludeParameterNames));
+    protected sealed override uint CalculateRenderHash2(CrcRenderHashFlags flags, string[] excludeParameterNames) => base.CalculateRenderHash2(flags, _body.Excluded(excludeParameterNames));
 
     public sealed override string TextureChildSlotName(StandardChildSlots slot) => _body.SlotName(slot).IfNone(() => base.TextureChildSlotName(slot));
 
@@ -199,8 +198,7 @@ public abstract class DefinedTexture<TSelf, TState> : RenderTexture, IDefinedCon
 
     protected sealed override bool OnGetDefaultsInteractive() => _body.Defaults();
 
-    protected sealed override uint CalculateRenderHash2(CrcRenderHashFlags flags, string[] excludeParameterNames)
-        => base.CalculateRenderHash2(flags, _body.Excluded(excludeParameterNames));
+    protected sealed override uint CalculateRenderHash2(CrcRenderHashFlags flags, string[] excludeParameterNames) => base.CalculateRenderHash2(flags, _body.Excluded(excludeParameterNames));
 
     public sealed override TextureEvaluator CreateEvaluator(TextureEvaluatorFlags evaluatorFlags)
         => new Evaluator(evaluatorFlags, this, _body.State, (evaluatorFlags.HasFlag(TextureEvaluatorFlags.DisableLocalMapping), LocalMappingTransform) switch {
@@ -245,8 +243,7 @@ public abstract class DefinedEnvironment<TSelf, TState> : RenderEnvironment, IDe
 
     protected sealed override bool OnGetDefaultsInteractive() => _body.Defaults();
 
-    protected sealed override uint CalculateRenderHash2(CrcRenderHashFlags flags, string[] excludeParameterNames)
-        => base.CalculateRenderHash2(flags, _body.Excluded(excludeParameterNames));
+    protected sealed override uint CalculateRenderHash2(CrcRenderHashFlags flags, string[] excludeParameterNames) => base.CalculateRenderHash2(flags, _body.Excluded(excludeParameterNames));
 
     public sealed override void SimulateEnvironment(ref SimulatedEnvironment simulation, bool isForDataOnly) {
         SimulatedEnvironment target = simulation;

@@ -68,8 +68,7 @@ public abstract class DocumentHost(CommandDefinition definition) : Command {
 
     protected sealed override bool ReplayHistory(ReplayHistoryData replayData) => _body.Replay(replayData, base.ReplayHistory);
 
-    protected sealed override Result RunCommand(RhinoDoc doc, RunMode mode)
-        => _body.Run(this, doc, mode, _body.Definition.Input is CommandInput.Document input ? Some(input.Body) : None);
+    protected sealed override Result RunCommand(RhinoDoc doc, RunMode mode) => _body.Run(this, doc, mode, _body.Definition.Input is CommandInput.Document input ? Some(input.Body) : None);
 }
 
 public abstract class SelectionHost(CommandDefinition definition) : SelCommand {
@@ -154,7 +153,7 @@ internal sealed class TransformationCommand(CommandDefinition definition) : Tran
 internal sealed class CommandBody(CommandDefinition definition) {
     public CommandDefinition Definition { get; } = definition;
 
-    public string LocalName => Session.PlugIn.Map(plugIn => Localization.LocalizeCommandName(Definition.EnglishName, plugIn)).IfFail(Definition.EnglishName);
+    public string LocalName => Session.Assembly.Map(assembly => Localization.LocalizeCommandName(Definition.EnglishName, assembly)).IfFail(Definition.EnglishName);
 
     public string HelpUrl
         => Conversions.Unset(Definition.Help.Map(static string (topic) => topic)

@@ -177,6 +177,6 @@ public static partial class PlugInShell {
     public static (PlugInBody PlugIn, RenderBody Render) Render<TDefinition>(RenderPlugIn host, HostMembers members, Seq<Registration> registered)
         where TDefinition : IDefined<RendererDefinition> {
         RendererDefinition definition = TDefinition.Definition;
-        return (new(host, typeof(TDefinition).Assembly, definition.PlugIn, definition.Views, members, registered), new(host, definition));
+        return (new(host, typeof(TDefinition).Assembly, definition.PlugIn with { Views = definition.PlugIn.Views + definition.Views }, members, registered), new(host, definition));
     }
 }

@@ -37,12 +37,10 @@ public sealed class CameraViewTests {
     [Theory]
     [InlineData(int.MaxValue, 1)]
     [InlineData(1, int.MaxValue)]
-    public void BothMarginsMustFitAlongsideTheDataWindow(int width, int height)
-        => Expect.FailedReason((s_view with { Pixels = new(width, height) }).Overscanned(0.25d), RhinoReason.OutOfRange);
+    public void BothMarginsMustFitAlongsideTheDataWindow(int width, int height) => Expect.FailedReason((s_view with { Pixels = new(width, height) }).Overscanned(0.25d), RhinoReason.OutOfRange);
 
     [Theory]
     [InlineData(0, 3)]
     [InlineData(5, -1)]
-    public void SizingToAPictureWithoutPixelsIsRefusedRatherThanThrown(int width, int height)
-        => Expect.FailedReason(s_view.Sized(new System.Drawing.Size(width, height)), RhinoReason.OutOfRange);
+    public void SizingToAPictureWithoutPixelsIsRefusedRatherThanThrown(int width, int height) => Expect.FailedReason(s_view.Sized(new System.Drawing.Size(width, height)), RhinoReason.OutOfRange);
 }

@@ -63,9 +63,17 @@ public closed record Solid<TShape, TDensity> {
 
 public abstract record ShapeRequest<TShape> : Request<TShape> {
     internal sealed override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<TShape, IO<T>> answered)
-        => asked.Closed(Got(doc, asked.Shown), shape => IO.lift(Conversions.Required(Optional(shape), subject: asked.Text)).Bind(answered));
+        => asked.Closed(Got(doc, asked.Shown), shape => IO.lift(Conversions.Required(shape, subject: asked.Text)).Bind(answered));
 
-    private protected abstract IO<(Result Result, TShape? Shape)> Got(RhinoDoc doc, string prompt);
+    private protected abstract IO<(Result Result, Option<TShape> Shape)> Got(RhinoDoc doc, string prompt);
+
+    private protected static (Result Result, Option<TShape> Shape) Acquired<T>(Result result, T? output, Func<T, TShape> shape, IDisposable? reference = null)
+        => result is Result.Success && output is { } held
+            ? (result, Some(shape(held)))
+            : Seq(output as IDisposable, reference)
+                .Choose(static owned => Optional(owned).Filter(static item => item is not CommonObject { IsDocumentControlled: true }))
+                .Iter(static owned => owned.Dispose())
+                .Return((result, Option<TShape>.None));
 }
 
 public sealed record LineRequest : ShapeRequest<Line> {
@@ -78,9 +86,8 @@ public sealed record LineRequest : ShapeRequest<Line> {
     public Option<string> MiddlePrompt { get; init; }
     public Option<string> EndPrompt { get; init; }
 
-    private protected override IO<(Result Result, Line Shape)> Got(RhinoDoc doc, string prompt)
-        => IO.lift(() => {
-            using GetLine getter = new() { FirstPointPrompt = prompt };
+    private protected override IO<(Result Result, Option<Line> Shape)> Got(RhinoDoc doc, string prompt)
+        => use(() => new GetLine { FirstPointPrompt = prompt }).Map(getter => {
             Mode.Iter(mode => getter.GetLineMode = mode);
             getter.EnableAllVariations(Variations is LineVariations.All);
             Conversions.Present(Variations is not LineVariations.All, Variations).Iter(variations => {
@@ -93,8 +100,8 @@ public sealed record LineRequest : ShapeRequest<Line> {
             AcceptsZeroLength.Iter(accepts => getter.AcceptZeroLengthLine = accepts);
             MiddlePrompt.Iter(text => getter.MidPointPrompt = LocalText.Of(text).Local);
             EndPrompt.Iter(text => getter.SecondPointPrompt = LocalText.Of(text).Local);
-            return (getter.Get(out Line line), line);
-        });
+            return Acquired(getter.Get(out Line line), line, identity);
+        }).Bracket();
 }
 
 public sealed record PolylineRequest : ShapeRequest<Polyline> {
@@ -103,17 +110,16 @@ public sealed record PolylineRequest : ShapeRequest<Polyline> {
     public Option<int> MaximumPoints { get; init; }
     public Seq<string> Prompts { get; init; }
 
-    private protected override IO<(Result Result, Polyline? Shape)> Got(RhinoDoc doc, string prompt)
-        => IO.lift<(Result, Polyline?)>(() => {
-            using GetPolyline getter = new() { FirstPointPrompt = prompt };
+    private protected override IO<(Result Result, Option<Polyline> Shape)> Got(RhinoDoc doc, string prompt)
+        => use(() => new GetPolyline { FirstPointPrompt = prompt }).Map(getter => {
             Start.Iter(getter.SetFirstPoint);
             MinimumPoints.Iter(count => getter.MinPointCount = count);
             MaximumPoints.Iter(count => getter.MaxPointCount = count);
             Prompts.At(0).Iter(text => getter.SecondPointPrompt = LocalText.Of(text).Local);
             Prompts.At(1).Iter(text => getter.ThirdPointPrompt = LocalText.Of(text).Local);
             Prompts.At(2).Iter(text => getter.FourthPointPrompt = LocalText.Of(text).Local);
-            return (getter.Get(out Polyline polyline), polyline);
-        });
+            return Acquired(getter.Get(out Polyline polyline), polyline, identity);
+        }).Bracket();
 }
 
 public sealed record CurveRequest(CurvePointKind Kind) : ShapeRequest<(NurbsCurve Curve, Seq<Point3d> Points)> {
@@ -126,9 +132,8 @@ public sealed record CurveRequest(CurvePointKind Kind) : ShapeRequest<(NurbsCurv
     public Option<bool> ActiveLinetype { get; init; }
     public Seq<string> Prompts { get; init; }
 
-    private protected override IO<(Result Result, (NurbsCurve Curve, Seq<Point3d> Points) Shape)> Got(RhinoDoc doc, string prompt)
-        => IO.lift(() => {
-            using GetCurve getter = new() { FirstPointPrompt = prompt };
+    private protected override IO<(Result Result, Option<(NurbsCurve Curve, Seq<Point3d> Points)> Shape)> Got(RhinoDoc doc, string prompt)
+        => use(() => new GetCurve { FirstPointPrompt = prompt }).Map(getter => {
             Degree.Iter(degree => getter.Degree = degree);
             Knots.Iter(knots => getter.KnotSpacing = knots);
             Sharp.Iter(sharp => getter.Sharp = sharp);
@@ -142,22 +147,22 @@ public sealed record CurveRequest(CurvePointKind Kind) : ShapeRequest<(NurbsCurv
                 CurvePointKind.Control => (getter.GetControlPointCurve(out NurbsCurve controlled), controlled),
                 CurvePointKind.Interpolated => (getter.GetInterpolatedCurve(out NurbsCurve interpolated), interpolated),
             };
-            return (result, (curve, toSeq(getter.Points)));
-        });
+            return Acquired(result, curve, held => (held, toSeq(getter.Points)));
+        }).Bracket();
 }
 
 public sealed record SpiralRequest(SpiralKind Kind) : ShapeRequest<NurbsCurve> {
-    private protected override IO<(Result Result, NurbsCurve? Shape)> Got(RhinoDoc doc, string prompt)
-        => IO.lift<(Result, NurbsCurve?)>(() => Kind switch {
-            SpiralKind.Spiral => (RhinoGet.GetSpiral(out NurbsCurve spiral), spiral),
-            SpiralKind.Helix => (RhinoGet.GetHelix(out NurbsCurve helix), helix),
+    private protected override IO<(Result Result, Option<NurbsCurve> Shape)> Got(RhinoDoc doc, string prompt)
+        => IO.lift(() => Kind switch {
+            SpiralKind.Spiral => Acquired(RhinoGet.GetSpiral(out NurbsCurve spiral), spiral, identity),
+            SpiralKind.Helix => Acquired(RhinoGet.GetHelix(out NurbsCurve helix), helix, identity),
         });
 }
 
 public sealed record SurfaceCurveRequest(Option<Surface> Surface) : ShapeRequest<(Curve Curve, Option<ObjRef> Surface, Seq<Point2d> Parameters)> {
-    private protected override IO<(Result Result, (Curve Curve, Option<ObjRef> Surface, Seq<Point2d> Parameters) Shape)> Got(RhinoDoc doc, string prompt)
-        => IO.lift(() => (RhinoGet.GetInterpolatedCurveOnSurface(Surface.ValueUnsafe(), out Curve curve, out ObjRef surface, out Point2d[] parameters),
-            (curve, Optional(surface), toSeq(parameters ?? []))));
+    private protected override IO<(Result Result, Option<(Curve Curve, Option<ObjRef> Surface, Seq<Point2d> Parameters)> Shape)> Got(RhinoDoc doc, string prompt)
+        => IO.lift(() => Acquired(RhinoGet.GetInterpolatedCurveOnSurface(Surface.ValueUnsafe(), out Curve curve, out ObjRef surface, out Point2d[] parameters),
+            curve, held => (held, Optional(surface), toSeq(parameters ?? [])), surface));
 }
 
 public abstract record RadialRequest<TShape> : ShapeRequest<(TShape Shape, Option<(int Degree, int PointCount)> Deformation)> {
@@ -178,13 +183,13 @@ public abstract record RadialRequest<TShape> : ShapeRequest<(TShape Shape, Optio
 
     private protected abstract TShape Shape(rhino_shape_answer answer);
 
-    private protected sealed override IO<(Result Result, (TShape Shape, Option<(int Degree, int PointCount)> Deformation) Shape)> Got(RhinoDoc doc, string prompt)
+    private protected sealed override IO<(Result Result, Option<(TShape Shape, Option<(int Degree, int PointCount)> Deformation)> Shape)> Got(RhinoDoc doc, string prompt)
         => IO.lift(static () => Native.Available).Bind(available => available
-            ? IO.lift(() => WithRadial(radial => Acquire(doc, prompt, radial))).Map(answer => ((Result)answer.result,
-                (Shape(answer), Conversions.Present(answer.deformable, (answer.degree, answer.point_count)))))
+            ? IO.lift(() => WithRadial(radial => Acquire(doc, prompt, radial))).Map(answer => Acquired((Result)answer.result, Shape(answer),
+                shape => (shape, Conversions.Present(answer.deformable, (answer.degree, answer.point_count)))))
             : this == Bare
-                ? IO.lift(Stock).Map(static stock => (stock.Result, (stock.Shape, Option<(int, int)>.None)))
-                : IO.fail<(Result, (TShape, Option<(int, int)>))>(Native.Unavailable));
+                ? IO.lift(Stock).Map(static stock => Acquired(stock.Result, stock.Shape, static shape => (shape, Option<(int, int)>.None)))
+                : IO.fail<(Result, Option<(TShape, Option<(int, int)>)>)>(Native.Unavailable));
 
     private protected abstract RadialRequest<TShape> Bare { get; }
 
@@ -315,23 +320,20 @@ public sealed record CircleRequest : RadialRequest<Circle> {
 public sealed record EllipseRequest : ShapeRequest<(NurbsCurve Ellipse, Point3d First, Point3d Second, bool FromFoci)> {
     public Option<bool> MarksFoci { get; init; }
 
-    private protected override IO<(Result Result, (NurbsCurve Ellipse, Point3d First, Point3d Second, bool FromFoci) Shape)> Got(RhinoDoc doc, string prompt)
-        => IO.lift(() => {
-            using GetEllipse getter = new();
-            MarksFoci.Iter(marks => getter.MarkFoci = marks);
-            Result result = getter.Get(out NurbsCurve ellipse);
-            return (result, (ellipse, getter.FirstPoint, getter.SecondPoint, getter.IsModeFromFoci));
-        });
+    private protected override IO<(Result Result, Option<(NurbsCurve Ellipse, Point3d First, Point3d Second, bool FromFoci)> Shape)> Got(RhinoDoc doc, string prompt)
+        => use(static () => new GetEllipse())
+            .Map(getter => MarksFoci.Iter(marks => getter.MarkFoci = marks)
+                .Return(Acquired(getter.Get(out NurbsCurve ellipse), ellipse, held => (held, getter.FirstPoint, getter.SecondPoint, getter.IsModeFromFoci))))
+            .Bracket();
 }
 
 public sealed record PolygonRequest(int Sides, bool Inscribed) : ShapeRequest<(Polyline Outline, int Sides, bool Inscribed)> {
     public bool ActiveLinetype { get; init; }
 
-    private protected override IO<(Result Result, (Polyline Outline, int Sides, bool Inscribed) Shape)> Got(RhinoDoc doc, string prompt)
+    private protected override IO<(Result Result, Option<(Polyline Outline, int Sides, bool Inscribed)> Shape)> Got(RhinoDoc doc, string prompt)
         => IO.lift(() => {
             (int sides, bool inscribed) = (Sides, Inscribed);
-            Result result = RhinoGet.GetPolygon(ActiveLinetype, ref sides, ref inscribed, out Polyline outline);
-            return (result, (outline, sides, inscribed));
+            return Acquired(RhinoGet.GetPolygon(ActiveLinetype, ref sides, ref inscribed, out Polyline outline), outline, held => (held, sides, inscribed));
         });
 }
 
@@ -341,17 +343,17 @@ public sealed record RectangleRequest : ShapeRequest<(Seq<Point3d> Corners, Opti
     public Seq<string> Prompts { get; init; }
     public Option<((int Minimum, int Count) X, (int Minimum, int Count) Y, Option<bool> SubDCorners)> Counts { get; init; }
 
-    private protected override IO<(Result Result, (Seq<Point3d> Corners, Option<(int X, int Y, Option<bool> SubDCorners)> Counts) Shape)> Got(RhinoDoc doc, string prompt)
+    private protected override IO<(Result Result, Option<(Seq<Point3d> Corners, Option<(int X, int Y, Option<bool> SubDCorners)> Counts)> Shape)> Got(RhinoDoc doc, string prompt)
         => IO.lift(() => Counts.Match(
             Some: counts => {
                 (int x, int y, bool corner) = (counts.X.Count, counts.Y.Count, counts.SubDCorners.IfNone(noneValue: false));
                 Result result = counts.SubDCorners.IsSome
                     ? RhinoGet.GetRectangleWithCounts(counts.X.Minimum, ref x, counts.Y.Minimum, ref y, ref corner, out Point3d[] outline)
                     : RhinoGet.GetRectangleWithCounts(counts.X.Minimum, ref x, counts.Y.Minimum, ref y, out outline);
-                return (result, (toSeq(outline ?? []), Some((x, y, Conversions.Present(counts.SubDCorners.IsSome, corner)))));
+                return (result, Some((toSeq(outline ?? []), Some((x, y, Conversions.Present(counts.SubDCorners.IsSome, corner))))));
             },
             None: () => (RhinoGet.GetRectangle(Mode, Conversions.Unset(First), [prompt, .. Prompts.Map(static text => LocalText.Of(text).Local)], out Point3d[] corners),
-                (toSeq(corners ?? []), Option<(int, int, Option<bool>)>.None))));
+                Some((toSeq(corners ?? []), Option<(int, int, Option<bool>)>.None)))));
 }
 
 public sealed record BoxRequest : ShapeRequest<(Seq<Point3d> Corners, Option<(int X, int Y, int Z)> Counts)> {
@@ -360,17 +362,17 @@ public sealed record BoxRequest : ShapeRequest<(Seq<Point3d> Corners, Option<(in
     public Seq<string> Prompts { get; init; }
     public Option<((int Minimum, int Count) X, (int Minimum, int Count) Y, (int Minimum, int Count) Z)> Counts { get; init; }
 
-    private protected override IO<(Result Result, (Seq<Point3d> Corners, Option<(int X, int Y, int Z)> Counts) Shape)> Got(RhinoDoc doc, string prompt)
+    private protected override IO<(Result Result, Option<(Seq<Point3d> Corners, Option<(int X, int Y, int Z)> Counts)> Shape)> Got(RhinoDoc doc, string prompt)
         => IO.lift(() => Counts.Match(
             Some: counts => {
                 (int x, int y, int z) = (counts.X.Count, counts.Y.Count, counts.Z.Count);
                 Result result = RhinoGet.GetBoxWithCounts(counts.X.Minimum, ref x, counts.Y.Minimum, ref y, counts.Z.Minimum, ref z, out Point3d[] corners);
-                return (result, (toSeq(corners ?? []), Some((x, y, z))));
+                return (result, Some((toSeq(corners ?? []), Some((x, y, z)))));
             },
             None: () => {
                 Seq<string> prompts = Prompts.Take(2).Map(static text => LocalText.Of(text).Local).Strict();
                 Result result = RhinoGet.GetBox(out Box box, Mode, Conversions.Unset(Base), prompt, Conversions.Unset(prompts.At(0)), Conversions.Unset(prompts.At(1)));
-                return (result, (result is Result.Success ? toSeq(box.GetCorners()) : Seq<Point3d>(), Option<(int, int, int)>.None));
+                return (result, result is Result.Success ? Some((toSeq(box.GetCorners()), Option<(int, int, int)>.None)) : None);
             }));
 }
 
@@ -379,63 +381,51 @@ public sealed record SphereRequest : ShapeRequest<Solid<Sphere, SphereDensity>> 
     public Option<bool> InDiameterMode { get; init; }
     public Option<SphereDensity> Mesh { get; init; }
 
-    private protected override IO<(Result Result, Solid<Sphere, SphereDensity>? Shape)> Got(RhinoDoc doc, string prompt)
-        => IO.lift(() => {
-            using GetSphere getter = new();
+    private protected override IO<(Result Result, Option<Solid<Sphere, SphereDensity>> Shape)> Got(RhinoDoc doc, string prompt)
+        => use(static () => new GetSphere()).Map(getter => {
             DefaultSize.Iter(size => getter.DefaultSize = size);
             InDiameterMode.Iter(diameter => getter.InDiameterMode = diameter);
             return Mesh.Match(
-                Some: (Result, Solid<Sphere, SphereDensity>?) (density) => {
+                Some: density => {
                     (GetSphere.MeshSphereStyle style, int vertical, int around, int triangles, int quads) = density;
-                    Result result = getter.GetMesh(ref style, ref vertical, ref around, ref triangles, ref quads, out Sphere sphere);
-                    return (result, new Solid<Sphere, SphereDensity>.Meshed(Left<Sphere, Mesh>(sphere), new SphereDensity(style, vertical, around, triangles, quads)));
+                    return Acquired(getter.GetMesh(ref style, ref vertical, ref around, ref triangles, ref quads, out Sphere sphere), sphere,
+                        held => new Solid<Sphere, SphereDensity>.Meshed(Left<Sphere, Mesh>(held), new SphereDensity(style, vertical, around, triangles, quads)));
                 },
-                None: () => (getter.Get(out Sphere sphere), new Solid<Sphere, SphereDensity>.Exact(sphere)));
-        });
+                None: () => Acquired(getter.Get(out Sphere sphere), sphere, static held => new Solid<Sphere, SphereDensity>.Exact(held)));
+        }).Bracket();
 }
 
 public abstract record MeshedRequest<TShape> : ShapeRequest<Solid<TShape, MeshDensity>> {
     public Option<MeshDensity> Mesh { get; init; }
 
-    private protected delegate Result ExactGetter(out TShape? shape);
+    private protected delegate Result ExactGetter<T>(out T shape);
     private protected delegate Result MeshGetter<T>(ref int vertical, ref int around, out T shape);
     private protected delegate Result CappedMeshGetter<T>(ref int vertical, ref int around, ref int cap, out T shape);
 
-    private protected (Result, Solid<TShape, MeshDensity>?) Acquired<TMesh>(
-        ExactGetter exact, MeshGetter<TMesh> meshed, Func<TMesh, Either<TShape, Mesh>> geometry, CappedMeshGetter<TMesh>? capped = null)
-        => Mesh.Match(
-            Some: (Result, Solid<TShape, MeshDensity>?) (density) => {
-                (int vertical, int around, int cap) = (density.Vertical, density.Around, density.CapStyle.IfNone(0));
-                Result result = capped is not null && density.CapStyle.IsSome
-                    ? capped(ref vertical, ref around, ref cap, out TMesh shape)
-                    : meshed(ref vertical, ref around, out shape);
-                return (result, result is Result.Success && shape is { } held
-                    ? new Solid<TShape, MeshDensity>.Meshed(geometry(held), density with {
-                        Vertical = vertical,
-                        Around = around,
-                        CapStyle = density.CapStyle.Map(_ => cap),
-                    })
-                    : null);
-            },
-            None: () => {
-                Result result = exact(out TShape? shape);
-                return (result, result is Result.Success && shape is { } held ? new Solid<TShape, MeshDensity>.Exact(held) : null);
-            });
+    private protected (Result Result, Option<Solid<TShape, MeshDensity>> Shape) GetSolid<TExact, TMesh>(
+        ExactGetter<TExact> exact, Func<TExact, TShape> shape, MeshGetter<TMesh> meshed, Func<TMesh, Either<TShape, Mesh>> geometry, CappedMeshGetter<TMesh>? capped = null)
+        => Mesh.Map(static density => (Density: density, density.Vertical, density.Around, Cap: density.CapStyle.IfNone(default(int)))).Match(
+            Some: mesh => Acquired(capped is not null && mesh.Density.CapStyle.IsSome
+                    ? capped(ref mesh.Vertical, ref mesh.Around, ref mesh.Cap, out TMesh output)
+                    : meshed(ref mesh.Vertical, ref mesh.Around, out output),
+                output, held => new Solid<TShape, MeshDensity>.Meshed(geometry(held), mesh.Density with {
+                    Vertical = mesh.Vertical,
+                    Around = mesh.Around,
+                    CapStyle = mesh.Density.CapStyle.Map(_ => mesh.Cap),
+                })),
+            None: () => Acquired(exact(out TExact output), output, held => new Solid<TShape, MeshDensity>.Exact(shape(held))));
 }
 
 public sealed record EllipsoidRequest : MeshedRequest<NurbsSurface> {
     public Option<bool> MarksFoci { get; init; }
     public Option<bool> QuadCaps { get; init; }
 
-    private protected override IO<(Result Result, Solid<NurbsSurface, MeshDensity>? Shape)> Got(RhinoDoc doc, string prompt)
-        => IO.lift(() => {
-            using GetEllipsoid getter = new();
-            MarksFoci.Iter(marks => getter.MarkFoci = marks);
-            return Acquired<Mesh>(getter.Get, (ref vertical, ref around, out shape) => {
-                bool quads = QuadCaps.IfNone(noneValue: false);
-                return QuadCaps.IsSome ? getter.GetMesh(ref vertical, ref around, ref quads, out shape) : getter.GetMesh(ref vertical, ref around, out shape);
-            }, Right<NurbsSurface, Mesh>);
-        });
+    private protected override IO<(Result Result, Option<Solid<NurbsSurface, MeshDensity>> Shape)> Got(RhinoDoc doc, string prompt)
+        => use(static () => new GetEllipsoid())
+            .Map(getter => MarksFoci.Iter(marks => getter.MarkFoci = marks).Return(GetSolid<NurbsSurface, Mesh>(getter.Get, identity, QuadCaps.Match<MeshGetter<Mesh>>(
+                Some: quads => (ref vertical, ref around, out shape) => getter.GetMesh(ref vertical, ref around, ref quads, out shape),
+                None: () => getter.GetMesh), Right<NurbsSurface, Mesh>)))
+            .Bracket();
 }
 
 public sealed record TorusRequest : MeshedRequest<Torus> {
@@ -445,17 +435,16 @@ public sealed record TorusRequest : MeshedRequest<Torus> {
     public Option<bool> InSecondDiameterMode { get; init; }
     public Option<bool> FixesInnerRadius { get; init; }
 
-    private protected override IO<(Result Result, Solid<Torus, MeshDensity>? Shape)> Got(RhinoDoc doc, string prompt)
-        => IO.lift(() => {
-            using GetTorus getter = new();
+    private protected override IO<(Result Result, Option<Solid<Torus, MeshDensity>> Shape)> Got(RhinoDoc doc, string prompt)
+        => use(static () => new GetTorus()).Map(getter => {
             DefaultSize.Iter(size => getter.DefaultSize = size);
             InDiameterMode.Iter(diameter => getter.InDiameterMode = diameter);
             SecondSize.Iter(size => getter.SecondSize = size);
             InSecondDiameterMode.Iter(diameter => getter.InSecondDiameterMode = diameter);
             FixesInnerRadius.Iter(fixes => getter.FixInnerRadius = fixes);
             Mesh.Bind(static density => density.Minimum).Iter(least => (getter.VerticalDirectionMinimumCount, getter.AroundDirectionMinimumCount) = least);
-            return Acquired<Torus>(getter.Get, getter.GetMesh, static shape => Left<Torus, Mesh>(shape));
-        });
+            return GetSolid<Torus, Torus>(getter.Get, identity, getter.GetMesh, Left<Torus, Mesh>);
+        }).Bracket();
 }
 
 public abstract record RoundRequest<TShape> : MeshedRequest<TShape> {
@@ -471,9 +460,8 @@ public sealed record ConeRequest : RoundRequest<Cone> {
     public Option<bool> AllowInputAngle { get; init; }
     public Option<(double Apex, double Base)> Degrees { get; init; }
 
-    private protected override IO<(Result Result, Solid<Cone, MeshDensity>? Shape)> Got(RhinoDoc doc, string prompt)
-        => IO.lift(() => {
-            using GetCone getter = new();
+    private protected override IO<(Result Result, Option<Solid<Cone, MeshDensity>> Shape)> Got(RhinoDoc doc, string prompt)
+        => use(static () => new GetCone()).Map(getter => {
             DefaultSize.Iter(size => getter.DefaultSize = size);
             InDiameterMode.Iter(diameter => getter.InDiameterMode = diameter);
             Height.Iter(height => getter.Height = height);
@@ -483,17 +471,16 @@ public sealed record ConeRequest : RoundRequest<Cone> {
             BothSides.Iter(both => getter.BothSides = both);
             getter.AllowInputAngle = AllowInputAngle.IfNone(Degrees.IsSome);
             Degrees.Iter(degrees => (getter.ApexAngleDegrees, getter.BaseAngleDegrees) = degrees);
-            return Acquired<Cone>(getter.Get, getter.GetMesh, static shape => Left<Cone, Mesh>(shape), getter.GetMesh);
-        });
+            return GetSolid<Cone, Cone>(getter.Get, identity, getter.GetMesh, Left<Cone, Mesh>, getter.GetMesh);
+        }).Bracket();
 }
 
 public sealed record TruncatedConeRequest : RoundRequest<Brep> {
     public Option<CylinderConstraint> Constraint { get; init; }
     public Option<double> SecondRadius { get; init; }
 
-    private protected override IO<(Result Result, Solid<Brep, MeshDensity>? Shape)> Got(RhinoDoc doc, string prompt)
-        => IO.lift(() => {
-            using GetTruncatedCone getter = new();
+    private protected override IO<(Result Result, Option<Solid<Brep, MeshDensity>> Shape)> Got(RhinoDoc doc, string prompt)
+        => use(static () => new GetTruncatedCone()).Map(getter => {
             DefaultSize.Iter(size => getter.DefaultSize = size);
             InDiameterMode.Iter(diameter => getter.InDiameterMode = diameter);
             Height.Iter(height => getter.Height = height);
@@ -501,8 +488,8 @@ public sealed record TruncatedConeRequest : RoundRequest<Brep> {
             Mesh.Bind(static density => density.Minimum).Iter(least => (getter.VerticalDirectionMinimumCount, getter.AroundDirectionMinimumCount) = least);
             Constraint.Iter(constraint => getter.CylinderConstraint = constraint);
             SecondRadius.Iter(radius => getter.SecondRadius = radius);
-            return Acquired<Mesh>(getter.Get, getter.GetMesh, static shape => Right<Brep, Mesh>(shape), getter.GetMesh);
-        });
+            return GetSolid<Brep, Mesh>(getter.Get, identity, getter.GetMesh, Right<Brep, Mesh>, getter.GetMesh);
+        }).Bracket();
 }
 
 public sealed record CylinderRequest : RoundRequest<Either<Cylinder, Extrusion>> {
@@ -510,31 +497,26 @@ public sealed record CylinderRequest : RoundRequest<Either<Cylinder, Extrusion>>
     public Option<bool> BothSides { get; init; }
     public bool AsExtrusion { get; init; }
 
-    private protected override IO<(Result Result, Solid<Either<Cylinder, Extrusion>, MeshDensity>? Shape)> Got(RhinoDoc doc, string prompt)
-        => IO.lift(Fault.Unless(!AsExtrusion || Mesh.IsNone, RhinoReason.Mismatched, (AsExtrusion, Mesh))).Bind(_ => IO.lift(() => {
-            using GetCylinder getter = new();
-            DefaultSize.Iter(size => getter.DefaultSize = size);
-            InDiameterMode.Iter(diameter => getter.InDiameterMode = diameter);
-            Height.Iter(height => getter.Height = height);
-            Cap.Iter(cap => getter.Cap = cap);
-            Mesh.Bind(static density => density.Minimum).Iter(least => (getter.VerticalDirectionMinimumCount, getter.AroundDirectionMinimumCount) = least);
-            Constraint.Iter(constraint => getter.CylinderConstraint = constraint);
-            BothSides.Iter(both => getter.BothSidesOption = both);
-            return Acquired<Cylinder>((out shape) => {
-                (Result result, Either<Cylinder, Extrusion>? picked) = AsExtrusion
-                    ? getter.Get(out Extrusion extrusion) switch {
-                        Result.Success => (Result.Success, Right<Cylinder, Extrusion>(extrusion)),
-                        var ended => (ended, null),
-                    }
-                    : (getter.Get(out Cylinder cylinder), Left<Cylinder, Extrusion>(cylinder));
-                shape = picked;
-                return result;
-            }, getter.GetMesh, static shape => Left<Either<Cylinder, Extrusion>, Mesh>(Left<Cylinder, Extrusion>(shape)), getter.GetMesh);
-        }));
+    private protected override IO<(Result Result, Option<Solid<Either<Cylinder, Extrusion>, MeshDensity>> Shape)> Got(RhinoDoc doc, string prompt)
+        => IO.lift(Fault.Unless(!AsExtrusion || Mesh.IsNone, RhinoReason.Mismatched, (AsExtrusion, Mesh)))
+            >> use(static () => new GetCylinder()).Map(getter => {
+                DefaultSize.Iter(size => getter.DefaultSize = size);
+                InDiameterMode.Iter(diameter => getter.InDiameterMode = diameter);
+                Height.Iter(height => getter.Height = height);
+                Cap.Iter(cap => getter.Cap = cap);
+                Mesh.Bind(static density => density.Minimum).Iter(least => (getter.VerticalDirectionMinimumCount, getter.AroundDirectionMinimumCount) = least);
+                Constraint.Iter(constraint => getter.CylinderConstraint = constraint);
+                BothSides.Iter(both => getter.BothSidesOption = both);
+                return AsExtrusion
+                    ? Acquired(getter.Get(out Extrusion extrusion), extrusion,
+                        static held => new Solid<Either<Cylinder, Extrusion>, MeshDensity>.Exact(Right<Cylinder, Extrusion>(held)))
+                    : GetSolid<Cylinder, Cylinder>(getter.Get, Left<Cylinder, Extrusion>, getter.GetMesh,
+                        static shape => Left<Either<Cylinder, Extrusion>, Mesh>(Left<Cylinder, Extrusion>(shape)), getter.GetMesh);
+            }).Bracket();
 }
 
 public sealed record PlaneRequest : ShapeRequest<Plane> {
-    private protected override IO<(Result Result, Plane Shape)> Got(RhinoDoc doc, string prompt) => IO.lift(static () => (RhinoGet.GetPlane(out Plane plane), plane));
+    private protected override IO<(Result Result, Option<Plane> Shape)> Got(RhinoDoc doc, string prompt) => IO.lift(static () => Acquired(RhinoGet.GetPlane(out Plane plane), plane, identity));
 }
 
 public sealed record FrameRequest(ObjectRequest Objects) : Request<Plane> {
@@ -548,7 +530,7 @@ public sealed record FrameRequest(ObjectRequest Objects) : Request<Plane> {
             }));
 
     private static unsafe IO<(Result Result, Plane Shape)> Acquired<T>(RhinoDoc doc, Asked<T> asked, ObjRef reference)
-        => from geometry in Scopes.Acquired(Calls.Of<GeometryBase>(() => (GeometryBase?)reference.Face() ?? reference.Geometry()))
+        => from geometry in Scopes.Acquired(Calls.Of(() => (GeometryBase?)reference.Face() ?? reference.Geometry()))
            from answer in IO.lift(() => NativeShape.Acquire(doc, asked.Shown, new rhino_shape_request {
                kind = rhino_shape_getter_kind.frame,
                data = new() {
@@ -593,13 +575,13 @@ public sealed record DirectionRequest(Option<Point3d> Base = default) : Request<
 public sealed record MeshPointRequest(MeshObject Mesh) : ShapeRequest<Point3d> {
     public bool AcceptsNothing { get; init; }
 
-    private protected override IO<(Result Result, Point3d Shape)> Got(RhinoDoc doc, string prompt)
-        => IO.lift(() => (RhinoGet.GetPointOnMesh(doc, Mesh, prompt, AcceptsNothing, out Point3d point), point));
+    private protected override IO<(Result Result, Option<Point3d> Shape)> Got(RhinoDoc doc, string prompt)
+        => IO.lift(() => Acquired(RhinoGet.GetPointOnMesh(doc, Mesh, prompt, AcceptsNothing, out Point3d point), point, identity));
 }
 
 public sealed record DimensionRequest : ShapeRequest<LinearDimension> {
-    private protected override IO<(Result Result, LinearDimension? Shape)> Got(RhinoDoc doc, string prompt)
-        => IO.lift<(Result, LinearDimension?)>(static () => (RhinoGet.GetLinearDimension(out LinearDimension dimension), dimension));
+    private protected override IO<(Result Result, Option<LinearDimension> Shape)> Got(RhinoDoc doc, string prompt)
+        => IO.lift(static () => Acquired(RhinoGet.GetLinearDimension(out LinearDimension dimension), dimension, identity));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

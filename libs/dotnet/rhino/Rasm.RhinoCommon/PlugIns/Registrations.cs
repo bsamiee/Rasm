@@ -30,10 +30,10 @@ internal sealed partial class Scanner {
     public static readonly Scanner Effects = new(static (plugIn, assembly) => Registered(assembly, plugIn.Id, PostEffect.RegisterPostEffect));
     public static readonly Scanner Providers = new(static (plugIn, assembly) => IO.lift(() => LightManagerSupport.RegisterProviders(assembly, plugIn.Id)));
     public static readonly Scanner Modes = new(static (plugIn, assembly) =>
-        (from modes in IO.lift(() => Conversions.Rows(RealtimeDisplayMode.RegisterDisplayModes(assembly, plugIn.Id)))
-         let accepted = modes.Map(static mode => mode.GetType()).Strict()
-         from released in unless(accepted.IsEmpty, Scopes.Released(() =>
-             RealtimeDisplayMode.UnregisterDisplayModes(new ScannedAssembly(assembly, [.. accepted]), plugIn.Id))).As()
+        (from accepted in Scopes.Acquired(
+             IO.lift(() => Conversions.Rows(RealtimeDisplayMode.RegisterDisplayModes(assembly, plugIn.Id)).Map(static mode => mode.GetType()).Strict()),
+             registered => unless(registered.IsEmpty,
+                 IO.lift(() => RealtimeDisplayMode.UnregisterDisplayModes(new ScannedAssembly(assembly, [.. registered]), plugIn.Id))).As())
          let missing = toSeq(assembly.GetExportedTypes().Except(accepted)).Strict()
          from complete in IO.lift(Fault.Unless(missing.IsEmpty, RhinoReason.Declined, missing))
          select unit).Scoped());
@@ -80,8 +80,7 @@ public static class Registrations {
 
     public static Registration Engine<T>() where T : RealtimeEngine<T>, IDefined<RealtimeDefinition>, new() => new Registration.Direct(static _ => RealtimeEngine.Register<T>());
 
-    public static Registration Analysis<T>() where T : VisualAnalysisMode, new()
-        => new Registration.Direct(static _ => Calls.Of(static () => VisualAnalysisMode.Register(typeof(T))).Map(unit));
+    public static Registration Analysis<T>() where T : VisualAnalysisMode, new() => new Registration.Direct(static _ => Calls.Of(static () => VisualAnalysisMode.Register(typeof(T))).Map(unit));
 
     public static Registration UserData<T>() where T : UserData
         => new Registration.Direct(static plugIn =>

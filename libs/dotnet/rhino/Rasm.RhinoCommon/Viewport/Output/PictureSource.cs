@@ -51,8 +51,7 @@ public closed record PictureSource {
             Made { Pictures: var pictures } => IO.pure(pictures.Map(static picture => Captured(picture))),
         };
 
-    private static IO<(Bitmap Bitmap, Option<double> Density)> Captured(IO<Bitmap> capture, Option<double> density = default)
-        => use(capture).Map(bitmap => (Bitmap: bitmap, Density: density));
+    private static IO<(Bitmap Bitmap, Option<double> Density)> Captured(IO<Bitmap> capture, Option<double> density = default) => use(capture).Map(bitmap => (Bitmap: bitmap, Density: density));
 
     private static IO<Seq<IO<(Bitmap Bitmap, Option<double> Density)>>> Views(RhinoDoc doc, ViewportSet set, Func<RhinoView, IO<Bitmap>> capture)
         => Viewports.Resolve(doc, set).Map(rows => Viewports.Views(rows).Map(view => Captured(capture(view))).Strict());
@@ -121,8 +120,7 @@ public closed record VideoSource {
 
     private static Fin<T> Open<T>((T? Product, string Message) opened) where T : class => opened.Product is { } product ? product : Refused(typeof(T).Name, opened.Message);
 
-    private static VideoWriter? Writer(FilePath staged, VideoSettings settings, Size size, out string message)
-        => VideoWriter.Create(staged.To(), size.Width, size.Height, settings, out message);
+    private static VideoWriter? Writer(FilePath staged, VideoSettings settings, Size size, out string message) => VideoWriter.Create(staged.To(), size.Width, size.Height, settings, out message);
 
     private static IO<Unit> Appended(VideoWriter writer, Bitmap bitmap)
         => (bitmap.Size == new Size(writer.Width, writer.Height) ? IO.pure(bitmap) : use(() => new Bitmap(bitmap, writer.Width, writer.Height)))
@@ -135,7 +133,7 @@ public closed record VideoSource {
     // --- [DRAWN_FRAMES]
 
     private sealed class Frames(FilePath staged, VideoSettings settings) : IDisposable {
-        private readonly System.Threading.Lock _gate = new();
+        private readonly Lock _gate = new();
         private Option<(VideoWriter Writer, byte[] Pixels, int Stride)> _buffer;
         private Seq<Error> _errors;
 
@@ -150,8 +148,8 @@ public closed record VideoSource {
         internal void Append(PostProcessFrameBufferEventArgs args) {
             lock (_gate) {
                 Size size = args.FrameBufferSize;
-                _errors = Try.lift<Unit>(() =>
-                    from frame in _buffer.Match<Fin<(VideoWriter Writer, byte[] Pixels, int Stride)>>(Some: static held => held, None: () => Allocate(size))
+                _errors = Try.lift(() =>
+                    from frame in _buffer.Match(Some: static held => held, None: () => Allocate(size))
                     from matched in Fault.Unless(size == new Size(frame.Writer.Width, frame.Writer.Height), RhinoReason.Mismatched, size)
                     from copied in Fault.Unless(args.TryCopyFrameBuffer(frame.Pixels, frame.Stride), RhinoReason.Declined, nameof(args.TryCopyFrameBuffer))
                     from added in frame.Writer.AddFrame(frame.Pixels, frame.Stride) ? Fin.Succ(unit) : Refused(nameof(VideoWriter), frame.Writer.ErrorMessage)

@@ -37,6 +37,13 @@ public sealed class LinkTests(Fixtures fixtures) {
             from found in RenderFindings.Of(new RenderPlan(doc, [], []), Some(Seq(RenderCheck.LinksReadable)))
             select found));
 
+        static void Save(string path, params Seq<string> references) {
+            using File3dm model = new();
+            _ = model.Objects.AddPoint(Point3d.Origin);
+            references.Iter(file => model.AllInstanceDefinitions.AddLinked(file, Path.GetFileNameWithoutExtension(file), ""));
+            Assert.True(model.Write(path, new File3dmWriteOptions()));
+        }
+
         Seq<object?> subjects = findings.Found.Map(static finding => {
             Assert.Equal(CheckGrade.Refusal, finding.Grade);
             Fault<RhinoReason> error = Assert.IsType<Fault<RhinoReason>>(finding.Reason);
@@ -46,12 +53,5 @@ public sealed class LinkTests(Fixtures fixtures) {
         Assert.Equal(2, subjects.Count);
         Assert.Equal(Some(missing), Assert.Single(subjects.OfType<(string, Option<string>)>()).Item2);
         Assert.Equal(toHashSet(Seq(first, last)), toHashSet(Assert.Single(subjects.OfType<Seq<string>>())));
-    }
-
-    private static void Save(string path, params Seq<string> references) {
-        using File3dm model = new();
-        _ = model.Objects.AddPoint(Point3d.Origin);
-        references.Iter(file => model.AllInstanceDefinitions.AddLinked(file, Path.GetFileNameWithoutExtension(file), ""));
-        Assert.True(model.Write(path, new File3dmWriteOptions()));
     }
 }

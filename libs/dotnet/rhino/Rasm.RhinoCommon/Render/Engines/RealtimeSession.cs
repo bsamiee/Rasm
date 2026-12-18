@@ -73,12 +73,10 @@ public sealed record RealtimeWork(IO<Unit> Stop) {
     public Option<Func<DisplayPipelineAttributes, IO<Unit>>> Settings { get; init; }
     public Option<Func<DisplayPipeline, IO<Unit>>> Framebuffer { get; init; }
     public Option<Func<DisplayPipeline, IO<Unit>>> Middleground { get; init; }
-    public Option<Func<Seq<DynamicMesh>, IO<Unit>>> DynamicMeshes { get; init; }
+    public Option<Func<Seq<(Mesh Mesh, Material Material)>, IO<Unit>>> DynamicMeshes { get; init; }
     public Option<Func<DisplayPipeline, IO<Unit>>> BeforeObjects { get; init; }
     public Option<Func<DisplayPipeline, IO<Unit>>> AfterObjects { get; init; }
 }
-
-public sealed record DynamicMesh(Mesh Mesh, Material Material);
 
 [SmartEnum]
 public sealed partial class HudPart {

@@ -110,8 +110,7 @@ public static class Contents {
 
     internal static bool Covers(RenderContentKind kinds, RenderContent content) => s_tables.Exists(table => kinds.HasFlag(table.Kind) && table.Holds(content));
 
-    private static Fin<ContentTable> Table(RenderContent content)
-        => s_tables.Find(table => table.Holds(content)).ToFin(Fault.Of(RhinoReason.Mismatched, (content.Id, content.GetType())));
+    private static Fin<ContentTable> Table(RenderContent content) => s_tables.Find(table => table.Holds(content)).ToFin(Fault.Of(RhinoReason.Mismatched, (content.Id, content.GetType())));
 
     private static Seq<RenderContent> Listed(RhinoDoc doc, RenderContentKind kinds) => s_tables.Filter(table => kinds.HasFlag(table.Kind)).Bind(table => toSeq(table.Rows(doc)));
 
@@ -144,33 +143,38 @@ public static class Contents {
             select found).BracketFail();
 
     public static IO<RenderContent> Create(RhinoDoc doc, ContentSource source, Option<string> name = default)
-        => source switch {
-            ContentSource.Existing or ContentSource.Named or ContentSource.Indexed => Resolve(doc, s_kinds, source).Bind(found => Made(source, name, found.MakeCopy, IO.pure)),
-            ContentSource.Type { TypeId: var id } => Made(source, name, () => RenderContentType.NewContentFromTypeId(id, doc), IO.pure),
-            ContentSource.Library { File: var file } => Made(source, name, () => RenderContent.LoadFromFile(file.To()), IO.pure),
-            ContentSource.Xml { Text: var text } => Made(source, name, () => RenderContent.FromXml(text, doc), IO.pure),
-            ContentSource.Copy { Content: var content } => Made(source, name, content.MakeCopy, IO.pure),
-            ContentSource.Instance { Content: var content } => Made(source, name, content.MakeGroupInstance, IO.pure),
-            ContentSource.Basic { Material: var material } => Made(source, name, () => RenderMaterial.CreateBasicMaterial(material, doc), IO.pure),
+        => (from created in Scopes.Acquired(source switch {
+            ContentSource.Existing or ContentSource.Named or ContentSource.Indexed => Resolve(doc, s_kinds, source).Bind(static found => Calls.Of(found.MakeCopy)),
+            ContentSource.Type { TypeId: var id } => Calls.Of(() => RenderContentType.NewContentFromTypeId(id, doc)),
+            ContentSource.Library { File: var file } => Calls.Of(() => RenderContent.LoadFromFile(file.To())),
+            ContentSource.Xml { Text: var text } => Calls.Of(() => RenderContent.FromXml(text, doc)),
+            ContentSource.Copy { Content: var content } => Calls.Of(content.MakeCopy),
+            ContentSource.Instance { Content: var content } => Calls.Of(content.MakeGroupInstance),
+            ContentSource.Basic { Material: var material } => Calls.Of<RenderContent>(() => RenderMaterial.CreateBasicMaterial(material, doc)),
             ContentSource.Physical { Material: var material, Textures: var textures } =>
-                Made(source, name, () => RenderMaterial.CreateBasicMaterial(material.ConvertToPhysicallyBased(textures).Material, doc), IO.pure),
-            ContentSource.Image { File: var file } => use(() => new SimulatedTexture(doc) { Filename = file.To() })
-                .Bind(simulated => Made(source, name, () => RenderTexture.NewBitmapTexture(simulated, doc), IO.pure))
-                .Bracket(),
-            ContentSource.Raster { Pixels: var pixels } => Made(source, name, () => RenderTexture.NewBitmapTexture(pixels, doc), IO.pure),
-            ContentSource.Environment { Simulation: var simulation } => Made(source, name, () => RenderEnvironment.NewBasicEnvironment(simulation, doc), IO.pure),
-            ContentSource.Sky { DocumentSun: var sun, Intensity: var intensity }
-                => Made(source, name, () => RenderContentType.NewContentFromTypeId(ContentUuids.BasicEnvironmentType, doc), created =>
-                from environment in IO.lift(() => Conversions.Cast<RenderEnvironment>(created, source))
-                let slot = environment.TextureChildSlotName
-                from childed in Edit(created, RenderContent.ChangeContexts.Program, Child(new ContentSource.Type(ContentUuids.PhysicalSkyTextureType), slot))
-                from sky in IO.lift(() => Conversions.Required(created.FindChild(slot), subject: (created.Id, slot)))
-                from gain in Gain(sky)
-                from lit in Edit(sky, RenderContent.ChangeContexts.Program,
-                    Step.Write<RenderContent>(texture => new ParameterOwner.Content(texture).Write("use-document-sun", sun)),
-                    Step.Write<RenderContent>(texture => new ParameterOwner.Content(texture).Write(gain.Parameter, intensity)))
-                select created),
-        };
+                Scopes.Acquired(Calls.Of(() => material.ConvertToPhysicallyBased(textures)?.Material))
+                    .Bind(physical => Calls.Of<RenderContent>(() => RenderMaterial.FromMaterial(physical, doc))).Bracket(),
+            ContentSource.Image { File: var file } => (from simulated in use(() => new SimulatedTexture(doc))
+                                                       from assigned in IO.lift(() => ignore(simulated.Filename = file.To()))
+                                                       from bitmap in Calls.Of<RenderContent>(() => RenderTexture.NewBitmapTexture(simulated, doc))
+                                                       select bitmap).Bracket(),
+            ContentSource.Raster { Pixels: var pixels } => Calls.Of<RenderContent>(() => RenderTexture.NewBitmapTexture(pixels, doc)),
+            ContentSource.Environment { Simulation: var simulation } => Calls.Of<RenderContent>(() => RenderEnvironment.NewBasicEnvironment(simulation, doc)),
+            ContentSource.Sky => Calls.Of(() => RenderContentType.NewContentFromTypeId(ContentUuids.BasicEnvironmentType, doc)),
+        }, content => Discard(source, content))
+            from named in name.Traverse(title => IO.lift(() => created.SetName(title, renameEvents: false, ensureNameUnique: false))).As()
+            from configured in source is ContentSource.Sky { DocumentSun: var sun, Intensity: var intensity }
+                ? from environment in IO.lift(() => Conversions.Cast<RenderEnvironment>(created, source))
+                  let slot = environment.TextureChildSlotName
+                  from childed in Edit(created, RenderContent.ChangeContexts.Program, Child(new ContentSource.Type(ContentUuids.PhysicalSkyTextureType), slot))
+                  from sky in IO.lift(() => Conversions.Required(created.FindChild(slot), subject: (created.Id, slot)))
+                  from gain in Gain(sky)
+                  from lit in Edit(sky, RenderContent.ChangeContexts.Program,
+                      Step.Write<RenderContent>(texture => new ParameterOwner.Content(texture).Write("use-document-sun", sun)),
+                      Step.Write<RenderContent>(texture => new ParameterOwner.Content(texture).Write(gain.Parameter, intensity)))
+                  select unit
+                : unitIO
+            select created).BracketFail();
 
     private static IO<Unit> Discard(ContentSource source, RenderContent content)
         => IO.lift(Fin<Unit> () => (content.TopLevel, content.DocumentOwner, source is ContentSource.Xml) switch {
@@ -198,12 +202,6 @@ public static class Contents {
                 : owner.Read<double>(parameter).Map(value => value.Map(held => (Parameter: parameter, Value: held))))
             .Bind(found => IO.lift(() => Conversions.Required(found, subject: (texture.Id, parameters))));
     }
-
-    private static IO<RenderContent> Made(ContentSource source, Option<string> name, Func<RenderContent?> make, Func<RenderContent, IO<RenderContent>> then)
-        => (from made in Scopes.Acquired(IO.lift(() => Conversions.Required(make(), subject: source)), content => Discard(source, content))
-            from named in name.Traverse(title => IO.lift(() => made.SetName(title, renameEvents: false, ensureNameUnique: false))).As()
-            from finished in then(made)
-            select finished).BracketFail();
 
     // --- [DOCUMENT]
 

@@ -185,7 +185,7 @@ public closed record Manipulators {
             return new Widget(
                 new WidgetPart(Witness(0d), Witness(distance),
                     new Primitive.Path(At(0d), At(distance)) { Start = DimensionStyle.ArrowType.Tick, End = DimensionStyle.ArrowType.Tick }) {
-                    Role = WidgetRole.Line, Group = grip, Style = new WidgetStyle { Extent = Some<Scalar>(tick / new Scalar.PointAt(grip)) },
+                    Role = WidgetRole.Line, Group = grip, Style = new WidgetStyle { Extent = Some(tick / new Scalar.PointAt(grip)) },
                 },
                 new WidgetPart(new Primitive.Ruler(rail, Ladder(Value)) { Ends = false, Labeled = false }) { Role = WidgetRole.Tick, Group = grip },
                 new WidgetPart(new Primitive.Label(field, at) { Along = line.XAxis }) {

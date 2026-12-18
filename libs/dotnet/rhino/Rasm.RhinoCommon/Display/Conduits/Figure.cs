@@ -138,23 +138,23 @@ public closed record Figure {
 
     private static BoundingBox Transformed(BoundingBox box, Transform motion) => box.IsValid && box.Transform(motion) ? box : BoundingBox.Empty;
 
-    private static BoundingBox Spanned(Seq<GeometryBase> geometry)
-        => geometry.Fold(BoundingBox.Empty, static (box, piece) => BoundingBox.Union(box, piece.GetBoundingBox(accurate: false)));
+    private static BoundingBox Spanned(Seq<GeometryBase> geometry) => geometry.Fold(BoundingBox.Empty, static (box, piece) => BoundingBox.Union(box, piece.GetBoundingBox(accurate: false)));
 
     private static BoundingBox Joined(Seq<Figure> figures) => figures.Fold(BoundingBox.Empty, static (box, figure) => BoundingBox.Union(box, figure.Bounds));
 
     // --- [RESOURCES]
 
     public static IO<(Func<BoundingBox> Bounds, Action<DisplayPipeline> Draw)> Drawn(Atom<Seq<Figure>> shown)
-        => (from scope in IO.env
+        => Scopes.Owned(
+            from scope in IO.env
             from refused in atomIO(HashMap<Guid, Rectangle>())
-            from scene in atomIO(new Scene([], ImmutableDictionary.Create<DisplayImage, Owned<rhino_handle>>(ReferenceEqualityComparer.Instance)))
+            from scene in Scopes.Acquired(atomIO(new Scene([], ImmutableDictionary.Create<DisplayImage, Owned<rhino_handle>>(ReferenceEqualityComparer.Instance))),
+                static current => Synced(current, []))
             from synced in Synced(scene, shown.Value)
             from tracked in HostEvent.Of(shown).Within(figures => Synced(scene, figures).Scoped(Some(scope)))
-            select (Bounds: fun(() => scene.Value.Bounds), Draw: (Action<DisplayPipeline>)(pipeline => {
-                Fin<Unit> drawn = Try.lift<Unit>(() => scene.Value.Draw(pipeline)).Run();
-                _ = Reported(pipeline, refused, drawn).IfFail(static error => Session.Failed(error, nameof(Drawn)));
-            }))).BracketFail();
+            select (Bounds: fun(() => scene.Value.Bounds), Draw: act((DisplayPipeline pipeline) =>
+                Reported(pipeline, refused, Try.lift(() => scene.Value.Draw(pipeline)).Run()).IfFail(static error => Session.Failed(error, nameof(Drawn))))))
+            .Map(static owned => owned.Value);
 
     private sealed class Scene(Seq<Figure> figures, ImmutableDictionary<DisplayImage, Owned<rhino_handle>> images) {
         public ImmutableDictionary<DisplayImage, Owned<rhino_handle>> Images { get; } = images;

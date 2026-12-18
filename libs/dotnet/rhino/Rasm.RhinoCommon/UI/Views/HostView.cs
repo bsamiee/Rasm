@@ -29,7 +29,7 @@ namespace Rasm.RhinoCommon.UI.Views;
 public sealed partial class HelpTopic {
     public IO<Unit> Show => Calls.Accepted(() => RhinoHelp.Show(_value)).OnMainThread;
 
-    internal static Option<HelpTopic> Of(Option<HelpTopic> declared) => declared || ViewCatalog.Current.ToOption().Bind(static catalog => catalog.Definition.Help);
+    internal static Option<HelpTopic> Of(Option<HelpTopic> declared) => declared || ViewCatalog.Current.ToOption().Bind(static catalog => catalog.Help);
 
     internal static IO<Unit> Shown(Option<HelpTopic> declared) => Of(declared).Traverse(static topic => topic.Show).As().Map(static _ => unit);
 

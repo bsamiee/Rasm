@@ -101,7 +101,7 @@ internal sealed unsafe class WidgetPeer<TState>(
                .Choose(static primitive => Optional((primitive as Primitive.Image)?.Of ?? (primitive as Primitive.Inset.Pixels)?.Picture))
                + shadows.Map(static shadow => shadow.Image))
            from handles in toSeq(images).Traverse(image => _images.Value.Find(image)
-                   .Match(Some: static owned => IO.pure(owned.Value), None: () => Scopes.Replace(_images, image, image.Added))
+                   .Match(Some: static owned => IO.pure(owned.Value), None: () => Scopes.Replace(_images, image, image.Added).Scoped(Some(scope)))
                    .Map(handle => (Image: image, Handle: handle)))
                .As()
            from trimmed in toSeq(_images.Value.Keys).Filter(image => !images.Contains(image)).Traverse(image => Scopes.Clear(_images, image)).As()
@@ -240,7 +240,7 @@ internal sealed unsafe class WidgetPeer<TState>(
                 None: static () => IO.pure(rhino_status.done)),
             rhino_display_event_kind.grips_deleted => source.Responses.GripsDeleted.Match(
                 Some: remove => source.Source.Write(new Commit<TState>("Delete grips",
-                        state => remove(state, toSeq(new ReadOnlySpan<uint>(raised.parts, checked((int)raised.part_count)).ToArray()))))
+                        par(flip(remove), toSeq(new ReadOnlySpan<uint>(raised.parts, checked((int)raised.part_count)).ToArray()))))
                     .Bind(_ => Replaced(raised.replacement))
                     .Map(static _ => rhino_status.done),
                 None: static () => IO.pure(rhino_status.declined)),

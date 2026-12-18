@@ -82,7 +82,7 @@ public closed record DrawState {
             Testing { Enabled: var enabled } => Pushed(pipeline => pipeline.PushDepthTesting(enabled), static pipeline => pipeline.PopDepthTesting()),
             Writing { Enabled: var enabled } => Pushed(pipeline => pipeline.PushDepthWriting(enabled), static pipeline => pipeline.PopDepthWriting()),
             Culling { Mode: var mode } => Pushed(pipeline => pipeline.PushCullFaceMode(mode), static pipeline => pipeline.PopCullFaceMode()),
-            Model { Motion: var motion } => Pushed(pipeline => pipeline.PushModelTransform(motion), static pipeline => pipeline.PopModelTransform()),
+            Model { Motion: var motion } => Pushed(pipeline => pipeline.PushModelTransform(pipeline.ModelTransform * motion), static pipeline => pipeline.PopModelTransform()),
             Screen => Pushed(static pipeline => pipeline.Push2dProjection(), static pipeline => pipeline.PopProjection()),
             Depth { Mode: var mode } => Replaced(static pipeline => pipeline.DepthMode, static (pipeline, held) => pipeline.DepthMode = held, mode),
             Bias { Mode: var mode } => Replaced(static pipeline => pipeline.ZBiasMode, static (pipeline, held) => pipeline.ZBiasMode = held, mode),
@@ -90,7 +90,7 @@ public closed record DrawState {
             Clipped clipped => Pushed(pipeline => Clip(pipeline, clipped.Planes), Remove),
             Lighting lighting => new FrameState { Lighting = lighting },
             Scoped scoped => Right(Func<DisplayPipeline, Fin<Unit>> (Func<DisplayPipeline, Fin<Unit>> body) =>
-                pipeline => Try.lift<Unit>(() => scoped.Scope(pipeline, body)).Run()),
+                pipeline => Try.lift(() => scoped.Scope(pipeline, body)).Run()),
             Projection { View: var view } => new FrameState { View = view },
             Lights { Values: var lights } => new FrameState { Lights = lights },
             DepthCleared { InPlace: true } => new FrameState { Flags = rhino_frame_push_flags.clears_depth_in_place },
@@ -160,7 +160,7 @@ public closed record DrawState {
         => toSeq(indices.Reverse()).Traverse(index => Try.lift(() => pipeline.RemoveClippingPlane(index)).Run()).As().Map(static _ => unit);
 
     private static Fin<Unit> Popped(DisplayPipeline pipeline, Func<DisplayPipeline, Fin<Unit>> body, Func<Fin<Unit>> pop)
-        => (Try.lift<Unit>(() => body(pipeline)).Run(), Try.lift<Unit>(pop).Run()).Apply(static (_, _) => unit).As();
+        => (Try.lift(() => body(pipeline)).Run(), Try.lift(pop).Run()).Apply(static (_, _) => unit).As();
 
     // --- [NATIVE]
 

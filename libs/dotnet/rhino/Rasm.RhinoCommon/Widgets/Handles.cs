@@ -245,7 +245,7 @@ public sealed record Handle(WidgetPart Grip) {
 
     private WidgetStyle Loud(Track track) {
         WidgetStyle style = Painted(WidgetReveal.Held);
-        return style.Stroke.Bind<GradientStop>(paint => paint switch {
+        return style.Stroke.Bind(paint => paint switch {
             WidgetPaint.Fixed { Color: var color } => new GradientStop(0d, color),
             WidgetPaint.Hsv hsv => new GradientStop(0d, hsv),
             WidgetPaint.Ramp or WidgetPaint.Shifted => Option<GradientStop>.None,
@@ -384,8 +384,7 @@ public static class Handles {
             Left: ray => new Motion.Translate(value, new Plane(ray.Position, ray.Direction), Axes.Z).Times(share),
             Right: curve => new Motion.Along(value, Ranged(value).Map(range => new Rail(curve, range.T0, range.T1)).IfNone(() => new Rail(curve, 0d, curve.GetLength())))));
 
-    public static Handle Around(Bound angle, Circle path)
-        => Of(new Motion.Along(angle, Rail.Around(path))) with { Graduations = Graduation.Angular(DimensionStyle.AngleDisplayFormat.DecimalDegrees) };
+    public static Handle Around(Bound angle, Circle path) => Of(new Motion.Along(angle, Rail.Around(path))) with { Graduations = Graduation.Angular(DimensionStyle.AngleDisplayFormat.DecimalDegrees) };
 
     public static Handle Outward(Bound distance, Curve from, Plane plane) => Of(new Motion.Outward(distance, new Rail(from, 0d, from.GetLength()), plane)).Drawn(from);
 
@@ -447,7 +446,11 @@ public static class Handles {
 
     public static Fin<Widget> Strip(RhinoViewport viewport, SolvedTheme theme, Point3d at, Readout resting, Vector2d extent, Vector2d padding, double clearance,
         WidgetStyle style, StateEdit dismiss, params Seq<StripRow> rows)
-        => Optional(viewport.ParentView).Map(static view => view.DisplayPipeline.DpiScale).ToFin(Fault.Of(RhinoReason.Missing, viewport.Id)).Bind(dpi => {
+        => Optional(viewport.ParentView).ToFin(Fault.Of(RhinoReason.Missing, viewport.Id))
+            .Bind(view => Laid(viewport, view.DisplayPipeline.DpiScale, theme, at, resting, extent, padding, clearance, style, dismiss, rows));
+
+    private static Fin<Widget> Laid(RhinoViewport viewport, double dpi, SolvedTheme theme, Point3d at, Readout resting, Vector2d extent, Vector2d padding,
+        double clearance, WidgetStyle style, StateEdit dismiss, Seq<StripRow> rows) {
         (double room, double tall) = (viewport.Size.Width / dpi, viewport.Size.Height / dpi);
         double width = double.Min(extent.X, room - 2d * padding.X);
         double inside = width - 2d * padding.X;
@@ -484,7 +487,7 @@ public static class Handles {
                         Menus = [(viewport.Id, new System.Drawing.RectangleF((float)(left * dpi), (float)(top * dpi), (float)(width * dpi), (float)(height * dpi)), dismiss)],
                     } + Monoid.combine(tiles.Map(static tile => (Widget)tile)) + Caption(tiles, resting, at, placed(frames[^1]));
                 }));
-        });
+    }
 
     private static Fin<Seq<View>> Line(StripRow row, int start, double inside)
         => row.Items.IsEmpty
@@ -498,8 +501,7 @@ public static class Handles {
                   },
                   Cell(None, new Metric.Points(0f), gap));
 
-    private static View.Layers Cell(Option<Key> key, Metric width, Metric height)
-        => new() { Key = key, BoxSizing = new BoxSizing(new Sizing.Fixed(width), new Sizing.Fixed(height)) };
+    private static View.Layers Cell(Option<Key> key, Metric width, Metric height) => new() { Key = key, BoxSizing = new BoxSizing(new Sizing.Fixed(width), new Sizing.Fixed(height)) };
 
     private static Look Spaced(Metric gap)
         => new(s_spaced) {
@@ -601,7 +603,7 @@ public static class Handles {
             Span = (from, to) => new Primitive.Sector(plane, radius, motion.Mapped(row, from), motion.Mapped(row, to)) { Origin = Some(center) },
             Bar = (at, half) => new Primitive.Path(center.Around(plane, radius - half * point, motion.Mapped(row, at)),
                 center.Around(plane, radius + half * point, motion.Mapped(row, at))),
-            Place = Some<Func<Scalar, ScalarPoint>>(At),
+            Place = Some(At),
             Whole = row.Range.IsValid && double.IsFinite(row.Range.Length)
                 ? Some<(Scalar, Scalar)>((row.Scale.Signed ? -row.Range.T1 : row.Range.T0, row.Range.T1))
                 : Some<(Scalar, Scalar)>((-double.Pi, double.Pi)),

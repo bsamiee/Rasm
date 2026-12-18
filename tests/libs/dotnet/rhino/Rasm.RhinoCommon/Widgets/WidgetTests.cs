@@ -1,10 +1,12 @@
 #if !WINDOWS
 using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.UI.Editing;
+using Rasm.UI.Editing.Properties;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -77,6 +79,73 @@ public sealed class WidgetTests(Fixtures fixtures) {
                     .Exists(x => toSeq(Enumerable.Range(middle - 8, 17)).Exists(y => held.GetPixel(x, y) is { R: > 200, G: < 60, B: > 200 }));
             }).Strict()));
         Assert.Equal(Seq(output, output), drawn);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ASectorBoundsItsWholeSweptArcAroundItsOverriddenOrigin(bool native) {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        IO<BoundingBox> measured = new WidgetDefinition<Unit>(static _ => new Widget(new WidgetPart(new Primitive.Sector(Plane.WorldXY, 2d, 0d, Math.PI) {
+            Origin = Some<ScalarPoint>(new Point3d(5d, 0d, 0d)),
+        }))).Show(new WidgetSource<Unit>.State(StateSource.Held(unit), new WidgetHost.Overlay { Document = Some(doc) })).Bind(static shown => shown.Bounds);
+        BoundingBox bounds = await RhinoHost.RunAsync(native ? RhinoHost.Native(measured) : RhinoHost.Bound(measured));
+
+        RhinoHost.PointsClose(new Point3d(3d, 0d, 0d), bounds.Min, RhinoMath.SqrtEpsilon);
+        RhinoHost.PointsClose(new Point3d(7d, 2d, 0d), bounds.Max, RhinoMath.SqrtEpsilon);
+    }
+
+    [Fact]
+    public async Task OneFactorScalesBothPlanarAxesOfARotatedBoxAndLeavesItsHeightAlone() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        Bound<double> factor = new(new Key.Named(nameof(factor)), nameof(factor), Some(2d), static _ => unitIO);
+        Plane plane = new(Point3d.Origin, new Vector3d(3d, 4d, 0d), new Vector3d(-4d, 3d, 0d));
+        BoundingBox bounds = await RhinoHost.RunAsync(RhinoHost.Bound(
+            from box in use(static () => new BoundingBox(0d, 0d, 0d, 2d, 1d, 3d).ToBrep())
+            from shown in new WidgetDefinition<Unit>(_ => new WidgetPart(new Primitive.Geometry(box)) {
+                Frame = new PartFrame.Model(plane),
+                Motions = [new Motion.Scale(factor, Plane.WorldXY, Axes.XY)],
+            }).Show(new WidgetSource<Unit>.State(StateSource.Held(unit), new WidgetHost.Overlay { Document = Some(doc) }))
+            from measured in shown.Bounds
+            select measured));
+        RhinoHost.PointsClose(new Point3d(-1.6d, 0d, 0d), bounds.Min, RhinoMath.SqrtEpsilon);
+        RhinoHost.PointsClose(new Point3d(2.4d, 4.4d, 3d), bounds.Max, RhinoMath.SqrtEpsilon);
+    }
+
+    private static IO<(WidgetState<T> Initial, HostEvent<WidgetState<T>> Changed)> States<T>(RhinoDoc doc, StateSource<T> source) where T : notnull
+        => from current in atomIO(Option<WidgetState<T>>.None)
+           from shown in new WidgetDefinition<T>(state => ignore(current.Swap(_ => Some(state))).Return(Widget.Empty))
+               .Show(new WidgetSource<T>.State(source, new WidgetHost.Overlay { Document = Some(doc) }))
+           select (Assert.Single(current.Value.ToSeq()), HostEvent.Of(current).Choose(static state => state));
+
+    [Fact(Timeout = 30_000)]
+    public async Task HoldingAFieldOnOneItemDoesNotHoldItsSiblingWithTheSameValue() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        Property<int, int> field = new(new Key.Named(nameof(field)), nameof(field), static value => Some(value)) {
+            Write = Some<Func<int, int, Fin<int>>>(static (_, next) => next),
+        };
+        Seq<bool> held = await RhinoHost.RunAsync(RhinoHost.Bound(
+            from states in States(doc, StateSource.Held(Seq(3, 3)))
+            let items = states.Initial.Each(identity, static (_, values) => values)
+            from editing in RhinoHost.Observed(states.Changed.Choose(static state => Conversions.Present(state.Held, state)),
+                items[1].Of(field).Write(EditPhase.Begin, 3))
+            select editing.Each(identity, static (_, values) => values).Map(item => item.Holds(field)).Strict())).WaitAsync(TestContext.Current.CancellationToken);
+        Assert.Equal([false, true], held);
+    }
+
+    [Fact]
+    public async Task EqualTargetsRefuseConflictingResultsBeforeEitherIsWritten() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        StateSource<int> targets = StateSource.Merged(Seq(StateSource.Held(3), StateSource.Held(3)));
+        Atom<int> next = Atom(3);
+        (Fin<Unit> attempted, Seq<int> after) = await RhinoHost.RunAsync(RhinoHost.Bound(
+            from states in States(doc, targets)
+            let edit = states.Initial.Run(nameof(next), _ => next.SwapIO(static value => value + 1))
+            from result in IO.liftVAsync(env => edit.Ran([], Point3d.Origin).RunSafeAsync(env))
+            from values in targets.Read
+            select (result, values)));
+        Assert.Equal(nameof(next), Expect.FailedReason(attempted, RhinoReason.Repeated).Subject);
+        Assert.Equal(Seq(3, 3), after);
     }
 
     [Fact]

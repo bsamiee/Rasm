@@ -148,7 +148,7 @@ public static class Preference {
         => write.Map(_ => restore) | @catch(error => restore.Uninterrupted
             .MapFail(failed => Error.Many(Seq(error, failed))) >> IO.fail<IO<Unit>>(error));
 
-    public static IO<Unit> Hold(params Seq<IO<IO<Unit>>> swaps) => Swap(swaps).Bind(Scopes.Released).Scoped();
+    public static IO<Unit> Hold(params Seq<IO<IO<Unit>>> swaps) => Scopes.Acquired(Swap(swaps), static restore => restore).Map(unit).Scoped();
 
     // --- [CODING]
 
