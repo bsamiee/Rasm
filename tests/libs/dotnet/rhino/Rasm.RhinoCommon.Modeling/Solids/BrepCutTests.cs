@@ -1,6 +1,5 @@
 using Rasm.RhinoCommon.Modeling.Solids;
 using Xunit;
-using Xunit.Sdk;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Solids;
 
@@ -9,8 +8,10 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Solids;
 public sealed class BrepCutTests {
     [Fact]
     public async Task DisjointPiecesReturnEachSolidWithItsOwnOriginalFacesAndVolume() {
-        using Brep joined = new BoundingBox(0, 0, 0, 2, 3, 4).ToBrep() ?? throw NotNullException.ForNullValue();
-        using Brep right = new BoundingBox(10, 0, 0, 13, 4, 5).ToBrep() ?? throw NotNullException.ForNullValue();
+        using Brep joined = new BoundingBox(0, 0, 0, 2, 3, 4).ToBrep();
+        Assert.NotNull(joined);
+        using Brep right = new BoundingBox(10, 0, 0, 13, 4, 5).ToBrep();
+        Assert.NotNull(right);
         right.Flip();
         Assert.Equal(BrepSolidOrientation.Inward, right.SolidOrientation);
         joined.Append(right);
@@ -29,7 +30,8 @@ public sealed class BrepCutTests {
 
     [Fact]
     public async Task WireCutThroughAnInteriorRectanglePartitionsTheSolidIntoAnalyticVolumes() {
-        using Brep source = new BoundingBox(0, 0, 0, 8, 6, 4).ToBrep() ?? throw NotNullException.ForNullValue();
+        using Brep source = new BoundingBox(0, 0, 0, 8, 6, 4).ToBrep();
+        Assert.NotNull(source);
         using PolylineCurve boundary = new(new Rectangle3d(Plane.WorldXY, new Interval(2, 5), new Interval(1, 3)).ToPolyline());
         using BrepPieces pieces = await RhinoHost.RunAsync(new BrepCut.ByWire(new WireCutter.Closed(IterableNE.create<Curve>(boundary)), Vector3d.ZAxis) { SplitKinkyFaces = true }
             .Run(ModelGrid.Model, source));

@@ -75,7 +75,9 @@ public sealed class ThrustSubjectTests {
     public async Task AJointShorterThanModelToleranceCannotSetTheSpringingDirection() {
         double overlap = ModelGrid.Model.Absolute * 0.75;
         using Brep lower = new Box(new BoundingBox(-8, -2, 0, 0, 2, 4)).ToBrep();
+        Assert.NotNull(lower);
         using Brep upper = new Box(new BoundingBox(-overlap, -2, 4, 7, 2, 9)).ToBrep();
+        Assert.NotNull(upper);
 
         Fault<RhinoReason> fault = await Expect.FailReasonAsync(
             new ThrustSubject.Solids([lower, upper]) { Density = 1d }.Run(ModelGrid.Model), RhinoReason.Missing);
@@ -92,6 +94,7 @@ public sealed class ThrustSubjectTests {
         ]);
         Assert.NotNull(lower);
         using Brep upper = new Box(new BoundingBox(-1, -2, 4, 7, 2, 9)).ToBrep();
+        Assert.NotNull(upper);
 
         ThrustSection section = await RhinoHost.RunAsync(new ThrustSubject.Solids([lower, upper]) { Density = 1d }.Run(ModelGrid.Model));
 

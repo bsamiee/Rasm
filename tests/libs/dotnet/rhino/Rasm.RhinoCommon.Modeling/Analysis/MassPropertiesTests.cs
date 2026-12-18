@@ -2,7 +2,6 @@ using CsCheck;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Analysis;
 using Xunit;
-using Xunit.Sdk;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Analysis;
 
@@ -30,6 +29,7 @@ public sealed class MassPropertiesTests {
         using PolylineCurve hole = new(new Rectangle3d(Plane.WorldXY, new Interval(1, 4), new Interval(2, 4)).ToPolyline());
         using Brep panel = Assert.Single(Brep.CreatePlanarBreps([shell, hole], ModelGrid.Model.Absolute));
         using Brep other = new Box(new BoundingBox(20, 0, 0, 24, 2, 3)).ToBrep();
+        Assert.NotNull(other);
         panel.Append(other);
         using MassReport<AreaMassProperties> report = await RhinoHost.RunAsync(MassProperties.Area.Run(ModelGrid.Model, [new MassSubject(panel.Faces[0])]));
         AreaMassProperties face = Assert.Single(report.Total.ToSeq());
@@ -81,7 +81,8 @@ public sealed class MassPropertiesTests {
 
     [Fact]
     public async Task ASolidRemainsAvailableWhenALaterPartCannotSupplyVolume() {
-        using Brep box = new Box(new BoundingBox(0, 0, 0, 2, 3, 5)).ToBrep() ?? throw NotNullException.ForNullValue();
+        using Brep box = new Box(new BoundingBox(0, 0, 0, 2, 3, 5)).ToBrep();
+        Assert.NotNull(box);
         using ArcCurve rim = new(new Circle(3d));
         Fault<RhinoReason> failure = await Expect.FailReasonAsync(
             MassProperties.Volume.Run(ModelGrid.Model, [new MassSubject(box), new MassSubject(rim)]), RhinoReason.Mismatched);

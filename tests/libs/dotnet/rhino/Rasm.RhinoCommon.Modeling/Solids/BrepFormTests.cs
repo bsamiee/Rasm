@@ -2,7 +2,6 @@ using CsCheck;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Solids;
 using Xunit;
-using Xunit.Sdk;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Solids;
 
@@ -14,7 +13,8 @@ public sealed class BrepFormTests {
 
     [Fact]
     public async Task ConvertingABrepDoesNotHandOwnershipOfTheOriginalToTheCaller() {
-        using Brep original = new BoundingBox(0, 0, 0, 2, 3, 5).ToBrep() ?? throw NotNullException.ForNullValue();
+        using Brep original = new BoundingBox(0, 0, 0, 2, 3, 5).ToBrep();
+        Assert.NotNull(original);
         using (Brep converted = await RhinoHost.RunAsync(new BrepConversion().Run(ModelGrid.Model, original).Bind(static made => made.Only))) {
             Assert.True(converted.Translate(Vector3d.XAxis));
             RhinoHost.PointsClose(new Point3d(2, 1.5, 2.5), converted.GetBoundingBox(accurate: true).Center, ModelGrid.Model.Absolute);
@@ -34,7 +34,8 @@ public sealed class BrepFormTests {
             double height = negative ? -rise : rise;
             using Extrusion extruded = await RhinoHost.RunAsync(new ProfileExtrusion(plane, height) { Nested = true }
                 .Run(ModelGrid.Model, [outer, inner]).Bind(static made => made.Only));
-            using Brep solid = extruded.ToBrep() ?? throw NotNullException.ForNullValue();
+            using Brep solid = extruded.ToBrep();
+            Assert.NotNull(solid);
             BoundingBox bounds = solid.GetBoundingBox(accurate: true);
             Assert.True(solid.IsSolid);
             Assert.Equal(10d * rise, solid.GetVolume(), solid.GetArea() * ModelGrid.Model.Absolute);
@@ -49,7 +50,8 @@ public sealed class BrepFormTests {
     [InlineData(5)]
     public async Task ExtrudingASheetByItsBrepFaceOrLoopEnclosesTheSameOutwardPrism(int rise) {
         using PlaneSurface sheet = new(Plane.WorldXY, new Interval(0, 4), new Interval(0, 3));
-        using Brep source = sheet.ToBrep() ?? throw NotNullException.ForNullValue();
+        using Brep source = sheet.ToBrep();
+        Assert.NotNull(source);
         BrepFace face = Assert.Single(source.Faces);
         using LineCurve path = new(Point3d.Origin, new Point3d(0, 0, rise));
         FaceExtrusion.Along extrusion = new(path);
@@ -67,7 +69,8 @@ public sealed class BrepFormTests {
 
     [Fact]
     public async Task ALoopFromTheOppositeFaceCannotBeUsedForExtrusion() {
-        using Brep box = new BoundingBox(0, 0, 0, 4, 3, 2).ToBrep() ?? throw NotNullException.ForNullValue();
+        using Brep box = new BoundingBox(0, 0, 0, 4, 3, 2).ToBrep();
+        Assert.NotNull(box);
         using LineCurve path = new(Point3d.Origin, new Point3d(0, 0, 5));
         BrepFace top = box.Faces.Single(static face => face.GetBoundingBox(accurate: true).Min.Z is 2d);
         BrepFace bottom = box.Faces.Single(static face => face.GetBoundingBox(accurate: true).Max.Z is 0d);

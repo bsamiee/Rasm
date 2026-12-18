@@ -3,7 +3,6 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Surfaces;
 using Xunit;
-using Xunit.Sdk;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Surfaces;
 
@@ -109,7 +108,8 @@ public sealed class SurfaceEditTests {
 
         Assert.True(upper.Disposed);
         Assert.False(sheet.Disposed);
-        using AreaMassProperties area = AreaMassProperties.Compute(lower) ?? throw NotNullException.ForNullValue();
+        using AreaMassProperties? area = AreaMassProperties.Compute(lower);
+        Assert.NotNull(area);
         Assert.Equal(15d, area.Area, ModelGrid.Model.Absolute);
     }
 }

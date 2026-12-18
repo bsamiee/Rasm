@@ -71,6 +71,7 @@ public sealed class FrameArrayTests {
     public async Task ADetachedPathStillNeedsRhinosThreadWhenItsFrameUsesADocumentTrim(bool morph) {
         using PlaneSurface plane = new(Plane.WorldXY, new Interval(0, 8), new Interval(0, 4));
         using Brep sheet = plane.ToBrep();
+        Assert.NotNull(sheet);
         using LineCurve path = new(new Point3d(0, 2, 0), new Point3d(8, 2, 0));
         using Point mark = new(new Point3d(4, 2, 1));
         Atom<Seq<bool>> samples = Atom(Seq<bool>());

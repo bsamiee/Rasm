@@ -12,6 +12,7 @@ public sealed class SilhouetteCurvesTests {
     public async Task ASpheresApparentContourMovesTowardAFiniteEye(bool perspective) {
         Point3d center = new(7, -3, 2);
         using Brep sphere = new Sphere(center, 5d).ToBrep();
+        Assert.NotNull(sphere);
         SilhouetteEye eye = perspective ? center + 13d * Vector3d.ZAxis : -Vector3d.ZAxis;
         using SilhouetteShapes result = await RhinoHost.RunAsync(new SilhouetteCurves.Seen(eye, SilhouetteType.Tangent).Run(ModelGrid.Model, sphere));
         double radius = perspective ? 60d / 13d : 5d;

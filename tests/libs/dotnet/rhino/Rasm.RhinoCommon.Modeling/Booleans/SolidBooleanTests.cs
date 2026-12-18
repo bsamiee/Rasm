@@ -24,7 +24,7 @@ public sealed class SolidBooleanTests {
             Interval depth = new(0d, 5d);
             using Shapes<Brep> operands = new(spans.Map(span => {
                 using PlaneSurface patch = new(placement, span, depth);
-                return planar ? patch.ToBrep() : new Box(placement, span, depth, new Interval(0d, 2d)).ToBrep();
+                return Assert.IsType<Brep>(planar ? patch.ToBrep() : new Box(placement, span, depth, new Interval(0d, 2d)).ToBrep());
             }).Strict());
             using Shapes<Brep> regions = await RhinoHost.RunAsync(
                 new SolidBoolean(SetOperation.Union) { Planar = planar ? Some(placement) : None }
@@ -47,7 +47,9 @@ public sealed class SolidBooleanTests {
         using PlaneSurface lower = new(plane, new Interval(-10, 10), new Interval(0, 1));
         using PlaneSurface upper = new(plane, new Interval(-10, 10), new Interval(2, 4));
         using Brep narrow = lower.ToBrep();
+        Assert.NotNull(narrow);
         using Brep wide = upper.ToBrep();
+        Assert.NotNull(wide);
         using Shapes<Brep> regions = await RhinoHost.RunAsync(new SolidBoolean(SetOperation.Union) { Planar = plane }
             .Run(ModelGrid.Model, new Operands<Brep>([narrow, wide])));
         Assert.Equal([Seq(0), Seq(1)], regions.Values.Index().OrderBy(static pair => pair.Item.GetArea()).Select(pair => regions.Sources[pair.Index]));
@@ -57,6 +59,7 @@ public sealed class SolidBooleanTests {
     public Task ARefusedUnionLocatesBothEndsOfTheIntersectionOnTheNakedEdges()
         => ModelGrid.Point.Select(Gen.Int[2, 12]).SampleAsync(static async (origin, size) => {
             using Brep block = new Box(new BoundingBox(origin, origin + new Vector3d(size, size, size))).ToBrep();
+            Assert.NotNull(block);
             Point3d first = origin + new Vector3d(size / 2d, size / 4d, size);
             Point3d last = first + size / 2d * Vector3d.YAxis;
             Vector3d rise = size / 2d * Vector3d.ZAxis;
@@ -74,6 +77,7 @@ public sealed class SolidBooleanTests {
     public async Task PlanarBooleansCannotSilentlyIgnoreNonManifoldMode() {
         using PlaneSurface surface = new(Plane.WorldXY, new Interval(0, 4), new Interval(0, 2));
         using Brep sheet = surface.ToBrep();
+        Assert.NotNull(sheet);
         SolidBoolean union = new(SetOperation.Union) { Planar = Some(Plane.WorldXY), ManifoldOnly = false };
         _ = await Expect.FailReasonAsync(union.Run(ModelGrid.Model, new Operands<Brep>([sheet])), RhinoReason.Unsupported);
     }
@@ -83,8 +87,11 @@ public sealed class SolidBooleanTests {
     [Fact]
     public async Task CuttingAwayAnEntireWorkpieceLeavesTheOtherPiecesWithTheirOriginalOwner() {
         using Brep erased = new Box(new BoundingBox(1, 6, 1, 2, 7, 2)).ToBrep();
+        Assert.NotNull(erased);
         using Brep wall = new Box(new BoundingBox(-5, -1, 0, 8, 4, 3)).ToBrep();
+        Assert.NotNull(wall);
         using Brep cutter = new Box(new BoundingBox(0, -2, -1, 3, 8, 4)).ToBrep();
+        Assert.NotNull(cutter);
         using Shapes<Brep> result = await RhinoHost.RunAsync(new SolidBoolean(SetOperation.Difference)
             .Run(ModelGrid.Model, new Operands<Brep>([erased, wall], [cutter])));
         Assert.Equal(Seq(Seq(1), Seq(1)), result.Sources);
@@ -106,8 +113,11 @@ public sealed class SolidBooleanTests {
             using PlaneSurface left = new(Plane.WorldYZ, new Interval(side, 2 * side + overlap), new Interval(-1, height + 1));
             using PlaneSurface right = new(Plane.WorldYZ, new Interval(2 * side, width - side), new Interval(-1, height + 1));
             using Brep source = face.ToBrep();
+            Assert.NotNull(source);
             using Brep one = left.ToBrep();
+            Assert.NotNull(one);
             using Brep two = right.ToBrep();
+            Assert.NotNull(two);
             using Shapes<Brep> split = await RhinoHost.RunAsync(new SolidBoolean(SetOperation.Split) { Planar = Plane.WorldYZ }
                 .Run(ModelGrid.Model, new Operands<Brep>([source], [one, two])));
             Assert.Equal(Seq(Seq(0), Seq(0), Seq(0)), split.Sources);

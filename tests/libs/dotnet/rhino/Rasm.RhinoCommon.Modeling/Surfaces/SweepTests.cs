@@ -6,7 +6,6 @@ using Rasm.RhinoCommon.Modeling.Placement;
 using Rasm.RhinoCommon.Modeling.Surfaces;
 using Rhino;
 using Xunit;
-using Xunit.Sdk;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Surfaces;
 
@@ -22,7 +21,8 @@ public sealed class SweepTests {
             using PolylineCurve profile = new(new Rectangle3d(Plane.WorldXY, width, depth).ToPolyline());
             Sweep.Straight sweep = new(new Vector3d(run, 0, rise)) { BothSides = true, Cap = true };
             using Brep prism = await RhinoHost.RunAsync(sweep.Run(ModelGrid.Model, [profile]).Bind(static made => made.Only));
-            using VolumeMassProperties mass = VolumeMassProperties.Compute(prism) ?? throw NotNullException.ForNullValue();
+            using VolumeMassProperties? mass = VolumeMassProperties.Compute(prism);
+            Assert.NotNull(mass);
             Assert.True(prism.IsSolid);
             Assert.Equal(width * depth * 2d * rise, mass.Volume, prism.GetArea() * ModelGrid.Model.Absolute);
             RhinoHost.PointsClose(new Point3d(width / 2d, depth / 2d, 0), mass.Centroid, ModelGrid.Model.Absolute);
@@ -95,6 +95,7 @@ public sealed class SweepTests {
     [Fact]
     public async Task StationsOnADocumentEdgeAreEvaluatedOnRhinosThreadEvenFromAWorker() {
         using Brep box = new Box(new BoundingBox(0, 0, 0, 4, 6, 8)).ToBrep();
+        Assert.NotNull(box);
         using ArcCurve profile = new(new Circle(1d));
         Atom<Option<bool>> sampled = Atom(Option<bool>.None);
         Law.Function scale = new(_ => {

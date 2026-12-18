@@ -3,7 +3,6 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Modeling.Solids;
 using Rhino;
 using Xunit;
-using Xunit.Sdk;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Solids;
 
@@ -15,7 +14,8 @@ public sealed class BrepEditTests {
 
     [Fact]
     public async Task ThreeSelectedFacesCannotFallBackToMergingTheEntireBrep() {
-        using Brep box = new BoundingBox(0, 0, 0, 8, 6, 4).ToBrep() ?? throw NotNullException.ForNullValue();
+        using Brep box = new BoundingBox(0, 0, 0, 8, 6, 4).ToBrep();
+        Assert.NotNull(box);
         BrepEdit.MergeCoplanar merge = new() { Faces = [0, 1, 2] };
         _ = await Expect.FailReasonAsync(merge.Run(ModelGrid.Model, box), RhinoReason.Mismatched);
     }
@@ -24,7 +24,8 @@ public sealed class BrepEditTests {
 
     [Fact]
     public async Task RemovingAnOuterLoopFailsAsMismatchedAtTheRequestedLoop() {
-        using Brep box = new BoundingBox(0, 0, 0, 8, 6, 4).ToBrep() ?? throw NotNullException.ForNullValue();
+        using Brep box = new BoundingBox(0, 0, 0, 8, 6, 4).ToBrep();
+        Assert.NotNull(box);
         int outer = box.Loops.Last(static loop => loop.LoopType is BrepLoopType.Outer).LoopIndex;
         Fault<RhinoReason> fault = (await new BrepEdit.RemoveHoles { Loops = Some(Seq(outer)) }.Stepped(ModelGrid.Model).Run(box).RequireFailureAsync())
             .Single<Fault<RhinoReason>>();
@@ -43,7 +44,8 @@ public sealed class BrepEditTests {
         using Brep filled = await RhinoHost.RunAsync(new BrepEdit.RemoveHoles { Loops = Some(Seq(hole)) }.Run(ModelGrid.Model, source).Bind(static made => made.Only));
         Assert.Equal(46d, filled.GetArea(), ModelGrid.Model.Absolute);
         BrepLoop remaining = Assert.Single(filled.Loops, static loop => loop.LoopType is BrepLoopType.Inner);
-        using Curve outline = remaining.To3dCurve() ?? throw NotNullException.ForNullValue();
+        using Curve? outline = remaining.To3dCurve();
+        Assert.NotNull(outline);
         RhinoHost.PointsClose(new Point3d(5.5, 3, 0), outline.GetBoundingBox(accurate: true).Center, ModelGrid.Model.Absolute);
         Assert.Equal(40d, source.GetArea(), ModelGrid.Model.Absolute);
     }
@@ -54,8 +56,10 @@ public sealed class BrepEditTests {
     public async Task AFailedSecondJoinLeavesTheFirstPairOfEdgesSeparateOnTheSource() {
         using PlaneSurface left = new(Plane.WorldXY, new Interval(0, 8), new Interval(0, 6));
         using PlaneSurface right = new(Plane.WorldXY, new Interval(8, 16), new Interval(0, 6));
-        using Brep pieces = left.ToBrep() ?? throw NotNullException.ForNullValue();
+        using Brep pieces = left.ToBrep();
+        Assert.NotNull(pieces);
         using Brep neighbor = right.ToBrep();
+        Assert.NotNull(neighbor);
         pieces.Append(neighbor);
         ILookup<double, int> vertical = pieces.Edges.Where(static edge => edge.PointAtStart.X == edge.PointAtEnd.X)
             .ToLookup(static edge => edge.PointAtStart.X, static edge => edge.EdgeIndex);
@@ -69,7 +73,8 @@ public sealed class BrepEditTests {
     [Fact]
     public async Task EdgeReplacementWithADocumentGuideValidatesEdgesOnRhinosThread() {
         using PlaneSurface surface = new(Plane.WorldXY, new Interval(0, 8), new Interval(0, 6));
-        using Brep piece = surface.ToBrep() ?? throw NotNullException.ForNullValue();
+        using Brep piece = surface.ToBrep();
+        Assert.NotNull(piece);
         using LineCurve line = new(Point3d.Origin, new Point3d(8, 0, 0));
         int absent = piece.Edges.Count;
         Fin<Shapes<Brep>> result = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>

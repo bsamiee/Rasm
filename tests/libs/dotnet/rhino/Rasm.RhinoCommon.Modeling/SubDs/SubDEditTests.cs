@@ -2,7 +2,6 @@ using CsCheck;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.SubDs;
 using Xunit;
-using Xunit.Sdk;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.SubDs;
 
@@ -28,7 +27,8 @@ public sealed class SubDEditTests {
             .Where(static style => !Enum.IsDefined(style))
             .SampleAsync(static async style => {
                 using Mesh mesh = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 2), new Interval(0, 1), 2, 1);
-                using SubD cage = SubD.CreateFromMesh(mesh) ?? throw NotNullException.ForNullValue();
+                using SubD? cage = SubD.CreateFromMesh(mesh);
+                Assert.NotNull(cage);
                 uint sharedEdge = Assert.Single(cage.Edges, static edge => edge.FaceCount is 2).Id;
                 SubDEdit.Expand expand = new([(sharedEdge, false)], style, 0.2d);
                 _ = await Expect.FailReasonAsync(expand.Run(ModelGrid.Model, cage), RhinoReason.Invalid);
@@ -41,7 +41,8 @@ public sealed class SubDEditTests {
         => Gen.Int[2, 6].Select(ModelGrid.Fraction).SampleAsync(static async (bays, pick) => {
             using Mesh cage = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, bays, 3, 2), bays, 1, 1);
             Assert.NotNull(cage);
-            using SubD source = SubD.CreateFromMesh(cage) ?? throw NotNullException.ForNullValue();
+            using SubD? source = SubD.CreateFromMesh(cage);
+            Assert.NotNull(source);
             SubDFace[] faces = [.. source.Faces];
             SubDFace[] candidates = [.. faces.Where(static (face, ordinal) => face.Id != ordinal)];
             SubDFace target = candidates[(int)(pick * (candidates.Length - 1))];
@@ -87,7 +88,8 @@ public sealed class SubDEditTests {
     public Task SmoothingMovesEveryLimitCornerInwardAndLeavesTheOriginalSharp()
         => Gen.Int[2, 8].SampleAsync(static async height => {
             Box box = new(Plane.WorldXY, new Interval(0, 5), new Interval(0, 3), new Interval(0, height));
-            using SubD source = SubD.CreateSubDBox(box, SubDEdgeSharpness.CreaseValue, 1, 1, 1) ?? throw NotNullException.ForNullValue();
+            using SubD? source = SubD.CreateSubDBox(box, SubDEdgeSharpness.CreaseValue, 1, 1, 1);
+            Assert.NotNull(source);
             SubDEdit.Tag smooth = new([], SubDEdgeTag.Smooth);
             using SubD rounded = await RhinoHost.RunAsync(RhinoHost.Bound(smooth.Run(ModelGrid.Model, source).Bind(static shapes => shapes.Only)));
             Assert.All(rounded.Vertices, vertex => {
