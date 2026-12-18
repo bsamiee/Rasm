@@ -642,7 +642,7 @@ single_match                  = "allow" # Dylint `STATEMENT_CONTROL_FLOW` owns a
 single_match_else             = "allow" # Rewrites a two-arm `match` into `if let .. else`, where `match` states the pattern and its other arm
 significant_drop_tightening   = "allow" # Demands `drop` of lock guards before scope end, where acquisition and release pair in one scope
 too_many_arguments            = "allow" # Pushes parameter records and wrappers with one caller
-too_many_lines                = "allow" # Data dependency decides composition in place of line count
+too_many_lines                = "allow" # Pushes helpers with one caller, where data dependency decides composition
 type_complexity               = "allow" # Asks for an alias naming one instantiation, which Dylint `TYPE_ALIAS` refuses
 
 # --- [CARGO]
