@@ -210,6 +210,45 @@ public struct GlyphAtlas: Sendable {
 }
 
 public enum GlyphFieldStyle: Sendable {
+    public struct NeonResponse: Equatable, Sendable {
+        public var coreGain: Float
+        public var gasGain: Float
+        public var bloomGain: Float
+        public var bloomAtBreak: Float
+        public var gasFalloff: Float
+        public var gasOpacity: Float
+        public var luminousOpacity: Float
+        public var haloShoulder: Float
+
+        public init(
+            coreGain: Float = 1.35, gasGain: Float = 1.15, bloomGain: Float = 0.72, bloomAtBreak: Float = 0.55, gasFalloff: Float = 2, gasOpacity: Float = 0.85,
+            luminousOpacity: Float = 1.15, haloShoulder: Float = 0.8
+        ) {
+            self.coreGain = coreGain
+            self.gasGain = gasGain
+            self.bloomGain = bloomGain
+            self.bloomAtBreak = bloomAtBreak
+            self.gasFalloff = gasFalloff
+            self.gasOpacity = gasOpacity
+            self.luminousOpacity = luminousOpacity
+            self.haloShoulder = haloShoulder
+        }
+    }
+
+    public struct InkResponse: Equatable, Sendable {
+        public var settledDeposit: Float
+        public var paperGrain: Float
+        public var centerDepletion: Float
+        public var bleedShare: Float
+
+        public init(settledDeposit: Float = 0.65, paperGrain: Float = 0.35, centerDepletion: Float = 0.2, bleedShare: Float = 0.45) {
+            self.settledDeposit = settledDeposit
+            self.paperGrain = paperGrain
+            self.centerDepletion = centerDepletion
+            self.bleedShare = bleedShare
+        }
+    }
+
     public struct TubeBreak: Sendable {
         public let center: SIMD2<Float>
         public let radius: Float
@@ -227,12 +266,15 @@ public enum GlyphFieldStyle: Sendable {
     case extrude(face: SIMD4<Float>, wall: SIMD4<Float>, displacement: SIMD2<Float>, bevel: Float, light: SIMD2<Float>, relief: Float = 0.5, steps: UInt16 = 64)
     case neon(
         core: SIMD4<Float>, gas: SIMD4<Float>, bloom: SIMD4<Float>, wall: SIMD4<Float>, radius: Float, bloomRadius: Float, wallRadius: Float, wallOffset: SIMD2<Float>, power: Float,
-        flicker: Float = 0, time: Float = 0, seed: UInt32 = 0, breaks: [TubeBreak] = [], coreShare: Float = 0.65, haloFalloff: Float = 3, flickerRate: Float = 24, wallLight: Float = 0.55)
-    case ink(tint: SIMD4<Float>, spread: Float, strokeWidth: Float, fiberScale: Float, fiberStretch: SIMD2<Float> = SIMD2(1, 3), density: Float = 0.85, paperHeight: Float = 0.5, seed: UInt32 = 0)
+        flicker: Float = 0, time: Float = 0, seed: UInt32 = 0, breaks: [TubeBreak] = [], coreShare: Float = 0.65, haloFalloff: Float = 3, flickerRate: Float = 24, wallLight: Float = 0.4675,
+        response: NeonResponse = NeonResponse())
+    case ink(
+        tint: SIMD4<Float>, spread: Float, strokeWidth: Float, fiberScale: Float, fiberStretch: SIMD2<Float> = SIMD2(1, 3), density: Float = 0.85, paperHeight: Float = 0.5, seed: UInt32 = 0,
+        response: InkResponse = InkResponse())
 
     fileprivate var cuts: [SIMD4<Float>] {
         switch self {
-        case .neon(_, _, _, _, _, _, _, _, _, _, _, _, let breaks, _, _, _, _): breaks.map { gap in SIMD4(gap.center.x, gap.center.y, gap.radius, 0) }
+        case .neon(_, _, _, _, _, _, _, _, _, _, _, _, let breaks, _, _, _, _, _): breaks.map { gap in SIMD4(gap.center.x, gap.center.y, gap.radius, 0) }
         case .finish, .extrude, .ink: []
         }
     }
@@ -245,7 +287,7 @@ public enum GlyphFieldStyle: Sendable {
                 "glyph_shade_finish", 0,
                 GlyphStyleRecord(
                     crop: crop, geometry: SIMD4(min(max(weight, -reach), reach), extent(stroke), extent(halo), extent(feather)), optics: SIMD4(offset.x, offset.y, extent(bevel), relief),
-                    light: SIMD4(light.x, light.y, 0, 0), face: fill, outline: outline, glow: glow, shadow: shadow)
+                    light: SIMD4(light.x, light.y, 0, 0), face: fill, outline: outline, glow: glow, shadow: shadow, neon: .init(), ink: .init())
             )
         case .extrude(let face, let wall, let distance, let bevel, let light, let relief, let steps):
             let depth = simd_length(distance)
@@ -254,10 +296,11 @@ public enum GlyphFieldStyle: Sendable {
                 "glyph_shade_extrude", 0,
                 GlyphStyleRecord(
                     crop: crop, geometry: SIMD4(0, depth, Float(max(1, steps)), 0), optics: SIMD4(direction.x, direction.y, extent(bevel), relief), light: SIMD4(light.x, light.y, 0, 0), face: face,
-                    outline: wall, glow: .zero, shadow: .zero)
+                    outline: wall, glow: .zero, shadow: .zero, neon: .init(), ink: .init())
             )
         case .neon(
-            let core, let gas, let bloom, let wall, let radius, let halo, let wallRadius, let offset, let power, let flicker, let time, let seed, _, let share, let falloff, let rate, let bounce):
+            let core, let gas, let bloom, let wall, let radius, let halo, let wallRadius, let offset, let power, let flicker, let time, let seed, _, let share, let falloff, let rate, let bounce,
+            let response):
             let turns = Double(time) * Double(max(0, rate))
             let period = Double(Int(UInt16.max) + 1)
             let phase = turns.isFinite ? Float(turns.truncatingRemainder(dividingBy: period)) : 0
@@ -265,14 +308,21 @@ public enum GlyphFieldStyle: Sendable {
                 "glyph_shade_neon", seed,
                 GlyphStyleRecord(
                     crop: crop, geometry: SIMD4(0, extent(radius), extent(wallRadius), max(0, power)), optics: SIMD4(offset.x, offset.y, extent(halo), RasterVisualization.unit(flicker)),
-                    light: SIMD4(RasterVisualization.unit(share), falloff.isFinite ? max(0, falloff) : 0, RasterVisualization.unit(bounce), phase), face: core, outline: gas, glow: bloom, shadow: wall)
+                    light: SIMD4(RasterVisualization.unit(share), falloff.isFinite ? max(0, falloff) : 0, RasterVisualization.unit(bounce), phase), face: core, outline: gas, glow: bloom, shadow: wall,
+                    neon: .init(
+                        core_gain: max(0, response.coreGain), gas_gain: max(0, response.gasGain), bloom_gain: max(0, response.bloomGain), bloom_at_break: RasterVisualization.unit(response.bloomAtBreak),
+                        gas_falloff: max(0, response.gasFalloff), gas_opacity: RasterVisualization.unit(response.gasOpacity), luminous_opacity: max(0, response.luminousOpacity),
+                        halo_shoulder: RasterVisualization.unit(response.haloShoulder)), ink: .init())
             )
-        case .ink(let tint, let spread, let stroke, let scale, let stretch, let density, let paper, let seed):
+        case .ink(let tint, let spread, let stroke, let scale, let stretch, let density, let paper, let seed, let response):
             return (
                 "glyph_shade_ink", seed,
                 GlyphStyleRecord(
                     crop: crop, geometry: SIMD4(0, extent(spread), max(0.125, scale), max(0, stroke)), optics: SIMD4(stretch.x, stretch.y, 0, 0),
-                    light: SIMD4(RasterVisualization.unit(density), RasterVisualization.unit(paper), 0, 0), face: tint, outline: .zero, glow: .zero, shadow: .zero)
+                    light: SIMD4(RasterVisualization.unit(density), RasterVisualization.unit(paper), 0, 0), face: tint, outline: .zero, glow: .zero, shadow: .zero, neon: .init(),
+                    ink: .init(
+                        settled_deposit: RasterVisualization.unit(response.settledDeposit), paper_grain: max(0, response.paperGrain), center_depletion: max(0, response.centerDepletion),
+                        bleed_share: max(0, response.bleedShare)))
             )
         }
     }

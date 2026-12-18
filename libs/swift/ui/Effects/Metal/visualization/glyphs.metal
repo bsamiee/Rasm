@@ -251,6 +251,7 @@ inline auto glyph_neon(const Glyph_surface surface) -> float4 {
     const float pixel = surface.pixel;
     const float radius = geometry.y;
     const float4 light = surface.style.light;
+    const shader_glyph_neon_response response = surface.style.neon;
     const auto flickered = [&] {
         const int tick = int(metal::floor(light.w));
         const auto draw = [&](const int index) { return unit_draws(int4(int(ushort(index)), 0, 0, 0), surface.seed).x; };
@@ -268,18 +269,20 @@ inline auto glyph_neon(const Glyph_surface surface) -> float4 {
     };
     const float open = sdf_aa_fill(-nearest_gap(nearest_gap, 0U, INFINITY), pixel);
     const float core = field_stroke(tube, radius * light.x, pixel) * open;
-    const float gas = metal::fast::exp2(-2.0F * tube * tube / metal::max(radius * radius, FLT_MIN)) * open;
+    const float gas = metal::fast::exp2(-response.gas_falloff * tube * tube / metal::max(radius * radius, FLT_MIN)) * open;
     const float2 radii(optics.z, geometry.z);
     const float2 reach = float2(tube, geometry.z > 0.0F ? metal::abs(surface.field.sample(surface.at - optics.xy)) : 0.0F) / metal::max(radii, pixel);
-    const float2 glows = metal::select(float2(0.0F), metal::fast::exp2(-light.y * reach) * (1.0F - metal::smoothstep(0.8F, 1.0F, reach)), radii > 0.0F);
+    const float2 shoulder = response.halo_shoulder < 1.0F ? metal::smoothstep(response.halo_shoulder, 1.0F, reach) : metal::step(float2(1.0F), reach);
+    const float2 glows = metal::select(float2(0.0F), metal::fast::exp2(-light.y * reach) * (1.0F - shoulder), radii > 0.0F);
     const auto emit = [=](const float4 tint, const float amount) { return tint.rgb * (tint.a * amount * power); };
-    const float3 wall_rgb = emit(surface.style.shadow, glows.y * light.z * 0.85F);
-    const float3 halo_rgb = emit(surface.style.glow, glows.x * metal::mix(0.55F, 1.0F, open) * 0.72F);
-    const float3 gas_rgb = emit(surface.style.outline, gas * 1.15F);
-    const float3 core_rgb = emit(surface.style.face, core * 1.35F);
+    const float3 wall_rgb = emit(surface.style.shadow, glows.y * light.z);
+    const float3 halo_rgb = emit(surface.style.glow, glows.x * metal::mix(response.bloom_at_break, 1.0F, open) * response.bloom_gain);
+    const float3 gas_rgb = emit(surface.style.outline, gas * response.gas_gain);
+    const float3 core_rgb = emit(surface.style.face, core * response.core_gain);
     const float3 total_rgb = wall_rgb + halo_rgb + gas_rgb + core_rgb;
     const float peak = metal::max3(total_rgb.r, total_rgb.g, total_rgb.b);
-    const float opacity = metal::max(metal::saturate(core + gas * 0.85F), metal::saturate(1.0F - metal::fast::exp(-peak * 1.15F)));
+    const float tube_opacity = metal::saturate((core * surface.style.face.a + gas * surface.style.outline.a * response.gas_opacity) * metal::saturate(power));
+    const float opacity = metal::max(tube_opacity, metal::saturate(1.0F - metal::fast::exp(-peak * response.luminous_opacity)));
     return float4(total_rgb, opacity);
 }
 
@@ -287,13 +290,15 @@ inline auto glyph_ink(const Glyph_surface surface) -> float4 {
     const float4 geometry = surface.style.geometry;
     const float pixel = surface.pixel;
     const float2 at = surface.at / geometry.z;
-    const float limited = metal::min(geometry.y, metal::max(geometry.w, pixel) * 0.45F);
+    const shader_glyph_ink_response response = surface.style.ink;
+    const float limited = metal::min(geometry.y, metal::max(geometry.w, pixel) * response.bleed_share);
     const auto soaked = [&]() {
         const float fibers = 1.0F - metal::abs(2.0F * gradient_noise(at * surface.style.optics.xy, surface.seed) - 1.0F);
         const float coverage = sdf_aa_fill(surface.distance - limited * fibers, pixel);
         const float paper = gradient_noise(at, surface.seed + 1U);
         const float center = metal::saturate(-2.0F * surface.distance / metal::max(pixel, geometry.w));
-        const float deposit = surface.style.light.x * metal::mix(1.0F, metal::saturate(0.65F + 0.35F * paper - 0.2F * center), surface.style.light.y);
+        const float paper_response = metal::saturate(response.settled_deposit + response.paper_grain * paper - response.center_depletion * center);
+        const float deposit = surface.style.light.x * metal::mix(1.0F, paper_response, surface.style.light.y);
         return premultiply(surface.style.face, coverage * deposit);
     };
     return surface.distance > limited + pixel ? float4(0.0F) : soaked();

@@ -76,6 +76,24 @@ typedef struct shader_line_convolution {
     simd_float4 range;
 } shader_line_convolution;
 
+typedef struct shader_glyph_neon_response {
+    float core_gain;
+    float gas_gain;
+    float bloom_gain;
+    float bloom_at_break;
+    float gas_falloff;
+    float gas_opacity;
+    float luminous_opacity;
+    float halo_shoulder;
+} shader_glyph_neon_response;
+
+typedef struct shader_glyph_ink_response {
+    float settled_deposit;
+    float paper_grain;
+    float center_depletion;
+    float bleed_share;
+} shader_glyph_ink_response;
+
 typedef struct shader_glyph_style {
     simd_float4 crop;
     simd_float4 geometry;
@@ -85,6 +103,8 @@ typedef struct shader_glyph_style {
     simd_float4 outline;
     simd_float4 glow;
     simd_float4 shadow;
+    shader_glyph_neon_response neon;
+    shader_glyph_ink_response ink;
 } shader_glyph_style;
 
 typedef struct shader_dry_media {
@@ -119,7 +139,7 @@ static_assert(sizeof(shader_scatter_style) == 64U && alignof(shader_scatter_styl
 static_assert(sizeof(shader_image_comparison) == 48U && alignof(shader_image_comparison) == 16U);
 static_assert(sizeof(shader_heat_cells) == 64U && alignof(shader_heat_cells) == 16U);
 static_assert(sizeof(shader_line_convolution) == 32U && alignof(shader_line_convolution) == 16U);
-static_assert(sizeof(shader_glyph_style) == 128U && alignof(shader_glyph_style) == 16U);
+static_assert(sizeof(shader_glyph_style) == 176U && alignof(shader_glyph_style) == 16U);
 static_assert(sizeof(shader_dry_media) == 48U && alignof(shader_dry_media) == 16U);
 static_assert(sizeof(shader_flow_emission) == 24U && alignof(shader_flow_emission) == 8U);
 static_assert(sizeof(shader_flow_particle) == 32U && alignof(shader_flow_particle) == 8U);
