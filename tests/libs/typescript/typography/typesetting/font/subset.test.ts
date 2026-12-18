@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { assert, expect, it } from '@effect/vitest';
+import { assert, it } from '@effect/vitest';
 import { syntheticFont } from '@rasm/testing/synthetic-font';
 import { Face } from '@rasm/typography/font/face';
 import { Subset } from '@rasm/typography/font/subset';
@@ -28,9 +28,10 @@ it.layer(SERVICES, { excludeTestServices: true })('Subset', (methods) => {
         { unicodes: { _tag: 'Text', text: '' }, codePoints: [] },
     ] as const)(
         'maps exactly the code points of a $unicodes._tag plan that the face maps, here $codePoints',
-        Effect.fnUntraced(function* ({ unicodes, codePoints }) {
+        Effect.fnUntraced(function* ({ unicodes, codePoints }, testContext) {
             const face = yield* subsetted({ unicodes, container: 'sfnt' });
-            expect(Array.sort(face.codePoints, Order.Number)).toStrictEqual(codePoints);
+
+            testContext.expect(Array.sort(face.codePoints, Order.Number)).toStrictEqual(codePoints);
         }),
     );
 
@@ -51,9 +52,10 @@ it.layer(SERVICES, { excludeTestServices: true })('Subset', (methods) => {
         { axes: { wght: { _tag: 'Range', min: Option.none(), default: Option.none(), max: Option.some(600) } }, instance: { axes: [{ tag: 'wght', min: 100, default: 400, max: 600 }], weight: 400 } },
     ] as const)(
         'instances the wght axis of Inter by a $axes.wght._tag plan as hb-subset --instance does',
-        Effect.fnUntraced(function* ({ axes, instance }) {
+        Effect.fnUntraced(function* ({ axes, instance }, testContext) {
             const face = yield* subsetted({ unicodes: { _tag: 'Set', codePoints: [0x41] }, axes, container: 'sfnt' });
-            expect({ axes: face.axes.map(Struct.pick(['tag', 'min', 'default', 'max'])), weight: face.weight }).toStrictEqual(instance);
+
+            testContext.expect({ axes: face.axes.map(Struct.pick(['tag', 'min', 'default', 'max'])), weight: face.weight }).toStrictEqual(instance);
         }),
     );
 
@@ -102,9 +104,10 @@ it.layer(SERVICES, { excludeTestServices: true })('Subset', (methods) => {
         { features: { _tag: 'Only', tags: ['kern'] }, tags: ['kern'] },
     ] as const)(
         'keeps the layout features hb-subset keeps for digits, A, and V under a $features._tag plan',
-        Effect.fnUntraced(function* ({ features, tags }) {
+        Effect.fnUntraced(function* ({ features, tags }, testContext) {
             const face = yield* subsetted({ unicodes: { _tag: 'Set', codePoints: DIGITS_AV }, features, container: 'sfnt' });
-            expect(Array.sort(face.layout.features.map(Struct.get('tag')), Order.String)).toStrictEqual(tags);
+
+            testContext.expect(Array.sort(face.layout.features.map(Struct.get('tag')), Order.String)).toStrictEqual(tags);
         }),
     );
 

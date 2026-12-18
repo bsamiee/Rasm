@@ -1,4 +1,4 @@
-import { assert, expect, it } from '@effect/vitest';
+import { assert, it } from '@effect/vitest';
 import { syntheticFont } from '@rasm/testing/synthetic-font';
 import { Formula } from '@rasm/typography/composition/formula';
 import { Face } from '@rasm/typography/font/face';
@@ -249,10 +249,10 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Formula', (methods) => {
         },
     ])(
         'lays out $layout from the MATH table constants',
-        Effect.fnUntraced(function* ({ element, display, size, expected }) {
+        Effect.fnUntraced(function* ({ element, display, size, expected }, testContext) {
             const { width, ascent, descent, rules, glyphs } = yield* Formula.of(element, yield* MATH_TABLE, { style: CharacterStyle.make({ size }), display });
 
-            expect({ width, ascent, descent, rules, glyphs: Array.sort(glyphs, POSITION_ORDER) }).toStrictEqual(expected);
+            testContext.expect({ width, ascent, descent, rules, glyphs: Array.sort(glyphs, POSITION_ORDER) }).toStrictEqual(expected);
         }),
     );
 

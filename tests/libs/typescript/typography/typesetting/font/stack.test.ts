@@ -1,4 +1,4 @@
-import { assert, expect, it } from '@effect/vitest';
+import { assert, it } from '@effect/vitest';
 import { syntheticFont } from '@rasm/testing/synthetic-font';
 import { Face } from '@rasm/typography/font/face';
 import { FontStack } from '@rasm/typography/font/stack';
@@ -179,9 +179,10 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('FontStack', (methods) => {
         { sizeAdjust: Option.some<Option.Option.Value<CharacterStyle['sizeAdjust']>>({ metric: 'ch-width', value: { _tag: 'Number', ratio: 1 } }), scales: [1000 / 500, 1000 / 625] },
     ] as const)(
         'scales the runs of "0x" to $scales by the font-size-adjust aspect over each face ch-width, from-font reading the first face',
-        Effect.fnUntraced(function* ({ sizeAdjust, scales }) {
+        Effect.fnUntraced(function* ({ sizeAdjust, scales }, testContext) {
             const stack = FontStack.of([yield* opened(CAPITALS)], [yield* opened(MINUSCULES)]);
-            expect(stack.runs('0x', CharacterStyle.make({ sizeAdjust })).map(Struct.get('scale'))).toStrictEqual(scales);
+
+            testContext.expect(stack.runs('0x', CharacterStyle.make({ sizeAdjust })).map(Struct.get('scale'))).toStrictEqual(scales);
         }),
     );
 
@@ -191,9 +192,10 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('FontStack', (methods) => {
         { text: 'AQxQ\u{10FFFD}', missing: ['Q', '\u{10FFFD}'] },
     ] as const)(
         'reports each code point of "$text" no family covers once',
-        Effect.fnUntraced(function* ({ text, missing }) {
+        Effect.fnUntraced(function* ({ text, missing }, testContext) {
             const stack = FontStack.of([yield* opened(CAPITALS)], [yield* opened(MINUSCULES)]);
-            expect(stack.missing(text, CharacterStyle.make({}))).toStrictEqual(missing);
+
+            testContext.expect(stack.missing(text, CharacterStyle.make({}))).toStrictEqual(missing);
         }),
     );
 

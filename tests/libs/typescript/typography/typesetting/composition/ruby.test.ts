@@ -1,4 +1,4 @@
-import { expect, it } from '@effect/vitest';
+import { it } from '@effect/vitest';
 import { syntheticFont } from '@rasm/testing/synthetic-font';
 import { Line } from '@rasm/typography/composition/line';
 import { Paragraph } from '@rasm/typography/composition/paragraph';
@@ -247,11 +247,11 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Ruby', (methods) => {
         },
     ] as const)(
         'lays out $layout',
-        Effect.fnUntraced(function* ({ bases, levels, context, at, expected }) {
+        Effect.fnUntraced(function* ({ bases, levels, context, at, expected }, testContext) {
             const ruby = Ruby.of(yield* Effect.all(Array.map(bases, paragraph(20))), yield* Effect.all(Array.map(levels, (level) => Effect.map(Effect.all(Array.map(level.annotations, paragraph(10))), (annotations) => ({ ...level, annotations })))));
             const { width, ascent, descent, overhang, runs } = ruby.inline(context, at);
 
-            expect({
+            testContext.expect({
                 width,
                 ascent,
                 descent,

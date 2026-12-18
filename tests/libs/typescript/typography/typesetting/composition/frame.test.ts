@@ -1,4 +1,4 @@
-import { assert, expect, it } from '@effect/vitest';
+import { assert, it } from '@effect/vitest';
 import { syntheticFont } from '@rasm/testing/synthetic-font';
 import { Frame } from '@rasm/typography/composition/frame';
 import { Paragraph } from '@rasm/typography/composition/paragraph';
@@ -457,10 +457,10 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Frame', (methods) => {
         },
     ] as const)(
         '$layout',
-        Effect.fnUntraced(function* ({ paragraphs, thread, expected }) {
+        Effect.fnUntraced(function* ({ paragraphs, thread, expected }, testContext) {
             const frames = Frame.of(yield* Effect.all(Array.map(paragraphs, paragraphOf)), thread);
 
-            expect(frames.map(({ columns, overflow, verdicts }) => ({ columns: columns.map(({ box, lines }) => ({ x: box.x, lines: lines.map(({ paragraph, index, baseline }) => ({ paragraph, index, baseline })) })), overflow, verdicts }))).toStrictEqual(expected);
+            testContext.expect(frames.map(({ columns, overflow, verdicts }) => ({ columns: columns.map(({ box, lines }) => ({ x: box.x, lines: lines.map(({ paragraph, index, baseline }) => ({ paragraph, index, baseline })) })), overflow, verdicts }))).toStrictEqual(expected);
         }),
     );
 

@@ -1,4 +1,4 @@
-import { assert, expect, it } from '@effect/vitest';
+import { assert, it } from '@effect/vitest';
 import { syntheticFont } from '@rasm/testing/synthetic-font';
 import { Face } from '@rasm/typography/font/face';
 import { Effect, Layer, Option, Struct } from 'effect';
@@ -229,9 +229,10 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Layout', (methods) => {
         { glyph: 2, carets: [] },
     ] as const)(
         'reads the lcar ligature carets of glyph $glyph as em-relative offsets $carets',
-        Effect.fnUntraced(function* ({ glyph, carets }) {
+        Effect.fnUntraced(function* ({ glyph, carets }, testContext) {
             const face = yield* opened(BOUNDS_EXAMPLE);
-            expect(face.layout.ligatureCarets(face.font, glyph)).toStrictEqual(carets);
+
+            testContext.expect(face.layout.ligatureCarets(face.font, glyph)).toStrictEqual(carets);
         }),
     );
 });

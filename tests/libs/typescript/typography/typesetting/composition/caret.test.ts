@@ -1,4 +1,4 @@
-import { assert, expect, it } from '@effect/vitest';
+import { assert, it } from '@effect/vitest';
 import { syntheticFont } from '@rasm/testing/synthetic-font';
 import { Caret } from '@rasm/typography/composition/caret';
 import { Paragraph } from '@rasm/typography/composition/paragraph';
@@ -79,8 +79,8 @@ it.layer(Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto), { excludeTes
         },
     ])(
         'places one caret per UAX #29 grapheme boundary of $text, two where UAX #9 embedding levels meet',
-        Effect.fnUntraced(function* ({ text, positions }) {
-            expect((yield* caretOf(text)).positions).toStrictEqual(positions);
+        Effect.fnUntraced(function* ({ text, positions }, testContext) {
+            testContext.expect((yield* caretOf(text)).positions).toStrictEqual(positions);
         }),
     );
 

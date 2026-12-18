@@ -1,4 +1,4 @@
-import { assert, expect, it } from '@effect/vitest';
+import { assert, it } from '@effect/vitest';
 import { syntheticFont } from '@rasm/testing/synthetic-font';
 import { Face } from '@rasm/typography/font/face';
 import { MathTable } from '@rasm/typography/font/math';
@@ -105,8 +105,8 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('MathTable', (methods) => {
         { glyph: 6, axis: 'horizontal', size: 3, stretched: { glyphs: [{ glyph: 6, offset: 0 }], advance: 0.2, ascent: 0.8, descent: 0.2, italicCorrection: 0.035 } },
     ] as const)(
         'stretches glyph $glyph $axis to size $size by the MathML Core assembly of r_min extenders at an even overlap, keeping the base without one',
-        Effect.fnUntraced(function* ({ glyph, axis, size, stretched }) {
-            expect((yield* table(STATED)).stretch(glyph, axis, size)).toStrictEqual(stretched);
+        Effect.fnUntraced(function* ({ glyph, axis, size, stretched }, testContext) {
+            testContext.expect((yield* table(STATED)).stretch(glyph, axis, size)).toStrictEqual(stretched);
         }),
     );
 });
