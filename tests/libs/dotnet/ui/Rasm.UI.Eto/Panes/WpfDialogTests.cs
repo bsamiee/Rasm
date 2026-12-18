@@ -44,18 +44,23 @@ public sealed partial class WpfDialogTests {
         TaskCompletionSource<HostSignal.Received> answered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         await using RasterPage page = await RasterPage.ShownAsync(new Size(320, 240));
         nint owner = await Application.Instance.InvokeAsync(() => page.Owner.NativeHandle);
-        const uint Show = 0x8002, Owner = 4, Close = 0x0010;
+        const uint Show = 0x8002;
+        const uint Owner = 4;
+        const uint Close = 0x0010;
         TaskCompletionSource closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
         WindowEvent shown = (_, _, window, id, _, _, _) => {
-            if (id != 0 || GetWindow(window, Owner) != owner) return;
-            if (PostMessageW(window, Close, 0, 0) == 0) closed.TrySetException(new Win32Exception(Marshal.GetLastPInvokeError()));
-            else closed.TrySetResult();
+            if (id is not 0 || GetWindow(window, Owner) != owner) return;
+            _ = PostMessageW(window, Close, 0, 0) is 0
+                ? closed.TrySetException(new Win32Exception(Marshal.GetLastPInvokeError()))
+                : closed.TrySetResult();
         };
-        nint hook = 0;
+        nint hook = await Application.Instance.InvokeAsync(() => SetWinEventHook(Show, Show, 0, shown, (uint)Environment.ProcessId, 0, 0) switch {
+            0 => throw new Win32Exception(Marshal.GetLastPInvokeError()),
+            var handle => handle,
+        });
+        Win32Exception? release;
         try {
             await Application.Instance.InvokeAsync(() => {
-                hook = SetWinEventHook(Show, Show, 0, shown, (uint)Environment.ProcessId, 0, 0);
-                if (hook == 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
                 page.Host.Listen(signal => IO.lift(() => signal is HostSignal.Received { Event: InputEvent.Picked } received && answered.TrySetResult(received))).Run();
                 page.Host.Apply([
                     new PaneChange.Opened(pane, PanePlane.Docked),
@@ -66,10 +71,10 @@ public sealed partial class WpfDialogTests {
             HostSignal.Received received = await answered.Task.WaitAsync(token);
             Assert.Equal((pane, new InputEvent.Picked(field, None)), (received.Pane, received.Event));
         } finally {
-            await Application.Instance.InvokeAsync(() => {
-                if (hook != 0 && UnhookWinEvent(hook) == 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
-                GC.KeepAlive(shown);
-            });
+            release = await Application.Instance.InvokeAsync(() => UnhookWinEvent(hook) is 0 ? new Win32Exception(Marshal.GetLastPInvokeError()) : null);
+            GC.KeepAlive(shown);
         }
+
+        if (release is not null) throw release;
     }
 }

@@ -14,6 +14,12 @@ Check conversion and assistant registration results because Grasshopper can refu
 
 Read hashes from a solution started in a validating mode, through `StartWait` or an awaited `Start`. Disable plug-in resolution for file loads on a headless path. Read an `int` metadata entry before widening it to `BigInteger`. Find unbaked objects with `BakeDataState.None` in a separate search.
 
+An immediate second solve can cancel the first or reuse its component results under a different solution ID. Schedule automatic solves on active documents and let the caller start an inert document's solution.
+
+`History.FirstUndo` and `History.FirstRedo` point in opposite directions. Only the current undo record can be withdrawn with a single undo. Removing an older record changes the history even if no undo ran.
+
+`PluginRequirements.Restorable` excludes every core plug-in. Check `Missing` for core failures before requesting packages.
+
 ## [01]-[REPORTS]
 
 ```csharp

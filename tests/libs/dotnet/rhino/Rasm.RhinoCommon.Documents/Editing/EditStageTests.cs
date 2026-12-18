@@ -65,18 +65,23 @@ public sealed class EditStageTests {
         Assert.Equal((Some(RhinoReason.OutOfRange), Some(2)), (fault.Reason, fault.Index));
     }
 
-    public static TheoryData<Error> StepFailures
-        => [
-            Error.New(nameof(StepFailures)),
-            Error.Many(Error.New(nameof(Mesh)), Fault.Of(RhinoReason.Unreadable, typeof(Point))),
-        ];
+    public static TheoryData<Error, Error> StepFailures {
+        get {
+            Error foreign = Error.New(nameof(Mesh));
+            Fault<RhinoReason> unreadable = Fault.Of(RhinoReason.Unreadable, typeof(Point));
+            return new() {
+                { foreign, foreign },
+                { Error.Many(foreign, unreadable), Error.Many(foreign, unreadable with { Index = 0 }) },
+            };
+        }
+    }
 
     [Theory]
     [MemberData(nameof(StepFailures), DisableDiscoveryEnumeration = true)]
-    public async Task AStepPreservesForeignAndCombinedFailures(Error errors) {
+    public async Task AStepIndexesOnlyRhinoFaultsAndPreservesForeignErrorsInOrder(Error errors, Error expected) {
         using Point point = new(Point3d.Origin);
         Error failure = await EditStage.InPlace<Point>().Apply(point, [Step.Then<Point>(_ => IO.fail<Point>(errors))]).RequireFailureAsync();
-        Assert.Equal(errors, failure);
+        Assert.Equal(expected, failure);
     }
 
     [Fact]

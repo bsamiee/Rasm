@@ -181,9 +181,9 @@ internal static partial class Descriptors {
 
     public static readonly DiagnosticDescriptor HeadlessEvent = Create(
         "TRZ2044", nameof(Rhino.RhinoCommon),
-        "Static events skip the matched headless document",
+        "The event subscription skips the matched headless document",
         "`{0}` cannot deliver the document created by `{1}`, use `EventWatcher` with `includeHeadlessDocuments` enabled",
-        "A static document event cannot match a handler's comparison against a document opened or created headlessly. Subscribe to the corresponding " +
+        "Static events and watchers excluding headless documents cannot match a handler's comparison against a document opened or created headlessly. Subscribe to the corresponding " +
         "watcher event and dispose the watcher when finished.");
 
     public static readonly DiagnosticDescriptor VariantCast = Create(

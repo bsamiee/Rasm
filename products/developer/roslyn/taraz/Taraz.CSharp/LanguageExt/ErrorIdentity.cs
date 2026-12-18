@@ -210,6 +210,56 @@ public sealed class ErrorTypeTestRule() : CompilationStartAnalyzer(Descriptors.E
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
+public sealed class CancelledRunRule() : CompilationStartAnalyzer(Descriptors.CancelledRun) {
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
+        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        ImmutableArray<ISymbol> assertions = host.Members("O:Xunit.Assert.True");
+        ImmutableArray<ISymbol> runs = host.Members("O:LanguageExt.IOExtensions.RunSafe", "O:LanguageExt.IOExtensions.RunSafeAsync");
+        ISymbol? cancelled = host.Members("F:LanguageExt.Common.Errors.Cancelled").FirstOrDefault();
+        INamedTypeSymbol? source = host.Type(typeof(CancellationTokenSource));
+        ImmutableArray<IMethodSymbol> cancel = GetMethods(source, nameof(CancellationTokenSource.Cancel), "CancelAsync");
+        ImmutableArray<IMethodSymbol> link = GetMethods(source, nameof(CancellationTokenSource.CreateLinkedTokenSource));
+        bool Asserted(IOperation value) => ExplicitParent(value) is IArgumentOperation { Parent: IInvocationOperation assertion } && IsOneOf(assertion.TargetMethod, assertions);
+        bool Signalled(IOperation read) => ExplicitParent(read) switch {
+            IInvocationOperation call => IsOneOf(call.TargetMethod, cancel),
+            IPropertyReferenceOperation { Property.Name: nameof(CancellationTokenSource.IsCancellationRequested) } check => Asserted(check),
+            IArgumentOperation { Parent: IInvocationOperation selection } when FirstAncestor<IInvocationOperation>(selection, static _ => true) is { } apply
+                && Receiver(apply) == selection => apply.Arguments.Any(argument => Lambda(argument.Value) is { Symbol.Parameters: [var item] } callback
+                    && SingleOperation(callback.Body) is IInvocationOperation { Instance: { } target } action
+                    && IsOneOf(action.TargetMethod, cancel) && IsSame(Variable(target), item)),
+            _ => false,
+        };
+        ILocalReferenceOperation? TokenSource(IOperation value, DataFlow flow)
+            => flow.ReachingDefinitions(value) is [IPropertyReferenceOperation {
+                Property: { Name: nameof(CancellationTokenSource.Token), ContainingType: var owner }, Instance: ILocalReferenceOperation local,
+            }] && IsSame(owner, source) ? local : null;
+        bool CancelsToken(IOperation value, DataFlow flow)
+            => TokenSource(value, flow) is { } local && TraverseBreadthFirst([local], current =>
+                    flow.ReachingDefinitions(current) is [IInvocationOperation factory] && IsOneOf(factory.TargetMethod, link)
+                        ? factory.Arguments.Select(argument => TokenSource(argument.Value, flow)).OfType<ILocalReferenceOperation>()
+                        : [])
+                .Any(read => References(read, read.Local).Any(Signalled));
+        IOperation? Result(IOperation origin) => origin switch {
+            IAwaitOperation awaited => awaited.Operation,
+            IInvocationOperation call when IsSame(call.Type, package.Error) && Receiver(call) is { } result && IsSame(result.Type, package.Fin) => result,
+            _ => null,
+        };
+        return assertions.IsEmpty || cancelled is null ? [] : [
+            new AnalyzerAction.MemberReference(host.Members("O:LanguageExt.Common.Error.Is"), (operation, analysis) =>
+                operation is IInvocationOperation { Instance: { } error, Arguments: [{ Value: var expected }] } test && Asserted(test)
+                && IsSame(TargetSymbol(SkipConversions(expected)), cancelled)
+                && host.Flow(test, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                && flow.ReachingDefinitions(error, Result) is [IInvocationOperation run] && IsOneOf(run.TargetMethod, runs)
+                && run.Arguments.Any(argument => IsSame(argument.Parameter?.Type, package.EnvIO)
+                    && flow.ReachingDefinitions(argument.Value) is [IInvocationOperation factory] && IsOneOf(factory.TargetMethod, package.EnvIOFactories)
+                    && factory.Arguments.Any(input => CancelsToken(input.Value, flow)))
+                    ? [Diagnostic.Create(Descriptors.CancelledRun, NameLocation(run), run.Syntax)]
+                    : []),
+        ];
+    }
+}
+
+[DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class RecoveredCancellationRule() : CompilationStartAnalyzer(Descriptors.RecoveredCancellation) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));

@@ -370,6 +370,7 @@
                 ];
                 packages = [
                   pkgs.coreutils
+                  pkgs.sd
                   pkgs.local.icu4x-datagen
                   (pkgs.emscripten.override {
                     jre = javaJdk;

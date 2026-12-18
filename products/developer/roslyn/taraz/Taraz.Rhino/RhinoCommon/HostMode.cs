@@ -50,10 +50,18 @@ public sealed class HeadlessEventRule() : CompilationStartAnalyzer(Descriptors.H
         bool Matches(IOperation eventSide, IOperation documentSide, IMethodSymbol callback, IOperation creation, DataFlow flow)
             => IsEventDocument(eventSide, callback, flow) && Documents(documentSide, flow) is [var origin] && origin.Syntax == creation.Syntax;
 
-        return watchedEvents.IsEmpty || sdk.Headless.IsEmpty || (eventDocuments.IsEmpty && objectDocument is null) ? [] : [
+        bool ExcludesHeadless(IEventReferenceOperation source, DataFlow flow)
+            => IsOneOf(source.Event, watchedEvents)
+            || (source.Instance is { } watcher && IsOneOf(source.Event, sdk.Watchers)
+                && flow.ReachingDefinitions(watcher) is { IsEmpty: false } origins
+                && origins.All(origin => origin is IObjectCreationOperation { Type: { } type, Arguments: [{ Value.ConstantValue: { HasValue: true, Value: false } }] }
+                    && IsSame(type, source.Event.ContainingType)));
+
+        return sdk.Watchers.IsEmpty || sdk.Headless.IsEmpty || (eventDocuments.IsEmpty && objectDocument is null) ? [] : [
             new AnalyzerAction.Operation([OperationKind.EventAssignment], (operation, analysis)
-                => operation is IEventAssignmentOperation { Adds: true, EventReference: IEventReferenceOperation { Event: var raised }, HandlerValue: var handler }
-                    && IsOneOf(raised, watchedEvents) && host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                => operation is IEventAssignmentOperation { Adds: true, EventReference: IEventReferenceOperation source, HandlerValue: var handler }
+                    && (IsOneOf(source.Event, watchedEvents) || IsOneOf(source.Event, sdk.Watchers))
+                    && host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow && ExcludesHeadless(source, flow)
                     ? (from callback in Callbacks(handler, flow)
                        from work in callback.Body.Descendants(static child => child is not (IAnonymousFunctionOperation or ILocalFunctionOperation))
                        where work is IInvocationOperation or IAssignmentOperation or IIncrementOrDecrementOperation
@@ -61,7 +69,7 @@ public sealed class HeadlessEventRule() : CompilationStartAnalyzer(Descriptors.H
                        where IsOneOf(creation.TargetMethod, sdk.Headless)
                            && flow.Guarded(work, (condition, outcome) => DataFlow.Compared(condition, sdk.Equalities) is (var left, var right, var equal) && equal == outcome
                                && (Matches(left, right, callback.Method, creation, flow) || Matches(right, left, callback.Method, creation, flow)))
-                       select Diagnostic.Create(Descriptors.HeadlessEvent, operation.Syntax.GetLocation(), DisplayName(raised), DisplayName(creation.TargetMethod))).Take(1)
+                       select Diagnostic.Create(Descriptors.HeadlessEvent, operation.Syntax.GetLocation(), DisplayName(source.Event), DisplayName(creation.TargetMethod))).Take(1)
                     : []),
         ];
     }

@@ -31,6 +31,7 @@ TRZ1033 | LanguageExt | Error | LeaseIdentity
 TRZ1034 | LanguageExt | Error | UnjoinedRace
 TRZ1035 | LanguageExt | Error | StagedRelease
 TRZ1036 | LanguageExt | Error | WrappedAction
+TRZ1037 | LanguageExt | Error | CancelledRun
 TRZ1104 | Thinktecture | Error | ThrowingFactory
 TRZ1107 | Thinktecture | Error | OneSidedBound
 TRZ1108 | Thinktecture | Error | EnumScan
@@ -104,3 +105,4 @@ TRZ3140 | CSharp | Error | RecursiveToString
 TRZ3141 | CSharp | Error | EventReplacement
 TRZ3142 | CSharp | Error | ParallelWrite
 TRZ3143 | CSharp | Error | SharedInstanceRelease
+TRZ3144 | CSharp | Error | DesktopAfterSta

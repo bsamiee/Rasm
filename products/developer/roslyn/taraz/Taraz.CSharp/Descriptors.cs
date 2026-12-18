@@ -203,6 +203,12 @@ internal static partial class Descriptors {
         "IO.lift accepts an Action and yields Unit. Converting the action through fun first builds a second delegate with the same result.",
         [Fixable]);
 
+    public static readonly DiagnosticDescriptor CancelledRun = Create(
+        "TRZ1037", nameof(CSharp.LanguageExt),
+        "Cancellation can interrupt the run before it returns a failure",
+        "`{0}` uses the token being cancelled, so it can throw before returning `Errors.Cancelled`, observe cancellation outside that scope",
+        "RunSafe and RunSafeAsync execute the error handler in the supplied environment. Cancelling its token can interrupt the handler itself.");
+
     public static readonly DiagnosticDescriptor RecoveredCancellation = Create(
         "TRZ1030", nameof(CSharp.LanguageExt),
         "Recovery from expected errors replaces a cancellation, exclude `Errors.Cancelled`",
@@ -714,6 +720,12 @@ internal static partial class Descriptors {
         "Members with a `SharedInstance` row in MemberRoles*.txt hand every caller the same instance, so one reader's `using`, `use` or `Dispose` ends it for all others. " +
             "Remove a release automatically only when every reaching resource is shared and the edit preserves acquisition.",
         [Fixable]);
+
+    public static readonly DiagnosticDescriptor DesktopAfterSta = Create(
+        "TRZ3144", nameof(CSharp),
+        "Desktop selected after COM creates a window",
+        "Attach `{0}` to the new desktop before entering the single-threaded apartment",
+        "Starting a thread in a single-threaded apartment gives it a hidden COM window. SetThreadDesktop cannot move a thread that owns a window to a different desktop.");
 
     // --- [SUPPRESSIONS]
 

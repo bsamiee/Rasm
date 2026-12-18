@@ -75,8 +75,9 @@ public sealed class HiddenLinesTests {
             Xform = Transform.Translation(index * 3d, index % 4, 0d),
         })).Strict();
 
-        using EnvIO scope = EnvIO.New(token: stop.Token);
-        Assert.True((await new HiddenLines(top).Run(conditions, subjects).RunSafeAsync(scope)).RequireFailure().Is(Errors.Cancelled));
+        WrappedErrorExpectedException failure = await Assert.ThrowsAsync<WrappedErrorExpectedException>(() =>
+            new HiddenLines(top).Run(conditions, subjects).RunAsync(stop.Token).AsTask());
+        Assert.Equal(Errors.Cancelled, failure.ToError());
         Assert.True(progress.IsCancellationRequested);
     }
 }

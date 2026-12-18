@@ -153,19 +153,22 @@ class ChromeExtension {
 
     allowFileAccess(fileAccess: boolean) {
         return Effect.gen({ self: this }, function* () {
+            const allowed = yield* Effect.promise(() => this.#worker.evaluate(() => browser.extension.isAllowedFileSchemeAccess()));
+            if (allowed === fileAccess) return;
+
             const settings = yield* Effect.acquireRelease(
                 Effect.promise(() => this.#context.newPage()),
                 (page) => Effect.promise(() => page.close()),
             );
             yield* Effect.promise(() => settings.goto('chrome://extensions'));
-            const reloaded = yield* Effect.promise(() =>
-                settings.evaluate(
-                    `(async ({ extensionId, fileAccess }) => { const { developerPrivate } = chrome; const { fileAccess: { isActive } } = await developerPrivate.getExtensionInfo(extensionId); const loaded = new Promise((resolve) => { const listen = ({ event_type, item_id }) => { if (item_id === extensionId && event_type === 'LOADED') { developerPrivate.onItemStateChanged.removeListener(listen); resolve(true); } }; developerPrivate.onItemStateChanged.addListener(listen); }); return isActive === fileAccess ? false : developerPrivate.updateExtensionConfiguration({ extensionId, fileAccess }).then(() => loaded); })(${Formatter.formatJson({ extensionId: this.id, fileAccess })})`,
-                ),
+            const [reloaded] = yield* Effect.promise((signal) =>
+                Promise.all([
+                    this.#context.waitForEvent('serviceworker', { predicate: (candidate) => new URL(candidate.url()).host === this.id, signal }),
+                    settings.evaluate(`chrome.developerPrivate.updateExtensionConfiguration(${Formatter.formatJson({ extensionId: this.id, fileAccess })})`).then(() => settings.evaluate((id) => chrome.management.setEnabled(id, true), this.id)),
+                ]),
             );
-            const [worker] = yield* reloaded === true ? loadUnpacked(this.#context, this.#devtools, { path: this.#folder }) : Effect.succeed([this.#worker] as const);
-            this.#worker = worker;
-            yield* waitActivated(worker);
+            this.#worker = reloaded;
+            yield* waitActivated(reloaded);
         }).pipe(Effect.scoped, Effect.runPromise);
     }
 

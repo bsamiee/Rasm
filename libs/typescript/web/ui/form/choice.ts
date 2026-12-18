@@ -70,11 +70,10 @@ const Choice = {
                                                         s.popup(h.div.attr('data-surface', 'elevated')).children(
                                                             s.list(h.div).children(
                                                                 keyed.map((o) => {
-                                                                    const labelId = h.id('choice-label', o.key);
                                                                     const descId = o.description === undefined ? undefined : h.id('choice-description', o.key);
                                                                     return s
-                                                                        .item({ element: h.div.key(o.key).attrs({ 'aria-labelledby': labelId, 'aria-describedby': descId }), value: o.key })
-                                                                        .children(s.itemText(h.div.attr('id', labelId)).children(o.label), o.description === undefined ? undefined : h.span.attrs({ id: descId, 'data-choice-description': '' }).children(o.description));
+                                                                        .item({ element: h.div.key(o.key).attr('aria-describedby', descId), value: o.key })
+                                                                        .children(s.itemText(h.div).children(o.label), o.description === undefined ? undefined : h.span.attrs({ id: descId, 'aria-hidden': 'true', 'data-choice-description': '' }).children(o.description));
                                                                 }),
                                                             ),
                                                         ),

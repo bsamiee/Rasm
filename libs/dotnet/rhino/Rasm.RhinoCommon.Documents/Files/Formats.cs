@@ -157,7 +157,7 @@ public readonly union ReadFormat(
             from supported in IO.lift(Fault.Unless(accepted, RhinoReason.Unsupported, path))
             from reading in IO.lift(format.For(path))
             from opened in reading switch {
-                ArchivableDictionary options => IO.lift(() => Optional(RhinoDoc.OpenHeadless(path, options)).ToFin(Fault.Of(RhinoReason.Unreadable, path))),
+                ArchivableDictionary options => DocumentSource.ReadHeadless(IO.lift(() => Optional(RhinoDoc.OpenHeadless(path, options)).ToFin(Fault.Of(RhinoReason.Unreadable, path)))),
                 Func<RhinoDoc, FilePath, Fin<Unit>> read => Scopes.Transfer(static () => RhinoDoc.CreateHeadless(file3dmTemplatePath: null),
                     doc => IO.lift(() => read(doc, path)).Map(_ => doc)),
                 Prompted or null => IO.fail<RhinoDoc>(Fault.Of(RhinoReason.Unsupported, (path, format))),

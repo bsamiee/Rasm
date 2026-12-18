@@ -24,6 +24,7 @@ M:Rhino.Geometry.AnnotationBase.FirstCharProperties(System.String,System.Boolean
 P:Rhino.DocObjects.RhinoObject.WorksessionReferenceSerialNumber;Read `ReferenceModelSerialNumber`
 M:Rhino.Geometry.Brep.CreateContourCurves(Rhino.Geometry.Brep,Rhino.Geometry.Point3d,Rhino.Geometry.Point3d,System.Double);Reads the active document's tolerance, intersect each section plane through `Intersection.BrepPlane` with a tolerance
 M:Rhino.Geometry.Brep.CreateContourCurves(Rhino.Geometry.Brep,Rhino.Geometry.Plane);Reads the active document's tolerance, call `Intersection.BrepPlane` with a tolerance
+M:Rhino.Geometry.Curve.CreateCatenaryCurveFromLength(Rhino.Geometry.Point3d,Rhino.Geometry.Point3d,Rhino.Geometry.Vector3d,System.Double,System.Boolean,System.Int32,Rhino.Geometry.Point3d@,System.Double@,System.Double@,System.Double@);Can choose a negative parameter and invert the sag at 9.4. Solve for the positive scale and call `CreateCatenaryCurveFromParameter`
 M:Rhino.Geometry.Curve.DivideAsContour(Rhino.Geometry.Point3d,Rhino.Geometry.Point3d,System.Double);Reads the active document's tolerance, intersect each section plane through `Intersection.CurvePlane` with a tolerance
 P:Rhino.FileIO.FileWriteOptions.SuppressAllInput;Stores a value no writer reads, set `SuppressDialogBoxes`
 M:Rhino.FileIO.FileXaml.Write(System.String,Rhino.RhinoDoc,Rhino.FileIO.FileFbxWriteOptions);Takes FBX options in place of XAML options, call `RhinoDoc.WriteFile` with the path and `FileXamlWriteOptions.ToDictionary()`

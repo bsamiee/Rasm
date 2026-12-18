@@ -129,11 +129,8 @@ public closed record DocumentEdit {
         s_responses.Filter(row => (record.Response & row.Record) is not Effects.None).Iter(row => row.Respond(document));
         return Fault.Unless(document.File.AutoSave(reason) is not AutoSaveResult.Failure, RhinoReason.Unwritable, (document.Identity, reason))
             .Map(_ => new Applied(Conversions.Rows(placed.Distinct().Map(document.Objects.Find)), node) {
-                Withdraw = IO.lift(() => ReferenceEquals(node.Record, record) && history.CentralUndoSequence.Contains(node))
-                    .Bind(held => held
-                        ? IO.lift(() => history.FirstUndo == node).Bind(newest =>
-                            (when(newest, IO.lift(history.Undo)).As() >> DocumentHistory.Withdraw(history, node)).Map(_ => newest))
-                        : IO.pure(value: false)).OnMainThread,
+                Withdraw = IO.lift(() => history.FirstUndo == node && ReferenceEquals(node.Record, record))
+                    .Bind(current => when(current, IO.lift(history.Undo) >> DocumentHistory.Withdraw(history, node)).As().Map(_ => current)).OnMainThread,
             });
     }
 
@@ -142,7 +139,7 @@ public closed record DocumentEdit {
             target.OnLayoutChanged();
             target.Attributes?.InvalidateLayout();
         }, static _ => Optional(Editor.Instance).Iter(static editor => editor.Canvas.Invalidate())),
-        (Effects.ExpireSolution, Effects.ExpireSolution | Effects.InvalidateSolution, static target => target.Expire(), static document => _ = document.Solution.Start()),
+        (Effects.ExpireSolution, Effects.ExpireSolution | Effects.InvalidateSolution, static target => target.Expire(), Solutions.Schedule),
         (Effects.ExpireDisplay, Effects.ExpireDisplay | Effects.InvalidateDisplay, static target => target.OnDisplayChanged(), static document => document.Display.UpdateDisplay()),
     ];
 

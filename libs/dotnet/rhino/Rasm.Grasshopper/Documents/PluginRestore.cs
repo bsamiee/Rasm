@@ -52,9 +52,12 @@ public static class PluginRestore {
         PluginRequirements requirements,
         Installation installation = Installation.Permanent,
         Option<IProgress<string>> log = default)
-        => IO.lift(() => Conversions.Known(installation)).Bind(mode => Calls.Each(toSeq(requirements.Restorable).Map(requirement =>
-            Session.Waited(token => Task.Run(async () => {
-                PackageOffer offer = await PackageRestore.Offer(requirement).WaitAsync(token).ConfigureAwait(false);
-                return await PackageRestore.Restore(offer, mode is Installation.Fleeting, log.ValueUnsafe()).WaitAsync(token).ConfigureAwait(false);
-            }, token)))));
+        => from mode in IO.lift(() => Conversions.Known(installation))
+           from missing in IO.lift(() => toSeq(requirements.Missing).Traverse(static requirement =>
+               Fault.Unless(!requirement.Core, RhinoReason.Unavailable, (requirement.Id, requirement.Name, requirement.Version)).Map(_ => requirement)).As())
+           from reports in Calls.Each(missing.Map(requirement => Session.Waited(token => Task.Run(async () => {
+               PackageOffer offer = await PackageRestore.Offer(requirement).WaitAsync(token).ConfigureAwait(false);
+               return await PackageRestore.Restore(offer, mode is Installation.Fleeting, log.ValueUnsafe()).WaitAsync(token).ConfigureAwait(false);
+           }, token))))
+           select reports;
 }
