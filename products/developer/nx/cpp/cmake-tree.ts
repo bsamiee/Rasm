@@ -445,10 +445,7 @@ const loadReply = Effect.fnUntraced(function* (workspaceRoot: string, cwd: strin
                     ...target,
                     root,
                     files: sourceFiles([...sources, ...interfaceSources, ...fileSets.flatMap((s) => s.sources ?? [])], source),
-                    headers: sourceFiles([
-                        ...fileSets.filter(({ type }) => type === 'HEADERS').flatMap(({ sources = [] }) => sources),
-                        ...[...sources, ...interfaceSources].filter(({ fileSetIndexes = [] }) => fileSetIndexes.some((i) => fileSets[i]?.type === 'HEADERS')),
-                    ], source),
+                    headers: sourceFiles([...fileSets.filter(({ type }) => type === 'HEADERS').flatMap(({ sources = [] }) => sources), ...[...sources, ...interfaceSources].filter(({ fileSetIndexes = [] }) => fileSetIndexes.some((i) => fileSets[i]?.type === 'HEADERS'))], source),
                     interfaceFiles: sourceFiles([...interfaceSources, ...sources.filter(({ fileSetIndexes = [] }) => fileSetIndexes.some((i) => exposed[i] === true)), ...fileSets.flatMap((s, i) => (exposed[i] === true ? (s.sources ?? []) : []))], source),
                     generatedArtifacts: Array.dedupe(generated.filter(({ isGenerated }) => isGenerated === true).map(({ path }) => source(path))).filter(NxWorkspace.isContained),
                     linkFiles: linkPaths.map(source),
