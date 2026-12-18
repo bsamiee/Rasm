@@ -359,7 +359,7 @@ internal static class FileRows {
                     Role = TypeRole.Note,
                 }) { Gap = Gap.Inner });
 
-    private static Seq<LayerKey> PlannedLayers(DarkroomState room) => room.Queue.Output.Primary.Layers(room.EffectiveStack, room.Picture.Frame.Map(static frame => frame.Channels));
+    private static Seq<LayerKey> PlannedLayers(DarkroomState room) => room.Queue.Output.Primary.Layers(room.ViewStack, room.Picture.Frame.Map(static frame => frame.Channels));
 
     private static Key LayerIdentity(LayerKey key) => new Key.Named(key.ToString());
 
@@ -371,7 +371,7 @@ internal static class FileRows {
 
     private static Item<LayerKey> PlannedSheet(DarkroomState room, LayerKey key) {
         OutputTarget target = room.Queue.Output.Primary;
-        EffectChain stack = room.EffectiveStack;
+        EffectChain stack = room.ViewStack;
         bool omitted = target.Omissions.Contains(key);
         string label = target.SupportsLayers ? key.Title(stack, LocalText.Culture) : DarkroomWords.Write(LocalText.Culture, "Files.Layer.AllInFile");
         return new Item<LayerKey>(label) {

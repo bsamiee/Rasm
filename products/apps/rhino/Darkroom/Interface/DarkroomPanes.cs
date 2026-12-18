@@ -181,9 +181,9 @@ internal static class DarkroomPanes {
 
     public static Pane<DarkroomState> Corner { get; } = new(nameof(Corner), new Place.Floating(UnitPoint.BottomTrailing) { Region = Region.Active },
         new Group<DarkroomState> {
-            Content = static (state, _, _, _) => [
-            new Display<DarkroomState>((room, _) => room.Picture.Frame.Map<View>(frame => CornerPrint(room, frame, state.Format.Culture))),
-        ],
+            Content = static (state, session, _, _) => [
+                new Display<DarkroomState>((room, _) => room.Picture.Frame.Map<View>(frame => CornerPrint(room, frame, room.StackFor(session), state.Format.Culture))),
+            ],
         }) {
         Width = s_cornerWidth,
         Height = s_cornerHeight,
@@ -217,10 +217,10 @@ internal static class DarkroomPanes {
     public static Pane<DarkroomState> Loupe { get; } = new(nameof(Loupe), new Place.Pointer { Offset = new Metric.Points(18f) },
         new Group<DarkroomState> {
             Content = static (_, session, _, _) => [
-            new Display<DarkroomState>((room, _) => from frame in room.Picture.Frame
-                from center in session.Spot.Bind(room.Picture.Projected)
-                select (View)Lens(room, frame, center)),
-        ],
+                new Display<DarkroomState>((room, _) => from frame in room.Picture.Frame
+                    from center in session.Spot.Bind(room.Picture.Projected)
+                    select (View)Lens(room, frame, room.StackFor(session), center)),
+            ],
         }) {
         Tier = Tier.Card,
         Width = s_lens,
@@ -249,7 +249,7 @@ internal static class DarkroomPanes {
         };
     }
 
-    private static View.Layers CornerPrint(DarkroomState room, GradedFrame frame, CultureInfo culture) {
+    private static View.Layers CornerPrint(DarkroomState room, GradedFrame frame, EffectChain stack, CultureInfo culture) {
         string caption = CameraName(room);
         string help = DarkroomWords.Write(culture, "Corner.Hint");
         Seq<View> words = [
@@ -260,8 +260,8 @@ internal static class DarkroomPanes {
                 }).ToSeq(),
         ];
         return new View.Layers(
-            new LivePicture(new ItemPicture.Live((frame, room.Picture.Revision, room.EffectiveStack),
-                size => RenderPicture.Frame(PictureCache.Of(room.Document), room, room.EffectiveStack, None, size))).Grown(),
+            new LivePicture(new ItemPicture.Live((frame, room.Picture.Revision, stack),
+                size => RenderPicture.Frame(PictureCache.Of(room.Document), room, stack, None, size))).Grown(),
             new View.Flex(PhysicalAxis.Vertical, words) { Align = UnitPoint.Bottom }.Grown()) {
             Behavior = Behavior.None with {
                 Help = new View.Text(help),
@@ -275,11 +275,11 @@ internal static class DarkroomPanes {
         };
     }
 
-    private static View.Layers Lens(DarkroomState room, GradedFrame frame, UnitPoint center) {
+    private static View.Layers Lens(DarkroomState room, GradedFrame frame, EffectChain stack, UnitPoint center) {
         Vector2 at = frame.Extent.Point(center.Vector);
         SKPointI pixel = new(int.Min(frame.Extent.Width - 1, (int)at.X), int.Min(frame.Extent.Height - 1, (int)at.Y));
-        return new View.Layers(new LivePicture(new ItemPicture.Live((frame, room.Picture.Revision, room.EffectiveStack, pixel),
-            _ => RenderPicture.Loupe(PictureCache.Of(room.Document), room, frame, center))) {
+        return new View.Layers(new LivePicture(new ItemPicture.Live((frame, room.Picture.Revision, stack, pixel),
+            _ => RenderPicture.Loupe(PictureCache.Of(room.Document), room, frame, stack, center))) {
             Rules = new ImageRules { Rendering = ImageRendering.CrispEdges },
         }.Grown()) {
             Style = new Look(StyleRole.Ring) {

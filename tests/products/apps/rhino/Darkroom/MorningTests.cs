@@ -95,7 +95,7 @@ public sealed class MorningTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public async Task ReleasingPlainThenLeavingALookPreviewRestoresTheViewEvenWhenTheDocumentHasAnotherGrade() {
+    public async Task LeavingALookPreviewRestoresTheDocumentGradeInLookAndKeepsTheViewOverrideForDelivery() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         Effect film = EffectSamples.Entry(Posterize.Default);
         EffectChain document = EffectCatalog.Standard.Initial;
@@ -103,6 +103,7 @@ public sealed class MorningTests(Fixtures fixtures) {
         Look.Stack look = new(Guid.NewGuid(), "Ink", LookPlace.Document, document.Applied(new EffectEdit.Insert(film with { Mix = 0.25f })).ThrowIfFail());
         QueuedRender view = QueuedRender.Of(new RenderView.Active()) with { Look = Some(look.Id) };
         DarkroomState room = Studio.Room(doc) with {
+            Stack = document,
             Looks = LookLibrary.Validated([.. StandardLooks.All, look, hover], hasStudioFolder: false).ThrowIfFail(),
             Queue = new RenderQueue([view], OutputCapture.Default),
             View = new DarkroomView { Entry = Some(view.Id), Plain = true, Preview = Some<PicturePreview>(new PicturePreview.Look(hover.Id)) },
@@ -114,8 +115,10 @@ public sealed class MorningTests(Fixtures fixtures) {
         Assert.IsType<PictureKind.Plain>(room.Shown(session));
         Assert.Empty(room.EffectiveStack.Effects);
         Assert.Equal(hover.Effects.Effects, Assert.IsType<PictureKind.Graded>(released.Shown(session)).Stack.Effects);
-        Assert.Equal(look.Effects.Effects, left.EffectiveStack.Effects);
-        Assert.Equal(document.Effects, (left with { View = left.View with { Entry = None } }).EffectiveStack.Effects);
+        Assert.Equal(document.Effects, Assert.IsType<PictureKind.Graded>(left.Shown(session)).Stack.Effects);
+        Assert.Equal(look.Effects.Effects, Assert.IsType<PictureKind.Graded>(released.Shown(session with { Tool = DarkroomInterface.Views })).Stack.Effects);
+        Assert.Equal(look.Effects.Effects, room.ViewStack.Effects);
+        Assert.Equal(document.Effects, (left with { View = left.View with { Entry = None } }).ViewStack.Effects);
     }
 
     [Fact]

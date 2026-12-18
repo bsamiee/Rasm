@@ -264,12 +264,12 @@ internal static class RenderPicture {
                    .Bind(camera => Backed(Model(cache, room, entry.Id, new PictureKind.ModelCapture(camera, DisplayModeDescription.WireframeId), extent))))
            select picture;
 
-    public static IO<Rasm.UI.Media.ImageSource> Loupe(PictureCache cache, DarkroomState room, GradedFrame frame, UnitPoint center)
+    public static IO<Rasm.UI.Media.ImageSource> Loupe(PictureCache cache, DarkroomState room, GradedFrame frame, EffectChain stack, UnitPoint center)
         => IO.lift(PixelExtent.Validated(LoupeSide, LoupeSide)).Bind(extent => {
             UnitRect crop = Window(frame.Extent, center, LoupeSide, LoupeSide);
             return Backed(cache.GetOrRender(new PictureKey(room.Picture.SourceId, room.Picture.Revision,
-                new PictureKind.Graded(room.EffectiveStack), crop, extent) { Scale = EffectScale.Fine },
-                () => Native(frame, room.EffectiveStack, crop, extent)));
+                new PictureKind.Graded(stack), crop, extent) { Scale = EffectScale.Fine },
+                () => Native(frame, stack, crop, extent)));
         });
 
     // --- [RENDERING]

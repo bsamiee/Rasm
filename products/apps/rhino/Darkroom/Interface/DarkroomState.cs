@@ -106,7 +106,9 @@ internal sealed record DarkroomState(
         => View.Plain ? EffectChain.Empty : View.Preview.Map(preview => preview switch {
             PicturePreview.Look look => Looks.Resolve(Some(look.Id), Stack),
             PicturePreview.Chain chain => chain.Stack,
-        }).IfNone(() => Chosen.Fold(Stack, (stack, entry) => entry.Stack(Looks, stack)));
+        }).IfNone(Stack);
+
+    public EffectChain ViewStack => Chosen.Fold(Stack, (stack, entry) => entry.Stack(Looks, stack));
 
     public Option<QueuedRender> Chosen => View.Entry.Bind(id => Queue.Entries.Find(entry => entry.Id == id));
 
@@ -176,7 +178,7 @@ internal sealed record DarkroomState(
         };
 
     public PictureKind Shown(SessionView session)
-        => EffectiveStack switch {
+        => StackFor(session) switch {
             _ when View.Plain => new PictureKind.Plain(),
             var stack when session.Hidden || Walking => new PictureKind.Graded(stack),
             var stack when session.Tool == DarkroomInterface.Views => Run.Findings.Found.Filter(static finding => finding.Asset.IsSome)
@@ -187,6 +189,7 @@ internal sealed record DarkroomState(
                             Geometry = HatchGeometry.Default with { Duty = Fraction.Clamped(0.2f), FilterWidth = 1f },
                         })),
                 },
+            var stack when session.Tool != DarkroomInterface.Picture => new PictureKind.Graded(stack),
             var stack => View.Tool.Map<PictureKind>(tool => tool switch {
                 PictureTool.Stops => new PictureKind.Stops(stack, s_outline),
                 PictureTool.Compare compare => new PictureKind.Keyed(stack, compare.By, compare.Against),
@@ -197,6 +200,8 @@ internal sealed record DarkroomState(
                 PictureTool.Layers or PictureTool.Light or PictureTool.Frame or PictureTool.Strip or PictureTool.Vary or PictureTool.HuePick => new PictureKind.Graded(stack),
             }).IfNone(() => new PictureKind.Graded(stack)),
         };
+
+    public EffectChain StackFor(SessionView session) => View.Plain || session.Tool == DarkroomInterface.Picture ? EffectiveStack : ViewStack;
 
     // --- [EDITS]
 

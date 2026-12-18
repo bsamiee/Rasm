@@ -45,7 +45,7 @@ internal static class DarkroomModel {
         DarkroomState state = room.Value;
         DarkroomView view = state.View;
         bool walking = state.Walking && !view.CornerHeld;
-        bool editing = !session.Hidden && !view.CornerHeld && !walking && !view.Plain && session.Tool != DarkroomInterface.Views;
+        bool editing = !session.Hidden && !view.CornerHeld && !walking && !view.Plain && session.Tool == DarkroomInterface.Picture;
         Option<Key> hover = room.Hovered.Filter(_ => editing && !room.Held && state.CanPreview);
         Option<Effect> omitted = EffectRows.Pointed(state, hover).Filter(static effect => effect.On);
         Option<PictureTool> tool = view.Tool.Filter(_ => editing);
