@@ -17,6 +17,7 @@ public sealed class LinksTests
     (Fixtures fixtures)
 #endif
 {
+
     // --- [ARCHIVES]
 
     [Fact]
@@ -28,6 +29,7 @@ public sealed class LinksTests
     }
 
 #if !WINDOWS
+
     // --- [LAYERS]
 
     [Fact]
@@ -48,17 +50,17 @@ public sealed class LinksTests
             let index = doc.InstanceDefinitions.Add("Facade", "", Point3d.Origin, [marker])
             from reference in use(() => FileReference.CreateFromFullPath(path))
             from linked in Calls.Accepted(() => doc.InstanceDefinitions.ModifySourceArchive(index, reference,
-                InstanceDefinitionUpdateType.Linked, InstanceDefinitionLayerStyle.Reference, true))
+                InstanceDefinitionUpdateType.Linked, InstanceDefinitionLayerStyle.Reference, quiet: true))
             from loaded in Calls.Accepted(() => doc.InstanceDefinitions.RefreshLinkedBlock(doc.InstanceDefinitions[index]))
             from placed in Calls.Accepted(() => doc.Objects.AddInstanceObject(index, Transform.Identity) != Guid.Empty)
             let definition = doc.InstanceDefinitions[index].Id
-            let first = doc.Layers.Single(static layer => layer.IsReference && layer.Name == "Steel")
-            let other = doc.Layers.Single(static layer => layer.IsReference && layer.Name == "Glass")
-            from changed in IO.lift(() => { first.Color = other.Color = System.Drawing.Color.Blue; })
-            from modified in Calls.Accepted(() => doc.Layers.Modify(first, first.Index, true))
-            from second in Calls.Accepted(() => doc.Layers.Modify(other, other.Index, true))
+            let first = doc.Layers.Single(static layer => layer.IsReference && string.Equals(layer.Name, "Steel", StringComparison.Ordinal))
+            let other = doc.Layers.Single(static layer => layer.IsReference && string.Equals(layer.Name, "Glass", StringComparison.Ordinal))
+            from changed in IO.lift(() => { first.Color = System.Drawing.Color.Blue; other.Color = first.Color; })
+            from modified in Calls.Accepted(() => doc.Layers.Modify(first, first.Index, quiet: true))
+            from second in Calls.Accepted(() => doc.Layers.Modify(other, other.Index, quiet: true))
             from restored in Links.Reset(doc, definition, layers: Some(Seq(first.Id)))
-            select (doc.Layers.FindId(first.Id).Color.ToArgb(), doc.Layers.FindId(other.Id).Color.ToArgb())));
+            select (Assert.IsType<Layer>(doc.Layers.FindId(first.Id)).Color.ToArgb(), Assert.IsType<Layer>(doc.Layers.FindId(other.Id)).Color.ToArgb())));
 
         Assert.Equal((System.Drawing.Color.Red.ToArgb(), System.Drawing.Color.Blue.ToArgb()), (reset, retained));
     }

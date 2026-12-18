@@ -46,9 +46,9 @@ public sealed class SessionTests {
     [Fact]
     public async Task SecondBindingIsRefusedWithoutReplacingTheExistingSession() {
         (Fin<Unit> refused, ActivitySource before, ActivitySource after) = await RhinoHost.RunAsync(RhinoHost.Bound(
-            from held in IO.lift(static () => Session.Activities.ThrowIfFail())
+            from held in IO.lift(static () => Session.Activities)
             from second in IO.liftVAsync(static environment => Session.Bind(new SecondSkin(), typeof(SessionTests).Assembly, NullLogger.Instance).RunSafeAsync(environment))
-            from current in IO.lift(static () => Session.Activities.ThrowIfFail())
+            from current in IO.lift(static () => Session.Activities)
             select (second, held, current)));
 
         Expect.FailedReason(refused, RhinoReason.Taken);
@@ -84,6 +84,6 @@ public sealed class SessionTests {
 
             Assert.True(running.IsCompletedSuccessfully);
             return unit;
-        })));
+        }))).WaitAsync(TestContext.Current.CancellationToken);
     }
 }

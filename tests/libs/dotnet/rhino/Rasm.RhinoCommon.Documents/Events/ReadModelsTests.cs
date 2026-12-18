@@ -78,7 +78,7 @@ public sealed class ReadModelsTests {
             from delivered in MainLoop.Turn
             from finished in IO.lift(release.SetResult)
             from value in IO.liftVAsync(scope => new ValueTask<Fin<int>>(RhinoProcess.WaitForAsync(pending, nameof(pending), TimeSpan.FromSeconds(10), scope.Token)))
-            select value.ThrowIfFail())));
+            select value.ThrowIfFail()))).WaitAsync(TestContext.Current.CancellationToken);
         Assert.Equal(2, visible);
     }
 

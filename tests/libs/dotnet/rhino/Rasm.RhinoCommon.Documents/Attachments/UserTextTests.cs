@@ -29,7 +29,7 @@ public sealed class UserTextTests(Fixtures fixtures) {
 
         using File3dm saved = Assert.IsType<File3dm>(File3dm.Read(path));
         Assert.Equal(("7", "11", "5"), (saved.Strings.GetValue("Survey", "Height"), saved.Strings.GetValue("Survey", "Width"), saved.Strings.GetValue("Hardware", "Depth")));
-        Assert.DoesNotContain("Survey\\Depth", Enumerable.Range(0, saved.Strings.Count).Select(saved.Strings.GetKey));
+        Assert.DoesNotContain("Survey\\Depth", Enumerable.Range(0, saved.Strings.Count).Select(saved.Strings.GetKey), StringComparer.Ordinal);
     }
 
     [Fact]
@@ -37,7 +37,7 @@ public sealed class UserTextTests(Fixtures fixtures) {
         using File3dm file = new();
         file.Strings.SetString("Height", "2");
         file.Strings.SetString("Survey", "Depth", "3");
-        var edits = HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>(("Height", Some("7")), ("Survey\\Depth", Some("11")));
+        HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits = HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>(("Height", Some("7")), ("Survey\\Depth", Some("11")));
         Fault<RhinoReason> fault = await Expect.FailReasonAsync(UserText.Write(file, edits), RhinoReason.Unqualified);
         Assert.Equal("Survey\\Depth", fault.Subject);
         Assert.Equal(("2", "3"), (file.Strings.GetValue("Height"), file.Strings.GetValue("Survey", "Depth")));
@@ -60,7 +60,7 @@ public sealed class UserTextTests(Fixtures fixtures) {
             select id));
 
         using File3dm reopened = Assert.IsType<File3dm>(File3dm.Read(path));
-        ObjectAttributes attributes = reopened.Objects.FindId(target).Attributes;
+        ObjectAttributes attributes = Assert.IsType<File3dmObject>(reopened.Objects.FindId(target)).Attributes;
         Assert.Equal(("17", "23"), (attributes.GetUserString("Hardware.Count"), attributes.GetUserString("Doors.Count")));
     }
 
@@ -72,10 +72,7 @@ public sealed class UserTextTests(Fixtures fixtures) {
         _ = await RhinoHost.RunAsync(store.Run(KeyValue.Set<int>("Doors", "West.Count", 17, DictionaryCodec.Info<int>())));
         Fin<bool> outcome = await RhinoHost.RunSafeAsync(store.Run(KeyValue.Remove("Doors.West", "Count")));
         Assert.Equal("17", file.Strings.GetValue(section, "Doors.West.Count"));
-        if (outcome.IsFail)
-            _ = Expect.FailedReason(outcome, RhinoReason.Unqualified);
-        else
-            Assert.False(outcome.ThrowIfFail());
+        outcome.Match(Succ: static removed => Assert.False(removed), Fail: _ => { Expect.FailedReason(outcome, RhinoReason.Unqualified); });
     }
 
     [Fact]

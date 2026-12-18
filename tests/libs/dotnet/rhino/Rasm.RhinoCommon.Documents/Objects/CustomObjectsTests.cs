@@ -39,13 +39,13 @@ public sealed class CustomObjectsTests {
             from first in definition.Add(doc, 17)
             from touched in definition.Add(doc, 23)
             let other = doc.Objects.AddPoint(Point3d.Origin)
-            let ordinary = doc.Objects.FindId(other).Geometry
+            let ordinary = Assert.IsType<PointObject>(doc.Objects.FindId(other)).Geometry
             let count = ordinary.UserData.Count
-            from selected in Calls.Accepted(() => doc.Objects.Select(new[] { first, other, touched }) == 3)
+            from selected in Calls.Accepted(() => doc.Objects.Select([first, other, touched]) is 3)
             from read in definition.Selected(doc, touched).Read
             select (read, count, ordinary.UserData.Count)));
 
-        Assert.Equal([23, 17], distances.ToArray());
+        Assert.Equal([23, 17], [.. distances]);
         Assert.Equal(before, after);
     }
 
@@ -54,10 +54,10 @@ public sealed class CustomObjectsTests {
         CustomObjectDefinition<int> definition = StationPoint.Definition;
         (Point3d moved, Point3d restored) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from id in definition.Add(doc, 17)
-            from edited in Commits.Commit(doc, nameof(StationPoint), definition.Edit(doc, doc.Objects.FindId(id), static value => value + 6), new Redraw.Silent())
-            let location = Assert.IsType<Point>(doc.Objects.FindId(id).Geometry).Location
+            from edited in Commits.Commit(doc, nameof(StationPoint), definition.Edit(doc, Assert.IsType<StationPoint>(doc.Objects.FindId(id)), static value => value + 6), new Redraw.Silent())
+            let location = Assert.IsType<Point>(Assert.IsType<StationPoint>(doc.Objects.FindId(id)).Geometry).Location
             from undone in Calls.Accepted(doc.Undo)
-            select (location, Assert.IsType<Point>(doc.Objects.FindId(id).Geometry).Location)));
+            select (location, Assert.IsType<Point>(Assert.IsType<StationPoint>(doc.Objects.FindId(id)).Geometry).Location)));
 
         Assert.Equal((new Point3d(23, 0, 0), new Point3d(17, 0, 0)), (moved, restored));
     }

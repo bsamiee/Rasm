@@ -7,7 +7,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Units;
 
-// --- [OPERATIONS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class UnitTextTests {
 
@@ -36,8 +36,7 @@ public sealed class UnitTextTests {
     // --- [ANGLES]
 
     [Fact]
-    public async Task AnAngleCannotDiscardTrailingText()
-        => await Expect.FailReasonAsync(UnitText.ParseAngle("90° extra"), RhinoReason.Unreadable);
+    public async Task AnAngleCannotDiscardTrailingText() => await Expect.FailReasonAsync(UnitText.ParseAngle("90° extra"), RhinoReason.Unreadable);
 
     // --- [SCALES]
 
@@ -60,6 +59,5 @@ public sealed class UnitTextTests {
     [InlineData("1:")]
     [InlineData(":1")]
     [InlineData("1")]
-    public async Task MalformedScaleTextFailsAsUnreadable(string text)
-        => await Expect.FailReasonAsync(UnitText.ParseScale(text, LengthUnit.Millimeters), RhinoReason.Unreadable);
+    public async Task MalformedScaleTextFailsAsUnreadable(string text) => await Expect.FailReasonAsync(UnitText.ParseScale(text, LengthUnit.Millimeters), RhinoReason.Unreadable);
 }

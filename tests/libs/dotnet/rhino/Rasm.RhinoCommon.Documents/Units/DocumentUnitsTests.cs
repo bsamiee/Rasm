@@ -3,13 +3,12 @@ using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rhino;
-using Rhino.DocObjects;
 using Rhino.UI;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Units;
 
-// --- [OPERATIONS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class DocumentUnitsTests {
 
@@ -20,14 +19,14 @@ public sealed class DocumentUnitsTests {
         Point3d location = new(2000d, 3000d, 5000d);
         DocumentUnits settings = DocumentUnits.Validated(LengthUnit.Meters, ModelGrid.Model, DistanceDisplayMode.Decimal, 3).ThrowIfFail();
         (Fin<Unit> refused, LengthUnit units, Point3d kept) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from setup in when(doc.ModelUnits != LengthUnit.Millimeters, Calls.Accepted(() => doc.AdjustLengthUnits(true, LengthUnit.Millimeters, scale: false))).As()
+            from setup in when(doc.ModelUnits != LengthUnit.Millimeters, Calls.Accepted(() => doc.AdjustLengthUnits(modelUnits: true, LengthUnit.Millimeters, scale: false))).As()
             let id = doc.Objects.AddPoint(location)
             from disabled in IO.lift(() => { doc.UndoRecordingEnabled = false; })
             from attempted in settings.Write(doc, scale: true).Try().Run().As()
-            select (attempted, doc.ModelUnits, Assert.IsType<Point>(doc.Objects.FindId(id).Geometry).Location)));
+            select (attempted, doc.ModelUnits, Assert.IsType<Rhino.DocObjects.PointObject>(doc.Objects.FindId(id)).PointGeometry.Location)));
 
         Fault<RhinoReason> fault = refused.RequireFailure().Single<Fault<RhinoReason>>();
-        Assert.True(fault.Reason.Exists(static reason => reason is RhinoReason.Declined or RhinoReason.Unavailable));
+        Assert.True(fault.Reason.Exists(static reason => reason == RhinoReason.Declined || reason == RhinoReason.Unavailable));
         Assert.Equal((LengthUnit.Millimeters, location), (units, kept));
     }
 
@@ -40,13 +39,13 @@ public sealed class DocumentUnitsTests {
                 LengthUnit end = target.Unit;
                 DocumentUnits settings = DocumentUnits.Validated(end, ModelGrid.Model, DistanceDisplayMode.Decimal, 3).ThrowIfFail();
                 (Point3d changed, LengthUnit system, Point3d restored, LengthUnit previous) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-                    from prepared in when(doc.ModelUnits != start, Calls.Accepted(() => doc.AdjustLengthUnits(true, start, scale: false))).As()
+                    from prepared in when(doc.ModelUnits != start, Calls.Accepted(() => doc.AdjustLengthUnits(modelUnits: true, start, scale: false))).As()
                     let id = doc.Objects.AddPoint(point)
                     from committed in Commits.Commit(doc, "Change model units", settings.Write(doc, scale: scale), new Redraw.Silent())
-                    let position = Assert.IsType<Point>(doc.Objects.FindId(id).Geometry).Location
+                    let position = Assert.IsType<Rhino.DocObjects.PointObject>(doc.Objects.FindId(id)).PointGeometry.Location
                     let units = doc.ModelUnits
                     from undone in Calls.Accepted(doc.Undo)
-                    select (position, units, Assert.IsType<Point>(doc.Objects.FindId(id).Geometry).Location, doc.ModelUnits)));
+                    select (position, units, Assert.IsType<Rhino.DocObjects.PointObject>(doc.Objects.FindId(id)).PointGeometry.Location, doc.ModelUnits)));
 
                 double factor = scale ? origin.Meters / target.Meters : 1d;
                 Assert.Equal((end, start), (system, previous));
@@ -55,25 +54,24 @@ public sealed class DocumentUnitsTests {
             });
 
     [Fact]
-    public async Task UndoingAPageEditRestoresPageTolerancesWithoutChangingModelPrecision() {
-        await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
-            from model in IO.lift(() => (doc.ModelUnits, doc.ModelAbsoluteTolerance, doc.ModelRelativeTolerance, doc.ModelAngleToleranceRadians, doc.ModelDistanceDisplayMode, doc.ModelDistanceDisplayPrecision))
-            let page = (doc.PageUnits, doc.PageAbsoluteTolerance, doc.PageRelativeTolerance, doc.PageAngleToleranceRadians, doc.PageDistanceDisplayMode, doc.PageDistanceDisplayPrecision)
-            let tolerances = Tolerances.Validated(0.125, 0.025, Math.PI / 90).ThrowIfFail()
-            let precision = page.PageDistanceDisplayPrecision == 5 ? 4 : 5
-            let settings = DocumentUnits.Validated(LengthUnit.Inches, tolerances, DistanceDisplayMode.Fractional, precision).ThrowIfFail()
-            from committed in Commits.Commit(doc, "Change paper units", settings.Write(doc, Space.Page), new Redraw.Silent())
-            from changed in IO.lift(() => {
-                Assert.Equal((LengthUnit.Inches, tolerances.Absolute, tolerances.Relative, tolerances.Angle, DistanceDisplayMode.Fractional, precision),
-                    (doc.PageUnits, doc.PageAbsoluteTolerance, doc.PageRelativeTolerance, doc.PageAngleToleranceRadians, doc.PageDistanceDisplayMode, doc.PageDistanceDisplayPrecision));
-                Assert.Equal(model,
-                    (doc.ModelUnits, doc.ModelAbsoluteTolerance, doc.ModelRelativeTolerance, doc.ModelAngleToleranceRadians, doc.ModelDistanceDisplayMode, doc.ModelDistanceDisplayPrecision));
-            })
-            from undone in Calls.Accepted(doc.Undo)
-            from restored in IO.lift(() => Assert.Equal(page,
-                (doc.PageUnits, doc.PageAbsoluteTolerance, doc.PageRelativeTolerance, doc.PageAngleToleranceRadians, doc.PageDistanceDisplayMode, doc.PageDistanceDisplayPrecision)))
-            select unit));
-    }
+    public async Task UndoingAPageEditRestoresPageTolerancesWithoutChangingModelPrecision()
+        => await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
+                from model in IO.lift(() => (doc.ModelUnits, doc.ModelAbsoluteTolerance, doc.ModelRelativeTolerance, doc.ModelAngleToleranceRadians, doc.ModelDistanceDisplayMode, doc.ModelDistanceDisplayPrecision))
+                let page = (doc.PageUnits, doc.PageAbsoluteTolerance, doc.PageRelativeTolerance, doc.PageAngleToleranceRadians, doc.PageDistanceDisplayMode, doc.PageDistanceDisplayPrecision)
+                let tolerances = Tolerances.Validated(0.125, 0.025, Math.PI / 90).ThrowIfFail()
+                let precision = page.PageDistanceDisplayPrecision is 5 ? 4 : 5
+                let settings = DocumentUnits.Validated(LengthUnit.Inches, tolerances, DistanceDisplayMode.Fractional, precision).ThrowIfFail()
+                from committed in Commits.Commit(doc, "Change paper units", settings.Write(doc, Space.Page), new Redraw.Silent())
+                from changed in IO.lift(() => {
+                    Assert.Equal((LengthUnit.Inches, tolerances.Absolute, tolerances.Relative, tolerances.Angle, DistanceDisplayMode.Fractional, precision),
+                        (doc.PageUnits, doc.PageAbsoluteTolerance, doc.PageRelativeTolerance, doc.PageAngleToleranceRadians, doc.PageDistanceDisplayMode, doc.PageDistanceDisplayPrecision));
+                    Assert.Equal(model,
+                        (doc.ModelUnits, doc.ModelAbsoluteTolerance, doc.ModelRelativeTolerance, doc.ModelAngleToleranceRadians, doc.ModelDistanceDisplayMode, doc.ModelDistanceDisplayPrecision));
+                })
+                from undone in Calls.Accepted(doc.Undo)
+                from restored in IO.lift(() => Assert.Equal(page,
+                    (doc.PageUnits, doc.PageAbsoluteTolerance, doc.PageRelativeTolerance, doc.PageAngleToleranceRadians, doc.PageDistanceDisplayMode, doc.PageDistanceDisplayPrecision)))
+                select unit));
 
     // --- [DISPLAY_PRECISION]
 
@@ -81,7 +79,7 @@ public sealed class DocumentUnitsTests {
     public void PrecisionChoosesTheCoarsestDisplayIncrementWithinTheRequestedResolution()
         => Gen.OneOf(DistanceDisplayMode.Fractional, DistanceDisplayMode.Decimal).Select(Gen.Int[1, 8], Gen.Int[0, 99])
             .Sample(static (display, digits, remainder) => {
-                decimal increment = display == DistanceDisplayMode.Fractional ? 25.4m / (1 << digits) : 1m / (decimal)Math.Pow(10, digits);
+                decimal increment = display is DistanceDisplayMode.Fractional ? 25.4m / (1 << digits) : 1m / (decimal)Math.Pow(10, digits);
                 UnitsNet.Length requested = UnitsNet.Length.FromMillimeters(increment * (1m + remainder / 100m));
                 Assert.Equal(digits, Resolution.Validated(requested).ThrowIfFail().Precision(display, LengthUnit.Millimeters));
             });

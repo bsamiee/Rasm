@@ -7,7 +7,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.States;
 
-// --- [OPERATIONS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class LayerStatesTests {
     [Fact]
@@ -21,7 +21,7 @@ public sealed class LayerStatesTests {
             let state = new LayerState(name) {
                 Edits = [(address, [
                     Step.Set<Layer, System.Drawing.Color>(static row => row.Color, static (row, value) => row.Color = value, System.Drawing.Color.Blue),
-                    Step.Set<Layer, bool>(static row => row.IsLocked, static (row, value) => row.IsLocked = value, true),
+                    Step.Set<Layer, bool>(static row => row.IsLocked, static (row, value) => row.IsLocked = value, value: true),
                 ])],
             }
             from saved in NamedStates.Apply(doc, [state])

@@ -89,7 +89,7 @@ public sealed class DocumentSourceTests(Fixtures fixtures) {
             (from ready in IO.lift(() => Assert.NotEmpty(opened.Views))
              from reused in new DocumentSource.Window(path).Use(static held => IO.pure(held.RuntimeSerialNumber))
              from refused in owner.Use(static _ => unitIO).Try().Run().As()
-             select (opened.RuntimeSerialNumber, reused, refused, opened.Objects.FindId(id).Id)).OnMainThread));
+             select (opened.RuntimeSerialNumber, reused, refused, Assert.IsType<Rhino.DocObjects.PointObject>(opened.Objects.FindId(id)).Id)).OnMainThread)).WaitAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(serial, reused);
         Expect.FailedReason(conflict, RhinoReason.Taken);
@@ -105,9 +105,9 @@ public sealed class DocumentSourceTests(Fixtures fixtures) {
         Assert.True(model.Write(path, new File3dmWriteOptions()));
         _ = await fixtures.TakeAsync(RhinoHost.Document);
         (uint? before, Fin<Unit> result, uint? after) = await RhinoHost.RunAsync((
-            from before in IO.lift(static () => RhinoDoc.ActiveDoc?.RuntimeSerialNumber)
+            from active in IO.lift(static () => RhinoDoc.ActiveDoc?.RuntimeSerialNumber)
             from attempt in new DocumentSource.Window(path) { Close = true }.Use(static _ => unitIO).Try().Run().As()
-            select (before, attempt, RhinoDoc.ActiveDoc?.RuntimeSerialNumber)).OnMainThread);
+            select (active, attempt, RhinoDoc.ActiveDoc?.RuntimeSerialNumber)).OnMainThread);
         Expect.FailedReason(result, RhinoReason.Unsupported);
         Assert.NotNull(before);
         Assert.Equal(before, after);

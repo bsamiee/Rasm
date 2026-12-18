@@ -24,7 +24,7 @@ public sealed class CommitsTests {
                 from ended in Calls.Accepted(() => doc.EndUndoRecord(begun))
                 let name = Assert.Single(doc.GetUndoRecords()).Description
                 let ids = new[] { first, middle.Value, last }
-                let present = ids.Select(id => doc.Objects.FindId(id).Id).ToArray()
+                let present = ids.Select(id => Assert.IsType<PointObject>(doc.Objects.FindId(id)).Id).ToArray()
                 from undone in Calls.Accepted(doc.Undo)
                 select (begun, middle.Record, name, open, present, ids.Where(id => doc.Objects.FindId(id) is not null).ToArray())));
 

@@ -36,8 +36,8 @@ public sealed class ArchivesTests(Fixtures fixtures) {
         FilePath first = FilePath.From(await fixtures.PathAsync("Sheet.bin")).ThrowIfFail();
         FilePath second = FilePath.From(await fixtures.PathAsync("sheet.bin")).ThrowIfFail();
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
-        await File.WriteAllBytesAsync(first, new byte[] { 1 }, TestContext.Current.CancellationToken);
-        await File.WriteAllBytesAsync(second, new byte[] { 2 }, TestContext.Current.CancellationToken);
+        await File.WriteAllBytesAsync(first, [1], TestContext.Current.CancellationToken);
+        await File.WriteAllBytesAsync(second, [2], TestContext.Current.CancellationToken);
         using File3dm model = new();
         Assert.True(model.EmbeddedFiles.Add(first));
         Assert.True(model.EmbeddedFiles.Add(second));

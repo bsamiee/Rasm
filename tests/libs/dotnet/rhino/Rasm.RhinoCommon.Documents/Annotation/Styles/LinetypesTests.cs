@@ -12,11 +12,12 @@ public sealed class LinetypesTests {
 
     // --- [CURRENT_PATTERN]
 
-    public static TheoryData<LinetypeRef, RhinoReason> RefusedPatterns => new() {
-        { new LinetypeRef.ByLayer(), RhinoReason.Declined },
-        { new LinetypeRef.ByParent(), RhinoReason.Declined },
-        { new LinetypeRef.Row(new ComponentRef<Linetype>.ByIndex(Linetype.Continuous.Index)), RhinoReason.Missing },
-    };
+    public static TheoryData<LinetypeRef, RhinoReason> RefusedPatterns
+        => new() {
+            { new LinetypeRef.ByLayer(), RhinoReason.Declined },
+            { new LinetypeRef.ByParent(), RhinoReason.Declined },
+            { new LinetypeRef.Row(new ComponentRef<Linetype>.ByIndex(Linetype.Continuous.Index)), RhinoReason.Missing },
+        };
 
     [Theory]
     [MemberData(nameof(RefusedPatterns), DisableDiscoveryEnumeration = true)]
@@ -39,16 +40,16 @@ public sealed class LinetypesTests {
 
     [Fact]
     public async Task RemovingATaperWaistKeepsBothEndpointWidths() {
-        const double start = 1d;
-        const double end = 0.25d;
+        const double Start = 1d;
+        const double End = 0.25d;
         Point2d[] points = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
             from pattern in use(static () => new Linetype { Name = "Tapered boundary" })
             from segments in Calls.Accepted(() => pattern.SetSegments([5d, -2d]))
-            from tapered in IO.lift(() => pattern.SetTaper(start, new Point2d(0.5d, 0.75d), end))
+            from tapered in IO.lift(() => pattern.SetTaper(Start, new Point2d(0.5d, 0.75d), End))
             let index = doc.Linetypes.Add(pattern)
-            from changed in Linetypes.Table.Put(doc, new ComponentRef<Linetype>.ByIndex(index), [Linetypes.SetTaper(start, None, end)])
-            select doc.Linetypes.FindIndex(index).GetTaperPoints()));
+            from changed in Linetypes.Table.Put(doc, new ComponentRef<Linetype>.ByIndex(index), [Linetypes.SetTaper(Start, None, End)])
+            select Assert.IsType<Linetype>(doc.Linetypes.FindIndex(index)).GetTaperPoints()));
 
-        Assert.Equal([new Point2d(0d, start), new Point2d(1d, end)], points);
+        Assert.Equal([new Point2d(0d, Start), new Point2d(1d, End)], points);
     }
 }

@@ -20,7 +20,7 @@ public sealed class HistoriesTests {
 
     [Fact]
     public async Task AnInvalidSecondHistoryResultReleasesBothPairsBeforeRecordingOrPlacingTheFirst() {
-        var (outcome, remaining, released) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+        (Fin<Seq<Guid>>? outcome, Guid[]? remaining, bool released) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from first in use(static () => new Point(Point3d.Origin))
             from second in use(static () => new LineCurve(Point3d.Origin, Point3d.Origin))
             from attributes in use(static () => new ObjectAttributes())
@@ -28,7 +28,7 @@ public sealed class HistoriesTests {
             from result in definition.Run(doc, new Construction(), 7).Try().Run().As()
             select (result, doc.Objects.GetObjectList(ObjectType.AnyObject).Select(static obj => obj.Id).ToArray(), first.Disposed && second.Disposed && attributes.Disposed)));
 
-        var failure = Expect.FailedReason(outcome, RhinoReason.Invalid);
+        Fault<RhinoReason> failure = Expect.FailedReason(outcome, RhinoReason.Invalid);
         Assert.Equal(Some(1), failure.Index);
         Assert.Equal(ObjectType.Curve, failure.Subject);
         Assert.Empty(remaining);
@@ -40,13 +40,14 @@ public sealed class HistoriesTests {
 
         protected override Result RunCommand(RhinoDoc doc, RunMode mode) => throw new InvalidOperationException();
     }
+
     // --- [REPLAY]
 
     [Fact]
     public async Task AnInnerFailureCannotResumeHistoryBeforeTheOuterPauseEnds() {
         Error failure = Error.New(nameof(AnInnerFailureCannotResumeHistoryBeforeTheOuterPauseEnds));
         (Fin<Unit> result, bool resumed) = await RhinoHost.RunAsync((
-            from initial in Scopes.Changed(static () => HistorySettings.UpdateEnabled, static value => HistorySettings.UpdateEnabled = value, true)
+            from initial in Scopes.Changed(static () => HistorySettings.UpdateEnabled, static value => HistorySettings.UpdateEnabled = value, value: true)
             from paused in Histories.PauseReplay(
                 from inner in Histories.PauseReplay(IO.fail<Unit>(failure)).Try().Run().As()
                 from stillPaused in IO.lift(static () => Assert.False(HistorySettings.UpdateEnabled))
@@ -69,13 +70,13 @@ public sealed class BrokenHistoryTests(Fixtures fixtures) {
             from cleared in Histories.Broken(reset: true)
             from line in use(static () => new LineCurve(Point3d.Origin, new Point3d(4, 0, 0)))
             from curve in IO.lift(() => doc.Objects.AddCurve(line))
-            from deselected in IO.lift(() => doc.Objects.UnselectAll())
+            from deselected in IO.lift(doc.Objects.UnselectAll)
             from selected in Calls.Accepted(() => doc.Objects.Select(curve))
-            from recording in Scopes.Changed(static () => HistorySettings.RecordNextCommand, static next => HistorySettings.RecordNextCommand = next, true)
+            from recording in Scopes.Changed(static () => HistorySettings.RecordNextCommand, static next => HistorySettings.RecordNextCommand = next, value: true)
             let next = RhinoObject.NextRuntimeSerialNumber
             from extruded in Calls.Script(doc, "_-ExtrudeCrv 5")
             let child = Assert.Single(doc.Objects.AllObjectsSince(next - 1), static row => row.HasHistoryRecord())
-            from moved in Calls.Accepted(() => doc.Objects.Transform(child.Id, Transform.Translation(0, 0, 1), true) != Guid.Empty)
+            from moved in Calls.Accepted(() => doc.Objects.Transform(child.Id, Transform.Translation(0, 0, 1), deleteOriginal: true) != Guid.Empty)
             from kept in Histories.Broken()
             from taken in Histories.Broken(reset: true)
             from drag in Histories.ReportBroken(doc, drag: true)

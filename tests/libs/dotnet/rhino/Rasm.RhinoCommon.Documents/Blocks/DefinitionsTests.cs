@@ -23,7 +23,7 @@ public sealed class DefinitionsTests {
                 let one = doc.Objects.AddInstanceObject(index, first)
                 let two = doc.Objects.AddInstanceObject(index, second)
                 from moved in Definitions.Move(doc, definition, insertion, keep)
-                let rebased = Assert.IsType<Point>(Assert.Single(doc.InstanceDefinitions.FindId(definition).GetObjects()).Geometry).Location
+                let rebased = Assert.IsType<Point>(Assert.Single(Assert.IsType<InstanceDefinition>(doc.InstanceDefinitions.FindId(definition)).GetObjects()).Geometry).Location
                 select (rebased, Assert.IsType<InstanceObject>(doc.Objects.FindId(one)).InstanceXform * rebased,
                     Assert.IsType<InstanceObject>(doc.Objects.FindId(two)).InstanceXform * rebased)));
 

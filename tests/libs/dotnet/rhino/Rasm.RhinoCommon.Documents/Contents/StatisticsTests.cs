@@ -21,7 +21,7 @@ public sealed class StatisticsTests {
                 let index = doc.Layers.Add(leaf)
                 from obsolete in use(() => new ObjectAttributes { LayerIndex = index })
                 let removed = doc.Objects.AddPoint(Point3d.Origin, obsolete)
-                from deleted in Calls.Accepted(() => doc.Objects.Delete(removed, true))
+                from deleted in Calls.Accepted(() => doc.Objects.Delete(removed, quiet: true))
                 from added in toSeq(modes).Map((mode, at) => (Mode: mode, At: at)).MapM(row =>
                     from attributes in use(() => new ObjectAttributes { LayerIndex = index, Mode = row.Mode })
                     select doc.Objects.AddPoint(new Point3d(row.At + 1, 0, 0), attributes))

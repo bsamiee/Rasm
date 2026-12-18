@@ -31,13 +31,13 @@ public sealed class PlansTests {
                 let rows = doc.InstanceDefinitions.Where(static row => !row.IsDeleted).OrderBy(static row => row.Index).ToArray()
                 select (rows.Select(static row => row.Name).ToArray(),
                     rows.SelectMany(row => row.GetObjects().Select(static member => member.Geometry).OfType<InstanceReferenceGeometry>()
-                        .Select(child => (row.Name, doc.InstanceDefinitions.FindId(child.ParentIdefId).Name))).ToArray())));
+                        .Select(child => (row.Name, Assert.IsType<InstanceDefinition>(doc.InstanceDefinitions.FindId(child.ParentIdefId)).Name))).ToArray())));
 
             Assert.Equal(names.Order(StringComparer.Ordinal), installed.Order(StringComparer.Ordinal));
             Assert.All(names.Index(), row => Assert.Equal(
                 names.Take(row.Index).Where((_, index) => nesting.Edges[row.Index, index]).Order(StringComparer.Ordinal),
-                links.Where(link => link.Parent == row.Item).Select(static link => link.Child).Order(StringComparer.Ordinal)));
-            Assert.All(links, link => Assert.True(Array.IndexOf(installed, link.Child) < Array.IndexOf(installed, link.Parent)));
+                links.Where(link => string.Equals(link.Parent, row.Item, StringComparison.Ordinal)).Select(static link => link.Child).Order(StringComparer.Ordinal)));
+            Assert.All(links, link => Assert.True(System.Array.IndexOf(installed, link.Child) < System.Array.IndexOf(installed, link.Parent)));
         });
 
     [Fact]

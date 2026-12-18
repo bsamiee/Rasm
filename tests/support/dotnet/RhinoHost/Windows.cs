@@ -2,7 +2,6 @@ using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
 using System.Windows.Interop;
 using System.Windows.Threading;
-using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.Runtime.InProcess;
 using RhinoInside;
@@ -64,7 +63,7 @@ internal static partial class RhinoPlatform {
 
     internal static partial void Close(RhinoDoc doc, string hostKind) {
         uint serial = doc.RuntimeSerialNumber;
-        using RhinoDoc replacement = Conversions.Required(RhinoDoc.Create(modelTemplateFileName: null)).ThrowIfFail();
+        using RhinoDoc replacement = Untitled() ?? throw new InvalidOperationException($"Rhino could not create the replacement {hostKind} document.");
         _ = RhinoDoc.OpenDocuments().Any(open => open.RuntimeSerialNumber == serial)
             ? throw new InvalidOperationException($"Rhino did not close the replaced viewed {hostKind} document.")
             : unit;

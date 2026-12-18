@@ -14,6 +14,7 @@ public sealed class ComponentIndicesTests {
     public void MixedComponentRequestsReportEveryBadPositionAgainstItsOwnTable()
         => Gen.Int[1, 5].Select(Gen.Int[1, 5], Gen.Int[1, 5]).Sample(static (x, y, z) => {
             using Mesh mesh = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 1, 1, 1), x, y, z);
+            Assert.NotNull(mesh);
             int faces = 2 * (x * y + x * z + y * z);
             Seq<ComponentIndex> requested = [
                 new(ComponentIndexType.MeshFace, faces - 1),
@@ -53,6 +54,7 @@ public sealed class ComponentIndicesTests {
     [InlineData(ComponentIndexType.SubdFace)]
     public void SubdivisionComponentIdsAreValidatedAgainstTopology(ComponentIndexType kind) {
         using Mesh mesh = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 1, 1, 1), 2, 1, 1);
+        Assert.NotNull(mesh);
         using SubD? created = SubD.CreateFromMesh(mesh);
         SubD subd = Assert.IsType<SubD>(created);
         Seq<int> ids = kind switch {

@@ -7,7 +7,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Units;
 
-// --- [OPERATIONS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class GeoreferenceTests {
     [Theory]
@@ -16,7 +16,7 @@ public sealed class GeoreferenceTests {
     [InlineData(double.NaN)]
     public async Task AnUnrepresentableElevationIsInvalidEvenAtTheAnchorLatitudeAndLongitude(double height) {
         Georeference projection = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
-            from units in Calls.Accepted(() => doc.AdjustLengthUnits(true, LengthUnit.Kilometers, scale: false))
+            from units in Calls.Accepted(() => doc.AdjustLengthUnits(modelUnits: true, LengthUnit.Kilometers, scale: false))
             from anchor in use(() => doc.EarthAnchorPoint)
             from placed in IO.lift(() => {
                 anchor.EarthBasepointLatitude = 30d;
@@ -41,7 +41,7 @@ public sealed class GeoreferenceTests {
         EarthLocation location = new(GeoCoordinate.From(30d, -97d).ThrowIfFail(), UnitsNet.Length.FromMeters(150));
         EarthAnchor anchor = new(location, EarthCoordinateSystem.MeanSeaLevel, new Plane(origin, Vector3d.YAxis, -Vector3d.XAxis));
         Georeference projection = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from units in when(doc.ModelUnits != LengthUnit.Millimeters, Calls.Accepted(() => doc.AdjustLengthUnits(true, LengthUnit.Millimeters, scale: false))).As()
+            from units in when(doc.ModelUnits != LengthUnit.Millimeters, Calls.Accepted(() => doc.AdjustLengthUnits(modelUnits: true, LengthUnit.Millimeters, scale: false))).As()
             from placed in Commits.Commit(doc, nameof(EarthAnchor), anchor.Write(doc), new Redraw.Silent())
             from read in Georeference.Read(doc)
             select Assert.Single(read.ToSeq())));
