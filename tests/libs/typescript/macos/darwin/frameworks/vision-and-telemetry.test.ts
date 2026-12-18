@@ -132,9 +132,11 @@ it.effect(
             },
             { languages: ['en-US'], words: ['Cell'] },
         );
-        const recognition = yield* recognizer.recognize(IMAGE, { languages: [new Intl.Locale('en-US-u-nu-latn')] });
-        const encoded = yield* Schema.encodeEffect(Recognition)(recognition);
+        const recognized = yield* recognizer.recognize(IMAGE, { languages: [new Intl.Locale('en-US-u-nu-latn')] });
+        const encoded = yield* Schema.encodeEffect(Recognition)(recognized);
+
         expect(imaged.mock.calls.map((args) => args.slice(0, 5))).toStrictEqual([[20, 10, 8, 32, 80]]);
+
         const expectedLine = { confidence: 0.72, words: [{ text: 'Cell', confidence: 0.72, quad: { upperLeft: { x: 2, y: 3 }, upperRight: { x: 15, y: 3 }, lowerLeft: { x: 2, y: 7 }, lowerRight: { x: 15, y: 7 } } }] } as const;
         assert.deepStrictEqual(encoded, {
             width: 20,
@@ -161,13 +163,13 @@ it.effect(
             ],
             { languages: ['en-US'], words: ['Cell'], level: 'Fast' },
         );
-        const recognition = yield* recognizer.recognize(IMAGE, { languages: [ENGLISH] });
+        const recognized = yield* recognizer.recognize(IMAGE, { languages: [ENGLISH] });
         assert.deepStrictEqual(
-            recognition.blocks.map(({ _tag }) => _tag),
+            recognized.blocks.map(({ _tag }) => _tag),
             ['Paragraph', 'Paragraph'],
         );
         assert.deepStrictEqual(
-            recognition.words().map(({ text, confidence }) => ({ text, confidence })),
+            recognized.words().map(({ text, confidence }) => ({ text, confidence })),
             [
                 { text: 'Cell', confidence: 0.72 },
                 { text: 'noise', confidence: 0.2 },
@@ -236,6 +238,7 @@ it.effect(
             }),
         );
         assert.deepStrictEqual(memory, { used: ByteSize.bytes(151_552n), paging: { faults: 101, pageins: 23, pageouts: 37, swapins: 17, swapouts: 41 } });
+
         expect(released).toHaveBeenCalledExactlyOnceWith(PORTS.task, PORTS.host);
     }),
 );
@@ -263,8 +266,8 @@ it.effect(
                     }),
                 );
                 const log = Context.get(context, SystemLog);
-                const refused = yield* Effect.flip(log.open('synthetic\0subsystem'));
-                assert.strictEqual(refused.reason._tag, 'BadArgument');
+                const rejected = yield* Effect.flip(log.open('synthetic\0subsystem'));
+                assert.strictEqual(rejected.reason._tag, 'BadArgument');
                 const put = yield* log.open('synthetic-subsystem');
                 put('topic\0name', 'Error', message);
                 put('topic', 'Info', message);
