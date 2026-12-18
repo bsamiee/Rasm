@@ -149,13 +149,14 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
             ? IO.fail<TResult>(Fault.Of(DataReason.Invalid, (Engine: typeof(ValkeyInterpreter), Scope: scope)))
             : scope switch {
                 Scope.Batch => connection.RunBatch(batch => plan(new ValkeyInterpreter(Now, connection, pageSize, batch))),
-                Scope.WriteTransaction => Transacted(open => plan(new ValkeyInterpreter(Now, connection, pageSize, open))),
-                Scope.ReadTransaction => IO.fail<TResult>(Fault.Of(DataReason.Unsupported, (Scope: scope, Capabilities))),
+                Scope.WriteTransaction { Isolation: IsolationLevel.ReadCommitted } => Transacted(open => plan(new ValkeyInterpreter(Now, connection, pageSize, open))),
+                Scope.WriteTransaction or Scope.ReadTransaction => IO.fail<TResult>(Fault.Of(DataReason.Unsupported, (Scope: scope, Capabilities))),
             };
 
     protected override Fin<IO<IO<TResult>>> RunInteractiveTransaction<TResult>(IsolationLevel isolation, Func<StoreInterpreter, IO<TResult>> work)
         => Fault
             .Unless(commands is CommandScope.Direct, DataReason.Invalid, (Engine: typeof(ValkeyInterpreter), Isolation: isolation))
+            .Bind(_ => Fault.Unless(isolation is IsolationLevel.ReadCommitted, DataReason.Unsupported, (Engine: typeof(ValkeyInterpreter), Isolation: isolation)))
             .Map(_ => Transacted<TResult>(open => work(new ValkeyInterpreter(Now, connection, pageSize, open)).Map(IO.pure))
                 .Map(IO.pure));
 
@@ -349,16 +350,21 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
         return Paged(
                 space,
                 page,
-                candidates => use(IO.liftVAsync(env => connection.Database.Strings.GetAsync(
-                        [.. candidates.Map(key => (RedisKey)space.Stored(key))],
-                        cancellationToken: env.Token)))
-                    .Map(values => Enumerable.Range(0, candidates.Count)
-                        .Aggregate(
-                            (Live: Seq<string>(), Ghosts: Seq<RedisValue>()),
-                            (held, i) => values.Span[i].AsRedisValue().IsNull
-                                ? (held.Live, held.Ghosts.Add(candidates[i]))
-                                : (held.Live.Add(candidates[i]), held.Ghosts)))
-                    .Bracket(),
+                candidates => commands is CommandScope.Transaction open
+                    ? candidates.MapM(key => Held(open, space, key, DataReason.Contended).Map(fields => (Key: key, Found: !fields[0].IsNull)))
+                        .Map(static found => (
+                            Live: found.Filter(static row => row.Found).Map(static row => row.Key),
+                            Ghosts: found.Filter(static row => !row.Found).Map(static row => (RedisValue)row.Key)))
+                    : use(IO.liftVAsync(env => connection.Database.Strings.GetAsync(
+                            [.. candidates.Map(key => (RedisKey)space.Stored(key))],
+                            cancellationToken: env.Token)))
+                        .Map(values => Enumerable.Range(0, candidates.Count)
+                            .Aggregate(
+                                (Live: Seq<string>(), Ghosts: Seq<RedisValue>()),
+                                (held, i) => values.Span[i].AsRedisValue().IsNull
+                                    ? (held.Live, held.Ghosts.Add(candidates[i]))
+                                    : (held.Live.Add(candidates[i]), held.Ghosts)))
+                        .Bracket(),
                 static (key, _) => Some(key),
                 identity);
     }
