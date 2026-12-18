@@ -11,75 +11,54 @@ using RhinoInside;
 namespace Rasm.RhinoCommon.Host;
 
 internal sealed partial class ScratchProfile : IDisposable {
-    private readonly FileStream _owner;
+    private readonly RhinoLease _lease;
     private readonly TemporaryFolder _home;
 
-    internal ScratchProfile(int major, string hostKind) {
-        string home = Path.Combine(Path.GetTempPath(), $"{AppDomain.CurrentDomain.FriendlyName}.rhino");
+    internal ScratchProfile(string hostKind) {
+        _lease = new(RhinoPlatform.Option("RhinoApplication"), hostKind);
         try {
-            _owner = new(home + ".lock",
-                new FileStreamOptions { Mode = FileMode.OpenOrCreate, Access = FileAccess.ReadWrite, Share = FileShare.None, Options = FileOptions.DeleteOnClose });
-        } catch (IOException error) {
-            throw new IOException($"Another {hostKind} run of {AppDomain.CurrentDomain.FriendlyName} holds its Rhino profile at '{home}'.", error);
-        }
-
-        _home = TemporaryFolder.Replacing(home);
-        try {
-            RhinoLease.SeedProfile(_home.Root.CreateSubdirectory(Path.Combine("Library", "Application Support")), major);
-            Preferences = Path.Combine(_home.Root.CreateSubdirectory(Path.Combine("Library", "Preferences")).FullName, AppDomain.CurrentDomain.FriendlyName);
+            _home = TemporaryFolder.Replacing(Path.Combine(Path.GetTempPath(), $"{AppDomain.CurrentDomain.FriendlyName}.rhino"));
+            RhinoLease.SeedProfile(_home.Root.CreateSubdirectory(Path.Combine("Library", "Application Support")), RhinoPlatform.SdkBuild.Major);
+            string preferences = Path.Combine(_home.Root.CreateSubdirectory(Path.Combine("Library", "Preferences")).FullName, AppDomain.CurrentDomain.FriendlyName);
             Seq("HOME", "CFFIXED_USER_HOME").Iter(variable => {
                 _ = Set(variable, Home, overwrite: 1) < 0
                     ? throw new Win32Exception(Marshal.GetLastPInvokeError(), $"Could not set {variable} for the Rhino {hostKind} profile.")
                     : unit;
                 Environment.SetEnvironmentVariable(variable, Home);
             });
+            Environment.CurrentDirectory = Home;
+            _ = Install(preferences, Alerts(Home)) ? unit : throw new InvalidOperationException($"Could not install the Rhino {hostKind} host hooks.");
         } catch {
-            Dispose();
+            _lease.Dispose();
             throw;
         }
     }
 
-    internal string Home => _home.Root.FullName;
+    private string Home => _home.Root.FullName;
 
-    internal string Preferences { get; }
+    internal static string Alerts(string home) => Path.Combine(home, "alerts.log");
 
     public void Dispose() {
         _home.Dispose();
-        _owner.Dispose();
+        _lease.Dispose();
     }
 
     [LibraryImport("libc", EntryPoint = "setenv", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
     private static partial int Set(string name, string value, int overwrite);
-}
-
-internal static partial class RhinoPlatform {
-    private static string Alerts(string home) => Path.Combine(home, "alerts.log");
-
-    internal static partial string? AlertLog => Environment.GetEnvironmentVariable("CFFIXED_USER_HOME") is { } home ? Alerts(home) : null;
-
-    internal static partial IDisposable? Prepare(string application, string hostKind) {
-        string directory = Environment.CurrentDirectory;
-        ScratchProfile profile = Directory.Exists(application)
-            ? new(SdkBuild.Major, hostKind)
-            : throw new DirectoryNotFoundException($"Rhino application bundle '{application}' is missing.");
-        try {
-            Environment.CurrentDirectory = profile.Home;
-            _ = Install(profile.Preferences, Alerts(profile.Home)) ? unit : throw new InvalidOperationException("Could not install the Rhino background host hooks.");
-            Resolver.Initialize(application);
-            return profile;
-        } catch {
-            Environment.CurrentDirectory = directory;
-            profile.Dispose();
-            throw;
-        }
-    }
-
-    internal static partial IDisposable? Reserve(string hostKind) => new RhinoLease(Option("RhinoApplication"), hostKind);
 
     [LibraryImport("librasm-background.dylib", EntryPoint = "background_install", StringMarshalling = StringMarshalling.Utf8)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     [return: MarshalAs(UnmanagedType.U1)]
     private static partial bool Install(string preferences, string alerts);
+}
+
+internal static partial class RhinoPlatform {
+    internal static partial string? AlertLog => Environment.GetEnvironmentVariable("CFFIXED_USER_HOME") is { } home ? ScratchProfile.Alerts(home) : null;
+
+    internal static partial void Prepare(string application)
+        => Resolver.Initialize(Directory.Exists(application) ? application : throw new DirectoryNotFoundException($"Rhino application bundle '{application}' is missing."));
+
+    internal static partial IDisposable? Reserve(string hostKind) => new ScratchProfile(hostKind);
 
     [LibraryImport("librasm-background.dylib", EntryPoint = "background_license_progress_set")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]

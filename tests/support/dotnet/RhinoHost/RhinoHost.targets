@@ -11,6 +11,7 @@
         <EnableUnsafeBinaryFormatterSerialization>true</EnableUnsafeBinaryFormatterSerialization>
         <_RhinoHostHash>$([MSBuild]::StableStringHash('$(AssemblyName)', 'Sha256'))</_RhinoHostHash>
         <RhinoHostId>$(_RhinoHostHash.Substring(0, 8))-$(_RhinoHostHash.Substring(8, 4))-$(_RhinoHostHash.Substring(12, 4))-$(_RhinoHostHash.Substring(16, 4))-$(_RhinoHostHash.Substring(20, 12))</RhinoHostId>
+        <_RhinoArchitecture>$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant())</_RhinoArchitecture>
     </PropertyGroup>
 
     <PropertyGroup Label="Rhino Test Host" Condition="'$(RhinoInProcess)' == 'true' and '$(IsTestApplication)' == 'true'">
@@ -143,6 +144,21 @@
         </PropertyGroup>
     </Target>
 
+    <Target Name="CarryAbsentRhinoFrameworks" BeforeTargets="ProcessFrameworkReferences"
+            Condition="'$(RhinoInProcess)' == 'true' and '$(_IsHostTargetFramework)' == 'true' and '$(TargetPlatformIdentifier)' == '' and Exists('$(_RhinoResources)')">
+        <ItemGroup>
+            <_RhinoAbsentFramework Include="@(FrameworkReference)" Condition="!Exists('$(_RhinoResources)dotnet/$(_RhinoArchitecture)/shared/%(Identity)')" />
+            <KnownFrameworkReference RuntimePackAlwaysCopyLocal="true" Condition="'%(Identity)' != '' and '@(_RhinoAbsentFramework)' != ''" />
+        </ItemGroup>
+    </Target>
+
+    <Target Name="ReleaseCarriedRhinoFrameworks" AfterTargets="ResolveTargetingPackAssets" Condition="'@(_RhinoAbsentFramework)' != ''">
+        <ItemGroup>
+            <_RhinoCarriedPack Include="@(ResolvedTargetingPack)" Condition="'%(Identity)' != '' and '@(_RhinoAbsentFramework)' != ''" />
+            <PackageConflictPlatformManifests Remove="@(_RhinoCarriedPack->'%(PackageDirectory)/data/PlatformManifest.txt')" /> <!-- Rhino's runtime does not supply a carried framework, so its files never lose to the framework's platform manifest -->
+        </ItemGroup>
+    </Target>
+
     <Target Name="ResolveRhinoSuppliedFiles" BeforeTargets="ResolveLockFileCopyLocalFiles" DependsOnTargets="ResolveTargetingPackAssets"
             Condition="'$(RhinoInProcess)' == 'true' and '$(_IsHostTargetFramework)' == 'true' and '$(_RhinoResources)' != '' and Exists('$(_RhinoResources)')">
         <ItemGroup>
@@ -195,9 +211,6 @@
     </Target>
 
     <Target Name="ResolveRhinoApplication" BeforeTargets="ComputeRunArguments" DependsOnTargets="ResolveRhinoSuppliedFiles" Condition="'$(_IsHostTargetFramework)' == 'true'">
-        <PropertyGroup Condition="'$(RhinoInProcess)' == 'true'">
-            <_RhinoArchitecture>$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant())</_RhinoArchitecture>
-        </PropertyGroup>
         <ItemGroup Condition="'$(RhinoInProcess)' == 'true' and '$(TargetPlatformIdentifier)' == 'windows' and Exists('$(_RhinoResources)../runtimes')">
             <_RhinoRuntime Include="$([System.IO.Directory]::GetDirectories('$(_RhinoResources)../runtimes', 'win-*'))" /> <!-- Rhino for Windows names the one runtime it runs on, x64 on Arm64 Windows too, and its host process takes that architecture -->
         </ItemGroup>

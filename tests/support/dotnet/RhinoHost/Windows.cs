@@ -11,7 +11,7 @@ namespace Rasm.RhinoCommon.Host;
 internal static partial class RhinoPlatform {
     internal static partial string? AlertLog => null;
 
-    internal static partial IDisposable? Prepare(string application, string hostKind) {
+    internal static partial void Prepare(string application) {
         Resolver.Initialize(new FileInfo(application) switch {
             { Exists: false } => throw new FileNotFoundException("Rhino core DLL is missing.", application),
             { DirectoryName: { } parent } => parent,
@@ -26,7 +26,6 @@ internal static partial class RhinoPlatform {
                 .Where(File.Exists)
                 .Select(context.LoadFromAssemblyPath)
                 .FirstOrDefault();
-        return null;
     }
 
     internal static partial IDisposable? Reserve(string hostKind) => null;

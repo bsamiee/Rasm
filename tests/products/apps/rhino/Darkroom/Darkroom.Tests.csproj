@@ -7,6 +7,7 @@
 
     <PropertyGroup Label="Target Framework">
         <TargetFrameworks>$(RepoTargetFramework)</TargetFrameworks> <!-- Darkroom loads into Rhino for Mac alone -->
+        <RuntimeIdentifier>$(NETCoreSdkRuntimeIdentifier)</RuntimeIdentifier> <!-- Rhino's runtime lacks ASP.NET Core, so its runtime pack travels with the suite -->
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

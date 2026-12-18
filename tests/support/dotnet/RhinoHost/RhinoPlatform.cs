@@ -108,7 +108,7 @@ internal static partial class RhinoPlatform {
 
     internal static partial string? AlertLog { get; }
 
-    internal static partial IDisposable? Prepare(string application, string hostKind);
+    internal static partial void Prepare(string application);
 
     internal static partial IDisposable? Reserve(string hostKind);
 
@@ -199,16 +199,15 @@ internal static partial class RhinoProcess {
         string launchDirectory = Environment.CurrentDirectory;
         Func<int, int> ended;
         int status;
-        using (RhinoPlatform.Prepare(RhinoPlatform.Option("RhinoApplication"), HostKind)) {
-            try {
-                using JoinableTaskContext mainThread = new();
-                JoinableTask<int> run = mainThread.Factory.RunAsync(() => Task.Run(() => RunAsync(args, launchDirectory), CancellationToken.None));
-                using WaitHandle completed = ((IAsyncResult)run.Task).AsyncWaitHandle;
-                ended = WaitHandle.WaitAny([s_requested.WaitHandle, completed]) is 0 && !run.Task.IsCompleted ? Started(run.Task) : static code => code;
-                status = run.Join(CancellationToken.None);
-            } finally {
-                Environment.CurrentDirectory = launchDirectory;
-            }
+        RhinoPlatform.Prepare(RhinoPlatform.Option("RhinoApplication"));
+        try {
+            using JoinableTaskContext mainThread = new();
+            JoinableTask<int> run = mainThread.Factory.RunAsync(() => Task.Run(() => RunAsync(args, launchDirectory), CancellationToken.None));
+            using WaitHandle completed = ((IAsyncResult)run.Task).AsyncWaitHandle;
+            ended = WaitHandle.WaitAny([s_requested.WaitHandle, completed]) is 0 && !run.Task.IsCompleted ? Started(run.Task) : static code => code;
+            status = run.Join(CancellationToken.None);
+        } finally {
+            Environment.CurrentDirectory = launchDirectory;
         }
 
         return ended(status);
@@ -236,8 +235,8 @@ internal static partial class RhinoProcess {
         return status => {
             Console.Out.Flush();
             Console.Error.Flush();
-            RhinoPlatform.EndHostedProcess(status);
             _ = lease.Iter(static held => held.Dispose());
+            RhinoPlatform.EndHostedProcess(status);
             return status;
         };
     }
