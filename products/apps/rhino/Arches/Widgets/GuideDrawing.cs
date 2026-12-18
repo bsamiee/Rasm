@@ -217,14 +217,22 @@ internal static class GuideDrawing {
 
     public static (double Most, ColorBinding.Set Paint, double Fill) Strained(double strain) => s_strains.Find(row => strain <= row.Most).IfNone(s_strains[^1]);
 
+    public static Widget UnavailableThrust(Arch arch, Error error)
+        => arch.Section.Map(section =>
+            Label(Standing.Unavailable(arch, error), arch.Top, LabelPlace.Beside)
+            + new Widget(Seq(section.Sections[0], section.Sections[^1]).Map(bed =>
+                Trace(new Primitive.Path(arch.At(bed.Middle)), s_ink with {
+                    Point = PointStyle.Diamond, Width = Some<Scalar>(1.2d), Extent = Some<Scalar>(6d),
+                })).Strict())).IfNone(Widget.Empty);
+
     public static Widget ThrustOf(Standing standing, Arch arch) {
         Widget line = new(TracedThrust(standing, arch).Map(static segment => new WidgetPart(new Primitive.Geometry(segment.Line)) {
             Role = WidgetRole.Line, Style = s_thrust with { Stroke = Some<WidgetPaint>(segment.Paint) },
         }).Strict());
         return new WidgetPart(new Primitive.Path(standing.Band.Map(at => (ScalarPoint)arch.At(at)).Strict()) { Closed = true }) { Role = WidgetRole.Sweep, Style = s_band }
             + line
-            + new Widget(standing.Line.Joints.Filter(static joint => joint.Normal <= 0d || double.Abs(joint.Eccentricity) > Edged).Map(joint => {
-                (_, ColorBinding.Set paint, double fill) = Strained(joint.Normal <= 0d ? double.PositiveInfinity : double.Abs(joint.Eccentricity));
+            + new Widget(standing.Line.Joints.Filter(static joint => double.Abs(joint.Eccentricity) > Edged).Map(joint => {
+                (_, ColorBinding.Set paint, double fill) = Strained(double.Abs(joint.Eccentricity));
                 return new WidgetPart(new Primitive.Path(arch.At(joint.At))) {
                     Role = WidgetRole.Modified,
                     Style = new WidgetStyle {
@@ -241,8 +249,7 @@ internal static class GuideDrawing {
         Seq<(JointThrust Joint, double Station)> stations = standing.Line.Joints.Choose(joint =>
             line.ClosestPoint(arch.At(joint.At), out double station) ? Some((joint, station)) : None).Strict();
         return toSeq(stations.Zip(stations.Tail, static (near, far) => (
-                Strained(double.Min(near.Joint.Normal, far.Joint.Normal) <= 0d ? double.PositiveInfinity
-                    : (double.Abs(near.Joint.Eccentricity) + double.Abs(far.Joint.Eccentricity)) / 2d).Paint,
+                Strained((double.Abs(near.Joint.Eccentricity) + double.Abs(far.Joint.Eccentricity)) / 2d).Paint,
                 Start: near.Station, End: far.Station))
             .GroupAdjacent(static span => span.Paint))
             .Choose(run => Optional(line.Trim(run.First().Start, run.Last().End)).Map(piece => (run.Key, piece))).Strict();
@@ -281,7 +288,7 @@ internal static class GuideDrawing {
     }
 
     private static ColorBinding ForcePaint(JointThrust joint)
-        => Strained(joint.Normal <= 0d ? double.PositiveInfinity : double.Abs(joint.Eccentricity)).Paint.With(new ColorModifier.Legible(new ThemeKey.Ground(), 3d));
+        => Strained(double.Abs(joint.Eccentricity)).Paint.With(new ColorModifier.Legible(new ThemeKey.Ground(), 3d));
 
     private static (Widget Plot, Scalar Near) Polygon(Standing standing, Arch arch, bool repeated, WidgetState<ArchState> state, SolvedTheme theme,
         (double Bottom, double Range) load) {
@@ -292,11 +299,10 @@ internal static class GuideDrawing {
         Seq<string> captions = joints.Map((joint, index) => {
             string station = index == joints.Count - 1 ? "Right bearing" : index is 0 ? "Left bearing" : string.Create(format.Culture, $"Joint {index}");
             string magnitude = format.Write(Scale.Percent.Notation, Complex.Abs(joint.Force) / standing.Weight);
-            string offset = (joint.Normal, double.Abs(joint.Eccentricity)) switch {
-                ( <= 0d, _) => "No compression",
-                (_, var eccentricity) when eccentricity > (double)ThrustBand.Ring => "Thrust outside bed",
-                (_, <= Leeway) => "Centered in bed",
-                (_, var eccentricity) => $"{format.Write(Scale.Percent.Notation, eccentricity / 2d)} toward {(joint.Eccentricity < 0d ? "intrados" : "extrados")}",
+            string offset = double.Abs(joint.Eccentricity) switch {
+                var eccentricity when eccentricity > (double)ThrustBand.Ring => "Thrust outside bed",
+                <= Leeway => "Centered in bed",
+                var eccentricity => $"{format.Write(Scale.Percent.Notation, eccentricity / 2d)} toward {(joint.Eccentricity < 0d ? "intrados" : "extrados")}",
             };
             return $"{station}  {magnitude} of weight\n{offset}";
         }).Strict();
@@ -346,7 +352,7 @@ internal static class GuideDrawing {
         ScalarPoint Edge(double vertical) => new(x + width / 2d, Ordinate(vertical), 0d);
         Seq<ColorBinding> paints = joints.Map(ForcePaint).Strict();
         Seq<WidgetPart> anchors = joints.Zip(paints, (joint, paint) => WidgetPart.Anchored(arch.At(
-            joint.Normal > 0d && double.Abs(joint.Eccentricity) <= (double)ThrustBand.Ring ? joint.At : joint.Joint.Middle)) with {
+            double.Abs(joint.Eccentricity) <= (double)ThrustBand.Ring ? joint.At : joint.Joint.Middle)) with {
             Style = s_ink with { Stroke = Some<WidgetPaint>(paint), Fill = WidgetStyleSheet.Tint(paint, 0d) },
         }).Strict();
         Seq<PlotPoint> points = joints.Map((joint, index) => new PlotPoint(Edge(joint.Force.Imaginary), (anchors[index], captions[index]))).Strict();
@@ -365,10 +371,10 @@ internal static class GuideDrawing {
             ColorBinding paint = paints[index];
             bool bearing = index is 0 || index == points.Count - 1;
             JointThrust joint = joints[index];
-            PointStyle mark = (bearing, joint.Normal, double.Abs(joint.Eccentricity)) switch {
-                (true, _, _) => PointStyle.Diamond,
-                (_, <= 0d, _) => PointStyle.X,
-                (_, _, > Edged) => PointStyle.Circle,
+            PointStyle mark = (bearing, double.Abs(joint.Eccentricity)) switch {
+                (true, _) => PointStyle.Diamond,
+                (_, var eccentricity) when eccentricity > (double)ThrustBand.Ring => PointStyle.X,
+                (_, > Edged) => PointStyle.Circle,
                 _ => PointStyle.RoundDot,
             };
             Scalar opacity = bearing ? 0.86d + 0.14d * lit : 0.38d + 0.62d * lit;

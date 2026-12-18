@@ -30,14 +30,24 @@ internal sealed class Standing {
 
     public Seq<Complex> Band => _band.Value;
 
-    private static readonly ICache<(ArchShape Shape, ArchRing Ring, Option<double> Above), Option<Standing>> s_solved =
-        new ConcurrentLruBuilder<(ArchShape Shape, ArchRing Ring, Option<double> Above), Option<Standing>>().WithCapacity(64).WithAtomicGetOrAdd().Build();
+    private static readonly ICache<(ArchShape Shape, ArchRing Ring, Option<double> Above), Fin<Standing>> s_solved =
+        new ConcurrentLruBuilder<(ArchShape Shape, ArchRing Ring, Option<double> Above), Fin<Standing>>().WithCapacity(64).WithAtomicGetOrAdd().Build();
 
-    public static Option<Standing> Of(Arch arch)
-        => arch.Section.Bind(section => s_solved.GetOrAdd((section.Shape, section.Ring, arch.Above),
-            key => from ring in section.Masonry(key.Above).ToOption()
-                   from line in ring.Closest(CancellationToken.None).ToOption()
-                   select new Standing(line, Complex.Abs(ring.Resultant), section)));
+    public static Option<Standing> Of(Arch arch) => Solve(arch).ToOption();
+
+    public static Fin<Standing> Solve(Arch arch)
+        => from section in arch.Section.ToFin(Fault.Of(ArchReason.Line, subject: null))
+           from standing in s_solved.GetOrAdd((section.Shape, section.Ring, arch.Above),
+               key => from ring in section.Masonry(key.Above)
+                      from line in ring.Closest(CancellationToken.None)
+                      select new Standing(line, Complex.Abs(ring.Resultant), section))
+           select standing;
+
+    public static string Sentence(Arch arch)
+        => Solve(arch).Match(Succ: standing => Sentence(arch, Some(standing)), Fail: error => Unavailable(arch, error));
+
+    public static string Unavailable(Arch arch, Error error)
+        => error.IsType<GeometryError.Unstable<int>>() ? Sentence(arch, None) : "Joint forces unavailable";
 
     public static string Sentence(Arch arch, Option<Standing> standing)
         => standing.Filter(static held => held.Stands).Map(static held => held.Eccentricity switch {
