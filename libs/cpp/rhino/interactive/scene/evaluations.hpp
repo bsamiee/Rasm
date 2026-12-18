@@ -116,7 +116,7 @@ struct Marks_key {
     Majors_key majors;
     std::optional<ON_2dPoint> pointer;
     ON_Xform device;
-    ON_4iRect port;
+    ON_4iRect port{};
 
     auto operator==(const Marks_key&) const -> bool = default;
 };
