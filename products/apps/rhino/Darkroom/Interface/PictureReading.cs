@@ -107,7 +107,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             from shown in view.Read.Map(static views => views.Head.IfNone(static () => new DarkroomView()))
             from stack in stacks.Read.Map(static read => read.Head.IfNone(EffectChain.Empty))
             from held in atomicIO(() => slot.Value.Map(static owned => owned.Value))
-            from local in RenderSession.Latest(new Renderer.Current(), Some(doc))
+            from local in RenderJob.Current(doc).Bind(found => found.IsSome ? IO.pure(found) : RenderSession.Latest(new Renderer.Current(), Some(doc)))
             from session in local.Map(static found => IO.pure(Some(found))).IfNone(() =>
                 held.Bind(static picture => picture.Session).Traverse(RenderSession.Find).As().Map(static found => found.Flatten()))
             from state in session.Traverse(static found => found.State.Map(status => (found.Id, State: status))).As()
@@ -148,6 +148,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             IO.env.Bind(scope => IO.liftVAsync(() => cache.Reading.Writer.WriteAsync(unit, scope.Token).ToUnit())
                 .Bind(_ => read.Bracket().Scoped(Some(scope)).Ensuring(IO.lift(() => ignore(cache.Reading.Reader.TryRead(out _))))).Uninterrupted),
             Source.merge(view.Changed, stacks.Changed, cache.Changed, arrived.Source,
+                RenderJob.Changed.Feed, RenderingEvent.Events.Of<RenderingEvent.Cloned>().Signal().Feed,
                 RenderingEvent.Events.Of<RenderingEvent.EngineStateChanged>().Signal().Feed,
                 RenderingEvent.Events.Of<RenderingEvent.Finished>().In(doc).Signal().Feed, CameraSource.Live(doc, target).Signal().Feed));
     }

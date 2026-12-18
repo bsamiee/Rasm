@@ -117,7 +117,7 @@ internal static partial class QueueRun {
                || own.Filter(static item => item.Status is WorkStatus.Ready).Last || own.Last
            from alive in work.Filter(static item => item.Status is WorkStatus.Leased).Traverse(item => Alive(item, settings, now)).As()
            from other in Other(groups.Second, settings, now)
-           from session in Current(doc)
+           from session in RenderJob.Current(doc)
            from state in session.Traverse(static held => held.State).As()
            let busy = alive.Exists(static current => current)
            from planned in busy || session.IsSome ? IO.pure((Names: Seq<OutputName>(), Findings: new RenderFindings([]), RequiredBytes: 0L))
@@ -153,10 +153,6 @@ internal static partial class QueueRun {
                     estimate.Completed, estimate.Total, estimate.Prediction.Map(static prediction => prediction.Finish))).OnMainThread))
             .Map(static rows => rows.Somes().Head);
 
-    private static IO<Option<RenderSession>> Current(RhinoDoc doc)
-        => IO.lift(() => RenderJob.Running(doc)).OnMainThread.Bind(running =>
-            running.Map(job => RenderSession.Latest(job.Renderer, Some(doc))).IfNone(static () => IO.pure(Option<RenderSession>.None)));
-
     private static IO<bool> Alive(WorkItem<QueueJob, QueueProgress> item, QueueSettings settings, Instant now)
         => item.Owner
             .Filter(_ => item.HeartbeatAt.Exists(beat => now - beat < settings.Heartbeat.Silence))
@@ -189,7 +185,7 @@ internal static partial class QueueRun {
            from belongs in IO.lift(() => Belongs(doc)).OnMainThread
            let own = items.Filter(item => belongs(item.Data))
            let active = own.Filter(static item => item.Status is WorkStatus.Leased).Last
-           from session in Current(doc)
+           from session in RenderJob.Current(doc)
            from action in act is RunAct.Stop
                ? (from cancelled in (active || own.Filter(static item => item.Status is WorkStatus.Ready).Last)
                       .Traverse(item => Release(settings, item.Id, new ReleaseAction.Cancel())).As()
