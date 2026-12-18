@@ -53,13 +53,13 @@ struct Length_display {
 
 // --- [DOCUMENTS]
 
-auto units_of(std::optional<const CRhinoDoc&> document) -> const ON_3dmUnitsAndTolerances& {
-    static const auto unitless = [] {
+auto units_of(std::optional<const CRhinoDoc&> document) -> ON_3dmUnitsAndTolerances {
+    const auto unitless = [] {
         ON_3dmUnitsAndTolerances settings;
         settings.m_unit_system = ON_UnitSystem::None;
         return settings;
-    }();
-    return document ? document->Properties().ModelUnitsAndTolerances() : unitless;
+    };
+    return document ? document->Properties().ModelUnitsAndTolerances() : unitless();
 }
 
 auto dimstyle_of(std::optional<const CRhinoDoc&> document) -> const ON_DimStyle& {
@@ -124,7 +124,7 @@ auto angle_text(ON_DimStyle style, int resolution, double value) -> std::optiona
 }
 
 auto length_writer(const Stated& stated) -> std::function<std::optional<ON_wString>(double)> {
-    const ON_3dmUnitsAndTolerances& units = units_of(stated.document);
+    const ON_3dmUnitsAndTolerances units = units_of(stated.document);
     const int dimension = stated.format.get().dimension;
     const Length_display shown = length_display_of(units, dimension);
     return [write = measure_of(stated, stated.document && stated.digits < 0 ? units.DistanceDisplayPrecision() : stated.digits, shown.display),
@@ -247,7 +247,7 @@ auto split_value(const Stated& stated, const ON_wString& text, const ON_ParseSet
 }
 
 auto length_value(const Stated& stated, const ON_wString& text, const ON_ParseSettings& settings) -> std::expected<double, Parse_error> {
-    const ON_UnitSystem& units = units_of(stated.document).m_unit_system;
+    const ON_UnitSystem units = units_of(stated.document).m_unit_system;
     const int dimension = stated.format.get().dimension;
     const ON_wString tail = dimension > 1 || units.IsCustomUnitSystem() ? power_of(dimension, units) : ON_wString{};
     const bool named = tail.IsNotEmpty() && std::wstring_view{text}.ends_with(std::wstring_view{tail});
@@ -349,7 +349,7 @@ auto displacement_of(const Reader& reader, std::optional<const CRhinoDoc&> docum
 // --- [FORMATS]
 
 auto formatting_of(std::optional<const CRhinoDoc&> document) -> Formatting {
-    const ON_3dmUnitsAndTolerances& units = units_of(document);
+    const ON_3dmUnitsAndTolerances units = units_of(document);
     return {.units = units.m_unit_system, .mode = units.DistanceDisplayMode(), .precision = units.DistanceDisplayPrecision(), .dimstyle = dimstyle_of(document).ContentHash()};
 }
 
@@ -397,7 +397,7 @@ auto tick_writer_of(const Rows& rows, const rhino_graduation& graduation, std::o
     const rhino_format& stated = rows.formats[graduation.format];
     const bool angular = stated.kind == rhino_format_kind_angle;
     const bool itemized = stated.kind == rhino_format_kind_item;
-    const ON_3dmUnitsAndTolerances& units = units_of(document);
+    const ON_3dmUnitsAndTolerances units = units_of(document);
     const Length_display length = length_display_of(units, stated.dimension);
     const bool fractional = stated.kind == rhino_format_kind_length && length.mode != ON::OBSOLETE_DistanceDisplayMode::Decimal;
     const double scale = fractional && length.output_unit ? ON::UnitScale(units.m_unit_system, ON::LengthUnitSystem::Inches) : scale_of(stated);
