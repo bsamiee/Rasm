@@ -11,6 +11,23 @@ using Xunit;
 namespace Arches.Tests;
 
 public sealed class StandingTests {
+    [Theory]
+    [InlineData(1d)]
+    [InlineData(0.3048d)]
+    public void AFlatArchReportsTheLeastThrustInTheMiddleThirdEvenWhenTheUpperBoundIsUnbounded(double metres) {
+        ArchShape shape = ArchShape.First(ArchType.Flat);
+        ArchSpan span = Springings.Span.Reaching(4d / metres).ThrowIfFail();
+        Arch arch = new(shape, span) { Ring = ArchRing.Shares(shape).Sized(span.Length, metres) };
+        MasonryRing ring = arch.Section.ToFin().Bind(section => section.Masonry(arch.Above)).ThrowIfFail();
+        (Option<ThrustLine> least, Option<ThrustLine> greatest) = ring.Range(TestContext.Current.CancellationToken, ThrustBand.MiddleThird).ThrowIfFail();
+        Standing standing = Standing.Solve(arch).ThrowIfFail();
+
+        Assert.True(greatest.IsNone);
+        Assert.Equal(ThrustBand.MiddleThird, standing.LeastWithin.ToFin().ThrowIfFail());
+        Assert.Empty(standing.Line.Departures(ThrustBand.MiddleThird));
+        Assert.Equal(least.ToFin().ThrowIfFail().Thrust, standing.Line.Thrust, 1e-8);
+    }
+
     [Fact]
     public void NinetyNineDryVoussoirsLoseEquilibriumAtThePublishedLeastThickness() {
         Arch arch = Springings.Semicircle with { Ring = new ArchRing(1d, 2d) { Count = 99 } };

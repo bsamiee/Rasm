@@ -11,9 +11,8 @@ namespace Arches.Masonry;
 // --- [MODELS] --------------------------------------------------------------------------
 
 internal sealed class Standing {
-    private Standing(ThrustLine line, double weight, RingSection section)
-        => (Line, Weight, Eccentricity, Stands, _band) = (
-            line, weight, line.Joints.Max(static joint => double.Abs(joint.Eccentricity)),
+    private Standing(ThrustLine line, double weight, RingSection section, Option<ThrustBand> leastWithin)
+        => (Line, Weight, LeastWithin, Stands, _band) = (line, weight, leastWithin,
             line.Departures(ThrustBand.Ring).IsEmpty, new(() => MiddleThird(section)));
 
     private readonly Lazy<Seq<Complex>> _band;
@@ -22,13 +21,16 @@ internal sealed class Standing {
 
     public double Weight { get; }
 
-    private double Eccentricity { get; }
+    public Option<ThrustBand> LeastWithin { get; }
 
     public double Push => Line.Thrust / Weight;
 
     public bool Stands { get; }
 
     public Seq<Complex> Band => _band.Value;
+
+    private static readonly ThrustBand s_innerBed = ThrustBand.Create(0.9d);
+    private static readonly Seq<ThrustBand> s_bands = [ThrustBand.MiddleThird, s_innerBed, ThrustBand.Ring];
 
     private static readonly ICache<(ArchShape Shape, ArchRing Ring, Option<double> Above), Fin<Standing>> s_solved =
         new ConcurrentLruBuilder<(ArchShape Shape, ArchRing Ring, Option<double> Above), Fin<Standing>>().WithCapacity(64).WithAtomicGetOrAdd().Build();
@@ -39,8 +41,14 @@ internal sealed class Standing {
         => arch.Section.ToFin(Fault.Of(ArchReason.Line, subject: null)).Bind(section =>
             s_solved.GetOrAdd((section.Shape, section.Ring, arch.Above),
                 key => from ring in section.Masonry(key.Above)
-                       from line in ring.Closest(CancellationToken.None)
-                       select new Standing(line, Complex.Abs(ring.Resultant), section)));
+                       let weight = Complex.Abs(ring.Resultant)
+                       from least in s_bands.Fold(Fin.Succ(Option<Standing>.None), (previous, band) => previous.Bind(found =>
+                           found.IsSome
+                               ? Fin.Succ(found)
+                               : ring.LeastThrust(band, CancellationToken.None).Map(line => line.Map(held => new Standing(held, weight, section, band)))))
+                       from standing in least.Map(static held => Fin.Succ(held))
+                           .IfNone(() => ring.Closest(CancellationToken.None).Map(line => new Standing(line, weight, section, None)))
+                       select standing));
 
     public static string Sentence(Arch arch)
         => Solve(arch).Match(Succ: standing => Sentence(arch, Some(standing)), Fail: error => Unavailable(arch, error));
@@ -49,10 +57,10 @@ internal sealed class Standing {
         => error.IsType<GeometryError.Unstable<int>>() ? Sentence(arch, None) : "Joint forces unavailable";
 
     public static string Sentence(Arch arch, Option<Standing> standing)
-        => standing.Filter(static held => held.Stands).Map(static held => held.Eccentricity switch {
-            > 0.9d => "Barely stands, line at its edge",
-            var strain when strain <= (double)ThrustBand.MiddleThird + 1e-3 => "Stands, line in the middle third",
-            _ => "Stands, line outside the middle third",
+        => standing.Filter(static held => held.Stands).Map(static held => held.Line switch {
+            var line when line.Departures(ThrustBand.MiddleThird).IsEmpty => "Stands, line in the middle third",
+            var line when line.Departures(s_innerBed).IsEmpty => "Stands, line outside the middle third",
+            _ => "Barely stands, line at its edge",
         }).IfNone(arch.Wall.IsSome ? "Held by its wall" : "Cannot stand alone");
 
     // --- [THINNEST]

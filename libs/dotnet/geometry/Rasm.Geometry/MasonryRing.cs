@@ -135,16 +135,22 @@ public sealed record MasonryRing {
 
     public Fin<(Option<ThrustLine> Least, Option<ThrustLine> Greatest)> Range(CancellationToken token, Option<ThrustBand> band = default)
         => WithSolver(solver =>
-            from loaded in Accepted(solver.passLp(Program((double)band.IfNone(ThrustBand.MiddleThird), Some((double)_sides.Span))), token)
+            from loaded in Constrain(solver, (double)band.IfNone(ThrustBand.MiddleThird), token)
             from least in Extreme(solver, HighsObjectiveSense.kMinimize, token)
             from greatest in Extreme(solver, HighsObjectiveSense.kMaximize, token)
             select (least, greatest), token);
+
+    public Fin<Option<ThrustLine>> LeastThrust(ThrustBand band, CancellationToken token)
+        => WithSolver(solver => Constrain(solver, (double)band, token)
+            .Bind(_ => Extreme(solver, HighsObjectiveSense.kMinimize, token)), token)
+            .Map(line => line.Filter(held => held.Departures(band).IsEmpty))
+            .BindFail(static error => error.IsType<GeometryError.Unstable<int>>() ? Option<ThrustLine>.None : error);
 
     public Fin<ThrustLine> Closest(CancellationToken token, double accuracy = 1e-7)
         => WithSolver(solver =>
             from band in Narrowest(solver, accuracy, token)
             let widened = band + double.Max(accuracy, band * accuracy)
-            from line in (from loaded in Accepted(solver.passLp(Program(widened, Some((double)_sides.Span))), token)
+            from line in (from loaded in Constrain(solver, widened, token)
                           from status in Solve(solver, token)
                           from optimal in guard<Error>(status is HighsModelStatus.kOptimal, () => new GeometryError.Unstable<int>(Joints.Count)).ToFin()
                           from resolved in Resolved(solver.getSolution().colvalue)
@@ -310,6 +316,9 @@ public sealed record MasonryRing {
            from status in Solve(solver, token)
            from optimal in guard<Error>(status is HighsModelStatus.kOptimal, () => new GeometryError.Unsolved<HighsModelStatus>(status)).ToFin()
            select unit;
+
+    private Fin<Unit> Constrain(HighsLpSolver solver, double band, CancellationToken token)
+        => Accepted(solver.passLp(Program(band, Some((double)_sides.Span))), token);
 
     private Fin<double> Margin(HighsLpSolver solver, double band, CancellationToken token)
         => Relaxed(solver, band, token).Bind<double>(_ => -solver.getObjectiveValue() switch {
