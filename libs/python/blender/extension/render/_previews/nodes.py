@@ -215,7 +215,7 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def located(found: Located) -> Outcome[None]:
             match found.area.spaces.active:
-                case bpy.types.SpaceNodeEditor(edit_tree=bpy.types.NodeTree() as tree) as space:
+                case bpy.types.SpaceNodeEditor(edit_tree=bpy.types.NodeTree() as tree) as space if self.condition.holds(context, Some(space)):
 
                     def kept(editors: Option[Editor]) -> None:
                         seq.iter(lambda at: seq.iter(lambda editor: views.setdefault(editor, (found.window.scene, space, tree, []))[3].append(at))(editors.to_list()))(
@@ -446,7 +446,8 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def dropped(scene: bpy.types.Scene, _updates: tuple[bpy.types.DepsgraphUpdate, ...]) -> Outcome[None]:
             return Ok(None) if scene.session_uid in INTERMEDIATES[identity] else forgotten(lambda settings: settings.automatic)
 
-        overlay = Overlay(drawing=Drawing(area=AreaQuery(space=bpy.types.SpaceNodeEditor), part=NodeThumbnails(identity=identity), refreshes=(self.signal,)))
+        area = AreaQuery(space=bpy.types.SpaceNodeEditor, shows=Some(self.condition))
+        overlay = Overlay(drawing=Drawing(area=area, part=NodeThumbnails(identity=identity), refreshes=(self.signal,)))
         keymap = Keymap(
             keymap="Node Editor",
             bindings=((Chord(type="P", ctrl=1, alt=1), Placement(self.toggle)), (Chord(type="Z", ctrl=1, alt=1), Placement(self.enlarge)), (Chord(type="R", ctrl=1, alt=1), Placement(self.refresh))),
