@@ -222,7 +222,7 @@ public closed record Axis : IInterpolated<Axis> {
     private protected virtual void Restored(Span<double> values, Span<double> room) { }
 
     private protected float Rounded(float value, int steps, Option<double> step)
-        => step.Map(held => Constrained((float)((Math.Round(value / held, MidpointRounding.ToEven) + steps * MathF.Sign(Domain.Span)) * held))).IfNone(value);
+        => step.Map(held => Constrained((float)((Math.Round(value / held, MidpointRounding.ToEven) + (double)steps * MathF.Sign(Domain.Span)) * held))).IfNone(value);
 
     private protected static string Pattern(int places) => $"#,0.{new string('#', places)};;0";
 

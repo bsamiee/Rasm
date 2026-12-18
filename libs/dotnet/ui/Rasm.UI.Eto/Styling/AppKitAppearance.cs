@@ -21,10 +21,9 @@ internal static class AppKitAppearance {
 
     private static readonly Configuration s_displayP3 = new(RgbConfiguration.DisplayP3);
 
-    internal static Unicolour Tone(NSColor color) {
-        color.UsingColorSpace(NSColorSpace.DisplayP3ColorSpace).GetRgba(out NFloat red, out NFloat green, out NFloat blue, out NFloat alpha);
-        return new(s_displayP3, ColourSpace.Rgb, red, green, blue, alpha);
-    }
+    internal static Option<Unicolour> Tone(NSColor color)
+        => Optional(color.UsingColorSpace(NSColorSpace.DisplayP3ColorSpace))
+            .Map(static held => new Unicolour(s_displayP3, ColourSpace.Rgb, held.RedComponent, held.GreenComponent, held.BlueComponent, held.AlphaComponent));
 
     internal static NSColor Tint(Unicolour colour) {
         Rgb held = colour.ConvertToConfiguration(s_displayP3).Rgb;
@@ -39,7 +38,8 @@ internal static class AppKitAppearance {
         => IO.lift(() => {
             StrongBox<Option<Palette>> palette = new();
             NSAppearance appearance = view.EffectiveAppearance;
-            appearance.PerformAsCurrentDrawingAppearance(() => palette.Value = new Palette(Tone(NSColor.WindowBackground), Tone(NSColor.Label), Tone(NSColor.ControlAccent)));
+            appearance.PerformAsCurrentDrawingAppearance(() => palette.Value = (Tone(NSColor.WindowBackground), Tone(NSColor.Label), Tone(NSColor.ControlAccent))
+                .Apply(static (ground, ink, accent) => new Palette(ground, ink, accent)).As());
             using NSTextField probe = new();
             NFloat size = NSFont.SystemFontSize;
             NSWorkspace workspace = NSWorkspace.SharedWorkspace;

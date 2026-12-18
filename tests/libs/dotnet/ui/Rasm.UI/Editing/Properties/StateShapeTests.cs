@@ -10,7 +10,9 @@ using Rasm.UI.Media;
 using Rasm.UI.Mounting;
 using Rasm.UI.Plotting;
 using Rasm.UI.Styling;
+using Wacton.Unicolour;
 using Xunit;
+using Xunit.Sdk;
 
 namespace Rasm.UI.Tests.Editing.Properties;
 
@@ -33,9 +35,20 @@ internal sealed record Deferred(double Amount) {
     public static Task<Fin<Deferred>> LaterAsync(double amount) => Task.FromResult<Fin<Deferred>>(new Deferred(amount));
 }
 
+internal sealed class Probed(string hex) : Unicolour(hex) {
+    public double Unread => throw FailException.ForFailure($"a walk read a derived getter of {this}");
+}
+
+internal sealed record Tinted(Probed Tint) {
+    public static Tinted Default { get; } = new(new Probed("#808080"));
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class StateShapeTests {
+    [Fact]
+    public void AWalkStopsAtAColourWithoutReadingItsDerivedGetters() => Assert.Equal<Key>([new Key.Named(nameof(Tinted.Tint))], Property.Derived<Tinted>().Map(static property => property.Key));
+
     [Fact]
     public void EnablingAnOptionalRecordUsesItsParameterlessConstructorDefaults() {
         StateShape.Maybe optional = Assert.IsType<StateShape.Maybe>(StateShape.Of<Option<PageMargins>>());

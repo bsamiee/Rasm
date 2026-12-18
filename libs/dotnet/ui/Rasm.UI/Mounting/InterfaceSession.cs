@@ -593,7 +593,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
                 None: static () => EnvIO.New(token: CancellationToken.None)))).Strict();
         Seq<IO<Unit>> cancelled = toSeq(incoming.Wells.Values).Choose(static well => well.Running)
             .Filter(job => !active.Exists(other => ReferenceEquals(job.Scope, other.Scope)))
-            .Map(static job => IO.lift(fun(job.Scope.Source.Cancel)));
+            .Map(static job => IO.lift(job.Scope.Source.Cancel));
         Seq<Lifetime<ImageSource>> retired = prior.Retiring + toSeq(prior.Wells.AsIterable()).Choose(entry =>
             entry.Value.Image.Filter(image => !held.Wells.Find(entry.Key).Bind(static well => well.Image).Exists(next => ReferenceEquals(image, next))));
         HashSet<ImageSource> drawn = retired.IsEmpty ? [] : toHashSet(mount.Panes.Bind(static pane => pane.Painting.Roots)
@@ -608,7 +608,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
             Slow = slow,
             LastFrame = dragging ? held.LastFrame : None,
         }, output with {
-            Effects = cancelled + retired.Filter(image => !drawn.Contains(image.Value)).Map(static image => IO.lift(fun(image.Dispose)))
+            Effects = cancelled + retired.Filter(image => !drawn.Contains(image.Value)).Map(static image => IO.lift(image.Dispose))
                 + started.Map(job => Started(job.Path, job.Well, job.Scope)) + output.Effects,
         });
 
@@ -632,7 +632,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
     private IO<Unit> Started(Seq<Key> path, Well well, EnvIO scope)
         => IO.liftVAsync(() => well.Picture.Render(well.Pixels).RunAsync(scope)).Try().Run().As()
             .Bind(result => Posted(Stepped(held => Landed(held, path, scope, result))))
-            .Ensuring(IO.lift(fun(scope.Dispose))).Fork().Map(static _ => unit);
+            .Ensuring(IO.lift(scope.Dispose)).Fork().Map(static _ => unit);
 
     private Fin<(Held Next, Dispatch Dispatch)> Landed(Held held, Seq<Key> path, EnvIO scope, Fin<ImageSource> result) {
         Option<((object Identity, SKSizeI Pixels) Key, EnvIO Scope)> running = held.Wells.Find(path)
@@ -667,12 +667,12 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
     }
 
     private IO<Unit> Posted(IO<bool> step)
-        => IO.lift(() => _context.Filter(static seat => !ReferenceEquals(seat.Context, SynchronizationContext.Current) && seat.Thread != Environment.CurrentManagedThreadId).Match(
+        => IO.lift(env => _context.Filter(static seat => !ReferenceEquals(seat.Context, SynchronizationContext.Current) && seat.Thread != Environment.CurrentManagedThreadId).Match(
             Some: seat => {
                 using EnvIO environment = EnvIO.New(token: CancellationToken.None, syncContext: seat.Context);
                 return ignore(step.Map(static _ => unit).Post().RunSafe(environment));
             },
-            None: () => ignore(step.RunSafe())));
+            None: () => ignore(step.RunSafe(env))));
 
     private void Elapsed() => ignore(Posted(Stepped(held => Settled(held, held.Mount.Advance(Now)))).RunSafe());
 }

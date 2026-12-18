@@ -137,7 +137,7 @@ public sealed class Shaping : IDisposable {
         internal Instanced(SKTypeface typeface, Option<Instanced> origin) {
             (_clone, Position, Axes) = (origin.Map(_ => typeface), toSeq(typeface.VariationDesignPosition).Strict(), toSeq(typeface.VariationDesignParameters).Strict());
             _face = origin.Map(static held => held._face).IfNone(() => new(() => {
-                using Blob blob = typeface.OpenStream(out int index).ToHarfBuzzBlob();
+                using Blob blob = Optional(typeface.OpenStream(out int index)).Map(static stream => stream.ToHarfBuzzBlob()).IfNone(Blob.Empty);
                 Face face = new(blob, index);
                 face.MakeImmutable();
                 return face;

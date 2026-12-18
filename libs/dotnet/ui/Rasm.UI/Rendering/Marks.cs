@@ -52,7 +52,7 @@ internal static class Marks {
                     Some: scale => Resolved(layout, scale),
                     None: () => fraction => lead.Map(color => color.WithAlpha(color.Alpha * (float)fraction))));
                 return key.Frame.Plane.Separable
-                    ? Ramp(stops).Map(ramp => Gridded(ramp, field, key.Frame, Interior(pass, key)))
+                    ? Ramp(stops).Bind(ramp => Gridded(ramp, field, key.Frame, Interior(pass, key)))
                     : Levelled(stops, pass.Cache.Levels.GetOrAdd(key, () => Levels(field, key.Frame)));
             }).Iter(picture => canvas.DrawPicture(picture)),
             Figure.Path or Figure.Region or Figure.Curve or Figure.Graph or Figure.Grid or Figure.Bars or Figure.Box or Figure.Label
@@ -155,17 +155,17 @@ internal static class Marks {
 
     // --- [FIELDS]
 
-    private static SKPicture Gridded(SKShader ramp, Figure.Field field, PlotFrame frame, Outline.Traced interior) {
+    private static Option<SKPicture> Gridded(SKShader ramp, Figure.Field field, PlotFrame frame, Outline.Traced interior) {
         float[] fractions = field.Values.Reach.Fractions(field.Values.Values.Span);
         Half[] cells = new Half[fractions.Length];
         TensorPrimitives.ConvertToHalf(fractions, cells);
         using SKShader colors = ramp;
-        using SKImage values = SKImage.FromPixelCopy(new SKImageInfo(field.Columns, field.Rows, SKColorType.AlphaF16, SKAlphaType.Premul), MemoryMarshal.AsBytes(cells.AsSpan()));
-        using SKShader raw = values.ToRawShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, new SKSamplingOptions(SKFilterMode.Nearest),
+        using SKImage? values = SKImage.FromPixelCopy(new SKImageInfo(field.Columns, field.Rows, SKColorType.AlphaF16, SKAlphaType.Premul), MemoryMarshal.AsBytes(cells.AsSpan()));
+        using SKShader? raw = values?.ToRawShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, new SKSamplingOptions(SKFilterMode.Nearest),
             frame.Matrix.PreConcat(SKMatrix.CreateScale(1f / field.Columns, 1f / field.Rows)));
-        using SKShader shader = Looked(raw, colors, s_coverage);
+        using SKShader? shader = raw is null ? null : Looked(raw, colors, s_coverage);
         using SKPaint paint = new() { IsAntialias = true, Shader = shader };
-        return PaintCache.Recorded(interior.Path.Bounds, recording => interior.Draw(recording, paint));
+        return Optional(shader).Map(_ => PaintCache.Recorded(interior.Path.Bounds, recording => interior.Draw(recording, paint)));
     }
 
     private static Option<SKPicture> Levelled(Seq<Option<SKColorF>> stops, Seq<(int Step, Outline.Traced Cells)> levels)
@@ -211,10 +211,10 @@ internal static class Marks {
     private static Seq<Option<SKColorF>> Stops(Func<Fraction, Option<SKColorF>> at) => Fraction.Partition(Steps).Map(at).Strict();
 
     private static Option<SKShader> Ramp(Seq<Option<SKColorF>> stops)
-        => Some(stops).Filter(static held => held.Exists(static stop => stop.IsSome)).Map(static held => {
+        => Some(stops).Filter(static held => held.Exists(static stop => stop.IsSome)).Bind(static held => {
             SKColorF[] colors = [.. held.Map(static stop => stop.IfNone(SKColors.Transparent))];
-            return SKImage.FromPixelCopy(new SKImageInfo(Steps, 1, SKColorType.RgbaF32, SKAlphaType.Unpremul, PaintCache.s_srgb), MemoryMarshal.AsBytes(colors.AsSpan()))
-                .Using(static image => image.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, new SKSamplingOptions(SKFilterMode.Linear)));
+            return Optional(SKImage.FromPixelCopy(new SKImageInfo(Steps, 1, SKColorType.RgbaF32, SKAlphaType.Unpremul, PaintCache.s_srgb), MemoryMarshal.AsBytes(colors.AsSpan())))
+                .Map(static image => image.Using(static owned => owned.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, new SKSamplingOptions(SKFilterMode.Linear))));
         });
 
     // --- [LABELS]

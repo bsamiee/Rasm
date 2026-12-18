@@ -46,7 +46,7 @@ public sealed class ScaleTests {
         => Gen.Int[-500, 500].Select(Gen.Int[1, 200], Gen.Int[-100, 100]).Sample(static (origin, period, turns) => {
             Scale scale = Scale.Free with { Origin = origin, Low = double.PositiveInfinity, Curve = new ScaleCurve.Periodic(period) };
             double phase = origin + period / 4d;
-            Limit reached = scale.Nearest(phase + turns * period);
+            Limit reached = scale.Nearest(phase + (double)turns * period);
 
             Assert.Equal(phase, reached.At);
             Assert.Empty(reached.Refusal.ToSeq());

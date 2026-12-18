@@ -450,12 +450,12 @@ internal sealed class AppKitPaneView : NSView {
     // --- [RELEASE]
 
     protected override void Dispose(bool disposing) {
-        _entering.Iter(static open => {
+        _entering.Filter(_ => disposing).Iter(static open => {
             open.Context.Dispose();
             open.Client.Dispose();
         });
-        _elements.Iter(static (_, held) => held.Dispose());
-        _backdrop.Iter(static held => held.Dispose());
+        _elements.Filter(_ => disposing).Iter(static (_, held) => held.Dispose());
+        _backdrop.Filter(_ => disposing).Iter(static held => held.Dispose());
         (_entering, _backdrop) = (None, None);
         _elements = [];
         base.Dispose(disposing);

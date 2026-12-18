@@ -180,7 +180,7 @@ public sealed class AppKitPaneHost : IPaneHost {
 
     internal Unit Appeared() => ignore(AppKitAppearance.Read(Staging, Shaping).Bind(read => IO.lift(() => Sent(new HostSignal.Appeared(read)))).RunSafe());
 
-    private float Scale => Optional(Staging.Window).Map(static window => (float)window.BackingScaleFactor).IfNone(static () => (float)NSScreen.MainScreen.BackingScaleFactor);
+    private float Scale => (float)(Optional(Staging.Window).Map(static window => window.BackingScaleFactor) || Optional(NSScreen.MainScreen).Map(static screen => screen.BackingScaleFactor)).IfNone(1);
 
     private Stage Measured() {
         AppKitHostView staging = Staging;

@@ -52,7 +52,7 @@ internal sealed class AppKitTransfer : NSObject, INSDraggingSource {
                 .Filter(static files => !files.IsEmpty)
                 .Map(static Transfer (files) => new Transfer.Files(files))
             || Some(board).Filter(held => held.GetAvailableTypeFromArray([_color]) is not null).Bind(static held => Optional(NSColor.FromPasteboard(held)))
-                .Map(static Transfer (color) => new Transfer.Color(AppKitAppearance.Tone(color)))
+                .Bind(AppKitAppearance.Tone).Map(static Transfer (tone) => new Transfer.Color(tone))
             || Optional(board.GetStringForType(_text)).Map(static Transfer (text) => new Transfer.Text(text));
 
     private Fin<T> WithWriters<T>(string board, Transfer transfer, Func<Seq<INSPasteboardWriting>, Fin<T>> consume) {

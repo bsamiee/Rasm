@@ -234,7 +234,7 @@ public sealed record DocumentView(string Markdown) : View.Component {
             Align = new UnitPoint(Optional(table.ColumnDefinitions.ElementAtOrDefault(cell.ColumnIndex)).Map(static column => column.Alignment switch {
                 TableColumnAlign.Center => Fraction.Half,
                 TableColumnAlign.Right => Fraction.MaxValue,
-                _ => Fraction.MinValue,
+                TableColumnAlign.Left or null => Fraction.MinValue,
             }).IfNone(Fraction.MinValue), Fraction.MinValue),
             Spoken = Accessible.Derived with { Role = AccessRole.GridCell },
         }))) {

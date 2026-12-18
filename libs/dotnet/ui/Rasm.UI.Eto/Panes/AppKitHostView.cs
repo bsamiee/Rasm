@@ -137,7 +137,7 @@ internal sealed class AppKitHostView : NSView {
     // --- [RELEASE]
 
     protected override void Dispose(bool disposing) {
-        Detached();
+        when(disposing, IO.lift(Detached)).As().Run();
         base.Dispose(disposing);
     }
 }

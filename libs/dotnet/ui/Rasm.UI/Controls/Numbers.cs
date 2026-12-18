@@ -204,14 +204,14 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
             Seq<double> target = stops.Map(static stop => stop.At).Strict();
             Edit<T> accepted = new(phase, current => numbers.Written(current, target).Map(next => Value.Domain.Nearest(next).At));
             Edit<T> direct = new(phase, current => numbers.Written(current, parsed));
-            return session.ValueIO.Bind(held => {
-                bool commit = phase == EditPhase.Commit;
-                bool accept = commit && held.Confirmed == Some(text) && error.IsSome;
-                Option<string> pending = commit && !accept && error.IsSome ? Some(text) : None;
-                Option<Error> refused = accept ? None : error;
-                Edit<T> next = accept ? accepted : pending.Bind(_ => error).Map(reason => new Edit<T>(EditPhase.Preview, _ => reason)).IfNone(direct);
-                return session.SwapIO(_ => (refused, pending)).Bind(_ => Value.Edited(next));
-            });
+            bool flagged = phase == EditPhase.Commit && error.IsSome;
+            return session.SwapIO(held => (flagged, held.Confirmed == Some(text)) switch {
+                (true, true) => (None, None),
+                (true, false) => (error, Some(text)),
+                (false, _) => (error, None),
+            }).Bind(swapped => Value.Edited(flagged && swapped.Refused.IsNone
+                ? accepted
+                : swapped.Confirmed.Bind(_ => error).Map(reason => new Edit<T>(EditPhase.Preview, _ => reason)).IfNone(direct)));
         }
     }
 

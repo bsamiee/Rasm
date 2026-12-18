@@ -115,7 +115,7 @@ public sealed record Dispatch(Seq<PaneChange> Changes, Seq<IO<Unit>> Effects, Fr
             }
             + Changes
             + gone.Map(static PaneChange (pane) => new PaneChange.Closed(pane));
-        return new Dispatch(changes, Effects + gone.Choose(prior.Trees.Find).Map(static tree => IO.lift(fun(tree.Outlines.Dispose))), schedule) { Taken = Taken, Lifted = Lifted };
+        return new Dispatch(changes, Effects + gone.Choose(prior.Trees.Find).Map(static tree => IO.lift(tree.Outlines.Dispose)), schedule) { Taken = Taken, Lifted = Lifted };
     }
 
     private static Seq<TouchShape> Touching(PaneTree tree)

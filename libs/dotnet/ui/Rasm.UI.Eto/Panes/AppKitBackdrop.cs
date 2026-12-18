@@ -65,7 +65,7 @@ internal sealed class AppKitBackdrop : IDisposable {
            where filters.RespondsToSelector(s_filter)
            from gaussian in Filtered(filters, "gaussianBlur", "inputRadius", shape.Radius)
            from saturation in Filtered(filters, "colorSaturate", "inputAmount", blur.Saturation)
-           from layer in Optional(NSObject.Alloc(new Class(kind.Handle)) as CALayer)
+           from layer in Optional(kind.PerformSelector(new Selector("layer")) as CALayer)
            select Hosted(layer, shape, [gaussian, saturation]);
 
     private static readonly Selector s_filter = new("filterWithType:");
@@ -83,7 +83,6 @@ internal sealed class AppKitBackdrop : IDisposable {
     private static NSView Hosted(CALayer layer, BackdropShape shape, Seq<NSObject> filters) {
         using NSString key = new("filters");
         using NSArray values = NSArray.FromNSObjects([.. filters]);
-        layer.Init();
         layer.SetValueForKey(values, key);
         (layer.CornerRadius, layer.CornerCurve, layer.MasksToBounds) =
             (shape.Corners.Largest, shape.Curve.Map(circular: CACornerCurve.Circular, continuous: CACornerCurve.Continuous), true);

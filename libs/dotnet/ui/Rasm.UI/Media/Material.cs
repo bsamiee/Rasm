@@ -209,9 +209,8 @@ internal sealed record RuntimeEffect {
                     + Children.Keys.ToSeq().Filter(name => !Program.Children.Contains(name, StringComparer.Ordinal))),
                 Absent(toSeq(Program.Uniforms).Filter(name => !Uniform.TryGet(name, out _) && !Colors.ContainsKey(name) && !Lengths.ContainsKey(name))
                     + toSeq(Program.Children).Filter(name => !Children.ContainsKey(name))),
-                Try.lift(() => new SKRuntimeEffectUniforms(Program)
-                    .Using(probed => Written(probed, PaintTarget.s_probe, Colors.Keys.ToSeq().Map(static name => (name, new SKColorF())))))
-                    .Run()
+                use(() => new SKRuntimeEffectUniforms(Program)).Map(probed => Written(probed, PaintTarget.s_probe, Colors.Keys.ToSeq().Map(static name => (name, new SKColorF()))))
+                    .Bracket().RunSafe()
                     .MapFail(error => Fault.Of(UIReason.Refused, Stated, inner: error)))
             .Apply((_, _, _) => this).As()
             .MapFail(refused => Program.Using(_ => refused));

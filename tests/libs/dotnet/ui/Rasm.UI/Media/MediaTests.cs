@@ -117,6 +117,7 @@ public sealed class MediaTests(RasterFixture raster) {
             ];
             SKRect bounds = SKRect.Create(32f, 24f);
             using SKSurface flat = SKSurface.Create(raster.Format.WithSize(new SKSizeI(32, 24)));
+            Assert.NotNull(flat);
             flat.Canvas.Clear(new SKColor(red, green, blue));
             using ImageSource.Still unfiltered = new(flat.Snapshot());
             View view = new View.Image(unfiltered) { Style = RasterFixture.Styled(ViewStyle.Unpainted with { Filters = filters }) }.Grown();
@@ -132,6 +133,7 @@ public sealed class MediaTests(RasterFixture raster) {
     public void ASpotLightIlluminatesTheConeAndLeavesDistantPixelsDark() {
         SKRect bounds = SKRect.Create(32f, 32f);
         using SKSurface flat = SKSurface.Create(raster.Format.WithSize(new SKSizeI(32, 32)));
+        Assert.NotNull(flat);
         flat.Canvas.Clear(SKColors.White);
         using ImageSource.Still source = new(flat.Snapshot());
         LightSource.Spot light = new(new SKPoint3(16f, 16f, 16f), new SKPoint3(16f, 16f, 0f), 1f, Angle.FromDegrees(12d));

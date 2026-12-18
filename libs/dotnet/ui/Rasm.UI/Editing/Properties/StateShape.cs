@@ -11,6 +11,7 @@ using PolyType.ReflectionProvider;
 using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Mounting;
 using Thinktecture.Internal;
+using Wacton.Unicolour;
 
 namespace Rasm.UI.Editing.Properties;
 
@@ -194,6 +195,7 @@ public closed partial record StateShape {
                         => new Value(new Notation.Physical(UnitsNet.UnitsNetSetup.Default.Quantities.GetQuantityInfo(quantity).BaseUnitInfo.UnitKey)) { Source = objectShape },
                     var day when day == typeof(NodaTime.LocalDate) => new Value(new Notation.Time(NodaTime.Duration.FromDays(1))) { Source = objectShape },
                     var time when time.Assembly == typeof(NodaTime.Duration).Assembly => new Value(new Notation.Time(NodaTime.Duration.FromSeconds(1))) { Source = objectShape },
+                    var colour when colour.IsAssignableTo(typeof(Unicolour)) => new Value(None) { Source = objectShape },
                     _ when Closed(objectShape) is { IsEmpty: false } cases => Cased(objectShape, cases, None),
                     _ => Membered(objectShape, facts),
                 }), facts);

@@ -68,8 +68,8 @@ public static class EtoAppearance {
             held => control.ThemeChanged -= held).Bind(_ => Wpf(control) ? Preferred(control, changed) : IO.pure(unit)));
 
     internal static IO<IDisposable> Observed<T>(IO<T> observers)
-        => IO.lift(() => {
-            EnvIO scope = EnvIO.New(token: CancellationToken.None);
+        => IO.lift(env => {
+            EnvIO scope = EnvIO.New(token: env.Token);
             return observers.RunSafe(scope).Map<IDisposable>(_ => scope)
                 .MapFail(error => fun(scope.Dispose)().Return(error));
         });

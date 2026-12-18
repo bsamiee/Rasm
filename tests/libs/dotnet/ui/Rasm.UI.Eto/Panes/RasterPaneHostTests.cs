@@ -38,6 +38,7 @@ public sealed class RasterPaneHostTests {
             Drawable.ICallback callbacks = Assert.IsType<Drawable.ICallback>(((ICallbackSource)surface).Callback, exactMatch: false);
             using Bitmap destination = new(surface.Size, PixelFormat.Format32bppRgba);
             using SKSurface source = SKSurface.Create(new SKImageInfo(surface.Width, surface.Height));
+            Assert.NotNull(source);
             using SKPaint blue = new() { Color = SKColors.Blue };
             source.Canvas.Clear(SKColors.Red);
             source.Canvas.DrawRect(SKRect.Create(0f, frame.MidY, frame.Width, frame.Height / 2f), blue);
@@ -218,6 +219,7 @@ public sealed class RasterPaneHostTests {
             Assert.True(await Application.Instance.InvokeAsync(() => Shows(film, SKColors.Magenta)));
 
             using SKSurface replacement = SKSurface.Create(new SKImageInfo(size.Width, size.Height));
+            Assert.NotNull(replacement);
             replacement.Canvas.Clear(SKColors.Lime);
             pending.SetResult(replacement.Snapshot());
             await replaced.Task.WaitAsync(token);

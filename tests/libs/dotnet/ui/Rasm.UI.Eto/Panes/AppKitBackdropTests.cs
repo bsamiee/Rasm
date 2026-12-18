@@ -69,7 +69,7 @@ public sealed class AppKitBackdropTests {
     private static byte[] Layered(int width, int height, float radius, CACornerCurve curve) {
         byte[] pixels = new byte[width * height * 4];
         using CGColorSpace? space = CGColorSpace.CreateSrgb();
-        using CGBitmapContext context = new(pixels, width, height, 8, width * 4, space, CGImageAlphaInfo.PremultipliedLast);
+        using CGBitmapContext context = new(pixels, width, height, 8, (nint)width * 4, space, CGImageAlphaInfo.PremultipliedLast);
         using CGColor white = new(1, 1, 1, 1);
         using CALayer layer = new() { Frame = new CGRect(0, 0, width, height), BackgroundColor = white, CornerRadius = radius, CornerCurve = curve };
         layer.RenderInContext(context);
