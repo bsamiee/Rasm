@@ -2,6 +2,7 @@ using System.Numerics;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI.Styling;
+using Rasm.RhinoCommon.Viewport;
 using Rasm.UI;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Layout;
@@ -9,7 +10,6 @@ using Rasm.UI.Media;
 using Rasm.UI.Plotting;
 using Rasm.UI.Styling;
 using Rasm.UI.Typography;
-using Rhino;
 using Rhino.Display;
 using SkiaSharp;
 using Wacton.Unicolour;
@@ -123,7 +123,7 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
 
     private Fin<Widget> Drawn(RhinoViewport viewport, RhinoView view, SolvedTheme theme, double dpi, Vector2d site)
         => from palette in RhinoTheme.HostPalette.RunSafe()
-           let format = RhinoQuantities.Of(view.Document).Rescaled(LengthUnit.Scale(in LengthUnit.Meters, view.Document.ModelUnits))
+           let format = RhinoQuantities.Of(view.Document, Viewports.SpaceIn(viewport), coordinates: true)
            let read = (Func<ThemeKey, Fin<Unicolour>>)(key => palette.Find(key).ToFin(Fault.Of(RhinoReason.Missing, key)))
            from ground in read(RhinoTheme.ViewportBackground)
            let sheet = new Sheet(Radius, theme, Face, binding => RhinoTheme.Resolved(binding, read, ground, 0d), readout => readout.Written(format, ScalarScope.Still))
@@ -133,7 +133,7 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
 
     private Widget Framed(Display.Conduits.DisplayImage.Pixels pixels, Vector2d shift, RhinoViewport viewport, double dpi) {
         PartFrame facing = new PartFrame.Facing(Source);
-        double below = shift.Y + double.CopySign(Radius + CaptionGap, shift.Y);
+        double below = shift.Y - Radius - CaptionGap;
         double end = shift.X + 0.6d * Radius;
         WidgetStyle letters = new() { Reveal = WidgetReveal.Always, Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0d) };
         WidgetStyle glass = letters with { HaloWidth = 1d, OccludedOpacity = 1d };

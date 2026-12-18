@@ -18,6 +18,7 @@ using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Runtime;
+using SkiaSharp;
 
 namespace Rasm.RhinoCommon.Widgets.Hosts;
 
@@ -156,7 +157,7 @@ internal sealed unsafe class DisplayList {
     private readonly Dictionary<Seq<LabelPlace>, rhino_range> _placed = [];
     private readonly Dictionary<(string Family, Font.FontWeight Weight, Font.FontStyle Slant, Font.FontStretch Stretch), uint> _fonted = [];
     private readonly List<Error> _faults = [];
-    private HashMap<(Key Pane, Key Control), SkiaSharp.SKRect> _controls;
+    private HashMap<(Key Pane, Key Control), SKRect> _controls;
     private rhino_display_list _header;
     private DimensionStyle.AngleDisplayFormat _angles;
     private CultureInfo _culture = CultureInfo.InvariantCulture;
@@ -184,7 +185,7 @@ internal sealed unsafe class DisplayList {
     // --- [LOWERING]
 
     public Fin<Unit> Lowered(Widget widget, WidgetPresence presence, WidgetHost host, rhino_presence_flags stated, StyleEnvironment environment, RhinoDoc doc,
-        HashMap<(Key Pane, Key Control), SkiaSharp.SKRect> controls, Func<DisplayImage, rhino_handle> image) {
+        HashMap<(Key Pane, Key Control), SKRect> controls, Func<DisplayImage, rhino_handle> image) {
         _controls = controls;
         _angles = doc.DimStyles.Current.AngleFormat;
         _culture = environment.Culture;
@@ -705,8 +706,8 @@ internal sealed unsafe class DisplayList {
             center = Lowered(inset.Center), zoom = Lowered(inset.Zoom), radius = Lowered(inset.Radius), places = Lowered(inset.Places),
             clip = inset.Clip.Map(outline => 1u + Crossed(outline)).IfNone(0u),
             filter = inset.Filter.Match(Some: filter => filter switch {
-                MTLSamplerMinMagFilter.Nearest => rhino_inset_filter.nearest,
-                MTLSamplerMinMagFilter.Linear => rhino_inset_filter.linear,
+                SKFilterMode.Nearest => rhino_inset_filter.nearest,
+                SKFilterMode.Linear => rhino_inset_filter.linear,
             }, None: static () => rhino_inset_filter.automatic),
         };
         return inset switch {
@@ -842,7 +843,7 @@ internal sealed unsafe class DisplayList {
             end_thickness = style.Taper.Map(static taper => taper.End).IfNone(0f),
             flags = (style.Uppercase.IfNone(noneValue: false) ? rhino_style_flags.uppercase : rhino_style_flags.none)
                 | (style.Taper.IsSome ? rhino_style_flags.taper : rhino_style_flags.none)
-                | (style.Blend.Exists(static blend => blend is SkiaSharp.SKBlendMode.Plus) ? rhino_style_flags.add : rhino_style_flags.none),
+                | (style.Blend.Exists(static blend => blend is SKBlendMode.Plus) ? rhino_style_flags.add : rhino_style_flags.none),
             reveal = style.Reveal.Map(static reveal => reveal.Lowered).IfNone(rhino_reveal.always),
         };
         rhino_style alternate = lowered with { preview = alternatePreview };

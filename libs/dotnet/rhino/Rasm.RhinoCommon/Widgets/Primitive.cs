@@ -6,6 +6,7 @@ using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Values;
 using Rhino.DocObjects;
 using Rhino.UI;
+using SkiaSharp;
 
 namespace Rasm.RhinoCommon.Widgets;
 
@@ -178,7 +179,7 @@ public closed record Primitive {
     public closed record Inset(ScalarPoint Center, Scalar Zoom, Scalar Radius) : Primitive {
         public Seq<LabelPlace> Places { get; init; }
 
-        public Option<MTLSamplerMinMagFilter> Filter { get; init; }
+        public Option<SKFilterMode> Filter { get; init; }
 
         public Option<Curve> Clip { get; init; }
 

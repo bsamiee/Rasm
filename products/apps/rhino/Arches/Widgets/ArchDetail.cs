@@ -44,7 +44,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
             Scale = Some((Graduation.Linear(widget.Units, double.Min(19d, radius / 4d) / scale), scale)),
             Avoid = State.Beside.Add(State.Arch).Bind(static arch => arch.Stood).Bind(static bay => bay.Contour),
             KeepClear = widget.PointerIn(Viewport.Id).ToSeq(),
-            Sites = Seq(60d, 101d, 142d).Bind(gap => toSeq(Range(0, 16)).Map(index => new Vector2d(double.CosPi(index / 8d), double.SinPi(index / 8d)) * (radius + gap))),
+            Sites = Seq(60d, 101d, 142d).Bind(gap => Seq(0d, -1d, 1d).Map(side => new Vector2d(side * radius, radius + gap))),
             Paper = s_paper,
             Model = model,
         }.In(Viewport, theme).ThrowIfFail()).IfNone(Widget.Empty);
@@ -239,13 +239,13 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
         double step = Graduation.Linear(units, 9d * added / delta.Length).Step;
         Vector2d normal = new Vector2d(delta.Y, -delta.X) / delta.Length;
         double projection = State.Stone.KeyProjection;
-        bool pointed = double.Abs(projection - added) * State.Metres >= 0.0005d;
-        static Seq<DetailMark> Metric(double x, Readout label, double value) => [Lettered(new Point2d(x, 7d), label, 10.5d), Lettered(new Point2d(x, -7d), Readout.Length(value))];
+        bool pointed = double.Abs(projection - added) >= Quantities.As(units.Resolution.Length, units.Length) / 2d;
+        static Seq<DetailMark> Caption(double x, Readout label, double value) => [Lettered(new Point2d(x, 7d), label, 10.5d), Lettered(new Point2d(x, -7d), Readout.Length(value))];
         return drawn.Add(new DetailMark.Dimension(a, b, 0d, s_ink, s_accent))
             + toSeq(Range(1, (int)double.Floor(added / step))).Map(index => a + delta * (index * step / added))
                 .Map((at, index) => (DetailMark)new DetailMark.Path([at, at + normal * ((index + 1) % 5 is 0 ? 6d : 3d)], s_ink, 0.95d))
-            + Metric(-0.47d * radius, pointed ? "Projection" : "At tip", pointed ? projection : added)
-            + Metric(0.47d * radius, pointed ? "At tip" : "Height", pointed ? added : height);
+            + Caption(-0.47d * radius, pointed ? "Projection" : "At tip", pointed ? projection : added)
+            + Caption(0.47d * radius, pointed ? "At tip" : "Height", pointed ? added : height);
     }
 
     private Seq<DetailMark> Opened(RingSection section, int k, Func<Complex, Point2d> face, Complex first, Complex second, double radius) {
