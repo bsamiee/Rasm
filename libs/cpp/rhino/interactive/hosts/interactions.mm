@@ -171,6 +171,10 @@ auto click(Overlay& overlay, Part part, std::optional<CRhinoDoc&> document, scen
 
 // --- [LISTS]
 
+auto active_viewport(CRhinoDoc& document) -> ON_UUID {
+    return values::borrowed(document.ActiveView()).transform([](const CRhinoView& view) { return view.ActiveViewport().ViewportId(); }).value_or(ON_nil_uuid);
+}
+
 auto stops_of(const Overlay& overlay, const ON_UUID& viewport) -> std::vector<Part> {
     const auto stops = [&viewport](const std::shared_ptr<scene::List>& list) {
         const auto offered = [&list, &viewport](std::uint32_t part) {
@@ -746,7 +750,7 @@ auto handle_run_command(Overlay& overlay, scene::Scene& display, CRhinoDoc& docu
 }
 
 auto handle_key(Overlay& overlay, CRhinoDoc& document, const CRhinoMouseEventArgs& mouse, const Key_stroke& stroke, scene::Clock::time_point now) -> bool {
-    const ON_UUID viewport = values::borrowed(document.ActiveView()).transform([](const CRhinoView& view) { return view.ActiveViewport().ViewportId(); }).value_or(ON_nil_uuid);
+    const ON_UUID viewport = active_viewport(document);
     const auto menu_item = [&](Part part) {
         return overlay.part_of(part).transform([](const Held_row<rhino_part>& row) { return magic_enum::enum_flags_test(row.row.get().flags, rhino_part_flags_menu); }).value_or(false);
     };

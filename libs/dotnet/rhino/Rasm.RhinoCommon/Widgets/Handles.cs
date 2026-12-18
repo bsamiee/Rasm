@@ -556,7 +556,10 @@ public static class Handles {
         WidgetPart plate = Plate(at, center, size);
         WidgetStyle style = member.Style;
         WidgetPart tile = plate with {
-            Input = member.Input, Role = WidgetRole.Tile, Scroll = scroll, Style = plate.Style.Combine(style) with { Width = plate.Style.Width },
+            Input = member.Input,
+            Role = WidgetRole.Tile,
+            Scroll = scroll,
+            Style = plate.Style.Combine(style) with { Width = plate.Style.Width },
             Tooltip = member.Help.Map(help => help.Written(format, ScalarScope.Still)).Filter(static help => help.Length > 0),
         };
         (Vector2d label, Seq<Primitive> art) = member.Artwork.Map(artwork => artwork.Placed(center, size)).IfNone((center, Seq<Primitive>()));

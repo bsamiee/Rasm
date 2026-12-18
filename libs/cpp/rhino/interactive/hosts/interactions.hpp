@@ -171,6 +171,7 @@ auto row_of(std::shared_ptr<scene::List> list, std::vector<Element> scene::Rows:
                                                                       : std::nullopt;
 }
 
+auto active_viewport(CRhinoDoc& document) -> ON_UUID;
 auto stops_of(const Overlay& overlay, const ON_UUID& viewport) -> std::vector<Part>;
 
 inline auto eligible(const scene::List& list, std::uint32_t part) -> bool {

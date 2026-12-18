@@ -224,7 +224,7 @@ auto Entry::OnKeyDown(unsigned int key, unsigned int flags) -> bool {
                 const auto& rows = *held_->list->rows;
                 const auto step = [&](Part part) { return rows.parts[part.part].step; };
                 const auto editable = [&](Part part) { return part.list == target_.list && step(part).count != 0U && !scene::is_locked(rows, step(part).first); };
-                const auto values = stops_of(owner) | std::views::filter(editable) | std::views::transform([&](Part part) {
+                const auto values = stops_of(owner, document.transform(active_viewport).value_or(ON_nil_uuid)) | std::views::filter(editable) | std::views::transform([&](Part part) {
                     return std::pair{step(part).first, part};
                 }) | std::ranges::to<std::flat_map<std::uint32_t, Part>>();
                 const auto component = [](const auto& entry) { return entry.first; };

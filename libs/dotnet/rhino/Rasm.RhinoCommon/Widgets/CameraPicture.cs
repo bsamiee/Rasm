@@ -149,10 +149,10 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
                         PictureProjection.Screen screen => stage == FrameStage.Overlay && view?.RuntimeSerialNumber == screen.View,
                         PictureProjection.Standing or PictureProjection.Worn => stage == FrameStage.AfterObjects,
                     }).Strict() switch {
-                            [] when !output && view is not null => Publish(view.RuntimeSerialNumber, stage, None),
-                            [] => unit,
-                            var active => ignore(Session.Run(MetalFrame.Read(args.Display, tolerances.Absolute).Bind(frame => Paint(args, frame, view, active, stage)).Bracket())),
-                        },
+                        [] when !output && view is not null => Publish(view.RuntimeSerialNumber, stage, None),
+                        [] => unit,
+                        var active => ignore(Session.Run(MetalFrame.Read(args.Display, tolerances.Absolute).Bind(frame => Paint(args, frame, view, active, stage)).Bracket())),
+                    },
                 _ => unit,
             };
 

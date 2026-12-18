@@ -78,7 +78,8 @@ auto focus_changed(Overlay& overlay, CRhinoDoc& document, bool focused, scene::C
     const auto inside = overlay.focus.and_then([&](Part focus) { return overlay.part_of(focus) ? std::optional{focus} : std::nullopt; });
     const auto enter_stop = [&] {
         const Direction direction = (gestures::modifiers() & NSEventModifierFlagShift) == 0U ? Direction::forward : Direction::backward;
-        std::ranges::for_each(next_of(stops_of(overlay), std::nullopt, direction), [&](Part part) { take_focus(overlay, document, part, CRhinoUserInterfaceObject::KeyboardFocusReason(), now); });
+        std::ranges::for_each(next_of(stops_of(overlay, active_viewport(document)), std::nullopt, direction),
+            [&](Part part) { take_focus(overlay, document, part, CRhinoUserInterfaceObject::KeyboardFocusReason(), now); });
     };
     const auto clear_stop = [&] {
         std::ranges::for_each(inside, [&](Part part) {
@@ -248,7 +249,7 @@ auto Canvas::OnMouseLeave(const CRhinoMouseEventArgs& mouse) -> void {
 auto Canvas::enter(CRhinoDoc& document, Direction direction, scene::Clock::time_point now) -> bool {
     return values::contain(false, [&] {
         const std::shared_ptr<Overlay> overlay = overlay_.lock();
-        const ON_UUID viewport = values::borrowed(document.ActiveView()).transform([](const CRhinoView& view) { return view.ActiveViewport().ViewportId(); }).value_or(ON_nil_uuid);
+        const ON_UUID viewport = active_viewport(document);
         const auto entry = values::borrowed(overlay.get()).and_then([&](const Overlay& shown) { return next_of(stops_of(shown, viewport), std::nullopt, direction); });
         std::ranges::for_each(entry, [&](Part part) {
             overlay->last_at = now;

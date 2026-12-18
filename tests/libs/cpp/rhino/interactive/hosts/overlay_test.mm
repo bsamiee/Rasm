@@ -83,11 +83,11 @@ TEST_CASE("Releasing one of two attachments keeps the focused list and its press
     overlay->detach(list->handle, since);
     CHECK(overlay->focus == chosen);
     CHECK(list->interaction.pressed.has_value());
-    CHECK(stops_of(*overlay) == std::vector{chosen});
+    CHECK(stops_of(*overlay, ON_nil_uuid) == std::vector{chosen});
     overlay->detach(list->handle, since);
     CHECK_FALSE(overlay->focus);
     CHECK_FALSE(list->interaction.pressed);
-    CHECK(stops_of(*overlay).empty());
+    CHECK(stops_of(*overlay, ON_nil_uuid).empty());
 }
 
 TEST_CASE("Tab stops offer the chosen choice, else the first enabled one, and every enabled action", "[rhino][overlay]") {
@@ -108,7 +108,7 @@ TEST_CASE("Tab stops offer the chosen choice, else the first enabled one, and ev
     std::ranges::for_each(row.locked, [&list](std::uint32_t part) { list->marked[part].locked = true; });
     Overlay overlay{{}, {}, Binding{}, since};
     REQUIRE(overlay.attach(list).has_value());
-    CHECK(stops_of(overlay) == (row.expected | std::views::transform([&list](std::uint32_t part) { return Part{.list = list->handle, .part = part}; }) | std::ranges::to<std::vector>()));
+    CHECK(stops_of(overlay, ON_nil_uuid) == (row.expected | std::views::transform([&list](std::uint32_t part) { return Part{.list = list->handle, .part = part}; }) | std::ranges::to<std::vector>()));
 }
 
 TEST_CASE("Entry positions count only editable fields on accepted labels and follow viewport scale", "[rhino][overlay]") {

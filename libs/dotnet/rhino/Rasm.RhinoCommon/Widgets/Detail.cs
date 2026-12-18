@@ -1,5 +1,4 @@
 using System.Numerics;
-using Rasm.RhinoCommon.Display.Conduits;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI.Styling;
@@ -13,7 +12,6 @@ using Rasm.UI.Typography;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Display;
-using Rhino.DocObjects;
 using SkiaSharp;
 using Wacton.Unicolour;
 
@@ -87,7 +85,7 @@ public sealed class DetailProjection {
 
     public static Option<DetailProjection> Fit(RhinoViewport viewport, Point3d focus, Seq<Point3d> subject, double radius, Interval zoom, Point3d calibration) {
         double dpi = viewport.ParentView?.DisplayPipeline.DpiScale ?? 1d;
-        Transform screen = viewport.GetTransform(CoordinateSystem.World, CoordinateSystem.Screen);
+        Transform screen = viewport.GetTransform(Rhino.DocObjects.CoordinateSystem.World, Rhino.DocObjects.CoordinateSystem.Screen);
         Point2d center = new(screen * focus);
         Seq<Point2d> points = subject.Map(point => new Point2d(screen * point)).Strict();
         return center.IsValid && !points.IsEmpty && points.ForAll(static point => point.IsValid) && radius is > 0d and < double.PositiveInfinity
@@ -126,7 +124,7 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
            from pixels in ModelStyles.Picture(theme, theme.Host.Shaping, drawn, new SKSize((float)(2d * Radius), (float)(2d * Radius)), Some((float)dpi), Clip).RunSafe()
            select Framed(pixels, Sited(viewport, dpi)).In(viewport);
 
-    private Widget Framed(DisplayImage.Pixels pixels, Vector2d shift) {
+    private Widget Framed(Display.Conduits.DisplayImage.Pixels pixels, Vector2d shift) {
         PartFrame facing = new PartFrame.Facing(Source);
         double below = shift.Y + double.CopySign(Radius + 16d, shift.Y);
         double end = shift.X + 0.6d * Radius;

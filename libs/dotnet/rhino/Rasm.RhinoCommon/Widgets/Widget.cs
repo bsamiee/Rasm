@@ -177,8 +177,8 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
            from hosting in atomIO(Option<SolvedTheme>.None)
            from window in IO.lift(() => Optional<Eto.Forms.Control>(RhinoEtoApp.MainWindowForDocument(document))).OnMainThread
            from themed in RhinoAppearance.Applied(window, from theme in RhinoAppearance.Solved(document, shaping)
-                                                        from held in hosting.SwapIO(_ => theme)
-                                                        select unit)
+                                                          from held in hosting.SwapIO(_ => theme)
+                                                          select unit)
            from tracked in history.Watch(document)
            let refreshed = IO.lift(() => refresh.Value).Bind(static held => held)
            from transient in atomIO(Widget.Empty)

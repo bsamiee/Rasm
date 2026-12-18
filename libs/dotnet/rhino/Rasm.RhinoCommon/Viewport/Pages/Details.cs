@@ -80,11 +80,11 @@ public static class Details {
     /// <summary>Adds a layout detail bounded by a closed XY curve in millimeters from the lower-left page corner.</summary>
     public static IO<Guid> Add(RhinoPageView page, string title, NurbsCurve boundary, DefinedViewportProjection projection)
         => (from frame in IO.lift(() => {
-                BoundingBox box = boundary.GetBoundingBox(accurate: true);
-                double scale = LengthUnit.Scale(in LengthUnit.Millimeters, page.Document.PageUnits);
-                return Fault.Unless(boundary.IsClosed && box is { Min.Z: 0d, Max.Z: 0d }, RhinoReason.Invalid, boundary)
-                    .Map(_ => new BoundingBox(box.Min * scale, box.Max * scale));
-            })
+            BoundingBox box = boundary.GetBoundingBox(accurate: true);
+            double scale = LengthUnit.Scale(in LengthUnit.Millimeters, page.Document.PageUnits);
+            return Fault.Unless(boundary.IsClosed && box is { Min.Z: 0d, Max.Z: 0d }, RhinoReason.Invalid, boundary)
+                .Map(_ => new BoundingBox(box.Min * scale, box.Max * scale));
+        })
             from detail in Added(page, title, frame, projection)
             from shaped in (from geometry in Calls.Of(() => detail.DetailGeometry)
                             from assigned in IO.lift(() => ignore(geometry.Boundary = boundary))

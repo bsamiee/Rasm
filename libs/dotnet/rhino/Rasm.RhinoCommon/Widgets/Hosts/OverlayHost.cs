@@ -61,7 +61,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     private static bool Matches(Option<WidgetPart> held, WidgetPart part) {
         WidgetPart group = part.Group.IfNone(part);
         return held.Map(active => active.Group.IfNone(active)).Exists(active =>
-            ReferenceEquals(active.Identity, group.Identity) || active.Frame == group.Frame && group.Keyed.Exists(key => active.Keyed == Some(key)));
+            ReferenceEquals(active.Identity, group.Identity) || (active.Frame == group.Frame && group.Keyed.Exists(key => active.Keyed == Some(key))));
     }
 
     // --- [HOSTING]
