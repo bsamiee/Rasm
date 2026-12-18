@@ -7,6 +7,7 @@ using Rasm.Telemetry;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.PlugIns;
+using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Documents.Host;
 
@@ -137,9 +138,8 @@ public static class Session {
     public static Unit Failed(Error error, [CallerMemberName] string operation = "") => Active.Iter(bound => bound.Logger.Failed(error, operation));
 
     public static IO<T> Waited<T>(Func<CancellationToken, Task<T>> wait, [CallerMemberName] string operation = "")
-        => from free in IO.lift(() => Fault.Unless(!s_threading.IsValueCreated || !s_threading.Value.IsMainThreadBlocked(), RhinoReason.Unavailable, operation))
-           from value in IO.liftAsync(environment => wait(environment.Token))
-           select value;
+        => IO.lift(() => Fault.Unless(!s_threading.IsValueCreated || !s_threading.Value.IsMainThreadBlocked(), RhinoReason.Unavailable, operation))
+            .Bind(_ => IO.liftAsync(environment => wait(environment.Token)));
 
     public static IO<Task<Fin<T>>> Detached<T>(IO<T> work)
         => from environment in IO.env
@@ -148,8 +148,7 @@ public static class Session {
                return await RanAsync(work, environment.Token).ConfigureAwait(false);
            }, environment.Token);
 
-    internal static Fin<T> Joined<T>(IO<T> work)
-        => s_threading.IsValueCreated ? s_threading.Value.Factory.Run(() => RanAsync(work, CancellationToken.None)) : work.RunSafe();
+    internal static Fin<T> Joined<T>(IO<T> work) => work.Blocking.RunSafe();
 
     private static Task<Fin<T>> RanAsync<T>(IO<T> work, CancellationToken token) => IO.liftVAsync(() => work.RunAsync(token)).RunSafeAsync().AsTask();
 
