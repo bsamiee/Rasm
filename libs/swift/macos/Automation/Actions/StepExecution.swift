@@ -388,7 +388,7 @@ extension ActionStep {
             let clock = environment.clock
             let receipt = Task { await Result { () async throws(AutomationError) -> Bool in try await session.delivered(proving, in: processed?.reports, clock: clock) } }
             defer { receipt.cancel() }
-            let arrived = { () async -> Result<Bool, AutomationError> in
+            func arrived() async -> Result<Bool, AutomationError> {
                 let arrival = await receipt.value
                 received(arrival[case: \.success] == true)
                 return arrival
