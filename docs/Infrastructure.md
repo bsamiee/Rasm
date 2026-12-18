@@ -29,7 +29,7 @@ On macOS, Forge relays Docker’s socket over SSH to the Linux builder. Testcont
 
 ## [03]-[HOSTS]
 
-Forge owns installation, activation, services, ports, Traefik routes, Tailscale enrollment, and secret references of each NixOS host. Pulumi applies Cloudflare DNS records from Forge's inventory, HTTPS records announcing HTTP/3 among them, and manages tailnet ACLs, MagicDNS, HTTPS, and member Funnel.
+Forge owns installation, activation, services, ports, Traefik routes, Tailscale enrollment, and secret references of each NixOS host. Pulumi applies Cloudflare DNS records from Forge's inventory, HTTPS records announcing HTTP/3 among them, and manages tailnet ACLs, MagicDNS, and HTTPS.
 
 - Use [Parametric Forge](https://github.com/bsamiee/Parametric_Forge) host modules for services each host runs
 - `redeploy deploy <host>` starts `nh-clean` after health checks pass, which retires older generations in the background

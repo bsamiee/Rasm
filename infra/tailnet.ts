@@ -26,7 +26,6 @@ const configureTailnet = Effect.fnUntraced(function* ({ serverTags, tangPort, re
                         { src: reachers, dst: ['*'], ip: ['*'] },
                         { src: reachers, dst: serverTags, app: { 'tailscale.com/cap/relay': [] } },
                     ],
-                    nodeAttrs: [{ target: reachers, attr: ['funnel'] }],
                     tests: [...logins.map((src) => ({ src, accept: serverTags.flatMap((tag) => [`${tag}:22`, `${tag}:443`]) })), ...serverTags.map((tag) => ({ src: tag, accept: [`${tag}:22`, `${tag}:443`, `${tag}:${tangPort}`, ...logins.map((login) => `${login}:22`)] }))],
                 },
                 undefined,

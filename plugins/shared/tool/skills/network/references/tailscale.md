@@ -160,7 +160,7 @@ iPhones connect as personal devices. A phone SSH app keeps its own key. Put its 
 
 T3 owns its private HTTPS listener on each agent host. Use Connect to interact from a linked thread or `ssh <name> t3 pair --tailscale` to pair a client on the tailnet. Inspect the URL with `tailscale serve status`. The Mac Standalone client needs a TCP backend. Leave the T3 port in place when serving another app.
 
-`tailscale serve --bg --https=<free-port> http://127.0.0.1:<port>` publishes a private endpoint. Funnel publishes to the internet. The policy grants permission to use it on personal devices and tagged servers. Only start a Funnel for an explicitly public endpoint. Inspect `tailscale funnel status` and remove just that listener with `tailscale funnel --https=<port> off`.
+`tailscale serve --bg --https=<free-port> http://127.0.0.1:<port>` publishes a private endpoint. Funnel publishes to the internet, and the policy grants it to no device. Inspect `tailscale funnel status` and remove a leftover listener with `tailscale funnel --https=<port> off`.
 
 ## [05]-[POLICY_AND_ROLLOUT]
 
