@@ -4,7 +4,7 @@ import { DependencyType, escapeGlob, type ProjectGraphExternalNode, type RawProj
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Cause, Config, Effect, Match, Option, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Config, Effect, Option, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -148,10 +148,7 @@ const plugin = Plugin({
                                     inputs: readInputs([...inputs, ...Array.fromNullishOr(node.releases).flatMap(({ shipped, unshipped }) => [shipped, unshipped])], ...owned, '^default', context.platformInput),
                                 });
                                 const referenced = closure.filter((other) => other !== node).map(Struct.get('name'));
-                                const selections = Match.value(posix.extname(node.file).toLowerCase()).pipe(
-                                    Match.when('.fsproj', () => []),
-                                    Match.orElse(() => (node.frameworks.length > 1 ? node.frameworks.map((framework) => ['--framework', framework] as const) : [[] as const])),
-                                );
+                                const supportsFormatting = posix.extname(node.file).toLowerCase() !== '.fsproj';
                                 const cleanPatterns = Array.dedupe([...(String.isNonEmpty(node.artifactsName) ? [posix.join(escapeGlob(node.artifacts), '*', escapeGlob(node.artifactsName))] : node.bases), ...(node.test && String.isNonEmpty(node.testResults) ? [node.testResults] : [])]);
                                 const ownImports = Array.dedupe(closure.flatMap(Struct.get('imports')));
                                 const known = new Set([...ownImports, ...node.locks]);
@@ -192,24 +189,22 @@ const plugin = Plugin({
                                                         inputs: [...formatInputs, context.platformInput],
                                                         ...configure(({ configuration }) => ({
                                                             commands: [
-                                                                ...selections.map((selection): Array.NonEmptyReadonlyArray<string> => ['dotnet', 'format', 'style', '--verify-no-changes', '--no-restore', node.file, ...selection]),
+                                                                ...(supportsFormatting ? [['dotnet', 'format', 'style', '--verify-no-changes', '--no-restore', node.file] as const] : []),
                                                                 ...node.checks.map((target): Array.NonEmptyReadonlyArray<string> => ['dotnet', 'msbuild', node.file, `-t:${target}`, `-p:Configuration=${configuration}`]),
                                                             ],
                                                             ...formatDirectory,
                                                         })),
-                                                        metadata: {
-                                                            description: `Reports ${node.name} build diagnostics${selections.length > 0 ? ', checks IDE style' : ''}${node.checks.length > 0 ? `, runs ${node.checks.join(', ')}` : ''}`,
-                                                        },
+                                                        metadata: { description: `Reports ${node.name} build diagnostics${supportsFormatting ? ', checks IDE style' : ''}${node.checks.length > 0 ? `, runs ${node.checks.join(', ')}` : ''}` },
                                                     },
                                                 },
-                                                ...(selections.length > 0
+                                                ...(supportsFormatting
                                                     ? [
                                                           {
                                                               verb: 'fix',
                                                               merge: true,
                                                               target: {
                                                                   executor: context.nxExecutor('run'),
-                                                                  options: { commands: selections.map((selection): Array.NonEmptyReadonlyArray<string> => ['dotnet', 'format', node.file, ...selection]), ...formatDirectory },
+                                                                  options: { commands: [['dotnet', 'format', node.file]], ...formatDirectory },
                                                                   parallelism: false,
                                                                   dependsOn: buildDependencies,
                                                                   inputs: formatInputs,
