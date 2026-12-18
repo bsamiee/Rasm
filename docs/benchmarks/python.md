@@ -61,7 +61,9 @@ Passes of `rasm.testing.bench` run outside timed rounds, and cases merge their r
 |  [02]   | `gpu`           | Blender on the GPU backend of its OS, with Cycles log | Blender              |
 |  [03]   | `viewport`      | Windowed Blender                                      | Rows with `ui: true` |
 
+- `-c gpu --updateBaseline` and `-c viewport --updateBaseline` record the baselines of both configurations
 - Executor pins `PYTHONHASHSEED`, and `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, and `VECLIB_MAXIMUM_THREADS` at 1
 - Root `pyproject.toml` `benchmark_storage` serves direct pytest runs, and Nx passes each project's output folder
 - `rasm-blender-pytest` installs the packed extension and runs pytest inside Blender with `--python-use-system-env`, so the hash seed holds
 - Blender sessions add a `__session__` entry with resident, undo, and footprint memory, writing to `.artifacts/bench/blender/`
+- Cases rendering through Cycles under `gpu` add `render_ns`, `render_sample_ns`, and `render_peak_bytes` of each measured render

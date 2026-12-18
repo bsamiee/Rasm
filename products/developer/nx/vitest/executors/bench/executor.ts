@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import { arch, platform } from 'node:process';
 import { BenchmarkError } from '@rasm/benchmark/errors';
 import { BenchGate } from '@rasm/benchmark/gate';
+import { Policy } from '@rasm/benchmark/policy';
 import { Suite } from '@rasm/benchmark/suite';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
@@ -22,7 +23,7 @@ const bench = executor(
         suiteArtifactsDir: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Dedicated directory of provider-written Suite JSON artifacts, cleared before each round and checked against measured task coverage' }),
         ecosystem: executor.defaulted(Schema.NonEmptyString, 'typescript', 'Ecosystem key under the baselines folder (typescript or metadata.host such as adobe)'),
         rounds: executor.defaulted(Schema.Int.check(Schema.isGreaterThan(0)), 3, 'Number of fresh-process Vitest rounds merged into the sample distribution'),
-        ...BenchGate.options({ alpha: 0.05, minDeltaRatio: 0.05, noiseFloorNs: 500, tailRatio: 0.1, allocTolerance: 0.05 }),
+        ...BenchGate.options(Policy.defaults),
         smoke: executor.defaulted(Schema.Boolean, false, 'Runs a single smoke round with BENCH_SMOKE=1 without baseline gating or updates'),
         paired: executor.defaulted(Schema.Boolean, false, 'Alternates merge-base and head rounds in ABBA order and compares the two sides, recording ledger rows and no baseline'),
         pairs: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(6))).annotate({ description: 'Round pairs, at least the statistical minimum computed from measured metric coverage' }),

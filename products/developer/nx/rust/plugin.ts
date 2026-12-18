@@ -334,7 +334,8 @@ const plugin = Plugin({
                 const benchmarks = crate.targets.flatMap((target) => (target.kind.includes('bench') ? [{ name: target.name, profile: Option.getOrElse(decodeHarness(target.name), () => 'timing' as const) }] : []));
                 const durable = benchmarks.some((row) => row.profile !== 'timing') || crate.dependencies.some((dep) => dep.name === 'criterion' || dep.name === 'tango-bench');
                 const benchProfiles = Array.dedupe(benchmarks.map(Struct.get('profile')));
-                const preferred = bench.Harness.literals.find((mode) => benchProfiles.includes(mode));
+                const counted = bench.Counts.literals.filter((mode) => benchProfiles.includes(mode));
+                const preferred = Array.isReadonlyArrayNonEmpty(counted) ? 'counts' : bench.Harness.literals.find((mode) => benchProfiles.includes(mode));
                 const exampleTargets = [...(built.some((kind) => kind !== 'bin') ? ['--lib'] : []), ...(kinds.has('bin') ? ['--bins'] : []), ...crate.targets.flatMap((t) => (t.test && t.kind.includes('test') ? ['--test', t.name] : [])), ...(kinds.has('bench') ? ['--benches'] : [])];
                 const features = [...(kinds.has('example') ? exampleTargets : ['--all-targets']), ...FEATURES];
                 const releaseProfile = installable && profiles.includes('dist') ? 'dist' : 'release';
@@ -379,10 +380,9 @@ const plugin = Plugin({
                 const packed = packable ? artifacts.map((artifact) => NxWorkspace.fileset(posix.join(artifact, 'package', `${name}-${version}.crate`))) : [];
                 const checkInputs = [...SOURCES, ...Array.take(nearest(CONFIGS.clippy, clippyDirs[0] ?? root), 1).map((at) => NxWorkspace.fileset(at)), ...lintInputs];
                 const selection = [...features, ...COMPILER_FLAGS];
-                const updatable = benchProfiles.filter((mode) => mode === 'alloc' || mode === 'counters' || mode === 'instructions');
                 const benchConfigs = {
                     ...Record.fromIterableWith(benchProfiles, (mode) => [mode, { profile: mode }]),
-                    ...Record.fromIterableWith(updatable, (mode) => [`update-${mode}`, { profile: mode, updateBaseline: true }]),
+                    ...Record.fromIterableWith(counted, (mode) => [`update-${mode}`, { profile: mode, updateBaseline: true }]),
                     ...(benchProfiles.includes('timing') && { smoke: { profile: 'smoke' }, ...(!benchProfiles.includes('paired') && { paired: { profile: 'paired' } }) }),
                 };
                 const benchOutputDir = context.resolveOutput(options.benchOutputPath ?? posix.join(targetDir, 'bench', '{projectName}'), root, projectName);

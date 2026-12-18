@@ -61,8 +61,10 @@ tests/support/rust/bench/  # rasm-bench: cases, drivers, allocator, counters, re
 
 ## [04]-[RUNS]
 
-`@rasm/nx-rust` infers `bench` for packages holding a profile, each profile a configuration and `timing` the default:
-- `-c alloc`, `-c counters`, and `-c instructions` gate counts
-- `-c update-<profile>` records a count baseline of one profile, as plain `-c update` runs `timing`, which has no counts
+`@rasm/nx-rust` infers `bench` for packages holding a profile, each profile a configuration:
+- Default runs gate `alloc` on every OS, with `counters` on macOS and `instructions` on Linux, and `-c update` records the same profiles
+- `-c alloc`, `-c counters`, and `-c instructions` gate one profile, and `-c update-<profile>` records its baseline
+- `-c timing` measures `wall_ns` ungated, the default of packages without a count profile
 - `paired` runs Tango where a `paired` target exists, else alternating Criterion processes
+- `instructions` need Valgrind and `gungraun-runner` at the version `Cargo.lock` holds, both in the default shell on Linux
 - `counters` need a host with hardware counters, with `kernel.perf_event_paranoid` at 2 or below on Linux

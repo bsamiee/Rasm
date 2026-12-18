@@ -1,27 +1,52 @@
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { Policy } from '@rasm/benchmark/policy';
 import { Suite } from '@rasm/benchmark/suite';
 import { Runtime } from '@rasm/nx/runtime';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Array, Option } from 'effect';
+import { Array, Option, Record, Schema } from 'effect';
 import { describe, expect } from 'vitest';
-import { Fixtures } from '#/suite-builders';
+import { suiteOf } from '#/suite-builders';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const { it } = Workspace;
-const { micro, suiteOf, observed } = Fixtures;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe(Suite, () => {
-    it('retains each independent process reported by grouped readers when merging observations', async () => {
-        const count = (values: Array.NonEmptyReadonlyArray<number>) => suiteOf([{ name: 'command', metrics: { instructions: observed(Array.map(values, (value) => [value] as const)) } }]);
-        const first = count([781, 789, 793, 797]);
-        const next = count([780, 784, 797, 800]);
+    it('retains each independent process and minimum pCoreRatio when merging, and refuses divergent coverage, digest, unit, or exact counts', async () => {
+        const roundOf = (values: Array.NonEmptyReadonlyArray<number>, extra: { readonly digest?: string; readonly pCoreRatio?: number; readonly exact?: number } = {}) =>
+            Schema.decodeSync(Suite)({
+                ecosystem: 'cpp',
+                suite: 'unit',
+                ...(extra.pCoreRatio !== undefined && { host: { platform: 'darwin', arch: 'arm64', pCoreRatio: extra.pCoreRatio } }),
+                benchmarks: [{ name: 'command', ...(extra.digest !== undefined && { digest: extra.digest }), metrics: { instructions: { samples: values, rounds: Array.map(values, (value) => [value] as const) }, ...(extra.exact !== undefined && { ops: { samples: [extra.exact], sampling: 'exact' } }) } }],
+            });
+        const first = roundOf([781, 789, 793, 797], { digest: 'v1', pCoreRatio: 0.99, exact: 42 });
+        const next = roundOf([780, 784, 797, 800], { digest: 'v1', pCoreRatio: 0.94, exact: 42 });
         const combined = await Runtime(Suite.merge([first, next]));
 
-        expect({ rounds: combined.benchmarks[0]?.metrics['instructions']?.rounds, acquisition: micro.required(first, 'stored') }).toStrictEqual({ rounds: [[781], [789], [793], [797], [780], [784], [797], [800]], acquisition: 1 });
+        expect({ rounds: combined.benchmarks[0]?.metrics['instructions']?.rounds, pCoreRatio: combined.host?.pCoreRatio, acquisition: new Policy({}).required(first, 'stored') }).toStrictEqual({ rounds: [[781], [789], [793], [797], [780], [784], [797], [800]], pCoreRatio: 0.94, acquisition: 1 });
+
+        await expect(Runtime(Suite.merge([first, roundOf([780], { digest: 'v2', exact: 42 })]))).rejects.toThrow(/coverage, digest, or metric metadata changed/v);
+        await expect(Runtime(Suite.merge([first, roundOf([780], { digest: 'v1', exact: 43 })]))).rejects.toThrow(/coverage, digest, or metric metadata changed/v);
+    });
+
+    it('filters context and rate metrics out of gates and catches ISA feature drift on instruction counts', () => {
+        const measured = Schema.decodeSync(Suite)({
+            ecosystem: 'cpp',
+            suite: 'unit',
+            host: { platform: 'darwin', arch: 'arm64', isaFeatures: 'neon' },
+            benchmarks: [{ name: 'hot', metrics: { wall_ns: { samples: [100], unit: 'ns' }, instructions: { samples: [500], budget: 'instructions' }, bytes_per_sec: { samples: [900], unit: 'B/s', polarity: 'higher' }, p_core_ratio: { samples: [1], sampling: 'context' } } }],
+        });
+        const otherIsa = new Suite({ ...measured, host: { platform: 'darwin', arch: 'arm64', isaFeatures: 'neon sve' } });
+
+        expect({ paired: Record.keys(measured.forGate('paired').benchmarks[0]?.metrics ?? {}), stored: Record.keys(measured.forGate('stored').benchmarks[0]?.metrics ?? {}), isaMismatch: measured.align(otherIsa, 'stored').incompatible }).toStrictEqual({
+            paired: ['wall_ns'],
+            stored: ['instructions'],
+            isaMismatch: ['hot [instructions]: ISA features differ'],
+        });
     });
 
     it('infers polarity from camelCase, acronym, and snake_case metric names', () => {

@@ -130,10 +130,12 @@ const testHost = executor(
             ? gate.measure(() =>
                   Effect.gen(function* () {
                       const { artifacts, benchmarkJson, verdict } = yield* session();
-                      const { metrics, ...texts } = yield* Effect.all({ benchmarkText: fs.readFileString(benchmarkJson), verdictText: fs.readFileString(verdict), metrics: NxWorkspace.read(path.join(artifacts, 'metrics.json')) }).pipe(
-                          Effect.catchReason('PlatformError', 'NotFound', (cause) => Effect.fail(NxError.of({ _tag: 'Missing', expected: benchmarkJson }, subject, cause))),
+                      const texts = yield* Effect.all(
+                          Record.map({ benchmarkText: benchmarkJson, verdictText: verdict, metricsText: path.join(artifacts, 'metrics.json') }, (file) =>
+                              fs.readFileString(file).pipe(Effect.catchReason('PlatformError', 'NotFound', (cause) => Effect.fail(NxError.of({ _tag: 'Missing', expected: file }, subject, cause)))),
+                          ),
                       );
-                      return yield* decodeBlenderBenchmark({ ...texts, ...Option.match(metrics, { onNone: () => ({}), onSome: (metricsText) => ({ metricsText }) }), suiteName, subject: benchmarkJson, gpu }).pipe(
+                      return yield* decodeBlenderBenchmark({ ...texts, suiteName, subject: artifacts, gpu }).pipe(
                           Effect.filterOrFail(
                               ({ host }) => host?.pCoreRatio === undefined || host.pCoreRatio >= 0.98,
                               ({ host }) => NxError.of({ _tag: 'Refused', detail: `P-core residency below 98%, observed ${host?.pCoreRatio}` }, subject),

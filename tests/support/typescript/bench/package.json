@@ -1,20 +1,19 @@
 {
     "name": "@rasm/bench",
     "private": true,
-    "description": "Benchmark harness for Vitest and hyperfine suites: cases, oracles, providers, samplers, commands, and the gate CLI",
+    "description": "Benchmark harness for Vitest and hyperfine suites: workloads with cost and speed claims, providers, the sampler, command measurement, and the gate runner",
     "type": "module",
     "sideEffects": false,
     "imports": {
         "#/*": "./*.ts"
     },
     "exports": {
-        "./case": "./case.ts",
-        "./cli": "./cli.ts",
-        "./command": "./command.ts",
-        "./oracle": "./oracle.ts",
         "./provider": "./provider.ts",
+        "./runner": "./runner.ts",
         "./sampler": "./sampler.ts",
+        "./subprocess": "./subprocess.ts",
         "./vitest": "./vitest.ts",
+        "./workload": "./workload.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
@@ -25,6 +24,7 @@
     },
     "devDependencies": {
         "@types/node": "catalog:",
+        "@vitest/browser-playwright": "catalog:",
         "effect": "catalog:",
         "tinybench": "catalog:",
         "vite": "catalog:",

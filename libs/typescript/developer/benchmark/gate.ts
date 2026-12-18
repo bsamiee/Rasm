@@ -1,20 +1,14 @@
 import { hash } from 'node:crypto';
 import { availableParallelism, cpus } from 'node:os';
-import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
+import { dirname, join, posix, resolve } from 'node:path';
 import process, { arch, platform, versions } from 'node:process';
 import { run } from '@rasm/process/child/run';
-import { spawn } from '@rasm/process/child/spawn';
-import { Array, Console, DateTime, Effect, Equal, FileSystem, Formatter, Function, Match, Option, pipe, Record, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
-import { Csv, Tar } from 'effect/encoding';
+import { Array, Console, DateTime, Effect, FileSystem, Formatter, Function, Option, pipe, Record, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Csv } from 'effect/encoding';
 import { BenchmarkError } from '#/errors';
 import { Policy } from '#/policy';
 import { Ratchet } from '#/ratchet';
 import { Suite } from '#/suite';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type RoundFn<E, R> = (index: number) => Effect.Effect<Suite, E, R>;
-type PairedOptions<E, R> = { readonly base: RoundFn<E, R>; readonly head: RoundFn<E, R>; readonly baseCommit?: string | undefined; readonly minimum?: number | undefined };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -24,31 +18,6 @@ const LEDGER_COLUMNS = ['timestamp', 'commit', 'base_commit', 'mode', 'ecosystem
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const defaulted = <S extends Schema.Top>(schema: S, fallback: S['Type'] & S['Rebuild']['Encoded'], description: string) => schema.annotate({ description, default: fallback }).pipe(Schema.withDecodingDefaultKey<S['Rebuild']>(Effect.succeed(fallback)));
-const cell = (value: string | number | undefined) => (value === undefined ? '' : `${value}`);
-
-const extractGitTree = Effect.fnUntraced(function* (root: string, sha: string, destination: string) {
-    const fs = yield* FileSystem.FileSystem;
-    const handle = yield* spawn(['git', 'archive', '--format=tar', sha], { cwd: root, stdin: 'ignore' });
-    const extract = handle.stdout.pipe(
-        Stream.pipeThroughChannel(Tar.decode()),
-        Stream.runForEach(
-            Effect.fnUntraced(function* ({ header, body }) {
-                const target = resolve(destination, header.path);
-                const rel = relative(destination, target);
-                yield* rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel) ? Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: `archive entry escapes destination: ${header.path}` }, sha)) : Effect.void;
-                const ensureParent = fs.makeDirectory(dirname(target), { recursive: true });
-                yield* Match.value(header).pipe(
-                    Match.when({ type: 'Directory' }, () => fs.makeDirectory(target, { recursive: true })),
-                    Match.when({ type: 'File' }, ({ mode }) => Effect.andThen(ensureParent, Stream.run(body, fs.sink(target, { mode: mode & 0o777 })))),
-                    Match.when({ type: 'Symlink', linkTarget: Match.string }, ({ linkTarget }) => Effect.andThen(ensureParent, fs.symlink(linkTarget, target))),
-                    Match.orElse(() => Stream.runDrain(body)),
-                );
-            }),
-        ),
-    );
-    const [, stderr, reason] = yield* Effect.all([extract, handle.stderr.pipe(Stream.decodeText, Stream.mkString), handle.exitStatus], { concurrency: 'unbounded' });
-    yield* Equal.equals(reason, { _tag: 'Exited', code: 0 }) ? Effect.void : Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: stderr.trim() || `git archive failed for ${sha}` }, sha));
-}, Effect.scoped);
 
 const appendDecisions = Effect.fnUntraced(function* (ledger: string, rows: readonly (readonly string[])[]) {
     const fs = yield* FileSystem.FileSystem;
@@ -88,9 +57,16 @@ const BenchGate = {
         const tree = join(folder, hash('sha256', Formatter.formatJson({ platform, arch, node: versions.node, install }), 'hex'));
         const prepare = Effect.gen(function* () {
             yield* fs.makeDirectory(folder, { recursive: true });
-            const checkout = join(yield* fs.makeTempDirectoryScoped({ directory: folder, prefix: '.prepare-' }), 'tree');
-            yield* fs.makeDirectory(checkout);
-            yield* extractGitTree(root, sha, checkout);
+            const staged = yield* fs.makeTempDirectoryScoped({ directory: folder, prefix: '.prepare-' });
+            const checkout = join(staged, 'tree');
+            yield* Effect.forEach(
+                [
+                    ['read-tree', sha],
+                    ['checkout-index', '--all', `--prefix=${checkout}/`],
+                ],
+                (words) => run(['git', ...words], { cwd: root, env: { GIT_INDEX_FILE: join(staged, 'index') }, extendEnv: true }),
+                { discard: true },
+            );
             yield* Effect.forEach(Array.fromNullishOr(install), (argv) => run(argv, { cwd: checkout }), { discard: true });
             yield* fs.rename(checkout, tree).pipe(Effect.catch((error) => Effect.flatMap(fs.exists(tree), (exists) => (exists ? Effect.void : Effect.fail(error)))));
         }).pipe(Effect.scoped);
@@ -100,15 +76,12 @@ const BenchGate = {
         );
         return { sha, tree };
     }),
-    paired: Effect.fnUntraced(function* <E, R>({ base, head, required, baseCommit, minimum = 1 }: PairedOptions<E, R> & { readonly required: number | ((round: Suite) => number) }) {
-        const [firstBase, firstHead] = yield* Effect.flatMap(base(0), (left) => Effect.map(head(0), (right) => [left, right] as const));
-        const total = Math.max(minimum, typeof required === 'function' ? required(firstHead) : required);
-        const rest =
-            firstBase.erroredEntries().length === 0 && firstHead.erroredEntries().length === 0
-                ? yield* Effect.forEach(Array.makeBy(total, Function.identity).slice(1), (pair) => (pair % 2 === 0 ? Effect.flatMap(base(pair), (left) => Effect.map(head(pair), (right) => [left, right] as const)) : Effect.flatMap(head(pair), (right) => Effect.map(base(pair), (left) => [left, right] as const))))
-                : [];
-        const [baseRest, headRest] = Array.unzip(rest);
-        const [mergedBase, mergedHead] = yield* Effect.all([Suite.merge(Array.make(firstBase, ...baseRest)), Suite.merge(Array.make(firstHead, ...headRest))]);
+    paired: Effect.fnUntraced(function* <E, R>({ base, head, required, baseCommit }: Readonly<Record<'base' | 'head', (index: number) => Effect.Effect<Suite, E, R>>> & { readonly required: (round: Suite) => number; readonly baseCommit?: string | undefined }) {
+        const measure = (pair: number) => (pair % 2 === 0 ? Effect.all([base(pair), head(pair)]) : Effect.map(Effect.all([head(pair), base(pair)]), ([right, left]) => [left, right] as const));
+        const first = yield* measure(0);
+        const rest = first.every((round) => round.erroredEntries().length === 0) ? yield* Effect.forEach(Array.makeBy(required(first[1]), Function.identity).slice(1), measure) : [];
+        const [baseRounds, headRounds] = Array.unzip(Array.make(first, ...rest));
+        const [mergedBase, mergedHead] = yield* Effect.all([Suite.merge(baseRounds), Suite.merge(headRounds)]);
         return { base: baseCommit === undefined ? mergedBase : new Suite({ ...mergedBase, host: { platform, arch, ...mergedBase.host, commit: baseCommit } }), head: mergedHead };
     }),
     layout,
@@ -143,8 +116,8 @@ const BenchGate = {
             const evaluation = policy.evaluateSuite(baseline, candidate, mode);
             const timestamp = DateTime.formatIso(yield* DateTime.now);
             const prefix = [timestamp, candidate.host?.commit ?? 'HEAD', baseline.host?.commit ?? '', mode, ecosystem, suite];
-            const pct = (v: number | undefined) => cell(v === undefined ? undefined : v * 100);
-            const rows = evaluation.comparisons.map((r) => [...prefix, r.benchmark, r.metric, r.statistic, r.unit ?? '', `${r.n}`, `${r.baselineMedian}`, `${r.candidateMedian}`, `${r.deltaRatio * 100}`, pct(r.lower), pct(r.upper), cell(r.pValue), cell(r.qValue), DECISION_BY_STATUS[r.status], r.reason ?? '']);
+            const percent = UndefinedOr.map((ratio: number) => ratio * 100);
+            const rows = evaluation.comparisons.map((r) => [...prefix, r.benchmark, r.metric, r.statistic, r.unit, r.n, r.baselineMedian, r.candidateMedian, r.deltaRatio * 100, percent(r.lower), percent(r.upper), r.pValue, r.qValue, DECISION_BY_STATUS[r.status], r.reason].map((value) => `${value ?? ''}`));
             yield* Effect.forEach(evaluation.comparisons, (row) => Console.log(Policy.formatComparison(row)), { discard: true });
             yield* Option.isSome(folders) && Array.isReadonlyArrayNonEmpty(rows) ? appendDecisions(resolve(root, folders.value.ledger), rows) : Effect.void;
             yield* Policy.accept(evaluation, suite, mode);
@@ -163,14 +136,18 @@ const BenchGate = {
                               Effect.andThen(new Ratchet({ root, force: forceBaselineReset, policy }).updateSuite(file, candidate)),
                               Effect.flatMap(({ retained }) => Console.log(`Recorded ${ecosystem} benchmark baseline ${file}${retained.length > 0 ? ` (retained prior samples: ${retained.join(', ')})` : ''}`)),
                           )
-                        : Suite.read(file).pipe(Effect.flatMap(Option.match({ onSome: (baseline) => evaluate(baseline, captured, 'stored'), onNone: () => (hasCounts ? Effect.fail(BenchmarkError.of({ _tag: 'Missing', expected: 'committed count baseline, run -c update', searched: [file] }, suite)) : Effect.void) }))),
+                        : Suite.read(file).pipe(
+                              Effect.flatMap(
+                                  Option.match({ onSome: (baseline) => evaluate(baseline, captured, 'stored'), onNone: () => (hasCounts ? Effect.fail(BenchmarkError.of({ _tag: 'Missing', expected: `committed count baseline, recorded by \`${Policy.recording(suite)}\``, searched: [file] }, suite)) : Effect.void) }),
+                              ),
+                          ),
             });
         });
         return {
             required: (round: Suite, mode: 'stored' | 'paired') => policy.required(round, mode),
             compare,
             check,
-            measure: Effect.fnUntraced(function* <E, R>(round: RoundFn<E, R>, minimum = 1) {
+            measure: Effect.fnUntraced(function* <E, R>(round: (index: number) => Effect.Effect<Suite, E, R>, minimum = 1) {
                 const first = yield* round(0);
                 const file = pathOf(first);
                 const ready = yield* updateBaseline || file === undefined ? Effect.succeed(true) : FileSystem.FileSystem.use((fs) => fs.exists(file));
@@ -178,7 +155,8 @@ const BenchGate = {
                 const rest = ready && first.erroredEntries().length === 0 ? yield* Effect.forEach(Array.makeBy(count, Function.identity).slice(1), round) : [];
                 return yield* rest.length === 0 ? check(first) : Suite.merge(Array.make(first, ...rest)).pipe(Effect.flatMap(check));
             }),
-            paired: <E, R>(pairedOptions: PairedOptions<E, R>) => BenchGate.paired({ ...pairedOptions, required: (round) => policy.required(round, 'paired') }).pipe(Effect.flatMap(({ base, head }) => compare(base, head))),
+            paired: <E, R>({ minimum = 1, ...sides }: Omit<Parameters<typeof BenchGate.paired<E, R>>[0], 'required'> & { readonly minimum?: number | undefined }) =>
+                BenchGate.paired({ ...sides, required: (round) => Math.max(minimum, policy.required(round, 'paired')) }).pipe(Effect.flatMap(({ base, head }) => compare(base, head))),
         };
     }),
 };

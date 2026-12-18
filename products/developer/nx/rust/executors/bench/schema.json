@@ -13,7 +13,7 @@
             "additionalItems": { "type": "object", "properties": { "name": { "type": "string", "minLength": 1, "pattern": "^(?!\\.{1,2}$)[^\\/\\\\]+$" }, "profile": { "type": "string", "enum": ["timing", "alloc", "counters", "instructions", "paired"] } }, "required": ["name", "profile"], "additionalProperties": true }
         },
         "outputDir": { "type": "string", "minLength": 1, "description": "Directory relative to the workspace root for fresh raw benchmark reports" },
-        "profile": { "type": "string", "enum": ["timing", "alloc", "counters", "instructions", "paired", "smoke"], "description": "Harness profile measured, smoke running the timing targets once ungated", "default": "timing" },
+        "profile": { "type": "string", "enum": ["timing", "alloc", "counters", "instructions", "paired", "counts", "smoke"], "description": "Harness profile measured, counts running the count profiles of the host platform and smoke the timing targets once ungated", "default": "counts" },
         "pairedBaseline": { "type": "string", "minLength": 1, "description": "Tango binary relative to the workspace root measured as the paired base in place of the merge-base build" },
         "baseRef": { "type": "string", "minLength": 1, "description": "Ref whose merge base with HEAD a paired run builds as its base", "default": "origin/main" },
         "updateBaseline": { "type": "boolean", "description": "Writes candidate baseline through git show HEAD: ratchet validation when no regression is detected", "default": false },

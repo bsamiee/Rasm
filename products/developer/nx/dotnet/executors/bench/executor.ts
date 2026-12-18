@@ -55,10 +55,14 @@ const bench = Object.assign(
             const build = (at: string) =>
                 noBuild
                     ? Effect.void
-                    : Effect.forEach(frameworks, (framework) => {
-                          const { argv, cwd } = command(at, framework);
-                          return run(['dotnet', 'build', ...argv], { cwd, ...STDIO });
-                      }, { discard: true });
+                    : Effect.forEach(
+                          frameworks,
+                          (framework) => {
+                              const { argv, cwd } = command(at, framework);
+                              return run(['dotnet', 'build', ...argv], { cwd, ...STDIO });
+                          },
+                          { discard: true },
+                      );
             const round = Effect.fnUntraced(function* (at: string, label: string) {
                 const directory = join(output, label);
                 const reports = yield* Effect.forEach(
@@ -79,7 +83,13 @@ const bench = Object.assign(
                             Effect.fnUntraced(function* ([prefix, files]) {
                                 const report = `${prefix}${FULL_REPORT}`;
                                 yield* files.includes(report) ? Effect.void : BenchmarkError.of({ _tag: 'Refused', detail: 'BenchmarkDotNet iteration files have no matching Full JSON report', findings: [join(folder, report)] }, node.name);
-                                const [doc, companions] = yield* Effect.all([read(report), Effect.forEach(files.filter((file) => file !== report), read)]);
+                                const [doc, companions] = yield* Effect.all([
+                                    read(report),
+                                    Effect.forEach(
+                                        files.filter((file) => file !== report),
+                                        read,
+                                    ),
+                                ]);
                                 return { ...doc, companions, ...(frameworks.length > 1 && { framework }) };
                             }),
                         );
@@ -94,9 +104,7 @@ const bench = Object.assign(
                           Effect.fnUntraced(function* (extension) {
                               const files = yield* fs.glob(`**/*.${extension}`, { root: directory });
                               const populated = yield* Effect.filter(files, (file) => fs.stat(join(directory, file)).pipe(Effect.map(({ size }) => size > 0n)));
-                              yield* files.length === measured.benchmarks.length && populated.length === files.length
-                                  ? Effect.void
-                                  : BenchmarkError.of({ _tag: 'Refused', detail: `Expected ${measured.benchmarks.length} nonempty *.${extension} files, found ${populated.length} nonempty of ${files.length}` }, directory);
+                              yield* files.length === measured.benchmarks.length && populated.length === files.length ? Effect.void : BenchmarkError.of({ _tag: 'Refused', detail: `Expected ${measured.benchmarks.length} nonempty *.${extension} files, found ${populated.length} nonempty of ${files.length}` }, directory);
                           }),
                           { discard: true },
                       );

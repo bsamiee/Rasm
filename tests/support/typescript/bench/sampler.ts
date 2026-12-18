@@ -1,174 +1,147 @@
 import type { Suite } from '@rasm/benchmark/suite';
-import { Array, Cause, Effect, Function, Match, Number, Option, Predicate, Record, Result, Schema, type Scope, Struct } from 'effect';
-import { Bench, classifyTimerSaturation, type FnReturnedObject, Task } from 'tinybench';
+import { Function, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
+import { Bench, type BenchOptions, classifyTimerSaturation, type Fn } from 'tinybench';
 import { assert, type BenchmarkProvider, type BenchResult } from 'vitest';
-import { Sink } from '#/sink';
+import { Workload } from '#/workload';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Group = Parameters<BenchmarkProvider['run']>[0];
-type Metrics = Suite['benchmarks'][number]['metrics'];
-type Host = Partial<NonNullable<Suite['host']>>;
-
-interface Subject {
-    readonly name: string;
-    readonly cycle: { readonly mode: keyof typeof MODES; readonly run: () => unknown };
-    readonly batch: number;
-    readonly cold: boolean;
-    readonly phase: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E | Cause.UnknownError, Exclude<R, Scope.Scope>>;
-    readonly iteration?: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E | Cause.UnknownError, R>;
-}
-
-interface Reading {
-    readonly host: Host;
-    readonly metrics: Metrics;
+declare module 'vitest' {
+    interface TaskMeta {
+        host?: NonNullable<Suite['host']>;
+        benchmarks?: Readonly<Record<string, Pick<Suite['benchmarks'][number], 'digest' | 'metrics'>>>;
+    }
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const BATCH_MS = { hrtimeNow: 0.1, performanceNow: 1 };
-const MAX_BATCH = 100_000;
-const PROFILES = { measured: { time: 250, iterations: 25, warmup: true, warmupIterations: 8, warmupTime: 100 }, smoke: { time: 0, iterations: 1, warmup: false, warmupIterations: 0, warmupTime: 0 } } as const;
+const ONCE = { time: 0, iterations: 1, warmup: false } as const;
+const MEASURED = { time: 250, iterations: 25, warmupIterations: 8, warmupTime: 100 } as const;
+
+// --- [STATE] ---------------------------------------------------------------------------
+
+const sink: { output: unknown } = { output: undefined };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const isOverridden = Schema.is(Schema.Struct({ overriddenDuration: Schema.Finite.check(Schema.isGreaterThan(0)) }));
-const decodeMeta = Schema.decodeUnknownEffect(Schema.Struct({ host: Schema.optionalKey(Schema.Struct({ pCoreRatio: Schema.optionalKey(Schema.Finite) })), benchmarks: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({ digest: Schema.String, metrics: Schema.Record(Schema.String, Schema.Unknown) }))) }));
+const isColdStart = Schema.is(Schema.Struct({ overriddenDuration: Schema.Finite.check(Schema.isGreaterThan(0)) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const spent = (elapsed: number, batch: number, last: unknown): FnReturnedObject => ({ overriddenDuration: batch === 1 && isOverridden(last) ? last.overriddenDuration : elapsed / batch, overriddenIterationCost: elapsed });
-
-const hash = async (fingerprint: string): Promise<string> => new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(fingerprint))).toHex();
-
 const MODES = {
     sync: {
-        repeat(run: () => unknown, ops: number): unknown {
-            for (let index = 1; index < ops; index += 1) {
+        empty: Function.constVoid,
+        rest: (run: () => unknown, ops: number): unknown => {
+            for (let done = 1; done < ops; done += 1) {
                 run();
             }
-            return ops > 0 ? run() : undefined;
-        },
-        timed: (run: () => unknown, batch: number, now: Bench['now']) => (): FnReturnedObject => {
-            const started = now();
-            const last = MODES.sync.repeat(run, batch);
-            return spent(now() - started, batch, last);
+            return sink.output;
         },
     },
     async: {
-        async repeat(run: () => unknown, ops: number): Promise<unknown> {
-            for (let index = 1; index < ops; index += 1) {
+        empty: () => Promise.resolve(),
+        rest: async (run: () => unknown, ops: number): Promise<unknown> => {
+            await sink.output;
+            for (let done = 1; done < ops; done += 1) {
                 await run();
             }
-            return ops > 0 ? await run() : undefined;
-        },
-        timed: (run: () => unknown, batch: number, now: Bench['now']) => async (): Promise<FnReturnedObject> => {
-            const started = now();
-            const last = await MODES.async.repeat(run, batch);
-            return spent(now() - started, batch, last);
+            return sink.output;
         },
     },
 };
 
-const EMPTY: { readonly [M in keyof typeof MODES]: Subject['cycle'] } = { sync: { mode: 'sync', run: () => undefined }, async: { mode: 'async', run: () => Promise.resolve() } };
-
-const bare = <A, E, R>(timing: Effect.Effect<A, E, R>): Effect.Effect<readonly [A, Reading], E, R> => Effect.map(timing, (value) => [value, { host: {}, metrics: {} }] as const);
+const repeat = async (work: () => unknown, ops: number) => {
+    const run = () => {
+        sink.output = work();
+        return sink.output;
+    };
+    const started = performance.now();
+    const mode = Predicate.isPromiseLike(run()) ? 'async' : 'sync';
+    const last = MODES[mode].rest(run, ops);
+    const output = mode === 'async' ? await last : last;
+    const elapsed = performance.now() - started;
+    sink.output = undefined;
+    return { output, mode, elapsed } as const;
+};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Sampler = {
-    repeat: ({ mode, run }: Subject['cycle'], ops: number): unknown => MODES[mode].repeat(run, ops),
-    bare,
-    empty: (mode: Subject['cycle']['mode']): Subject['cycle'] => EMPTY[mode],
-    measure: <E, R>(
-        group: Group,
-        { smoke, batches, format, probe }: { readonly smoke: boolean; readonly batches: Record.ReadonlyRecord<string, number>; readonly format: (value: unknown) => string; readonly probe: (subject: Subject) => <A>(timing: Effect.Effect<A, Cause.UnknownError>) => Effect.Effect<readonly [A, Reading], E, R> },
-    ) =>
-        Effect.forEach(
-            group.registrations,
-            Effect.fnUntraced(function* ({ name, fn, fnOpts = {} }) {
-                const key = `${group.test.fullName} > ${name}`;
-                const failure = (detail: string) => (cause: unknown) => new Cause.UnknownError(cause, `Benchmark ${name} ${detail}`);
-                const attempt = <A>(detail: string, operation: () => A | PromiseLike<A>) => Effect.tryPromise({ try: () => Promise.try(operation), catch: failure(detail) });
-                const { beforeEach, afterEach } = fnOpts;
-                const isolated = beforeEach !== undefined || afterEach !== undefined;
-                const bench = new Bench({
-                    ...(smoke ? PROFILES.smoke : { ...PROFILES.measured, ...group.options }),
-                    ...(isolated && { time: 0, warmupTime: 0 }),
-                    name,
-                    signal: group.test.context.signal,
-                    timestampProvider: 'auto',
-                    retainSamples: true,
-                    throws: true,
-                    setup: (_task, mode) => (mode === 'run' ? globalThis.gc?.() : undefined),
-                });
-                const hooks = Struct.pick(fnOpts, ['beforeAll', 'afterAll', 'beforeEach', 'afterEach', 'signal']);
-                const phase = <A, E2, R2>(task: Task, effect: Effect.Effect<A, E2, R2>) =>
-                    Effect.acquireRelease(
-                        attempt('setup', () => bench.setup(task, 'run')),
-                        () => Effect.orDie(attempt('teardown', () => bench.teardown(task, 'run'))),
-                    ).pipe(
-                        Effect.andThen(
-                            Effect.acquireRelease(
-                                attempt('beforeAll', () => fnOpts.beforeAll?.call(task, 'run')),
-                                () => Effect.orDie(attempt('afterAll', () => fnOpts.afterAll?.call(task, 'run'))),
-                            ),
-                        ),
-                        Effect.andThen(effect),
-                        Effect.scoped,
-                    );
-                const iteration = <A, E2, R2>(task: Task, effect: Effect.Effect<A, E2, R2>) => attempt('beforeEach', () => beforeEach?.call(task, 'run')).pipe(Effect.andThen(effect), Effect.ensuring(Effect.orDie(attempt('afterEach', () => afterEach?.call(task, 'run')))));
-                const calibrationTask = new Task(bench, name, fn, { ...hooks, async: false });
-                const calibration = attempt('calibration', async () => {
-                    const started = bench.now();
-                    const value = fn();
-                    const asynchronous = Predicate.isPromiseLike(value);
-                    const resolved = asynchronous ? await value : value;
-                    return { mode: fnOpts.async === true || asynchronous ? 'async' : 'sync', elapsed: bench.now() - started, cold: isOverridden(resolved) } as const;
-                });
-                Sink.clear();
-                const { elapsed, mode, cold } = yield* phase(calibrationTask, isolated ? iteration(calibrationTask, calibration) : calibration);
-                const expected = yield* attempt('calibration fingerprint', () => hash(Sink.capture(format)));
-                const target = bench.timestampProvider.name === 'hrtimeNow' ? BATCH_MS.hrtimeNow : BATCH_MS.performanceNow;
-                const batch = smoke || cold || isolated ? 1 : (batches[key] ?? 10 ** Math.max(0, Math.ceil(Math.log10(target / Number.max(elapsed, target / MAX_BATCH)))));
-                bench.add(name, MODES[mode].timed(fn, batch, bench.now), { ...hooks, async: mode === 'async' });
-                const timed = yield* Effect.fromNullishOr(bench.getTask(name)).pipe(Effect.mapError(failure('lost its task')));
-                const subject: Subject = { name, cycle: { mode, run: fn }, batch, cold, phase: (effect) => phase(timed, effect), ...(isolated && { iteration: (effect) => iteration(timed, effect) }) };
-                const [[result, fingerprint], reading] = yield* attempt('timing', () => bench.run()).pipe(
-                    Effect.flatMap(([task]) =>
-                        Match.value(task?.result).pipe(
-                            Match.withReturnType<Effect.Effect<BenchResult, Cause.UnknownError>>(),
-                            Match.when({ state: 'completed' }, (completed) => Effect.succeed({ ...completed, name })),
-                            Match.orElse((other) => Effect.fail(failure('did not complete')(other?.state))),
-                        ),
-                    ),
-                    Effect.map((sample) => [sample, Sink.capture(format)] as const),
-                    (timing) => (smoke ? bare(timing) : probe(subject)(timing)),
-                );
-                const measured = yield* attempt('measured fingerprint', () => hash(fingerprint));
-                assert.strictEqual(measured, expected, `${name} output digest after the measured run`);
-                const saturation = Option.fromUndefinedOr(result.latency.samples).pipe(Option.flatMapNullishOr((samples) => classifyTimerSaturation(samples, result.latency.mad)));
-                yield* Option.match(saturation, { onNone: () => Effect.void, onSome: (reason) => Effect.fail(failure(`is timer-saturated (${reason}) at batch ${batch}`)(reason)) });
-                return { key, batch, result, digest: expected, reading };
-            }),
-        ).pipe(
-            Effect.map((records) => ({
-                results: records.map(Struct.get('result')),
-                batches: Record.fromIterableWith(records, ({ key, batch }) => [key, batch]),
-                pCoreRatio: Array.filterMap(records, ({ reading }) => Result.fromNullishOr(reading.host.pCoreRatio, Function.constVoid)),
-                entries: Record.fromIterableWith(records, ({ result, digest, reading }) => [result.name, { digest, metrics: reading.metrics }]),
-            })),
-        ),
-
-    record: (group: Group, { pCoreRatio, entries, host }: { readonly pCoreRatio: readonly number[]; readonly entries: Record.ReadonlyRecord<string, { readonly digest: string; readonly metrics: Metrics }>; readonly host: Host }) =>
-        decodeMeta(group.test.meta).pipe(
-            Effect.map((held) => {
-                const ratios = [...Array.fromNullishOr(held.host?.pCoreRatio), ...pCoreRatio];
-                return Object.assign(group.test.meta, { host: { ...host, ...Array.match(ratios, { onEmpty: () => ({}), onNonEmpty: (all) => ({ pCoreRatio: Number.ReducerMin.combineAll(all) }) }) }, benchmarks: { ...held.benchmarks, ...entries } });
-            }),
-        ),
+const sample = async (
+    { test, registrations, options }: Omit<Parameters<BenchmarkProvider['run']>[0], 'config'>,
+    {
+        smoke,
+        batchMs,
+        batches,
+        host,
+        format,
+        probe,
+    }: {
+        readonly smoke: boolean;
+        readonly batchMs: number;
+        readonly batches: Readonly<Record<string, number>>;
+        readonly host?: NonNullable<Suite['host']>;
+        readonly format: (value: unknown) => string;
+        readonly probe: (workload: {
+            readonly time: () => Promise<{ readonly result: BenchResult; readonly cold: boolean }>;
+            readonly read: <K extends string>(meter: (work: () => Promise<unknown>) => Promise<Readonly<Record<K, number>>>, spans: number) => Promise<Readonly<Record<K, number>>>;
+        }) => Promise<{ readonly result: BenchResult; readonly metrics: Suite['benchmarks'][number]['metrics'] }>;
+    },
+) => {
+    const measured = await Array.fromAsync(registrations, async ({ name, fn, fnOpts }) => {
+        const key = `${test.fullName} > ${name}`;
+        const single = fnOpts?.beforeEach !== undefined || fnOpts?.afterEach !== undefined;
+        const run = async (limits: BenchOptions, body: Fn): Promise<BenchResult> => {
+            const ended = new AbortController();
+            try {
+                const [task] = await new Bench({ ...limits, name, signal: AbortSignal.any([test.context.signal, ended.signal]), retainSamples: true, throws: true, setup: () => globalThis.gc?.() }).add(name, body, { ...fnOpts, async: true }).run();
+                return task?.result.state === 'completed' ? { ...task.result, name } : assert.fail(`ended ${task?.result.state}`);
+            } finally {
+                ended.abort();
+            }
+        };
+        const observe = async (limits: BenchOptions, ops: number) => {
+            const kept: { output: unknown; mode: keyof typeof MODES } = { output: undefined, mode: 'sync' };
+            const result = await run(limits, async () => {
+                const { output, mode, elapsed } = await repeat(fn, ops);
+                Object.assign(kept, { output, mode });
+                return isColdStart(output) ? output : { overriddenDuration: elapsed / ops, overriddenIterationCost: elapsed };
+            });
+            const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(format(Workload.project(fn, kept.output))));
+            return { result, digest: new Uint8Array(digest).toHex(), cold: isColdStart(kept.output), empty: MODES[kept.mode].empty };
+        };
+        const calibrate = async (ops: number): Promise<number> => {
+            const { result } = await observe({ ...ONCE, iterations: 3 }, ops);
+            return result.latency.p50 * ops < batchMs ? calibrate(ops * 10) : ops;
+        };
+        try {
+            const first = await observe(ONCE, 1);
+            const batch = smoke || single || first.cold ? 1 : (batches[key] ?? (await calibrate(1)));
+            const { result, metrics } = smoke
+                ? { result: first.result, metrics: {} }
+                : await probe({
+                      time: async () => {
+                          const { result: timed, digest, cold } = await observe({ ...MEASURED, ...options, ...(single && { time: 0, warmupTime: 0 }) }, batch);
+                          assert.strictEqual(digest, first.digest, 'output changed between calls, digest takes its stable part');
+                          assert.isUndefined(cold ? undefined : UndefinedOr.map(timed.latency.samples, (samples) => classifyTimerSaturation(samples, timed.latency.mad)), `timer saturated over batches of ${batch}`);
+                          return { result: timed, cold };
+                      },
+                      read: async (meter, spans) => {
+                          const ops = single ? 1 : batch * spans;
+                          const floor = await meter(() => repeat(first.empty, ops));
+                          const { promise, resolve } = Promise.withResolvers<typeof floor>();
+                          await run(ONCE, async () => resolve(await meter(() => repeat(fn, ops))));
+                          return Record.map(await promise, (value, counter) => Math.max(value - floor[counter], 0) / ops);
+                      },
+                  });
+            return { key, batch, result, digest: first.digest, metrics };
+        } catch (error) {
+            throw new Error(`${name} failed`, { cause: error });
+        }
+    });
+    Object.assign(test.meta, { host, benchmarks: { ...test.meta.benchmarks, ...Record.fromIterableWith(measured, ({ result, digest, metrics }) => [result.name, { digest, metrics }]) } });
+    return { results: measured.map(Struct.get('result')), batches: Record.fromIterableWith(measured, ({ key, batch }) => [key, batch]) };
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Sampler };
+export { sample };

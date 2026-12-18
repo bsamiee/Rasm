@@ -12,13 +12,15 @@ import { Csv } from 'effect/encoding';
 
 const PAIRED_SAMPLES = 500;
 const P_CORE_FLOOR = 0.98;
+const INSTRUCTION_PROFILES: Record.ReadonlyRecord<string, 'counters' | 'instructions'> = { darwin: 'counters', linux: 'instructions' };
 const CALLGRIND_CASE = /^case_(?<index>\d+)$/v;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 type Metric = Suite['benchmarks'][number]['metrics'][string];
 
-const Harness = Schema.Literals(['timing', 'alloc', 'counters', 'instructions', 'paired']);
+const Counts = Schema.Literals(['alloc', 'counters', 'instructions']);
+const Harness = Schema.Literals(['timing', ...Counts.literals, 'paired']);
 const NonNeg = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 const Samples = Schema.NonEmptyArray(NonNeg);
 const Measurement = Schema.Tuple([NonNeg, NonNeg, Schema.Finite.check(Schema.isGreaterThan(0))]);
@@ -34,7 +36,7 @@ const ALLOC_RULES = [
     ['alloc_bytes', 'ceiling', 'bytes', 'latency'],
     ['realloc_count', 'ceiling', undefined, 'latency'],
     ['peak_bytes', 'ceiling', 'bytes', 'latency'],
-    ['curr_bytes', 'zero-tolerance', 'bytes'],
+    ['live_bytes', 'zero-tolerance', 'bytes'],
 ] as const;
 const COUNTER_RULES = [
     ['instructions', 'instructions'],
@@ -100,7 +102,7 @@ const bench = Object.assign(
             package: Schema.NonEmptyString.annotate({ description: 'Selected Cargo package' }),
             targets: Schema.NonEmptyArray(Schema.Struct({ name: Schema.NonEmptyString.check(Schema.isPattern(/^(?!\.{1,2}$)[^\/\\]+$/v)), profile: Harness })).annotate({ description: 'Benchmark targets with instrumented or timing harness profiles' }),
             outputDir: Schema.NonEmptyString.annotate({ description: 'Directory relative to the workspace root for fresh raw benchmark reports' }),
-            profile: executor.defaulted(Schema.Literals([...Harness.literals, 'smoke']), 'timing', 'Harness profile measured, smoke running the timing targets once ungated'),
+            profile: executor.defaulted(Schema.Literals([...Harness.literals, 'counts', 'smoke']), 'counts', 'Harness profile measured, counts running the count profiles of the host platform and smoke the timing targets once ungated'),
             pairedBaseline: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Tango binary relative to the workspace root measured as the paired base in place of the merge-base build' }),
             baseRef: executor.defaulted(Schema.NonEmptyString, 'origin/main', 'Ref whose merge base with HEAD a paired run builds as its base'),
             ...BenchGate.options({ alpha: 0.01, minDeltaRatio: 0.05, instructionMinDeltaRatio: 0.01, noiseFloorNs: 1, tailRatio: 0.1 }),
@@ -111,7 +113,9 @@ const bench = Object.assign(
             const fs = yield* FileSystem.FileSystem;
             const prefix = ['cargo', 'bench', '--locked', '--package', pkg] as const;
             const out = resolve(root, outputDir, profile);
-            const selected = profile === 'paired' && !targets.some((target) => target.profile === 'paired') ? targets.filter((target) => target.profile === 'timing') : targets.filter((target) => target.profile === (profile === 'smoke' ? 'timing' : profile));
+            const held = profile === 'smoke' || (profile === 'paired' && !targets.some((target) => target.profile === 'paired')) ? 'timing' : profile;
+            const modes: readonly (string | undefined)[] = held === 'counts' ? ['alloc', INSTRUCTION_PROFILES[platform]] : [held];
+            const selected = targets.filter((target) => modes.includes(target.profile));
             yield* profile === 'paired' && Array.isReadonlyArrayNonEmpty(__unparsed__) ? Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: 'paired benchmark runs require fixed unfiltered arguments', findings: __unparsed__ }, project.name)) : Effect.void;
             yield* Array.isReadonlyArrayNonEmpty(selected) ? Effect.void : Effect.fail(BenchmarkError.of({ _tag: 'Missing', expected: `${profile} benchmark targets` }, project.name));
             const toolchain = yield* profile === 'smoke' ? Effect.undefined : Effect.map(run(['rustc', '--version'], { cwd: directory }), ({ stdout }) => stdout.trim());
@@ -217,18 +221,19 @@ const bench = Object.assign(
                     yield* gate.measure(round);
                 });
 
-                yield* Match.value(profile).pipe(
-                    Match.when('smoke', () => Effect.asVoid(run([...command, '--', '--test', ...__unparsed__], inherited))),
-                    Match.when('paired', () => (targetProfile === 'paired' ? runTango() : runCriterionPaired())),
-                    Match.when('instructions', runInstructions),
-                    Match.when(Match.is('alloc', 'counters'), runNative),
+                yield* Match.value({ profile, targetProfile }).pipe(
+                    Match.when({ profile: 'smoke' }, () => Effect.asVoid(run([...command, '--', '--test', ...__unparsed__], inherited))),
+                    Match.when({ targetProfile: 'paired' }, runTango),
+                    Match.when({ profile: 'paired' }, runCriterionPaired),
+                    Match.when({ targetProfile: 'instructions' }, runInstructions),
+                    Match.when({ targetProfile: Match.is('alloc', 'counters') }, ({ targetProfile: mode }) => runNative(mode)),
                     Match.orElse(() => run([...command, '--', ...__unparsed__], { ...inherited, env: { CRITERION_HOME: folder } }).pipe(Effect.andThen(readCriterion(folder)), Effect.flatMap(measured), Effect.flatMap(gate.check))),
                 );
             });
             yield* Effect.validate(suites, runSuite, { discard: true });
         },
     ),
-    { Harness },
+    { Counts, Harness },
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

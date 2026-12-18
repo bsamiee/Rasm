@@ -1,6 +1,5 @@
-import { benchmarkProvider } from '#/provider';
-import { Sampler } from '#/sampler';
+import { nodeProvider } from '#/provider';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [EXPORTS] -------------------------------------------------------------------------
 
-export default benchmarkProvider(() => Sampler.bare);
+export default nodeProvider();

@@ -8,23 +8,28 @@ import { Runtime } from '@rasm/nx/runtime';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Array, Effect, MutableRef, Option, Order, Stream, Struct } from 'effect';
 import { Csv } from 'effect/encoding';
-import { describe, expect } from 'vitest';
-import { Fixtures } from '#/suite-builders';
+import { describe, expect, vi } from 'vitest';
+import { suiteOf } from '#/suite-builders';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const { it } = Workspace;
-const { suiteOf, timing, storedCounts } = Fixtures;
+
+const counts = (instructions: number) => [{ name: 'hot', metrics: { instructions: { samples: [instructions], budget: 'instructions', sampling: 'exact' }, alloc_bytes: { samples: [64], unit: 'bytes', sampling: 'exact' } } }] as const;
+const timing = (duration: number) => suiteOf([{ name: 'hot', metrics: { wall_ns: { samples: [duration], unit: 'ns' } } }]);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('benchmark gate', () => {
-    it('requires an explicit update, stores only counts, and logs each comparison before refusing a regression', async ({ workspace }) => {
-        const measured = (instructions: number, duration: number) => suiteOf([...storedCounts(instructions, 1000).benchmarks, { name: 'timer', metrics: { wall_ns: { samples: [duration], unit: 'ns' } } }]);
+    it('names the command recording a baseline when none exists, stores only counts, and logs each comparison before refusing a regression', async ({ workspace }) => {
+        vi.stubEnv('NX_TASK_TARGET_PROJECT', '@rasm/bench-unit');
+        vi.stubEnv('NX_TASK_TARGET_TARGET', 'bench');
+        vi.stubEnv('NX_TASK_TARGET_CONFIGURATION', 'counters');
+        const measured = (instructions: number, duration: number) => suiteOf([...counts(instructions), { name: 'timer', metrics: { wall_ns: { samples: [duration], unit: 'ns' } } }]);
         const check = (candidate: Suite, updateBaseline = false) => Runtime(BenchGate.open({ root: workspace.root, project: 'benchmarks/unit', ecosystem: 'cpp', suite: 'unit', artifact: join(workspace.root, 'suite.json'), updateBaseline }).pipe(Effect.flatMap((gate) => gate.check(candidate))));
         const path = Suite.resolvePath({ directory: join(workspace.root, 'benchmarks/baselines'), ecosystem: 'cpp', suite: 'unit', cpuCores: availableParallelism() });
 
-        await expect(check(measured(1000, 750))).rejects.toThrow(/run -c update/v);
+        await expect(check(measured(1000, 750))).rejects.toThrow(/committed count baseline, recorded by `nx run @rasm\/bench-unit:bench:counters --updateBaseline`/v);
 
         await check(measured(1000, 750), true);
         await check(measured(800, 100_000));
@@ -38,12 +43,10 @@ describe('benchmark gate', () => {
         expect(decisions.map(({ mode, metric, decision }) => [mode, metric, decision])).toStrictEqual([
             ['stored', 'instructions', 'keep'],
             ['stored', 'alloc_bytes', 'unchanged'],
-            ['stored', 'live_bytes', 'unchanged'],
             ['stored', 'instructions', 'revert'],
             ['stored', 'alloc_bytes', 'unchanged'],
-            ['stored', 'live_bytes', 'unchanged'],
         ]);
-        await expect(Runtime(Suite.read(path)).then(Option.map(Struct.get('benchmarks')))).resolves.toStrictEqual(Option.some(storedCounts(1000, 1000).benchmarks));
+        await expect(Runtime(Suite.read(path)).then(Option.map(Struct.get('benchmarks')))).resolves.toStrictEqual(Option.some(suiteOf(counts(1000)).benchmarks));
         expect(Option.map(artifact, Struct.get('benchmarks'))).toStrictEqual(Option.some(measured(1300, 100).benchmarks));
     });
 
@@ -57,7 +60,7 @@ describe('benchmark gate', () => {
 
         const prepared = await Runtime(BenchGate.base({ ...options, install }));
 
-        expect({ sha: prepared.sha, archive: readFileSync(join(prepared.tree, 'package.txt'), 'utf-8'), prepared: readFileSync(join(prepared.tree, 'prepared'), 'utf-8'), plain: existsSync(join(plain.tree, 'prepared')) }).toStrictEqual({ sha: plain.sha, archive: 'committed input', prepared: 'ready', plain: false });
+        expect({ sha: prepared.sha, committed: readFileSync(join(prepared.tree, 'package.txt'), 'utf-8'), prepared: readFileSync(join(prepared.tree, 'prepared'), 'utf-8'), plain: existsSync(join(plain.tree, 'prepared')) }).toStrictEqual({ sha: plain.sha, committed: 'committed input', prepared: 'ready', plain: false });
         expect(readdirSync(join(plain.tree, '..')).toSorted(Order.String)).toStrictEqual([plain.tree, prepared.tree].map((tree) => basename(tree)).toSorted(Order.String));
     });
 
@@ -86,9 +89,9 @@ describe('benchmark gate', () => {
         const roundOf = (side: 'base' | 'head', value: number) => (pair: number) =>
             Effect.sync(() => {
                 MutableRef.update(order, Array.append(`${side}:${pair}`));
-                return timing([[value + pair]]);
+                return timing(value + pair);
             });
-        const paired = await Runtime(BenchGate.paired({ base: roundOf('base', 100), head: roundOf('head', 100), required: 4, baseCommit: 'abc1234' }));
+        const paired = await Runtime(BenchGate.paired({ base: roundOf('base', 100), head: roundOf('head', 100), required: () => 4, baseCommit: 'abc1234' }));
 
         expect(MutableRef.get(order)).toStrictEqual(['base:0', 'head:0', 'head:1', 'base:1', 'base:2', 'head:2', 'head:3', 'base:3']);
         expect(paired.base.host?.commit).toBe('abc1234');
@@ -96,9 +99,7 @@ describe('benchmark gate', () => {
 
         const runPaired = (headValue: number) =>
             Runtime(
-                BenchGate.open({ root: workspace.root, project: 'unit', ecosystem: 'cpp', suite: 'unit', alpha: 0.05, minDeltaRatio: 0.05, noiseFloorNs: 1 }).pipe(
-                    Effect.flatMap((gate) => gate.paired({ base: () => Effect.succeed(timing([[1000]])), head: () => Effect.succeed(timing([[headValue]])), baseCommit: 'abc1234' })),
-                ),
+                BenchGate.open({ root: workspace.root, project: 'unit', ecosystem: 'cpp', suite: 'unit', alpha: 0.05, minDeltaRatio: 0.05, noiseFloorNs: 1 }).pipe(Effect.flatMap((gate) => gate.paired({ base: () => Effect.succeed(timing(1000)), head: () => Effect.succeed(timing(headValue)), baseCommit: 'abc1234' }))),
             );
 
         await expect(runPaired(1000)).resolves.toBeUndefined();

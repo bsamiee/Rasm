@@ -1,8 +1,8 @@
 import { globSync } from 'node:fs';
+import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { vitestConfig } from '@rasm/testing/vitest';
 import { defaultExclude, type ViteUserConfig } from 'vitest/config';
-import { BenchEnvironment } from '#/environment';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -11,9 +11,9 @@ const BROWSER_BENCHMARKS = '**/*.browser.bench.ts';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const benchConfig = (folder: string, { benchmark, provider = fileURLToPath(import.meta.resolve('#/provider.config')) }: { readonly benchmark: string; readonly provider?: string }): ViteUserConfig =>
-    vitestConfig.workspace(folder, {
-        benchmark,
-        projects: ({ root, name, artifacts, cacheDir, vitestCacheDir }) => [
+    vitestConfig(folder, {
+        packages: benchmark,
+        benchmarks: ({ root, name, cacheDir, vitestCacheDir }) => [
             {
                 root,
                 cacheDir,
@@ -33,7 +33,7 @@ const benchConfig = (folder: string, { benchmark, provider = fileURLToPath(impor
                       {
                           root,
                           cacheDir,
-                          test: { name: `${name} browser`, fsModuleCachePath: vitestCacheDir, include: [], provide: { benchSmoke: BenchEnvironment.isSmoke() }, benchmark: { include: [BROWSER_BENCHMARKS], provider: fileURLToPath(import.meta.resolve('#/browser-provider')) }, browser: vitestConfig.chromium(artifacts) },
+                          test: { name: `${name} browser`, fsModuleCachePath: vitestCacheDir, include: [], provide: { benchSmoke: process.env['BENCH_SMOKE'] === '1' }, benchmark: { include: [BROWSER_BENCHMARKS], provider: fileURLToPath(import.meta.resolve('#/browser-provider')) }, browser: { enabled: true } },
                       },
                   ]),
         ],

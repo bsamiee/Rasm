@@ -27,7 +27,6 @@ pub struct Tally {
     pub alloc_bytes: usize,
     pub realloc_count: usize,
     pub peak_bytes: usize,
-    #[serde(rename = "curr_bytes")]
     pub live_bytes: usize,
 }
 

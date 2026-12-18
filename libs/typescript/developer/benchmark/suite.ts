@@ -17,7 +17,6 @@ const Host = Schema.Struct({
     ...Struct.Record(['gpu', 'toolchain', 'isaFeatures', 'nodeVersion', 'v8Version'] as const, Schema.optionalKey(Schema.NonEmptyString)),
     ...Struct.Record(['cpuModel', 'commit', 'capturedAt'] as const, Schema.optionalKey(Schema.String)),
     cpuCores: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
-    timerOverheadNs: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
     pCoreRatio: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))),
     runtimeFlags: Schema.String.pipe(Schema.Array, Schema.optionalKey),
 });

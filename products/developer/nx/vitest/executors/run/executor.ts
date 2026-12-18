@@ -12,6 +12,7 @@ import { Suite } from '@rasm/benchmark/suite';
 import { executor } from '@rasm/nx/executor';
 import { Array, Cause, Clock, Effect, Exit, Formatter, Function, Logger, Match, Number, Option, Predicate, Record, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { ChildProcess } from 'effect/process';
+import type { SerializedError } from 'vitest';
 import type { CliOptions, parseCLI, TestRunResult, TestsNotFoundError, Vitest } from 'vitest/node';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -36,6 +37,8 @@ const decodeBenchMeta = Schema.decodeUnknownResult(Schema.Struct({ benchmarks: S
 const decodeEntry = Schema.decodeUnknownResult(Entry);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const causes = (error: SerializedError): readonly SerializedError[] => [error, ...Array.fromNullishOr(error.cause).flatMap(causes)];
 
 const runGroup = Effect.fnUntraced(
     function* ({ root, words, maxWorkers, group, benchmarkArtifacts = false }: typeof Request.Type) {
@@ -112,7 +115,7 @@ const runGroup = Effect.fnUntraced(
                     { title: mod.relativeModuleId, errors: mod.errors() },
                     ...mod.children.allSuites().map((suite) => ({ title: `${mod.relativeModuleId} > ${suite.fullName}`, errors: suite.errors() })),
                     ...mod.children.allTests('failed').map((testCase) => ({ title: `${mod.relativeModuleId} > ${testCase.fullName}`, errors: testCase.result().errors ?? [] })),
-                ].flatMap(({ title, errors }) => errors.map(({ stack, message }) => ({ mod, said: `FAIL ${mod.project.name} ${title}\n${stack ?? message}` }))),
+                ].flatMap(({ title, errors }) => errors.map((error) => ({ mod, said: [`FAIL ${mod.project.name} ${title}`, ...causes(error).map(({ stack, message }) => stack ?? message)].join('\n') }))),
             ),
             ...(vitest.config.dangerouslyIgnoreUnhandledErrors ? [] : unhandledErrors).map((error) => ({ mod: testModules.find(({ moduleId }) => Predicate.hasProperty(error, 'VITEST_TEST_PATH') && error.VITEST_TEST_PATH === moduleId), said: `unhandled error: ${format(error)}` })),
         ];
@@ -135,7 +138,7 @@ const runGroup = Effect.fnUntraced(
                 const failed = (error: string) => [{ name: prefix, metrics: {}, error }];
                 return Match.value(testCase.result()).pipe(
                     Match.withReturnType<Suite['benchmarks']>(),
-                    Match.when({ state: 'failed' }, ({ errors }) => failed(errors.map(Struct.get('message')).join('; ') || 'benchmark failed')),
+                    Match.when({ state: 'failed' }, ({ errors }) => failed(errors.map((error) => Array.dedupe(causes(error).map(Struct.get('message'))).join(': ')).join('; ') || 'benchmark failed')),
                     Match.when({ state: 'skipped' }, ({ note }) => [{ name: prefix, metrics: {}, skipped: true, ...(note !== undefined && { skipReason: note }) }]),
                     Match.when({ state: 'pending' }, () => failed('benchmark did not finish')),
                     Match.orElse(() =>

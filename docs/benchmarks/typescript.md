@@ -8,7 +8,7 @@ Vitest registers and reports benchmarks, and Rasm's provider measures them:
 
 | [INDEX] | [PACKAGE]                | [ROLE]                    | [MEMBERS]                                                                 |
 | :-----: | :----------------------- | :------------------------ | :------------------------------------------------------------------------ |
-|  [01]   | `vitest`                 | Registration and oracles  | `bench` fixture, `bench.compare`, `toBeSlowerThan`, `benchmark.provider`  |
+|  [01]   | `vitest`                 | Registration and reports  | `bench` fixture, `bench(...).run`, `benchmark.provider`                   |
 |  [02]   | `tinybench`              | Timing engine in provider | `Bench`, automatic host timestamps, `classifyTimerSaturation`             |
 |  [03]   | `node:v8`                | Heap measurement          | `startHeapProfile`, `getHeapStatistics().external_memory`                 |
 |  [04]   | `@rasm/darwin/processes` | Hardware counters         | `resourceUsage` over `proc_pid_rusage(RUSAGE_INFO_V6)` through `node:ffi` |
@@ -16,19 +16,9 @@ Vitest registers and reports benchmarks, and Rasm's provider measures them:
 |  [06]   | `@typescript/native`     | Type-check cost           | `tsc --extendedDiagnostics` with a fresh `--tsBuildInfoFile`              |
 |  [07]   | `effect`                 | Programs under measure    | `Layer.build`, `Effect.runPromiseWith`, `Effect.runSyncWith`              |
 
-Vitest runs `bench(name, options, fn)` registrations inside an `it` body and hands each group to the module named by `benchmark.provider`, which returns one tinybench-shaped `BenchResult` per registration. `BenchmarkProvider` is experimental, and it is the one seam that adds counters, allocation profiles, output digests, and host facts to every result. `toBeSlowerThan(other, { delta })` passes when mean latency exceeds `other.latency.mean * (1 + delta)`, a mean comparison with no test.
+Vitest runs `bench(name, options, fn)` registrations inside an `it` body and hands each group to the module named by `benchmark.provider`, which returns one tinybench-shaped `BenchResult` per registration. `BenchmarkProvider` is experimental, and it is the one seam that adds counters, allocation profiles, output digests, and host facts to every result.
 
 Tinybench samples until both `time` and `iterations` are met, subtracts a calibrated timer overhead per sample, and exports `classifyTimerSaturation` (`zero-dominated`, `low-distinct`, `zero-mad`) for a provider to call on its samples. `setup(task, mode)` runs before warmup with `'warmup'` and before sampling with `'run'`, and a function returning `{ overriddenDuration }` reports a duration measured elsewhere.
-
-Rejected packages:
-
-| [INDEX] | [PACKAGE]                  | [REASON]                                                                             |
-| :-----: | :------------------------- | :----------------------------------------------------------------------------------- |
-|  [01]   | Vitest's built-in provider | Records latency alone, with no counter, allocation profile, digest, or host record   |
-|  [02]   | `node:bench`               | Fixed `samples` count and per-sample `rate`, behind `--experimental-bench`           |
-|  [03]   | `mitata`                   | Own runner outside Vitest, unmaintained, counters need root on macOS                 |
-|  [04]   | `@codspeed/vitest-plugin`  | Replaces the provider, and its analysis mode counts code V8 never runs in production |
-|  [05]   | `benchmark`, `benny`       | Archived or unmaintained                                                             |
 
 ## [02]-[LAYOUT]
 
@@ -50,17 +40,13 @@ tests/benchmarks/typescript/
   atelier/                    @rasm/bench-atelier, Adobe host benchmarks with metadata.host set to adobe
 tests/support/typescript/bench/  @rasm/bench, the harness every benchmark project imports
   vitest.ts                   benchConfig: Node and Chromium benchmark projects over @rasm/testing/vitest discovery
-  case.ts                     BenchmarkCase: registration with output capture and validation
-  oracle.ts                   Oracle.scale: size-scaling assertion over registration rows
-  sink.ts                     Sink: captures the last output's fingerprint
-  sampler.ts                  Sampler: tinybench profiles, measurement, batch calibration, and suite records
-  heap.ts                     HeapProfiler: allocation and retention per operation
-  environment.ts              BenchEnvironment: smoke switch, batch file, garbage collection, host record
-  provider.ts                 Builds a BenchmarkProvider with an optional counter probe
+  workload.ts                 Workload.measure: registers, runs, verifies, and judges a list of workloads
+  sampler.ts                  sample: batch calibration, timing, probe passes, and digests of one group
+  provider.ts                 nodeProvider: heap counters and host record, with an optional counter probe
   provider.config.ts          Portable Node provider
   browser-provider.ts         Chromium provider reading layout, style, and script durations over CDP
-  cli.ts                      BenchCli: gate CLI for harnesses outside Vitest
-  command.ts                  CommandSession: scratch folder, fixed env, oracle output
+  runner.ts                   runBenchmarks: gate command of harnesses outside Vitest
+  subprocess.ts               measureCommands: hyperfine rows over a scratch folder and fixed environment
 ```
 
 Layout rules:
@@ -70,26 +56,28 @@ Layout rules:
 - `libraries/macos/provider.config.ts` records instruction counts and performance-core ratio. Benchmark targets own its code generation dependencies
 - Hosts keep a top-level folder named for the host, with no `hosts/` level, and headless packages of a host stay in their category
 - Products keep one project each, as products differ in dependencies, fixtures, and harness kind
-- Harnesses outside Vitest export the `modes` of `cli.ts`, and `@rasm/nx-typescript` infers one `bench` configuration per mode
+- Harnesses outside Vitest export the `modes` they pass to `runBenchmarks`, and `@rasm/nx-typescript` infers one `bench` configuration per mode
 - Support modules sit in `@rasm/bench/*`, so a category project holds benchmark files and fixtures alone
 
 Series identities come from names, and renaming any level starts a new series:
 - Decoded names join the module path relative to the project, the test's full name, the group, and the bench name
 - `describe` takes the package specifier (`'@rasm/vector'`)
 - `it` names one operation family (`'SVG parse and analytic path measure'`)
-- `bench` names take `<receiver>.<member> <size> <unit>` with the Rasm member, never the dependency it calls (`'region.union 1000 overlapping disks'`)
-- Registrations of one family share a name prefix and differ in size alone, so `Oracle.scale` pairs smallest and largest
+- Workload names take `<receiver>.<member> <unit>` with the Rasm member, never the dependency it calls (`'region.union disks'`)
+- `Workload.measure` appends each input's size to the name (`region.union disks 1000`)
 
 Code members take one spelling across projects:
 
-| [INDEX] | [MEMBER]      | [NAME]                                  | [HOLDS]                                               |
-| :-----: | :------------ | :-------------------------------------- | :---------------------------------------------------- |
-|  [01]   | Size axis     | `const SIZES = Array.make(50, 1000)`    | Sizes of one family, smallest first, a decade apart   |
-|  [02]   | Fixture       | `<subject>(size)`, built outside `work` | Input of one size (`plan(rooms)`, `diskField(count)`) |
-|  [03]   | Measured call | `work`                                  | One public operation over the fixture                 |
-|  [04]   | Oracle        | `validate`                              | Assertion on the output of the last measured call     |
-|  [05]   | Digest        | `fingerprint`                           | Projection of the output the sink hashes              |
-|  [06]   | Rows          | `rows`                                  | Registrations per size, passed to `Oracle.scale`      |
+| [INDEX] | [MEMBER]      | [NAME]                                  | [HOLDS]                                                   |
+| :-----: | :------------ | :-------------------------------------- | :-------------------------------------------------------- |
+|  [01]   | Inputs        | `[size, input]` pairs                   | Sizes of one family, smallest first, a decade apart       |
+|  [02]   | Fixture       | `<subject>(size)`, built outside `work` | Input of one size (`plan(rooms)`, `diskField(count)`)     |
+|  [03]   | Measured call | `work(input)`                           | One public operation, returning a value or a promise      |
+|  [04]   | Oracle        | `verify(output, input)`                 | Assertion on the output the timed function kept           |
+|  [05]   | Digest        | `digest(output, input)`                 | Stable part of an output that changes between calls       |
+|  [06]   | Growth        | `cost(size)`                            | Expected cost of a size, any positive function of it      |
+|  [07]   | Speed claim   | `faster: { than, by }`                  | Workload this one beats, and the least factor at a size   |
+|  [08]   | Hooks         | `beforeEach`, `afterEach`               | Vitest's own options, beside `work`, at a batch size of 1 |
 
 ## [03]-[WORKLOADS]
 
@@ -99,13 +87,17 @@ Benchmarks measure public Rasm operations over inputs shaped like production dat
 - Fixtures come from pinned corpora under `fixtures/` (stylesheets, Material Symbols, packaged fonts, ICC profiles) or domain-shaped generators
 - Corpora read from the live tree (`git ls-files`) change with every commit, so a refresh copies them into `fixtures/` and starts a new series
 - Benchmark config sets `seed: 'bench'`. Generators split the `random` fixture per input with `random.fork(<label>)`
-- Each family runs at least 2 sizes a decade apart, and `Oracle.scale` fails a run growing less than the family's ratio, 2 by default
+- Each family runs at least 2 sizes a decade apart, and states its growth in `cost` (`identity` for linear, `(n) => n * Math.log2(n)`)
+- Between neighboring sizes the expected ratio is `cost(large) / cost(small)`, allowed a factor of `sqrt(large / small)` to each side
+- `Sample.ratioTo` gives the measured ratio's interval, and a run fails where that interval leaves the allowed range
+- `faster` measures its rival in the same run and fails where the interval reaches below `by(size)`
+- Failures of one `measure` call are raised together, each naming its workloads, measured ratio, interval, and allowed range
 - Regimes that change an algorithm's path (Latin against Nastaliq shaping, holes against no holes) take separate families
 
 Results stay observable so V8 keeps the work:
-- `BenchmarkCase` stores each `work` result in one preallocated slot, and `afterAll` validates the last one and hands its fingerprint to `Sink`
-- Slots hold the raw value, as wrapping each result in `Option.some` allocates per call and enters `alloc_bytes`
-- Provider computes SHA-256 digests of the calibration output and the last measured output, and fails a benchmark whose digest changed
+- Sampler keeps the last output of each timed batch, so V8 cannot drop the call
+- `verify` runs before timing and after it, outside every measured call, and its assertion is the `cause` of an error naming the workload
+- Provider computes SHA-256 digests of the first and last outputs, and fails a benchmark whose digest changed
 - Executor compares digests across rounds, so an operation returning different output per process fails
 - Inputs live in closures built at registration, never literals V8 folds, and cheap pure operations rotate through a precomputed input array
 
@@ -122,18 +114,6 @@ Setup stays outside the measured call:
 
 Measured tasks use at least 250 ms and 25 iterations after 8 warmup iterations and 100 ms. A task with per-call hooks uses the iteration counts alone, and `BENCH_SMOKE=1` takes one timed iteration with no warmup. Runs pass `--expose-gc`, `--hash-seed=1`, and `--random-seed=1` to Node, as V8 seeds string hashing, `Math.random`, and heap-profile sampling per process otherwise.
 
-Noise sources and their control:
-
-| [INDEX] | [SOURCE]                         | [HOST]        | [CONTROL]                                                 |
-| :-----: | :------------------------------- | :------------ | :-------------------------------------------------------- |
-|  [01]   | Warmup garbage in early samples  | Any           | Provider `setup` collects garbage when `mode` is `'run'`  |
-|  [02]   | JIT tiering mid-run              | Any           | Warmup iterations, fresh-process rounds                   |
-|  [03]   | Efficiency-core scheduling       | Apple silicon | `p_core_ratio` floor, runner job at interactive QoS       |
-|  [04]   | Thermal and frequency scaling    | Mac and Linux | Timing in `paired` sessions alone                         |
-|  [05]   | V8 compile cache across rounds   | Any           | `NODE_DISABLE_COMPILE_CACHE=1` in benchmark `test.env`    |
-|  [06]   | Coarse `performance.now()`       | Chromium      | Batches of a millisecond or longer per sample             |
-|  [07]   | Event loop work from other tests | Any           | Vitest benchmark groups run one worker and task at a time |
-
 ## [04]-[MEASUREMENTS]
 
 Provider measures each registration in separate passes, so no profiler runs while tinybench samples:
@@ -147,7 +127,7 @@ Provider measures each registration in separate passes, so no profiler runs whil
 |  [02]   | `instructions`        | `ri_instructions` delta per operation, one per batch   | Sampled |
 |  [03]   | `alloc_bytes`         | Sum of heap-profile sample sizes per operation         | Sampled |
 |  [04]   | `alloc_count`         | Heap-profile sample count per operation                | Sampled |
-|  [05]   | `live_bytes`          | Live samples after forced GC, net of the empty batch   | Sampled |
+|  [05]   | `live_bytes`          | Workload's live samples after a forced collection      | Sampled |
 |  [06]   | `external_live_bytes` | `external_memory` growth after forced GC per operation | Sampled |
 |  [07]   | `wall_ns`             | `hyperfine` `time_wall_clock` per process              | Timing  |
 |  [08]   | `resident_peak_bytes` | `hyperfine` `memory_peak_resident` per process         | Sampled |
@@ -160,14 +140,14 @@ Measurement rules:
 - `live_bytes` compares its worst observation with no tolerance, as a median can hide one leak
 - Heap batches call `fn` in a plain loop, as an Effect loop around each call allocates and those bytes join the operation's
 - `sampleInterval` default of 512 KiB samples nothing below a megabyte
-- Each heap batch subtracts an empty registration measured the same way, the profiler's own floor
+- Heap counts take allocations below the workload's own frames, so the harness, tinybench, and the profiler add nothing to them
 - Retention subtracts measurements at distinct batch sizes. For isolated calls, take the larger of 2 samples with a fresh reset each time
 - `getHeapStatistics().total_allocated_bytes` stays unused, as each reading pair adds allocation-buffer bias of hundreds of kilobytes
 - `used_heap_size` deltas stay unused, as `isLive` samples after `forceGC` give retention with its allocation sites
 - Typed array and `Buffer` contents sit outside the V8 heap, so `external_memory` holds them
 - `instructions` count every thread, and V8 tiering moves them by tens of percent, so they compare as round medians
 - `proc_pid_rusage` exists on macOS alone, so Linux suites hold no `instructions` series
-- `p_core_ratio` reads `ri_pcycles / ri_cycles` across the timing pass into `host`, and cold-start worker cases record it without the floor
+- `p_core_ratio` reads `ri_pcycles / ri_cycles` across the timing pass into a `context` metric, and cold-start worker cases skip its floor
 - Type-check counts repeat exactly only with a fresh `--tsBuildInfoFile`, as a composite project otherwise reuses its build info and checks nothing
 - Type-check harness excludes inherited bases and `files: []` solutions. Each program gets a fresh build info file
 - `Memory allocs` and `Check time` from `tsc` vary between runs and stay out of `Suite` metrics
@@ -176,7 +156,7 @@ Measurement rules:
 
 ## [05]-[INTEGRATION]
 
-Use `docs/benchmarks/gate.md` for metric classes, statistics, thresholds, baseline keys, the ledger, and hosts.
+Use `docs/benchmarks/gate.md` for configurations, baselines, and metric names.
 
 `@rasm/nx-vitest` infers `bench` on any project holding `*.bench.ts`, with executor `@rasm/nx-vitest:bench`, `cache: false`, `parallelism: false`, and tag `bench:host` where `metadata.host` is set, else `bench:headless`:
 
@@ -201,97 +181,74 @@ Raw samples reach the gate through one path:
 - `Suite.merge` keeps each round's series per metric, refusing rounds with different coverage, digest, or unit
 - `BenchGate` writes the `Suite` (`ecosystem: typescript`, `suite: <project>`) to `outputDir` and calls the gate
 - Vitest's `writeResult` and `bench.from()` baselines stay unused, as stored baselines hold counts alone
-- Harnesses outside Vitest return `Suite` rows from `measure`, hyperfine rows from `Hyperfine.measure`, which `BenchCli` merges by round
+- Harnesses outside Vitest hand `runBenchmarks` one function per suite returning `Suite` rows, which the gate merges by round
 
 Paired configuration:
-- `BenchGate.base` writes `git archive <base>` into the gate's cached tree and runs `pnpm install --frozen-lockfile --offline` there
+- `BenchGate.base` checks the merge base out into the gate's cached tree and runs `pnpm install --frozen-lockfile --offline` there
 - Linking head `node_modules` into the base tree is refused, as pnpm's relative workspace links resolve back into head sources
 - One round is one fresh Vitest process per side over the project's cases, each case's value the median of its tinybench samples
 - Rounds run in ABBA order, and pairs with differing case lists, iteration counts, or batch size `k` are refused
-- Pairs number `n ≥ max(6, ⌊log₂(2m / alpha)⌋ + 1)` for m `wall_ns` series in the project, per gate.md [03]
 - `nx` and `adobe` pair one hyperfine call or host session per side per round, under the gate's process floor
 
 Harnesses pass no thresholds, as the gate holds them and its process floor covers hyperfine and host rows.
 
 ## [06]-[PATTERNS]
 
-One family registers each size through `BenchmarkCase` and asserts scaling through `Oracle.scale`. `plan(rooms)` stands for a fixture generator of the file:
+One `Workload.measure` call registers every workload at every size, runs them, and judges each stated cost. `plan(rooms)` stands for a fixture generator of the file:
 
 ```ts
-import { BenchmarkCase } from '@rasm/bench/case';
-import { Oracle } from '@rasm/bench/oracle';
+import { Workload } from '@rasm/bench/workload';
 import { Path } from '@rasm/vector/path';
 import { PathMeasure } from '@rasm/vector/queries/path-measure';
-import { Array, Schema } from 'effect';
+import { identity, Schema } from 'effect';
 import { assert, describe, it } from 'vitest';
 
 describe('@rasm/vector', () => {
     it('SVG parse and analytic path measure', async ({ bench }) => {
         const unit = PathMeasure.of(Schema.decodeSync(Path.Svg)(plan(1))).length;
-        const rows = Array.map(Array.make(50, 500), (rooms) => {
-            const source = plan(rooms);
-            return [
-                BenchmarkCase.sync(bench, `path.svg-parse+measure ${rooms} rooms`, {
-                    work: () => PathMeasure.of(Schema.decodeSync(Path.Svg)(source)).length,
-                    validate: (length) => assert.closeTo(length, unit * rooms, 1e-5),
+        await Workload.measure(
+            bench,
+            [50, 500].map((rooms) => [rooms, { rooms, source: plan(rooms) }] as const),
+            (workload) => [
+                workload('path.svg-parse+measure rooms', {
+                    work: ({ source }) => PathMeasure.of(Schema.decodeSync(Path.Svg)(source)).length,
+                    verify: (length, { rooms }) => assert.closeTo(length, unit * rooms, 1e-5),
+                    cost: identity,
                 }),
-            ];
-        });
-        await Oracle.scale(bench, rows);
+            ],
+        );
     });
 });
 ```
 
-Effect services build once per `it`, and each call runs against the built context. `Store`, `fixture`, and `SIZES` stand for the file's service, generator, and size axis:
+Effect services build once per `it`, and each call runs against the built context. `Store` and `fixture` stand for the file's service and generator:
 
 ```ts
 it('store writes across row counts', ({ bench }) =>
     Effect.gen(function* () {
         const run = Effect.runPromiseWith(yield* Layer.build(Store.layer));
-        const rows = Array.map(SIZES, (count) => {
-            const input = fixture(count);
-            return [
-                BenchmarkCase.async(bench, `store.put ${count} rows`, {
-                    work: () => run(Store.use((store) => store.put(input))),
-                    validate: (written) => assert.strictEqual(written, count),
+        const inputs = [100, 1000].map((count) => [count, fixture(count)] as const);
+        yield* Effect.promise(() =>
+            Workload.measure(bench, inputs, (workload) => [
+                workload('store.put rows', {
+                    work: (rows) => run(Store.use((store) => store.put(rows))),
+                    verify: (written, rows) => assert.strictEqual(written, rows.length),
+                    cost: identity,
                 }),
-            ];
-        });
-        yield* Effect.promise(() => Oracle.scale(bench, rows));
+            ]),
+        );
     }).pipe(Effect.scoped, Effect.runPromise),
 );
 ```
 
-Heap batches read one exact profile for churn and retention. `run` and `ops` stand for the plain loop over `fn` and its operation count:
+Workloads that replace a slower one name it in `faster`, which measures both in the same run:
 
 ```ts
-import { startHeapProfile } from 'node:v8';
-import { Array, Number, Schema, Struct } from 'effect';
-
-const Profile = Schema.fromJsonString(Schema.Struct({ samples: Schema.Array(Schema.Struct({ size: Schema.Finite, isLive: Schema.Boolean })) }));
-
-const allocations = (run: () => void, ops: number) => {
-    using profile = startHeapProfile({ sampleInterval: 1, forceGC: true, includeObjectsCollectedByMajorGC: true, includeObjectsCollectedByMinorGC: true });
-    run();
-    const { samples } = Schema.decodeSync(Profile)(profile.stop());
-    const bytes = (held: typeof samples) => Number.sumAll(Array.map(held, Struct.get('size')));
-    return { alloc_bytes: bytes(samples) / ops, alloc_count: samples.length / ops, live: bytes(Array.filter(samples, Struct.get('isLive'))) };
-};
+workload('index.search boxes', {
+    work: ({ index }) => index.search(query),
+    verify: (hits, { boxes }) => assert.deepStrictEqual(hits.toSorted(Number.Order), scan(boxes, query)),
+    faster: { than: workload('scan boxes', { work: ({ boxes }) => scan(boxes, query), verify: (hits) => assert.isNotEmpty(hits) }), by: () => 1 },
+});
 ```
 
-Anti-patterns and their fix:
-
-| [INDEX] | [ANTI_PATTERN]                                                     | [FIX]                                                |
-| :-----: | :----------------------------------------------------------------- | :--------------------------------------------------- |
-|  [01]   | One size per operation                                             | `SIZES` a decade apart and `Oracle.scale`            |
-|  [02]   | Benchmark of a getter, constant, or one-line wrapper               | Operation a caller waits on, at a size callers reach |
-|  [03]   | Result discarded or folded into a local                            | `BenchmarkCase` with `validate` and `fingerprint`    |
-|  [04]   | `Effect.runPromise(program.pipe(Effect.provide(layer)))` in `work` | `Layer.build` once, `Effect.runPromiseWith(context)` |
-|  [05]   | Fixture built inside `work`                                        | Fixture built at registration, reset in `beforeEach` |
-|  [06]   | `Math.random` or `Date.now` inputs                                 | `random.fork(<label>)` from the test context         |
-|  [07]   | Packages sharing one file                                          | One file per package                                 |
-|  [08]   | Cold start timed with process spawn (`execFileSync` per call)      | Child measuring its own load, `overriddenDuration`   |
-|  [09]   | Dependency timed alone (a codec, driver, or validator call)        | Rasm operation that calls it, or no row              |
-|  [10]   | Corpus from `git ls-files` with its count in the name              | Pinned `fixtures/` snapshot with a SHA-256 manifest  |
-|  [11]   | Batch count in the name (`10k bbox queries`)                       | Provider batching, operation named once              |
-|  [12]   | `toBeFasterThan` against another library as a gate                 | Paired run of Rasm's own operation                   |
+Pass a generic function to `work` through an arrow (`(program) => run(program)`), as TypeScript infers no output type from the function alone.
