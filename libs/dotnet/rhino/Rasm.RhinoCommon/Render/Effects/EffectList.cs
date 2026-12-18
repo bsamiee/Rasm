@@ -101,11 +101,14 @@ public static class EffectList {
     public static IO<Unit> Edit(EffectListSource source, params Seq<ListEdit> edits)
         => source switch {
             EffectListSource.Settings { Source: var settings } =>
-                RenderSettingsSource.Edit(settings, RenderSettingsSource.Part(static held => held.PostEffects, edits.Map(Stepped))),
+                RenderSettingsSource.Edit(settings, Staged(edits)),
             EffectListSource.Section { Host: var host } =>
                 SectionModels.Write(host, Provider.PostEffects, _ => edits.MapM(edit => Written(source, host, edit))).Map(static _ => unit),
             EffectListSource.File => edits.MapM(edit => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, (source, edit)))).Map(static _ => unit),
         };
+
+    internal static Step<RenderSettings> Staged(params Seq<ListEdit> edits)
+        => RenderSettingsSource.Part(static held => held.PostEffects, edits.Map(Stepped));
 
     private static Step<PostEffectCollection> Stepped(ListEdit edit)
         => edit switch {
