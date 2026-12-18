@@ -183,17 +183,24 @@ public sealed record Halftone(
     [Description("Maximum total ink coverage, with 3 permitting 300 percent coverage over the four plates")]
     public float InkLimit { get; init; } = 3f;
 
+    [Range(0f, float.MaxValue, MinimumIsExclusive = true)]
+    [Description("Exponent applied to the ink demand on each plate, with larger values opening the midtones")]
+    public float InkGamma { get; init; } = 1f;
+
     public static Halftone Process { get; } = Default with { Separation = Separation.Process };
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => from pitch in Fault.Unless(Size > 0f, ImagingReason.Range, Size)
            from inks in Fault.Unless(DotGain is >= 0f and <= 0.25f && BlackReplacement is >= 0f and <= 1f && InkLimit is >= 1f and <= 4f
-               && CrossOnset is >= 0f and <= 1f, ImagingReason.Range, (DotGain, BlackReplacement, InkLimit, CrossOnset))
+               && InkGamma is > 0f and < float.PositiveInfinity && CrossOnset is >= 0f and <= 1f, ImagingReason.Range, (DotGain, BlackReplacement, InkLimit, InkGamma, CrossOnset))
+           let canvas = context.Window.Map(static region => region.Extent).IfNone(context.Extent)
+           let centerOffset = context.Window.Map(region => new Vector2(region.Origin.X, region.Origin.Y)
+               + new Vector2(context.Extent.Width - canvas.Width, context.Extent.Height - canvas.Height) * 0.5f).IfNone(Vector2.Zero)
            let linear = context.Formed ? new PixelPass.Point(input, context.Signal.Decode) : input
            let screened = context.Field(new ProceduralField.Halftone(
-               linear, Cyan, Magenta, Yellow, Key, Size.Pixels(context.Extent), CrossOnset, Shape, Separation, KeyColor, Paper,
+               linear, Cyan, Magenta, Yellow, Key, Size.Pixels(canvas), CrossOnset, Shape, Separation, KeyColor, Paper,
                new ColorEncoding(context.Working, new Transfer.Linear())) {
-               DotGain = DotGain, BlackReplacement = BlackReplacement, InkLimit = InkLimit,
+               DotGain = DotGain, BlackReplacement = BlackReplacement, InkLimit = InkLimit, InkGamma = InkGamma, CenterOffset = centerOffset,
            })
            select Some<EffectResult>(context.Formed ? new PixelPass.Point(screened, context.Signal.Encode) : screened);
 }

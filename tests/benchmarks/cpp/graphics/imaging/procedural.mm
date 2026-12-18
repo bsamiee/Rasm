@@ -272,7 +272,9 @@ auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::exp
             .separation = separation_code_process,
             .dot_gain = 0.0F,
             .black_replacement = 0.0F,
-            .ink_limit = 4.0F
+            .ink_limit = 4.0F,
+            .ink_gamma = 1.0F,
+            .center_offset = {}
         };
         return lift(
             [&](id<MTLBuffer> record, id<MTLTexture> inks) {

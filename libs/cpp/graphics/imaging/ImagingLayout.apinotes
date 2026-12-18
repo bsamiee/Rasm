@@ -26,6 +26,8 @@ Tags:
   - {Name: dot_gain, SwiftName: dotGain}
   - {Name: black_replacement, SwiftName: blackReplacement}
   - {Name: ink_limit, SwiftName: inkLimit}
+  - {Name: ink_gamma, SwiftName: inkGamma}
+  - {Name: center_offset, SwiftName: centerOffset}
 - {Name: Glyph_tiles, SwiftName: GlyphTiles}
 - {Name: Glyph_alignment, SwiftName: GlyphAlignment}
 - {Name: Gradient_kind_code, SwiftName: GradientKind, EnumKind: CFClosedEnum}

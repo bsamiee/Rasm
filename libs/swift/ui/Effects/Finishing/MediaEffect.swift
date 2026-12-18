@@ -75,7 +75,7 @@ public enum MediaEffect: DrawnEffect {
     case dither(levels: CGFloat = 6, spread: CGFloat = 0.85, mode: DitherMode = .interleavedGradientNoise, seed: UInt32 = 1, rate: Double = 0, thresholds: Image? = nil)
     case halftone(
         pitch: CGFloat = 8, separation: ImageHalftone.Separation = .monochrome(.init(radians: .pi / 4)), paperColor: Color? = .white, ink: Color = .black, shape: HalftoneSpot = .round,
-        dotGain: CGFloat = 0.06, blackReplacement: CGFloat = 1, inkLimit: CGFloat = 3)
+        dotGain: CGFloat = 0.06, blackReplacement: CGFloat = 1, inkLimit: CGFloat = 3, inkGamma: Float = 1)
     case mosaic(blockSize: CGFloat = 24, bevel: CGFloat = 0, groutWidth: CGFloat = 0, grout: Color = .black, light: Angle = .degrees(-45))
     case asciiMosaic(cellSize: CGFloat = 1080 / 29, foregroundTint: Color? = nil, tintOpacity: CGFloat = 0.35, background: Color? = .black.opacity(0.65), followEdges: CGFloat = 0)
 
@@ -91,7 +91,7 @@ public enum MediaEffect: DrawnEffect {
 
     public var authoredColors: Set<Color> {
         switch self {
-        case .halftone(_, _, let paper, let ink, _, _, _, _): Set([paper, ink].compactMap(\.self))
+        case .halftone(_, _, let paper, let ink, _, _, _, _, _): Set([paper, ink].compactMap(\.self))
         case .mosaic(_, _, _, let grout, _): [grout]
         case .asciiMosaic(_, let tint, _, let background, _): Set([tint, background].compactMap(\.self))
         case .grain, .damage, .crtRaster, .vhsStatic, .blockGlitch, .jpegDegrade, .dither: []
@@ -198,7 +198,7 @@ public enum MediaEffect: DrawnEffect {
             return EffectDraw(
                 thresholds == nil ? mode.function : MediaFunction.blue,
                 DitherRecord(levels: Float(max(2, levels)), spread: Float(min(max(spread, 0), 2)), seed: rate > 0 ? seed &+ period(rate) : seed), image: thresholds)
-        case .halftone(let pitch, let separation, let paper, let ink, let shape, let dotGain, let black, let limit):
+        case .halftone(let pitch, let separation, let paper, let ink, let shape, let dotGain, let black, let limit, let gamma):
             let step = max(1, Float(pitch) * pixels / 1080)
             let plates: (code: HalftoneSeparation, cyan: ImageHalftone.Plate, magenta: ImageHalftone.Plate, yellow: ImageHalftone.Plate, key: ImageHalftone.Plate) =
                 switch separation {
@@ -209,7 +209,7 @@ public enum MediaEffect: DrawnEffect {
             let record = HalftonePlates(
                 cyan: plates.cyan.frame(pitch: step), magenta: plates.magenta.frame(pitch: step), yellow: plates.yellow.frame(pitch: step), key: plates.key.frame(pitch: step),
                 luminance: .init(x: luma.x, y: luma.y, z: luma.z), crossOnset: 1, spot: shape, separation: plates.code, dotGain: Float(min(max(0, dotGain), 0.25)), blackReplacement: Self.unit(black),
-                inkLimit: Float(min(max(1, limit), 4)))
+                inkLimit: Float(min(max(1, limit), 4)), inkGamma: gamma.isFinite && gamma > 0 ? gamma : 1, centerOffset: .zero)
             return EffectDraw(MediaFunction.halftone, record, colors: [context.resolveRGBA(ink), paper.map(context.resolveRGBA) ?? .zero])
         case .mosaic(let blockSize, let bevel, let groutWidth, let grout, let light):
             let unit = shortSide / 1080

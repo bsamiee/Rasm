@@ -38,6 +38,8 @@ typedef struct Halftone_plates {
     float dot_gain;
     float black_replacement;
     float ink_limit;
+    float ink_gamma;
+    packed_float2 center_offset;
 } Halftone_plates;
 
 typedef struct Glyph_tiles {
@@ -57,11 +59,12 @@ typedef struct Glyph_alignment {
 
 static_assert(sizeof(Mosaic_finish) == 16U && alignof(Mosaic_finish) == 4U);
 static_assert(sizeof(Mosaic_sites) == 136U && alignof(Mosaic_sites) == 4U);
-static_assert(sizeof(Halftone_plates) == 132U && alignof(Halftone_plates) == 4U);
+static_assert(sizeof(Halftone_plates) == 144U && alignof(Halftone_plates) == 4U);
 static_assert(sizeof(Glyph_tiles) == 48U && alignof(Glyph_tiles) == 8U);
 static_assert(sizeof(Glyph_alignment) == 16U && alignof(Glyph_alignment) == 4U);
 static_assert(__builtin_offsetof(Mosaic_sites, seed) == 108U && __builtin_offsetof(Glyph_tiles, seed) == 28U);
 static_assert(__builtin_offsetof(Halftone_plates, luminance) == 96U && __builtin_offsetof(Halftone_plates, separation) == 116U);
+static_assert(__builtin_offsetof(Halftone_plates, ink_gamma) == 132U && __builtin_offsetof(Halftone_plates, center_offset) == 136U);
 #ifdef __METAL_VERSION__
 #include "../../shading/color.h"
 
@@ -91,13 +94,16 @@ static inline auto halftone_coverage(const metal_spot_function_code spot, const 
     return metal::mix(level, mark, resolved);
 }
 
-static inline auto halftone_applied(const float3 color, const float2 point, const float3 key, const float3 paper, const Halftone_plates plates) -> float3 {
+static inline auto halftone_applied(const float3 color, const float2 local, const float3 key, const float3 paper, const Halftone_plates plates) -> float3 {
+    const float2 point = local + float2(plates.center_offset);
     const float3 saturated = metal::saturate(color);
     const float maximum = metal::max3(saturated.r, saturated.g, saturated.b);
-    const float black = plates.separation == separation_code_mono ? 1.0F - metal::saturate(metal::dot(float3(plates.luminance), color)) : (1.0F - maximum) * plates.black_replacement;
-    const float3 chromatic = black < 1.0F ? 1.0F - saturated / (1.0F - black) : float3(0.0F);
-    const float chromatic_total = chromatic.x + chromatic.y + chromatic.z;
-    const float3 process = chromatic_total > 0.0F ? chromatic * metal::saturate((plates.ink_limit - black) / chromatic_total) : chromatic;
+    const bool process = plates.separation == separation_code_process;
+    const float neutral = process ? (1.0F - maximum) * plates.black_replacement : 1.0F - metal::saturate(metal::dot(float3(plates.luminance), color));
+    const auto respond = [&](const float tone) {
+        return plates.ink_gamma == 1.0F || tone <= 0.0F || tone >= 1.0F ? tone : metal::fast::powr(tone, plates.ink_gamma);
+    };
+    const float black = respond(neutral);
     const auto screened = [&](const float tone, const metal_packed_float3x2 screen) {
         const float expanded = metal::saturate(tone + 4.0F * plates.dot_gain * tone * (1.0F - tone));
         const float crossed = plates.cross_onset < 1.0F ? metal::saturate((expanded - plates.cross_onset) / (1.0F - plates.cross_onset)) : 0.0F;
@@ -109,9 +115,14 @@ static inline auto halftone_applied(const float3 color, const float2 point, cons
         };
         return crossed > 0.0F && crossed < 1.0F ? mark + (1.0F - mark) * additional() : mark;
     };
-    const float3 coverage =
-        plates.separation == separation_code_process ? float3(screened(process.x, plates.cyan), screened(process.y, plates.magenta), screened(process.z, plates.yellow)) : float3(0.0F);
-    const float neutral = screened(black, plates.key);
-    return paper * (1.0F - coverage) * metal::mix(float3(1.0F), key, neutral);
+    const auto chromatic_coverage = [&] {
+        const float3 chromatic = neutral < 1.0F ? 1.0F - saturated / (1.0F - neutral) : float3(0.0F);
+        const float3 ink(respond(chromatic.x), respond(chromatic.y), respond(chromatic.z));
+        const float total = ink.x + ink.y + ink.z;
+        const float3 limited = total > 0.0F ? ink * metal::saturate((plates.ink_limit - black) / total) : ink;
+        return float3(screened(limited.x, plates.cyan), screened(limited.y, plates.magenta), screened(limited.z, plates.yellow));
+    };
+    const float3 coverage = process ? chromatic_coverage() : float3(0.0F);
+    return paper * (1.0F - coverage) * metal::mix(float3(1.0F), key, screened(black, plates.key));
 }
 #endif

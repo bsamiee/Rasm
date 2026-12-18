@@ -168,10 +168,12 @@ public struct ImageHalftone: Sendable {
     public let dotGain: Float
     public let blackReplacement: Float
     public let inkLimit: Float
+    public let inkGamma: Float
+    public let centerOffset: SIMD2<Float>
 
     public init(
         separation: Separation, pitch: Float, inks: ImageColorTable, shape: HalftoneSpot = .round, crossOnset: Float = 1, luminance: SIMD3<Float> = PerceptualColor.rec709LuminanceWeightsFloat,
-        dotGain: Float = 0.06, blackReplacement: Float = 1, inkLimit: Float = 3
+        dotGain: Float = 0.06, blackReplacement: Float = 1, inkLimit: Float = 3, inkGamma: Float = 1, centerOffset: SIMD2<Float> = .zero
     ) {
         self.separation = separation
         self.pitch = pitch
@@ -182,13 +184,15 @@ public struct ImageHalftone: Sendable {
         self.dotGain = dotGain
         self.blackReplacement = blackReplacement
         self.inkLimit = inkLimit
+        self.inkGamma = inkGamma
+        self.centerOffset = centerOffset
     }
 
     public func pass(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
         try ImageGPU.match([source], target)
         try RenderingError.require(
             pitch.isFinite && pitch > 0 && (0...1).contains(crossOnset) && (0...0.25).contains(dotGain) && (0...1).contains(blackReplacement) && (1...4).contains(inkLimit)
-                && (1...2).contains(inks.count) && inks.texture.height == 1, .parameters)
+                && inkGamma.isFinite && inkGamma > 0 && centerOffset.x.isFinite && centerOffset.y.isFinite && (1...2).contains(inks.count) && inks.texture.height == 1, .parameters)
         let plates: (code: HalftoneSeparation, cyan: Plate, magenta: Plate, yellow: Plate, key: Plate) =
             switch separation {
             case .monochrome(let key): (.monochrome, key, key, key, key)
@@ -199,7 +203,7 @@ public struct ImageHalftone: Sendable {
         let settings = HalftonePlates(
             cyan: plates.cyan.frame(pitch: pitch), magenta: plates.magenta.frame(pitch: pitch), yellow: plates.yellow.frame(pitch: pitch), key: plates.key.frame(pitch: pitch),
             luminance: .init(x: luminance.x, y: luminance.y, z: luminance.z), crossOnset: crossOnset, spot: shape, separation: plates.code, dotGain: dotGain, blackReplacement: blackReplacement,
-            inkLimit: inkLimit)
+            inkLimit: inkLimit, inkGamma: inkGamma, centerOffset: centerOffset)
         return ImageGPU.kernel("halftone_plates", into: target, reading: [source, inks.texture], buffers: [.value(settings)])
     }
 }

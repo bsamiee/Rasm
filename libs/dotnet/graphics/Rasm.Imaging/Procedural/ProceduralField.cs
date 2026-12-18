@@ -162,6 +162,8 @@ public closed record ProceduralField {
         public float DotGain { get; init; } = 0.06f;
         public float BlackReplacement { get; init; } = 1f;
         public float InkLimit { get; init; } = 3f;
+        public float InkGamma { get; init; } = 1f;
+        public Vector2 CenterOffset { get; init; }
     }
 
     public sealed record GlyphTiles(
