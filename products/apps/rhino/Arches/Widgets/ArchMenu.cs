@@ -116,7 +116,7 @@ internal static class ArchMenu {
                 (true, false) => held.Shaped(held.Arch.Shape.Taking(type)),
                 _ => held,
             });
-            return Choice(tile, title, type.Help, choose, selected ? Widget.Empty : Preview(arch, view), style, selected) with {
+            return Choice(tile, title, type.Help, choose, selected ? Widget.Empty : Preview(arch, view, GuideDrawing.Caught), style, selected) with {
                 Artwork = new StripArtwork(stacked ? PhysicalAxis.Vertical : PhysicalAxis.Horizontal, art, new Vector2d(pad, 2d), gap, (at, room) => {
                     double scale = double.Min(room.X, room.Y / peak);
                     return outlines.Map(line => (Primitive)new Primitive.Path(line.Map(point =>
@@ -220,7 +220,7 @@ internal static class ArchMenu {
                 Succ: next => (Some(state.Press(name, held => held.Touched ? change(held).Map(changed => changed with { Relatives = None }) : held)),
                     next.Thrust != current.Thrust
                         ? Standing.Of(next.Arch).Map(standing => GuideDrawing.ThrustOf(standing, next.Arch)).IfNone(Widget.Empty)
-                        : Preview(current.Arch, next.Arch), Option<string>.None),
+                        : Preview(current.Arch, next.Arch, s_accent), Option<string>.None),
                 Fail: static error => (Option<StateEdit>.None, Widget.Empty, Some(error.Message)));
 
         Option<string> Requires(string message) => stone ? None : Some(message);
@@ -248,10 +248,10 @@ internal static class ArchMenu {
         }).Strict()) { Uniform = true, Divider = new WidgetStyle { Stroke = WidgetStyleSheet.Tint(s_ink, 0.14d), Width = Some<Scalar>(1d), HaloWidth = 0d } };
     }
 
-    private static Widget Preview(Arch before, Arch next)
+    private static Widget Preview(Arch before, Arch next, ColorBinding ink)
         => ArchParts.Contour(before, new WidgetStyle {
             Stroke = Some<WidgetPaint>(s_ink), Width = Some<Scalar>(1d), Dash = (4d, 4d), Opacity = Some<Scalar>(0.51d), HaloWidth = 0d, Reveal = WidgetReveal.Always,
-        }) + ArchParts.Faces(next, new WidgetStyle { Stroke = Some<WidgetPaint>(s_accent), Width = Some<Scalar>(1.7d), Reveal = WidgetReveal.Always });
+        }) + ArchParts.Faces(next, new WidgetStyle { Stroke = Some<WidgetPaint>(ink), Width = Some<Scalar>(1.7d), Reveal = WidgetReveal.Always });
 
     private static Widget Numbered(Arch arch) {
         WidgetStyle label = new() {

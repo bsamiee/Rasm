@@ -25,7 +25,7 @@ internal static class GuideDrawing {
 
     public static ColorBinding Mint { get; } = new ColorBinding.Pair(Rgb(0, 104, 102), Rgb(111, 226, 209));
     public static ColorBinding Ink { get; } = WidgetStyleSheet.Ink;
-    public static ColorBinding Caught { get; } = WidgetStyleSheet.Captured;
+    public static ColorBinding Caught { get; } = WidgetStyleSheet.Captured.With(new ColorModifier.Legible(new ThemeKey.Ground(), 4.5d));
     public static ColorBinding Fault { get; } = new ColorBinding.Pair(Rgb(181, 31, 45), Rgb(255, 111, 106));
 
     public static Option<WidgetPaint> Wash(ColorBinding color, double light, double dark)
@@ -44,9 +44,12 @@ internal static class GuideDrawing {
 
     private static WidgetPart Trace(Primitive primitive, WidgetStyle style) => new(primitive) { Role = WidgetRole.Trace, Style = style };
 
-    private static WidgetPart Label(Readout readout, ScalarPoint at, Seq<LabelPlace> places)
+    public static HashMap<Complex, ColorBinding> CompassPaints(Seq<CircularArc> arcs)
+        => toHashMap(toSeq(arcs.Map(static arc => arc.Center).Distinct()).Map((center, index) => (center, s_compass[index % s_compass.Count])));
+
+    private static WidgetPart Label(Readout readout, ScalarPoint at, Seq<LabelPlace> places, Option<WidgetPaint> ink = default)
         => new(new Primitive.Label(readout, at) { Places = places, Priority = 40, Most = 40d }) {
-            Role = WidgetRole.Measure, Style = new WidgetStyle { Reveal = WidgetReveal.Always },
+            Role = WidgetRole.Measure, Style = new WidgetStyle { Ink = ink, Reveal = WidgetReveal.Always },
         };
 
     private static WidgetPart Crossed(ScalarPoint center, WidgetStyle style) => WidgetPart.Crosshair(center, 5d) with { Style = style with { Width = Some<Scalar>(1.6d) } };
@@ -56,8 +59,7 @@ internal static class GuideDrawing {
     public static Widget SettingOutOf(Arch arch) {
         (Seq<(CircularArc Arc, bool Enclosing, Seq<Complex> FrontEnds, Seq<Complex> BackEnds)> arcs,
             Option<(Complex From, Complex To)> crown, bool traced) = SettingOut.Compass(arch);
-        Seq<Complex> centers = toSeq(arcs.Filter(static row => !row.Enclosing).Map(static row => row.Arc.Center).Distinct()).Strict();
-        HashMap<Complex, ColorBinding> paints = toHashMap(centers.Map((center, index) => (center, s_compass[index % s_compass.Count])));
+        HashMap<Complex, ColorBinding> paints = CompassPaints(arcs.Filter(static row => !row.Enclosing).Map(static row => row.Arc));
         Widget marks = Monoid.combine(SettingOut.Marks(arch).Map(mark => Monoid.combine((mark.Whole ? Seq(1d) : Seq(1d, -1d)).Map(side => Sided(arch, mark, side)))));
         Widget struck = traced
             ? TracedProfile(arch, s_struck)
@@ -158,7 +160,7 @@ internal static class GuideDrawing {
         return Monoid.combine(ends.Map(end => (Widget)Trace(new Primitive.Path(center, At(end)),
                    style with { Width = Some<Scalar>(1d), Dash = (2d, 3d), Opacity = Some(0.64d * style.Opacity.IfNone(1d)) })))
              + (side > 0d && ends is [var first, ..] ? Label(Readout.Of($"R {Readout.Length(circle.Radius * arch.Length)}"),
-                 center.Toward(At(first), 0.5d), LabelPlace.Beside) : Widget.Empty)
+                 center.Toward(At(first), 0.5d), LabelPlace.Beside, style.Stroke) : Widget.Empty)
              + (side > 0d || !SettingOut.Axis(circle.Center) ? Crossed(center, style) : Widget.Empty);
     }
 
@@ -209,6 +211,8 @@ internal static class GuideDrawing {
 
     private static readonly WidgetStyle s_band = new() { Width = Some<Scalar>(0d), Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0.13d), Reveal = WidgetReveal.Always };
 
+    private static readonly ColorBinding s_forcePole = new ColorBinding.Pair(Rgb(26, 72, 151), Rgb(148, 197, 255));
+
     public static (double Most, ColorBinding.Set Paint, double Fill) Strained(double strain) => s_strains.Find(row => strain <= row.Most).IfNone(s_strains[^1]);
 
     public static Widget ThrustOf(Standing standing, Arch arch) {
@@ -222,6 +226,7 @@ internal static class GuideDrawing {
                 return new WidgetPart(new Primitive.Path(arch.At(joint.At))) {
                     Role = WidgetRole.Modified,
                     Style = new WidgetStyle {
+                        Point = fill is 0d ? PointStyle.Circle : PointStyle.RoundDot,
                         Stroke = Some<WidgetPaint>(paint), Fill = WidgetStyleSheet.Tint(paint, fill),
                         Width = Some<Scalar>(1.5d), Extent = Some<Scalar>(2.8d),
                     },
@@ -358,7 +363,9 @@ internal static class GuideDrawing {
                 Frame = frame, Style = s_ink with { Stroke = Some<WidgetPaint>(quiet), Width = Some<Scalar>(1.15d), Opacity = Some<Scalar>(0.64d), OccludedOpacity = 1d },
             } + rays + new WidgetPart(new Primitive.Path(pole)) {
                 Frame = frame, Role = WidgetRole.Modified,
-                Style = s_ink with { Point = PointStyle.RoundDot, Fill = Some<WidgetPaint>(Ink), Extent = Some<Scalar>(4.8d), OccludedOpacity = 1d },
+                Style = s_ink with {
+                    Point = PointStyle.RoundDot, Stroke = Some<WidgetPaint>(s_forcePole), Fill = Some<WidgetPaint>(s_forcePole), Extent = Some<Scalar>(4.8d), OccludedOpacity = 1d,
+                },
             }).While(shown);
         return (diagram, shown * (distance < reach.Max(height / 2d) + plot.HoverRadius / 2d));
     }
