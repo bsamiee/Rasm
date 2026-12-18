@@ -41,6 +41,7 @@ internal sealed record TextStyle : IStyle {
     public bool Dark { get; init; }
     public Option<SKTypeface> Fallback { get; init; }
     public Option<CultureInfo> Language { get; init; }
+    public Option<Script> Script { get; init; }
     public Option<float> Cell { get; init; }
     public Option<int> Ordinal { get; init; }
     public Option<int> Part { get; init; }
@@ -160,13 +161,28 @@ internal static class Typesetting {
     private const string EmojiScript = "und-Zsye";
 
     internal static Seq<(Slice<int> Text, TextStyle Style, SKTypeface Typeface, TextDirection Direction, float Visual)> Itemized(Shaping shaping, TextBlock block)
-        => block.BaseDirection is TextDirection.LTR && block.StyleRuns.All(static run =>
+        => (block.BaseDirection is TextDirection.LTR && block.StyleRuns.All(static run =>
             run.Style.TextDirection is TextDirection.Auto) && !Bidirectional(block.CodePoints.AsSlice())
             ? (from run in toSeq(block.StyleRuns)
                from face in toSeq(FontFallback.GetFontRuns(run.CodePoints, shaping.Mapper.TypefaceFromStyle(run.Style, ignoreFontVariants: false), run.Style.ReplacementCharacter))
                let text = run.CodePoints.SubSlice(face.Start, face.Length)
-               select (text, (TextStyle)run.Style, face.Typeface, TextDirection.LTR, (float)text.Start)).Strict()
-            : toSeq(block.FontRuns).Map(static run => (run.CodePoints, (TextStyle)run.Style, run.Typeface, run.Direction, run.XCoord)).Strict();
+               select (Text: text, Style: (TextStyle)run.Style, face.Typeface, Direction: TextDirection.LTR, Visual: (float)text.Start)).Strict()
+            : toSeq(block.FontRuns).Map(static run => (Text: run.CodePoints, Style: (TextStyle)run.Style, run.Typeface, run.Direction, Visual: run.XCoord)).Strict())
+            .Bind(static run => Scripts(run.Text, run.Style).Map(piece => (piece.Text, piece.Style, run.Typeface, run.Direction, run.Visual))).Strict();
+
+    private static Seq<(Slice<int> Text, TextStyle Style)> Scripts(Slice<int> text, TextStyle style) {
+        int[] scripts = style.ReplacementCharacter is not '\0' || style.Script.IsSome || !text.AsSpan().ContainsAnyExceptInRange(0, 0x7f)
+            ? [] : [.. text.Select(UScript.GetScript)];
+        int first = System.Array.Find(scripts, Specific);
+        return scripts.Any(script => script != first && Specific(script))
+            ? toSeq(scripts.Scan(first, static (held, script) => Specific(script) ? script : held).Skip(1).Index()
+                .GroupAdjacent(static point => point.Item)
+                .Select(run => (text.SubSlice(run.First().Index, run.Count()),
+                    style with { Script = Script.Parse(UScript.GetShortName(run.Key)) }))).Strict()
+            : [(text, style)];
+
+        static bool Specific(int script) => script is not (UScript.Common or UScript.Inherited or UScript.Unknown or UScript.InvalidCode);
+    }
 
     private static bool Bidirectional(Slice<int> points)
         => points.AsSpan().ContainsAnyExceptInRange(0, FirstRightToLeft - 1) && points.Any(static point => point >= FirstRightToLeft && UChar.GetDirection(point)
@@ -282,6 +298,7 @@ internal static class Typesetting {
                 | (offset + text.Length == context.Length ? BufferFlags.EndOfText : BufferFlags.Default);
             buffer.Direction = rtl ? Direction.RightToLeft : Direction.LeftToRight;
             buffer.Language = shaping.LanguageOf(style.Language.IfNone(culture));
+            style.Script.Iter(script => buffer.Script = script);
             buffer.AddUtf32(context.AsSpan(), offset, text.Length);
             buffer.GuessSegmentProperties();
             font.Shape(buffer, features);
