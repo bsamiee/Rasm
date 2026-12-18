@@ -59,8 +59,10 @@ public closed record Material {
 
         [MethodShape]
         public static Fin<Drawn> Validated(string sksl, HashMap<string, ColorValue> colors = default, HashMap<string, StyleLength> lengths = default,
-            HashMap<string, Material> children = default, HashMap<string, Func<SKRuntimeEffectUniform>> uniforms = default)
-            => RuntimeEffect.Validated(SKRuntimeEffect.CreateShader, sksl, colors, lengths, children, uniforms).Map(static effect => new Drawn(effect));
+            HashMap<string, Material> children = default, HashMap<string, Func<SKRuntimeEffectUniform>> uniforms = default,
+            HashMap<string, SKRuntimeEffectChild> nativeChildren = default)
+            => RuntimeEffect.Validated(SKRuntimeEffect.CreateShader, static (program, values, effects) => program.ToShader(values, effects),
+                sksl, colors, lengths, children, uniforms, nativeChildren).Map(static effect => new Drawn(effect));
 
         internal override Option<SKShader> Shader(PaintTarget target)
             => _effect.Bound(target, SKMatrix.CreateTranslation(-target.Frame.Left, -target.Frame.Top),
@@ -191,8 +193,8 @@ internal sealed record RuntimeEffect {
     // --- [STATE]
 
     private RuntimeEffect(SKRuntimeEffect program, Seq<Uniform> reads, HashMap<string, ColorValue> colors, HashMap<string, StyleLength> lengths, HashMap<string, Material> children,
-        HashMap<string, Func<SKRuntimeEffectUniform>> uniforms)
-        => (Program, Reads, Colors, Lengths, Children, Uniforms, Inputs) = (program, reads, colors, lengths, children, uniforms,
+        HashMap<string, Func<SKRuntimeEffectUniform>> uniforms, HashMap<string, SKRuntimeEffectChild> nativeChildren)
+        => (Program, Reads, Colors, Lengths, Children, Uniforms, NativeChildren, Inputs) = (program, reads, colors, lengths, children, uniforms, nativeChildren,
             PaintInputs.Of(children.Values.ToSeq().Map(static child => child.Inputs)
                 .Add(new(reads.Exists(static read => read == Uniform.Clock), reads.Exists(static read => read == Uniform.Pointer), []))));
 
@@ -202,56 +204,73 @@ internal sealed record RuntimeEffect {
     private HashMap<string, StyleLength> Lengths { get; }
     private HashMap<string, Material> Children { get; }
     private HashMap<string, Func<SKRuntimeEffectUniform>> Uniforms { get; }
+    private HashMap<string, SKRuntimeEffectChild> NativeChildren { get; }
     internal PaintInputs Inputs { get; }
 
     // --- [VALIDATION]
 
-    internal static Fin<RuntimeEffect> Validated(Compiler compile, string sksl, HashMap<string, ColorValue> colors, HashMap<string, StyleLength> lengths,
-        HashMap<string, Material> children, HashMap<string, Func<SKRuntimeEffectUniform>> uniforms)
+    internal static Fin<RuntimeEffect> Validated<T>(Compiler compile, Func<SKRuntimeEffect, SKRuntimeEffectUniforms, SKRuntimeEffectChildren, T> build,
+        string sksl, HashMap<string, ColorValue> colors, HashMap<string, StyleLength> lengths, HashMap<string, Material> children,
+        HashMap<string, Func<SKRuntimeEffectUniform>> uniforms, HashMap<string, SKRuntimeEffectChild> nativeChildren) where T : SKObject
         => compile(sksl, out string errors) switch {
             null => Fault.Of(UIReason.Refused, errors),
             var program => new RuntimeEffect(program, toSeq(program.Uniforms)
-                .Choose(static name => Uniform.TryGet(name, out Uniform? read) ? Some(read) : None).Strict(), colors, lengths, children, uniforms).Checked,
+                .Choose(static name => Uniform.TryGet(name, out Uniform? read) ? Some(read) : None).Strict(), colors, lengths, children, uniforms, nativeChildren).Checked(build),
         };
 
-    private Fin<RuntimeEffect> Checked {
-        get {
-            Seq<string> stated = Colors.Keys.ToSeq() + Lengths.Keys.ToSeq() + Uniforms.Keys.ToSeq();
-            Seq<string> duplicates = toSeq((stated + Reads.Map(static read => read.Key)).CountBy(static name => name, StringComparer.Ordinal)
-                .Where(static count => count.Value > 1)
-                .Select(static count => count.Key));
-            return (Absent(stated.Filter(name => !Program.Uniforms.Contains(name, StringComparer.Ordinal))
-                        + Children.Keys.ToSeq().Filter(name => !Program.Children.Contains(name, StringComparer.Ordinal))),
-                    Absent(toSeq(Program.Uniforms).Filter(name => !Uniform.TryGet(name, out _) && !stated.Contains(name, StringComparer.Ordinal))
-                        + toSeq(Program.Children).Filter(name => !Children.ContainsKey(name))),
-                    Fault.Unless(duplicates.IsEmpty, UIReason.Refused, duplicates),
-                    use(() => new SKRuntimeEffectUniforms(Program)).Map(probed => Written(probed, PaintTarget.s_probe, Colors.Keys.ToSeq().Map(static name => (name, new SKColorF()))))
-                        .Bracket().RunSafe()
-                        .MapFail(error => Fault.Of(UIReason.Refused, stated, inner: error)))
-                .Apply((_, _, _, _) => this).As()
-                .MapFail(refused => Program.Using(_ => refused));
-        }
+    private Fin<RuntimeEffect> Checked<T>(Func<SKRuntimeEffect, SKRuntimeEffectUniforms, SKRuntimeEffectChildren, T> build) where T : SKObject {
+        Seq<string> uniforms = Colors.Keys.ToSeq() + Lengths.Keys.ToSeq() + Uniforms.Keys.ToSeq();
+        Seq<string> children = Children.Keys.ToSeq() + NativeChildren.Keys.ToSeq();
+        Seq<string> duplicates = Duplicates(uniforms + Reads.Map(static read => read.Key)) + Duplicates(children);
+        return (Absent(uniforms.Filter(name => !Program.Uniforms.Contains(name, StringComparer.Ordinal))
+                    + children.Filter(name => !Program.Children.Contains(name, StringComparer.Ordinal))),
+                Absent(toSeq(Program.Uniforms).Filter(name => !Uniform.TryGet(name, out _) && !uniforms.Contains(name, StringComparer.Ordinal))
+                    + toSeq(Program.Children).Filter(name => !children.Contains(name, StringComparer.Ordinal))),
+                Fault.Unless(duplicates.IsEmpty, UIReason.Refused, duplicates),
+                Fault.Unless(ChildrenAvailable, UIReason.Refused, children))
+            .Apply(static (_, _, _, _) => unit).As().Bind(_ =>
+                Try.lift(() => {
+                    using SKRuntimeEffectUniforms values = new(Program);
+                    using SKRuntimeEffectChildren effects = new(Program);
+                    using SKShader placeholder = SKShader.CreateColor(SKColors.Transparent);
+                    Written(values, PaintTarget.s_probe, Colors.Keys.ToSeq().Map(static name => (name, new SKColorF())));
+                    Children.Keys.ToSeq().Iter(name => effects[name] = placeholder);
+                    NativeChildren.Iter((name, child) => effects[name] = child);
+                    using T? result = build(Program, values, effects);
+                    return result is not null;
+                }).Run().MapFail(error => Fault.Of(UIReason.Refused, uniforms + children, inner: error))
+                .Bind(matched => Fault.Unless(matched, UIReason.Refused, children)))
+            .Map(_ => this)
+            .MapFail(refused => Program.Using(_ => refused));
+
+        static Seq<string> Duplicates(Seq<string> names) => toSeq(names.CountBy(static name => name, StringComparer.Ordinal)
+            .Where(static count => count.Value > 1).Select(static count => count.Key));
     }
 
     private static Fin<Unit> Absent(Seq<string> names) => Fault.Unless(names.IsEmpty, UIReason.Missing, names);
 
     // --- [BINDING]
 
-    internal Option<T> Bound<T>(PaintTarget target, SKMatrix local, Func<SKRuntimeEffect, SKRuntimeEffectUniforms, SKRuntimeEffectChildren, T> build)
-        => Colors.AsIterable().ToSeq().Traverse(pair => target.Resolve(pair.Value).Map(color => (Name: pair.Key, Color: color))).As()
-            .Bind(colors => Built(target, local, colors, build));
+    private bool ChildrenAvailable => NativeChildren.Values.All(static child => child.Value is { } effect && effect.Handle != IntPtr.Zero);
+
+    internal Option<T> Bound<T>(PaintTarget target, SKMatrix local, Func<SKRuntimeEffect, SKRuntimeEffectUniforms, SKRuntimeEffectChildren, T> build) where T : SKObject
+        => ChildrenAvailable
+            ? Colors.AsIterable().ToSeq().Traverse(pair => target.Resolve(pair.Value).Map(color => (Name: pair.Key, Color: color))).As()
+                .Bind(colors => Built(target, local, colors, build))
+            : None;
 
     private Option<T> Built<T>(PaintTarget target, SKMatrix local, Seq<(string Name, SKColorF Color)> colors,
-        Func<SKRuntimeEffect, SKRuntimeEffectUniforms, SKRuntimeEffectChildren, T> build) {
+        Func<SKRuntimeEffect, SKRuntimeEffectUniforms, SKRuntimeEffectChildren, T> build) where T : SKObject {
         Seq<(string Name, Option<SKShader> Shader)> made = Children.AsIterable().ToSeq()
             .Map(pair => (Name: pair.Key, Shader: pair.Value.Shader(target).Map(shader => shader.Using(owned => owned.WithLocalMatrix(local))))).Strict();
         try {
-            return made.Traverse(static held => held.Shader.Map(shader => (held.Name, Shader: shader))).As().Map(shaders => {
+            return made.Traverse(static held => held.Shader.Map(shader => (held.Name, Shader: shader))).As().Bind(shaders => {
                 using SKRuntimeEffectUniforms uniforms = new(Program);
                 using SKRuntimeEffectChildren children = new(Program);
                 Written(uniforms, target, colors);
                 shaders.Iter(held => children[held.Name] = held.Shader);
-                return build(Program, uniforms, children);
+                NativeChildren.Iter((name, child) => children[name] = child);
+                return Optional(build(Program, uniforms, children));
             });
         } finally {
             made.Iter(static held => held.Shader.Iter(static shader => shader.Dispose()));

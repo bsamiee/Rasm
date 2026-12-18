@@ -35,35 +35,39 @@ public sealed class MediaTests(RasterFixture raster) {
 
     // --- [SHADERS]
 
-    public static TheoryData<string, HashMap<string, ColorValue>, UIReason> InvalidShaders
+    public static TheoryData<string, HashMap<string, ColorValue>, HashMap<string, Material>, UIReason> InvalidShaders
         => new() {
-            { "half4 main(", [], UIReason.Refused },
-            { "half4 main(float2 p) { return half4(1.0); }", HashMap<string, ColorValue>(("stray", new ColorValue.Fixed(Css.Red))), UIReason.Missing },
-            { "uniform float missing; half4 main(float2 p) { return half4(missing); }", [], UIReason.Missing },
-            { "uniform shader child; half4 main(float2 p) { return child.eval(p); }", [], UIReason.Missing },
+            { "half4 main(", [], [], UIReason.Refused },
+            { "half4 main(float2 p) { return half4(1.0); }", HashMap<string, ColorValue>(("stray", new ColorValue.Fixed(Css.Red))), [], UIReason.Missing },
+            { "uniform float missing; half4 main(float2 p) { return half4(missing); }", [], [], UIReason.Missing },
+            { "uniform shader child; half4 main(float2 p) { return child.eval(p); }", [], [], UIReason.Missing },
+            { "uniform colorFilter child; half4 main(float2 p) { return child.eval(half4(p, 0.0, 1.0)); }",
+                [], HashMap<string, Material>(("child", new Material.Solid(new ColorValue.Fixed(Css.Red)))), UIReason.Refused },
         };
 
     [Theory(DisableDiscoveryEnumeration = true)]
     [MemberData(nameof(InvalidShaders))]
-    public void AShaderRefusesSyntaxErrorsAndIncompleteBindings(string shader, HashMap<string, ColorValue> bindings, UIReason reason)
-        => Expect.FailedReason(Material.Drawn.Validated(shader, colors: bindings), reason);
+    public void AShaderRefusesSyntaxErrorsAndInvalidBindings(string shader, HashMap<string, ColorValue> colors, HashMap<string, Material> children, UIReason reason)
+        => Expect.FailedReason(Material.Drawn.Validated(shader, colors: colors, children: children), reason);
 
     [Fact]
     public void AShaderLengthUniformUsesTheResolvedLocalPoints() {
+        using SKColorFilter grade = SKColorFilter.CreateBlendMode(SKColors.Lime, SKBlendMode.Plus);
         Material.Drawn band = Material.Drawn.Validated("""
             uniform float bandWidth;
+            uniform colorFilter grade;
             half4 main(float2 p) {
-                return p.x < bandWidth ? half4(1, 0, 0, 1) : half4(0, 0, 1, 1);
+                return grade.eval(p.x < bandWidth ? half4(1, 0, 0, 1) : half4(0, 0, 1, 1));
             }
-            """, lengths: HashMap(("bandWidth", StyleLength.Stroke))).ThrowIfFail();
+            """, lengths: HashMap(("bandWidth", StyleLength.Stroke)), nativeChildren: HashMap<string, SKRuntimeEffectChild>((nameof(grade), grade))).ThrowIfFail();
         View banded = new View.Layers {
             Style = RasterFixture.Styled(ViewStyle.Unpainted with { Fills = Seq<Material>(band), Lengths = [(StyleLength.Stroke, new Metric.Points(11f))] }),
         }.Grown();
         using SKImage image = raster.Composed(banded, SKRect.Create(40f, 24f)).Image(raster.Format, 2f).Run();
         using SKPixmap pixels = image.PeekPixels();
 
-        Assert.Equal(SKColors.Red, pixels.GetPixelColor(20, 24));
-        Assert.Equal(SKColors.Blue, pixels.GetPixelColor(24, 24));
+        Assert.Equal(SKColors.Yellow, pixels.GetPixelColor(20, 24));
+        Assert.Equal(SKColors.Cyan, pixels.GetPixelColor(24, 24));
     }
 
     // --- [CONVOLUTION]

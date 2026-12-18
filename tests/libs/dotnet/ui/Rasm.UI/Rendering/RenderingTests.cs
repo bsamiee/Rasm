@@ -260,13 +260,16 @@ public sealed class RenderingTests(RasterFixture raster) {
         Assert.NotNull(cyan);
         cyan.Canvas.Clear(SKColors.Cyan);
         using SKImage behind = cyan.Captured();
-        Painting painting = Assert.Single(raster.Composed(view, bounds).Panes).Painting;
+        Composition composition = raster.Composed(view, bounds);
+        Painting painting = Assert.Single(composition.Panes).Painting;
         using SKSurface target = SKSurface.Create(info);
         Assert.NotNull(target);
         using Painter painter = new(new PaintDevice.Raster(), info, new SKSurfaceProperties(SKPixelGeometry.Unknown));
         SKRect coverage = partial ? SKRect.Inflate(bounds, -24f, 0f) : bounds;
-        _ = painter.Draw(target.Canvas, painting, [], hasBehind ? Some((behind, coverage)) : None).Run();
-        using SKPixmap pixels = target.PeekPixels();
+        using SKImage drawn = hasBehind
+            ? painter.Draw(target.Canvas, painting, [], Some((behind, coverage))).Map(_ => target.Captured()).Run()
+            : composition.Image(info, 1f).Run();
+        using SKPixmap pixels = drawn.PeekPixels();
 
         Assert.Equal(hasBehind ? SKColors.Red : SKColors.White, pixels.GetPixelColor(64, 48));
         Assert.Equal(hasBehind && !partial ? SKColors.Red : SKColors.White, pixels.GetPixelColor(12, 48));
