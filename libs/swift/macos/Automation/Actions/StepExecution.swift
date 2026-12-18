@@ -708,13 +708,13 @@ extension ActionStep {
         case .button, .wheel: try await session.requireReachable(control: aimed, window: window)
         case .hover, .key, .text, .modifiers: ()
         }
-        let fronted = try ProcessSerial.frontPID
-        let served = landing.map { landing in landing.owner != process && landing.element != nil } ?? false
-        let plain =
-            ((from ?? .accessibility) == .accessibility || served && fronted != process) && contact == .button(.left) && samples.count == 1 && edges == Self.everyEdge && schedule.count == 1
+        let hosted = landing.map { landing in landing.owner != process && front != process } == true
+        let semantic =
+            (pointedRef != nil || hosted) && InputRoute.Kind.allowed(from: from, through: policy.through).contains(.accessibility)
+            && contact == .button(.left) && samples.count == 1 && samples.first?.pressure == nil && samples.first?.tilt == nil && edges == Self.everyEdge && schedule.count == 1
             && modifiers.isEmpty && hold == .zero
         let startElement: AXUIElement? =
-            switch (plain, landing?.element, pointedRef) {
+            switch (semantic, landing?.element, pointedRef) {
             case (true, let hit?, _): hit
             case (true, nil, let ref?): await Result { () async throws(AutomationError) in try await session.resolve(ref, opening: false) }[case: \.success]
             case (false, _, _), (true, nil, nil): nil
