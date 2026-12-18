@@ -28,9 +28,10 @@ struct SurfaceSleepState: Equatable, Sendable {
 @MainActor @Observable final class SurfaceSleepGate {
     private(set) var state: SurfaceSleepState {
         didSet {
-            switch state.activity {
-            case activity: break
-            case let updated:
+            let updated = state.activity
+            switch updated == activity {
+            case true: break
+            case false:
                 activity = updated
                 broadcast.yield(updated)
             }

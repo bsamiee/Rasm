@@ -119,7 +119,6 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
     private var target: (window: WindowSnapshot, connection: ServerConnection?, accent: PerceptualColor?)?
     private var appearanceObservers: [NotificationCenter.ObservationToken] = []
 
-    var isVisible: Bool { surface != nil || panel?.isPresented == true }
 
     init(
         configuration: FocusBorderConfiguration = FocusBorderConfiguration(), capabilities: Set<OverlayCapability> = OverlaySurface.capabilities,

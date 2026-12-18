@@ -1,6 +1,5 @@
 public import CoreImage
 internal import CoreImage.CIFilterBuiltins
-internal import Darwin
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 internal import ShadingLayout

@@ -1,5 +1,4 @@
 internal import EffectsLayout
-internal import Foundation
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import simd

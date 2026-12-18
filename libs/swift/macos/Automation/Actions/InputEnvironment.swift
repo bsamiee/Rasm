@@ -8,7 +8,6 @@ internal import Foundation
 internal import Keyboard
 internal import OrderedCollections
 internal import Synchronization
-internal import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
 

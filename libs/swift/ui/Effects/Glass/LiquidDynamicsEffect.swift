@@ -1,6 +1,5 @@
 public import CoreGraphics
 internal import EffectsLayout
-internal import Foundation
 internal import Interface
 public import SwiftUI
 internal import simd

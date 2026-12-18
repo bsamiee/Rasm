@@ -1,10 +1,7 @@
 internal import Algorithms
 internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
-internal import CasePathsCore
-internal import Concurrency
 public import CoreGraphics
-internal import Desktop
 internal import Encoding
 internal import Keyboard
 internal import OrderedCollections

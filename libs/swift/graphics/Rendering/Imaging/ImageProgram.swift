@@ -1,4 +1,3 @@
-internal import ImagingLayout
 @unsafe @preconcurrency public import Metal
 internal import ShadingLayout
 

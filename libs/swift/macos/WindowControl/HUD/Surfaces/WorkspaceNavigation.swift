@@ -125,7 +125,6 @@ struct WorkspaceNavigation: Equatable, Sendable {
     private let panel: SurfacePanel<WorkspaceNavigationView?>
     private static let tabHeight = NSSegmentedControl(labels: [""], trackingMode: .selectOne, target: nil, action: nil).fittingSize.height
 
-    var isVisible: Bool { panel.isPresented }
 
     init(
         makePanel: @escaping @MainActor () -> SurfacePanelWindow = { SurfacePanelWindow() }, spaceBinder: @escaping @MainActor @Sendable (NSWindow) -> Void = { _ in },

@@ -49,33 +49,22 @@ extension ApplicationSession {
     }
 
     nonisolated func delivered(_ proving: (userData: ClosedRange<Int64>, stateID: Int64)?, in reports: AsyncStream<Processed>?, clock: some Clock<Duration>) async throws(AutomationError) -> Bool {
-        try await heard(
-            proving.map { proving -> @Sendable (Processed) -> Bool in
-                { report in
+        switch (proving, reports) {
+        case (let proving?, let reports?):
+            let receipt = await Task.withTimeout(policy.messagingTimeout, clock: clock) { () async -> Processed? in
+                await reports.first { report in
                     switch report {
                     case .event(proving.userData, proving.stateID): true
                     case .event, .idle: false
                     }
                 }
-            }, in: reports, clock: clock, within: policy.messagingTimeout, expiring: .unansweredMayHaveRun)
-    }
-
-    nonisolated func drained(_ reports: AsyncStream<Processed>?, clock: some Clock<Duration>, within limit: Duration) async throws(AutomationError) -> Bool {
-        try await heard({ report in report == .idle }, in: reports, clock: clock, within: limit, expiring: nil)
-    }
-
-    private nonisolated func heard(
-        _ wanted: (@Sendable (Processed) -> Bool)?, in reports: AsyncStream<Processed>?, clock: some Clock<Duration>, within limit: Duration, expiring expired: AutomationError.Reason?
-    ) async throws(AutomationError) -> Bool {
-        switch (wanted, reports) {
-        case (let wanted?, let reports?):
-            switch (await Task.withTimeout(limit, clock: clock, { () async -> Processed? in await reports.first(where: wanted) }), expired) {
-            case (.some(.some), _): true
-            case (.some(nil), _): throw AutomationError(Task.isCancelled ? .cancelled : .system(.noSuchProcess))
-            case (nil, let expired?): throw AutomationError(expired)
-            case (nil, nil): false
             }
-        case (nil, _), (_, nil): false
+            return switch receipt {
+            case .some(.some): true
+            case .some(nil): throw AutomationError(Task.isCancelled ? .cancelled : .system(.noSuchProcess))
+            case nil: throw AutomationError(.unansweredMayHaveRun)
+            }
+        case (nil, _), (_, nil): return false
         }
     }
 

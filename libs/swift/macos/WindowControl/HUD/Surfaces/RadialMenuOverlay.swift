@@ -89,7 +89,6 @@ public struct RadialMenuConfiguration: Codable, Equatable, Sendable {
     private var invocation: (state: RadialState, selection: WindowCommand?, metrics: RadialMetrics, canAdvance: Bool, accent: AdaptiveColor?)?
     private var appeared: CFTimeInterval?
 
-    var isVisible: Bool { panel.isPresented }
 
     init(
         configuration: RadialMenuConfiguration = RadialMenuConfiguration(), makePanel: @escaping @MainActor () -> SurfacePanelWindow = { SurfacePanelWindow() },

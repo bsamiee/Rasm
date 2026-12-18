@@ -1,7 +1,6 @@
 public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
 internal import Darwin
-internal import Encoding
 public import Foundation
 public import ImageIO
 internal import System

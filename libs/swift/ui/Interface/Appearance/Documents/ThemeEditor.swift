@@ -1,7 +1,6 @@
 private import AppKit
 internal import CasePathsCore
 internal import Color
-internal import Encoding
 internal import Foundation
 public import SwiftUI
 

@@ -7,7 +7,6 @@ internal import Interface
 public import Rendering
 internal import ShadingLayout
 public import SwiftUI
-internal import simd
 
 // --- [MODELS] --------------------------------------------------------------------------
 

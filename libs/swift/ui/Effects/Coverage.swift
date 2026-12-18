@@ -1,5 +1,4 @@
 public import CoreGraphics
-internal import Darwin
 public import EffectsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering

@@ -2,7 +2,6 @@ internal import Accelerate
 public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
 internal import CoreImage.CIFilterBuiltins
-internal import Encoding
 internal import Foundation
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

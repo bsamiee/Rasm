@@ -2,7 +2,6 @@ internal import Concurrency
 public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
 @unsafe @preconcurrency public import CoreVideo
-internal import Encoding
 public import Foundation
 internal import Host
 @unsafe @preconcurrency public import IOSurface
