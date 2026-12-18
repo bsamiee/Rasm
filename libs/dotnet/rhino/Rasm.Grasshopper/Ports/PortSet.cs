@@ -555,7 +555,8 @@ public sealed partial record PortSet {
             var type when whole.IsSome => StateShape.Of<T>() is StateShape.Sequence sequence
                 ? Distributed(sequence.Element.Read(new Emitting.Result(slot, names)), type)
                 : Outlet.Failed(Fault.Of(RhinoReason.Mismatched, (whole, type))),
-            { IsValueType: true, IsConstructedGenericType: true } type when type.IsAssignableTo(typeof(ITuple)) => Tupled(slot, type, names),
+            { IsValueType: true, IsConstructedGenericType: true } when StateShape.Of<T>().Source is PolyType.Abstractions.IObjectTypeShape { IsTupleType: true } tuple
+                => Tupled(slot, tuple, names),
             _ => Emitted<T>(slot),
         };
 
@@ -582,21 +583,16 @@ public sealed partial record PortSet {
                 select unit,
         };
 
-    private static Outlet Tupled(Slot slot, Type type, Seq<string?> names) {
-        Seq<(int Index, Outlet Outlet)> parts = Elements(type).Map((element, index) => {
-            string name = names.At(index).Bind(Optional).IfNone(() => string.Create(CultureInfo.InvariantCulture, $"Item{index + 1}"));
-            return (index, StateShape.Of(element).Read(new Emitting.Result(slot.Under(type, name))));
+    private static Outlet Tupled(Slot slot, PolyType.Abstractions.IObjectTypeShape tuple, Seq<string?> names) {
+        Seq<(int Index, Outlet Outlet)> parts = toSeq(tuple.Properties).Map((property, index) => {
+            string name = names.At(index).Bind(Optional).IfNone(property.Name);
+            return (index, StateShape.Of(property.PropertyType.Type).Read(new Emitting.Result(slot.Under(tuple.Type, name))));
         }).Strict();
-        return new(parts.Bind(static part => part.Outlet.Ports).Strict(), (at, value) => Conversions.Cast<ITuple>(value, type)
-                .Bind(tuple => parts.Traverse(part => part.Outlet.Write(at, tuple[part.Index])).As())
+        return new(parts.Bind(static part => part.Outlet.Ports).Strict(), (at, value) => Conversions.Cast<ITuple>(value, tuple.Type)
+                .Bind(values => parts.Traverse(part => part.Outlet.Write(at, values[part.Index])).As())
                 .Map(static _ => unit)) {
             Errors = parts.Bind(static part => part.Outlet.Errors).Strict(),
         };
-
-        static Seq<Type> Elements(Type tuple)
-            => tuple.IsConstructedGenericType && tuple.GetGenericTypeDefinition() == typeof(ValueTuple<,,,,,,,>)
-                ? toSeq(tuple.GenericTypeArguments[..^1]) + Elements(tuple.GenericTypeArguments[^1])
-                : toSeq(tuple.GenericTypeArguments);
     }
 
     private static Outlet Emitted<T>(Slot slot) where T : notnull
