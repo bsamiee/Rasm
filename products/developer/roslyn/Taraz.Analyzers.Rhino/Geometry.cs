@@ -249,6 +249,8 @@ public sealed class IgnoredArgumentRule() : RuleSource(Descriptors.s_ignoredArgu
             "P:Rhino.Geometry.Intersect.IntersectionEvent.PointA2", "P:Rhino.Geometry.Intersect.IntersectionEvent.PointB2");
         ISymbol? point = host.Members("P:Rhino.Geometry.Intersect.IntersectionEvent.IsPoint").SingleOrDefault();
         ISymbol? overlap = host.Members("P:Rhino.Geometry.Intersect.IntersectionEvent.IsOverlap").SingleOrDefault();
+        INamedTypeSymbol? singlePoint = host.Type("T:Rhino.Geometry.Point");
+        ImmutableArray<ISymbol> pointData = host.Members("P:Rhino.Runtime.CommonObject.UserDictionary", "P:Rhino.Runtime.CommonObject.UserData");
         ImmutableArray<ISymbol> orientation = host.Members("M:Rhino.Geometry.Curve.ClosedCurveOrientation");
         ISymbol? project = host.Members("M:Rhino.Geometry.Curve.ProjectToPlane(Rhino.Geometry.Curve,Rhino.Geometry.Plane)").SingleOrDefault();
         ImmutableArray<ISymbol> perpendicular = host.Members("P:Rhino.Geometry.Plane.WorldYZ", "P:Rhino.Geometry.Plane.WorldZX");
@@ -308,6 +310,28 @@ public sealed class IgnoredArgumentRule() : RuleSource(Descriptors.s_ignoredArgu
             };
 
         return [
+            new Rule.Call(host.Members("M:Rhino.Geometry.GeometryBase.DataCRC(System.UInt32)"), (found, analysis) => {
+                if (singlePoint is not null && found is IInvocationOperation { Instance: { } geometry } call && Same(Stripped(geometry).Type, singlePoint))
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_ignoredArgument, call.Syntax.GetLocation(), Label(call.TargetMethod),
+                        geometry.Syntax, "point locations are compared separately because the checksum omits them"));
+            }),
+            new Rule.Call(host.Members("M:Rhino.FileIO.File3dmObjectTable.Add(Rhino.Geometry.GeometryBase,Rhino.DocObjects.ObjectAttributes)"), (found, analysis) => {
+                if (singlePoint is not null && found is IInvocationOperation call && Argument(call, 0) is { } item
+                    && Same(Stripped(item).Type, singlePoint) && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                    && !flow.Before(call, prior => prior is IInvocationOperation {
+                        TargetMethod.Name: "Set" or "Add", Instance: IPropertyReferenceOperation { Instance: { } owner } read,
+                    } && Among(read.Property, pointData)
+                        && HostFlow.SameOrigin(flow, owner, item, static _ => false)).Nearest.IsEmpty)
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_ignoredArgument, call.Syntax.GetLocation(), Label(call.TargetMethod),
+                        item.Syntax, "point user data is attached to the stored geometry because Add copies only the location"));
+            }),
+            new Rule.Call([.. sdk.ModeOverrides, .. host.Members("M:Rhino.DocObjects.ObjectAttributes.AddHideInDetailOverride(System.Guid)")], (found, analysis) => {
+                if (found is IInvocationOperation { Parent: IArgumentOperation {
+                    Parameter.Name: "condition", Parent: IInvocationOperation { TargetMethod.Name: "Unless" or "ThrowIfFalse" },
+                } } call)
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_ignoredArgument, call.Syntax.GetLocation(), Label(call.TargetMethod),
+                        "the return value as a success condition", "the override is read back because a successful insertion returns false"));
+            }),
             new Rule.Call(overlapOnly, (found, analysis) => {
                 if (found is IPropertyReferenceOperation { Instance: { } intersection } read
                     && !Inside<INameOfOperation>(read)

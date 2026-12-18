@@ -1,5 +1,6 @@
 #include "rhino/document/files.h"
 
+#include <boost/scope/scope_exit.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
@@ -92,6 +93,16 @@ auto write_file(const CRhinoFileWriteOptions& options, const ON_wString& target,
                 values::Rhino_error::invalid);
         })
         .and_then([&] {
+            // Rhino writes the document setting into the 3dm independently of the bitmap payload.
+            auto& properties = found.Properties();
+            const auto prior = properties.IOSettings();
+            const bool change = magic_enum::enum_flags_test(stated, rhino_write_flags_textures) && prior.SaveTextures() != staged.IncludeTextures();
+            const auto restore = boost::scope::make_scope_exit([&] noexcept { properties.SetIOSettings(prior); }, change);
+            if (change) {
+                auto settings = prior;
+                settings.SetSaveTextures(staged.IncludeTextures());
+                properties.SetIOSettings(settings);
+            }
             CRhinoFileWriteOptions actual;
             const bool accepted = found.WriteFile(std::move(staged), actual);
             return write_facts(actual, texts).transform([accepted](const rhino_document_write& facts) { return rhino_file_write{.facts = facts, .accepted = accepted, .reserved = {}}; });

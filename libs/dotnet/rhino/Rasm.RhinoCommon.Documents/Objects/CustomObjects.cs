@@ -107,7 +107,7 @@ public sealed record CustomObjectDefinition<T>(
                 Right: morph => Morphed.Map(move => State(owner).Bind(state => move(state, morph))))
             .Iter(moved => ignore(moved.Bind(state => Write(owner.Geometry, state)).IfFail(static error => Session.Failed(error))));
 
-    internal string Named(bool plural, Func<string> fallback) => Description.Match(Some: names => plural ? names.Plural : names.Singular, None: fallback);
+    internal string Named(bool plural) => Description.Map(names => plural ? names.Plural : names.Singular).IfNone(Codec.Name);
 
     internal Unit Draw(RhinoObject owner, DrawEventArgs args, Action drawn)
         => ignore(Session.Run(IO.lift(drawn).Bind(_ => Drawn.Traverse(draw => IO.lift(() => State(owner)).Bind(state => draw(state, args))).As())));
@@ -147,7 +147,7 @@ public abstract class DefinedCurveObject<TSelf, T> : CustomCurveObject
 
     protected sealed override void OnSpaceMorph(SpaceMorph morph) => TSelf.Definition.Moved(this, morph);
 
-    public sealed override string ShortDescription(bool plural) => TSelf.Definition.Named(plural, () => base.ShortDescription(plural));
+    public sealed override string ShortDescription(bool plural) => TSelf.Definition.Named(plural);
 
     protected sealed override void OnDraw(DrawEventArgs e) => TSelf.Definition.Draw(this, e, () => base.OnDraw(e));
 
@@ -166,7 +166,7 @@ public abstract class DefinedMeshObject<TSelf, T> : CustomMeshObject
 
     protected sealed override void OnSpaceMorph(SpaceMorph morph) => TSelf.Definition.Moved(this, morph);
 
-    public sealed override string ShortDescription(bool plural) => TSelf.Definition.Named(plural, () => base.ShortDescription(plural));
+    public sealed override string ShortDescription(bool plural) => TSelf.Definition.Named(plural);
 
     protected sealed override void OnDraw(DrawEventArgs e) => TSelf.Definition.Draw(this, e, () => base.OnDraw(e));
 
@@ -185,7 +185,7 @@ public abstract class DefinedBrepObject<TSelf, T> : CustomBrepObject
 
     protected sealed override void OnSpaceMorph(SpaceMorph morph) => TSelf.Definition.Moved(this, morph);
 
-    public sealed override string ShortDescription(bool plural) => TSelf.Definition.Named(plural, () => base.ShortDescription(plural));
+    public sealed override string ShortDescription(bool plural) => TSelf.Definition.Named(plural);
 
     protected sealed override void OnDraw(DrawEventArgs e) => TSelf.Definition.Draw(this, e, () => base.OnDraw(e));
 
@@ -204,7 +204,7 @@ public abstract class DefinedPointObject<TSelf, T> : CustomPointObject
 
     protected sealed override void OnSpaceMorph(SpaceMorph morph) => TSelf.Definition.Moved(this, morph);
 
-    public sealed override string ShortDescription(bool plural) => TSelf.Definition.Named(plural, () => base.ShortDescription(plural));
+    public sealed override string ShortDescription(bool plural) => TSelf.Definition.Named(plural);
 
     protected sealed override void OnDraw(DrawEventArgs e) => TSelf.Definition.Draw(this, e, () => base.OnDraw(e));
 

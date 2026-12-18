@@ -238,9 +238,9 @@ public static class StateSource {
         => held.TraverseM(change).As().Map(next => when(next != held, part.Write(new Commit<T>(name, change))).As());
 
     private static Fin<T> Agreed<T>(T held, Seq<Fin<T>> projected) where T : notnull
-        => projected.Traverse(static result => result).As().Bind(values => values.Distinct() switch {
-            [] => Fin.Succ(held),
-            [var only] => Fin.Succ(only),
+        => projected.Traverse(static result => result).As().Bind(Fin<T> (values) => values.Distinct() switch {
+            [] => held,
+            [var only] => only,
             var many => Fault.Of(UIReason.Unfit, (held, many)),
         });
 }

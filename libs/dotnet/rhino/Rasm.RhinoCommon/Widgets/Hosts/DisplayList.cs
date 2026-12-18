@@ -406,24 +406,27 @@ internal sealed unsafe class DisplayList {
                 },
             },
             ReadoutFormat.Measured { Notation: Notation.Time } => Split(ReadoutFormat.Clock),
-            ReadoutFormat.Measured { Notation: Notation.Physical { Unit: var unit, Places: var places } } => UnitsNet.UnitsNetSetup.Default.Quantities.GetUnitInfo(unit) switch {
-                var info => new rhino_format {
-                    kind = rhino_format_kind.number,
-                    factor = info.ConversionFromBase switch {
-                        { NestedFunction: null, Exponent: 1 } conversion when conversion.ConstantTerm.ToDouble() is 0d => conversion.Coefficient.ToDouble(),
-                        var conversion => Failing(Fault.Of(RhinoReason.Unsupported, (unit, conversion)), 1d),
-                    },
-                    dimension = 1,
-                    digits = places.IfNone(-1),
-                    suffix = Lowered(UnitsNet.UnitsNetSetup.Default.UnitAbbreviations.GetDefaultAbbreviation(info, _culture)),
-                },
-            },
+            ReadoutFormat.Measured { Notation: Notation.Physical physical } => Lowered(physical),
             ReadoutFormat.Split { Pieces: var pieces } => Split(pieces),
             ReadoutFormat.Named { Labels: var labels } => new rhino_format {
                 kind = rhino_format_kind.item,
                 factor = 1d, dimension = 1, digits = -1, items = _texts.Add(labels, Lowered),
             },
         });
+
+    private rhino_format Lowered(Notation.Physical physical) {
+        UnitsNet.UnitInfo info = UnitsNet.UnitsNetSetup.Default.Quantities.GetUnitInfo(physical.Unit);
+        return new rhino_format {
+            kind = rhino_format_kind.number,
+            factor = info.ConversionFromBase switch {
+                { NestedFunction: null, Exponent: 1 } conversion when conversion.ConstantTerm.ToDouble() is 0d => conversion.Coefficient.ToDouble(),
+                var conversion => Failing(Fault.Of(RhinoReason.Unsupported, (physical.Unit, conversion)), 1d),
+            },
+            dimension = 1,
+            digits = physical.Places.IfNone(-1),
+            suffix = Lowered(UnitsNet.UnitsNetSetup.Default.UnitAbbreviations.GetDefaultAbbreviation(info, _culture)),
+        };
+    }
 
     private rhino_format Split(Seq<SplitPiece> pieces)
         => new() {

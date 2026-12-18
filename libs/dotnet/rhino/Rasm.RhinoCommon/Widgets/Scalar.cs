@@ -352,8 +352,7 @@ internal sealed record BoundComponents<T>(
         => items.Map(static (item, index) => (Item: item, Index: (double)index))
             .Find(row => EqualityComparer<T>.Default.Equals(row.Item, value)).Map(static row => row.Index).ToSeq();
 
-    private static Fin<T> Picked(Seq<T> items, Seq<double> values)
-        => items.Nearest(values[0]).ToFin(Fault.Of(RhinoReason.OutOfRange, values[0]));
+    private static Fin<T> Picked(Seq<T> items, Seq<double> values) => items.Nearest(values[0]).ToFin(Fault.Of(RhinoReason.OutOfRange, values[0]));
 
     private static (Scale Scale, ReadoutFormat Format) Counted(Bound<T> bound, Seq<T> items)
         => (Scale.Count.Within(0d, double.Max(0d, items.Count - 1d)), new ReadoutFormat.Named(items.Map(item => (bound with { Value = Some(item), Mixed = false }).Text).Somes()));

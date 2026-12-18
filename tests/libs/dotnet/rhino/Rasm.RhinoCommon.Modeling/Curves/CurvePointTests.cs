@@ -1,3 +1,4 @@
+using System.Globalization;
 using CsCheck;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Curves;
@@ -38,8 +39,8 @@ public sealed class CurvePointTests {
         CurveAddress.Along kink = new(CurveMeasure.Parameter, 1d);
         CurvePoint below = corner.At(kink, side: CurveEvaluationSide.Below).ThrowIfFail();
         CurvePoint above = corner.At(kink, side: CurveEvaluationSide.Above).ThrowIfFail();
-        Assert.True(below.Tangent.EpsilonEquals(Vector3d.XAxis, RhinoMath.SqrtEpsilon), $"{below.Tangent}");
-        Assert.True(above.Tangent.EpsilonEquals(Vector3d.YAxis, RhinoMath.SqrtEpsilon), $"{above.Tangent}");
+        Assert.True(below.Tangent.EpsilonEquals(Vector3d.XAxis, RhinoMath.SqrtEpsilon), string.Create(CultureInfo.InvariantCulture, $"{below.Tangent}"));
+        Assert.True(above.Tangent.EpsilonEquals(Vector3d.YAxis, RhinoMath.SqrtEpsilon), string.Create(CultureInfo.InvariantCulture, $"{above.Tangent}"));
     }
 
     [Fact]

@@ -20,7 +20,9 @@ namespace Rasm.Grasshopper.Documents;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public readonly union BakeTarget(RhinoDoc, File3dm) {
+    private const string LocationKey = BakeKey.BakeObjectHash + nameof(Point.Location);
     private static readonly Seq<string> s_keys = [
+        LocationKey,
         BakeKey.BakeObjectGuid, BakeKey.BakeObjectHash, BakeKey.BakeProcessName, BakeKey.BakeProcessGuid, BakeKey.BakeTwigIndex, BakeKey.BakeItemIndex, BakeKey.BakePartIndex,
     ];
 
@@ -64,6 +66,21 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
 
     // --- [OBJECTS]
 
+    // Grasshopper checks DataCRC, which does not include the location of a Rhino point.
+    private static BakeDataState StateOf(BakeDataState state, ObjectAttributes attributes, GeometryBase shape)
+        => state is BakeDataState.Valid && attributes.UserDictionary.TryGetPoint3d(LocationKey, out Point3d original)
+            && (shape is not Point point || point.Location != original) ? BakeDataState.Expired : state;
+
+    public static (BakeKey Key, Guid Id, BakeDataState State) Harvest(RhinoObject obj) {
+        BakeDataState state = BakeKey.HarvestFromObject(obj, out BakeKey key);
+        return (key, obj.Id, StateOf(state, obj.Attributes, obj.Geometry));
+    }
+
+    public static (BakeKey Key, Guid Id, BakeDataState State) Harvest(File3dmObject obj) {
+        BakeDataState state = BakeKey.HarvestFromObject(obj, out BakeKey key);
+        return (key, obj.Id, StateOf(state, obj.Attributes, obj.Geometry));
+    }
+
     internal Seq<(BakeKey Key, Guid Id, BakeDataState State)> Baked(HashSet<Guid> sources)
         => sources.IsEmpty ? [] : (this switch {
             RhinoDoc document => Conversions.Rows(document.Objects.GetObjectList(new ObjectEnumeratorSettings {
@@ -72,21 +89,19 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
                     ReferenceObjects = false,
                 }))
                 .Filter(obj => sources.Contains(obj.Attributes.UserDictionary.GetGuid(BakeKey.BakeProcessGuid, Guid.Empty)))
-                .Map(static obj => {
-                    BakeDataState state = BakeKey.HarvestFromObject(obj, out BakeKey key);
-                    return (Key: key, obj.Id, State: state);
-                }),
+                .Map(static obj => Harvest(obj)),
             File3dm file => Conversions.Rows(file.Objects)
                 .Filter(obj => !obj.IsDeleted && obj.Geometry.ObjectType is not (ObjectType.InstanceDefinition or ObjectType.Grip or ObjectType.Phantom)
                     && sources.Contains(obj.Attributes.UserDictionary.GetGuid(BakeKey.BakeProcessGuid, Guid.Empty)))
-                .Map(static obj => {
-                    BakeDataState state = BakeKey.HarvestFromObject(obj, out BakeKey key);
-                    return (Key: key, obj.Id, State: state);
-                }),
+                .Map(static obj => Harvest(obj)),
         }).Filter(static row => row.State is BakeDataState.Valid or BakeDataState.Expired).Strict();
 
     internal IO<Guid> Write(BakeKey key, GeometryBase shape, ObjectAttributes styled, Option<Guid> prior, EnvIO staging)
-        => this switch {
+        => IO.lift(() => {
+            ArchivableDictionary data = styled.UserDictionary;
+            return Fault.Unless(shape is Point point ? data.Set(LocationKey, point.Location) : !data.ContainsKey(LocationKey) || data.Remove(LocationKey),
+                RhinoReason.Declined, key);
+        }) >> (this switch {
             RhinoDoc document =>
                 from written in prior.Match(
                     Some: held => ObjectEdits.Replace(document, held, shape, ObjectModes.Ignored)
@@ -102,7 +117,7 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
                 from found in IO.lift(() => Conversions.Required(file.Objects.FindId(written), subject: key))
                 from keyed in IO.lift(fun(() => key.AssignToObject(found)))
                 select written,
-        };
+        });
 
     internal IO<Unit> Deleted(Seq<Guid> ids)
         => this switch {

@@ -68,27 +68,43 @@ public static class AttributeSteps {
 
     public static Step<ObjectAttributes> DisplayMode(Option<Guid> mode, Option<Guid> viewport = default) {
         Guid id = Conversions.Unset(viewport);
+        bool Matches(ObjectAttributes staged) {
+            Guid wanted = Conversions.Unset(mode);
+            Guid fallback = staged.GetDisplayModeOverride(Guid.Empty);
+            Guid found = staged.GetDisplayModeOverride(id);
+            if (id == Guid.Empty || found != fallback || fallback == Guid.Empty)
+                return found == wanted && mode.ForAll(static value => value != Guid.Empty);
+            using ObjectAttributes? copy = staged.Duplicate();
+            if (copy is null)
+                return false;
+            copy.RemoveDisplayModeOverride(id);
+            bool inherited = EditStage.Archived<ObjectAttributes>(static held => held.Duplicate())(staged, copy);
+            return inherited ? mode.IsNone : mode == Some(found);
+        }
+
         return Step.Then<ObjectAttributes>(staged => mode.Match(
             Some: wanted => IO.lift(() => Conversions.Required(DisplayModeDescription.GetDisplayMode(wanted), subject: wanted))
-                .Bind(description => IO.lift(() => Fault.Unless(staged.SetDisplayModeOverride(description, id), RhinoReason.Declined, (wanted, id))))
-                .Map(_ => staged),
+                .Bind(description => IO.lift(() => {
+                    _ = staged.SetDisplayModeOverride(description, id);
+                    return Fault.Unless(Matches(staged), RhinoReason.Declined, (wanted, id)).Map(_ => staged);
+                })),
             None: () => id == Guid.Empty
                 ? IO.lift(() => Restaged(staged, nameof(DisplayMode), DocumentNative.rhino_default_override_remove)).OnMainThread
                 : IO.lift(() => staged.RemoveDisplayModeOverride(id)).Map(_ => staged))) with {
-            Holds = Some<Func<ObjectAttributes, bool>>(staged => mode.ForAll(static value => value != Guid.Empty) &&
-                staged.GetDisplayModeOverride(id) == Conversions.Unset(mode) &&
-                !(id != Guid.Empty && mode.Exists(wanted => staged.GetDisplayModeOverride(Guid.Empty) == wanted))),
+            Holds = Some<Func<ObjectAttributes, bool>>(Matches),
         };
     }
 
     public static Step<ObjectAttributes> HiddenInDetails(Seq<Guid> details) {
         HashSet<Guid> wanted = toHashSet(details);
+        bool Matches(ObjectAttributes staged) => toHashSet(staged.GetHideInDetailOverrides()) == wanted;
+
         return Step.Then<ObjectAttributes>(staged => IO.lift(() => {
             HashSet<Guid> held = toHashSet(staged.GetHideInDetailOverrides());
-            return Calls.Each(toSeq(held - wanted), (id, index) => Fault.Unless(staged.RemoveHideInDetailOverride(id), RhinoReason.Declined, id, index))
-                .Bind(_ => Calls.Each(toSeq(wanted - held), (id, index) => Fault.Unless(staged.AddHideInDetailOverride(id), RhinoReason.Declined, id, index)))
-                .Map(_ => staged);
-        })) with { Holds = Some<Func<ObjectAttributes, bool>>(staged => toHashSet(staged.GetHideInDetailOverrides()) == wanted) };
+            _ = (held - wanted).Iter(id => staged.RemoveHideInDetailOverride(id));
+            _ = (wanted - held).Iter(id => staged.AddHideInDetailOverride(id));
+            return Fault.Unless(Matches(staged), RhinoReason.Declined, details).Map(_ => staged);
+        })) with { Holds = Some<Func<ObjectAttributes, bool>>(Matches) };
     }
 
     public static Step<ObjectAttributes> ActiveIn(Seq<Guid> viewports, bool active)

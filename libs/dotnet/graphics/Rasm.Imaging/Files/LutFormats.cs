@@ -518,8 +518,7 @@ public sealed partial class LutFormat {
 
         private static ReadOnlySpan<char> Word(ReadOnlySpan<char> line) => line[..(line.IndexOfAny(' ', '\t') is var end and >= 0 ? end : line.Length)];
 
-        private static int LineOf(ReadOnlyMemory<char> text, System.Range line)
-            => 1 + text.Span[..line.Start].CountAny(s_breaks) - System.MemoryExtensions.Count(text.Span[..line.Start], "\r\n");
+        private static int LineOf(ReadOnlyMemory<char> text, System.Range line) => 1 + text.Span[..line.Start].CountAny(s_breaks) - text.Span[..line.Start].Count("\r\n");
     }
 
     internal sealed record Section(string Head, int Count, int Width, Func<int, float> Value) {

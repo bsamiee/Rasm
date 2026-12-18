@@ -235,7 +235,7 @@ internal static class TiffFiles {
         return (from description in IO.lift(metadata.Description)
                 from tiff in Opened(stream, nameof(Tiff), stored > uint.MaxValue ? "w8" : "w")
                 from merged in IO.lift(() => tiff.MergeFieldInfo([.. custom, s_zone], custom.Count + 1))
-                from described in IO.lift((directory + description.Map(static text => (TiffTag.IMAGEDESCRIPTION, new object[] { Encoding.Latin1.GetString(Encoding.UTF8.GetBytes(text)) })).ToSeq()).TraverseM(field => Fault.Unless(tiff.SetField(field.Tag, field.Values), ImagingReason.Refused, field.Tag)).As())
+                from described in IO.lift((directory + description.Map(static text => (Tag: TiffTag.IMAGEDESCRIPTION, Values: new object[] { Encoding.Latin1.GetString(Encoding.UTF8.GetBytes(text)) })).ToSeq()).TraverseM(field => Fault.Unless(tiff.SetField(field.Tag, field.Values), ImagingReason.Refused, field.Tag)).As())
                 from sized in IO.lift(Fault.Unless(line == tiff.ScanlineSize(), ImagingReason.Oversize, (frame.Extent, depth, channels)))
                 let rows = (int)long.Clamp((1 << 18) / line, 1, frame.Extent.Height)
                 from stripped in IO.lift(Fault.Unless(tiff.SetField(TiffTag.ROWSPERSTRIP, rows), ImagingReason.Refused, TiffTag.ROWSPERSTRIP))

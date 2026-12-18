@@ -160,7 +160,8 @@ internal static class Descriptors {
         "`{0}` cannot use `{1}` reliably unless {2}",
         "Mesh reduction observers require unthreaded mode. Explicit rail parameters require the legacy sweeper. Request mesh reports before the call and " +
         "give concurrent operations separate output storage. Overlap intervals and endpoints require an overlap event. A curve projected to a plane " +
-        "perpendicular to World XY needs a plane for the orientation calculation.");
+        "perpendicular to World XY needs a plane for the orientation calculation. Point checksums omit coordinates and file insertion copies only the " +
+        "position. A new viewport override can return false on success.");
 
     internal static readonly DiagnosticDescriptor s_literalTolerance = Rule(
         "TRZ2037", RhinoCommon,

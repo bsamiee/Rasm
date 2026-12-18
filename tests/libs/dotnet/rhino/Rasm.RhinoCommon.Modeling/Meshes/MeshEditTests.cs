@@ -69,8 +69,8 @@ public sealed class MeshEditTests {
 
     [Fact]
     public async Task FixedLoopRefinementKeepsDoublePrecisionBoundaryVerticesExact() {
-        double offset = 1 << 24;
-        Point3d[] corners = [new(offset + 1d, 0, 0), new(offset + 5d, 0, 0), new(offset + 1d, 3, 0)];
+        const double Offset = 1 << 24;
+        Point3d[] corners = [new(Offset + 1d, 0, 0), new(Offset + 5d, 0, 0), new(Offset + 1d, 3, 0)];
         using Mesh input = WithFaces(corners, [new MeshFace(0, 1, 2)]);
         input.Vertices.UseDoublePrecisionVertices = true;
         Assert.All(corners, (corner, index) => Assert.True(input.Vertices.SetVertex(index, corner)));

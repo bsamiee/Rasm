@@ -82,10 +82,8 @@ public static class Captures {
     private static IO<Unit> Streamed(Either<Func<Stream, IO<Unit>>, Func<FilePath, IO<Unit>>> item, FileExtension extension, Stream stream)
         => item.Match(
             Left: encode => encode(stream),
-            Right: _ =>
-                from path in Staged(item, extension, FolderPath.Create(Path.GetTempPath()))
-                from copied in IO.lift(() => File.OpenRead(path.To())).Using(source => IO.liftAsync(env => source.CopyToAsync(stream, env.Token).ToUnit()))
-                select copied);
+            Right: _ => Staged(item, extension, FolderPath.Create(Path.GetTempPath())).Bind(path =>
+                IO.lift(() => File.OpenRead(path.To())).Using(source => IO.liftAsync(env => source.CopyToAsync(stream, env.Token).ToUnit()))));
 
     private static IO<FilePath> Staged(Either<Func<Stream, IO<Unit>>, Func<FilePath, IO<Unit>>> item, FileExtension extension, FolderPath folder)
         => from path in use(() => folder[NamePart.Create(Guid.CreateVersion7().ToString("N")), extension], static path => IO.lift(() => File.Delete(path.To())))

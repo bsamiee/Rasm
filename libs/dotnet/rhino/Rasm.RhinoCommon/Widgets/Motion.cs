@@ -135,13 +135,12 @@ public closed record Motion {
 
         internal Plane Pivot(ScalarScope scope) => new(Origin.Map(origin => origin.Value(scope)).IfNone(Plane.Origin), Axes.Along(Plane).Head.IfNone(Plane.ZAxis));
 
-        internal Option<Circle> Turning(ScalarScope scope, Point3d at)
-            => Pivot(scope) switch {
-                var pivot => ((at - pivot.Origin) - (at - pivot.Origin) * pivot.ZAxis * pivot.ZAxis) switch {
-                    var reach when reach.Length > Rhino.RhinoMath.ZeroTolerance => Some(new Circle(new Plane(at - reach, reach, Vector3d.CrossProduct(pivot.ZAxis, reach)), reach.Length)),
-                    _ => None,
-                },
-            };
+        internal Option<Circle> Turning(ScalarScope scope, Point3d at) {
+            Plane pivot = Pivot(scope);
+            Vector3d offset = at - pivot.Origin;
+            Vector3d reach = offset - offset * pivot.ZAxis * pivot.ZAxis;
+            return reach.Length > Rhino.RhinoMath.ZeroTolerance ? Some(new Circle(new Plane(at - reach, reach, Vector3d.CrossProduct(pivot.ZAxis, reach)), reach.Length)) : None;
+        }
     }
 
     public sealed record Scale(Bound By, Plane Plane, Axes Axes) : Motion;
@@ -209,10 +208,9 @@ public closed record Motion {
             Translate { Plane: var plane, Axes: var axes } => Transform.Translation(axes.Along(plane)
                 .Zip(held.Map((row, index) => Mapped(scope, index, row.Range, row.Value)))
                 .Fold(Vector3d.Zero, static (offset, pair) => offset + pair.First * pair.Second)),
-            Rotate turn => held.Head.Map(row => turn.Pivot(scope) switch {
-                    var pivot => Transform.Rotation(Mapped(scope, 0, row.Range, row.Value), pivot.ZAxis, pivot.Origin),
-                })
-                .ToFin(Fault.Of(RhinoReason.Missing, By.Key)),
+            Rotate turn => from row in held.Head.ToFin(Fault.Of(RhinoReason.Missing, By.Key))
+                           let pivot = turn.Pivot(scope)
+                           select Transform.Rotation(Mapped(scope, 0, row.Range, row.Value), pivot.ZAxis, pivot.Origin),
             Scale { Plane: var plane, Axes: var axes } => Scaled(plane, axes, held.Map((row, index) => Mapped(scope, index, row.Range, row.Value))),
             Along { Rail: var rail, FollowsTangent: true } => from row in held.Head.ToFin(Fault.Of(RhinoReason.Missing, By.Key))
                                                               from frame in rail.At(scope, Mapped(scope, 0, row.Range, row.Value))

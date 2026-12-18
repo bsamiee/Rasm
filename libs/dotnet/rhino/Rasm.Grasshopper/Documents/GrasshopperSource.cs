@@ -143,20 +143,23 @@ public closed record GrasshopperSource {
                 })
                 | @catch(static error => error.HasException<FileNotFoundException>() || error.HasException<DirectoryNotFoundException>(),
                     error => IO.fail<Document>(Fault.Of(RhinoReason.Missing, file.Path, inner: error)))
-                | @catch(static error => error.HasException<UnauthorizedAccessException>() || error.HasException<SecurityException>()
-                        || error.HasException<IOException>() || error.HasException<InvalidDataException>(),
-                    error => IO.fail<Document>(Fault.Of(RhinoReason.Unreadable, file.Path, inner: error)))),
+                | @catch(Unreadable, error => IO.fail<Document>(Fault.Of(RhinoReason.Unreadable, file.Path, inner: error)))),
             Clipboard { Kind: var kind } => IO.lift(() => {
                 DocumentIO io = new(document: null, trackFiles: false, opening.ReportErrors, retainRoot: false, opening.ResolvePlugins);
                 return io.Paste(kind) ? Conversions.Required(io.Document, subject: kind) : Fault.Of(RhinoReason.Missing, kind);
             }),
-            Content { Stream: var stream } => stream is MemoryStream memory ? Decoded(memory) : (
+            Content { Stream: var stream } => (stream is MemoryStream memory ? Decoded(memory) : (
                 from buffer in use(static () => new MemoryStream())
                 from copied in IO.liftAsync(environment => stream.CopyToAsync(buffer, environment.Token).ToUnit())
                 from rewound in IO.lift(() => buffer.Seek(0, SeekOrigin.Begin))
                 from document in Decoded(buffer)
-                select document).Bracket(),
+                select document).Bracket())
+                | @catch(Unreadable, error => IO.fail<Document>(Fault.Of(RhinoReason.Unreadable, stream, inner: error))),
         };
+
+    private static bool Unreadable(Error error)
+        => error.HasException<UnauthorizedAccessException>() || error.HasException<SecurityException>()
+            || error.HasException<IOException>() || error.HasException<InvalidDataException>();
 
     private static IO<Document> Decoded(Stream stream)
         => IO.lift(() => {

@@ -4,6 +4,7 @@ using Grasshopper2.Data.Meta;
 using Grasshopper2.Parameters.Special;
 using Rasm.Grasshopper.Data;
 using Rasm.Grasshopper.Documents;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino.DocObjects;
 using Rhino.FileIO;
@@ -20,13 +21,15 @@ public sealed class BakeTests(Fixtures fixtures) {
             from first in new Bake("span", process, Points(3, 7)).Into(target)
             from unrelated in new Bake("span", Guid.NewGuid(), Points(29)).Into(target)
             from second in new Bake("span", process, Points(13)).Into(target)
-            from observed in IO.lift(() => {
+            from replaced in IO.lift(() => {
                 Assert.Equal(first[0], Assert.Single(second));
                 Assert.Equal(13d, Assert.IsType<PointObject>(target.Objects.FindId(first[0])).PointGeometry.Location.X);
                 Assert.Null(target.Objects.FindId(first[1]));
-                Assert.True(target.Undo());
-                Assert.Equal([3d, 7d], first.Map(id => Assert.IsType<PointObject>(target.Objects.FindId(id)).PointGeometry.Location.X));
-                Assert.True(target.Redo());
+            })
+            from undone in UndoRecords.Undo(target)
+            from restored in IO.lift(() => Assert.Equal([3d, 7d], first.Map(id => Assert.IsType<PointObject>(target.Objects.FindId(id)).PointGeometry.Location.X)))
+            from redone in UndoRecords.Redo(target)
+            from observed in IO.lift(() => {
                 Assert.Equal(13d, Assert.IsType<PointObject>(target.Objects.FindId(first[0])).PointGeometry.Location.X);
                 Assert.Null(target.Objects.FindId(first[1]));
                 Assert.Equal(29d, Assert.IsType<PointObject>(target.Objects.FindId(Assert.Single(unrelated))).PointGeometry.Location.X);
@@ -67,13 +70,13 @@ public sealed class BakeTests(Fixtures fixtures) {
             let id = Assert.Single(original)
             from moved in IO.lift(() => {
                 Assert.True(target.Objects.Replace(id, new Point3d(13, 0, 0)));
-                Assert.Equal(BakeDataState.Expired, BakeKey.HarvestFromObject(target.Objects.FindId(id), out _));
+                Assert.Equal(BakeDataState.Expired, BakeTarget.Harvest(target.Objects.FindId(id)).State);
             })
             from written in new Bake("span", process, Points(31)) { Edited = mode }.Into(target)
             from observed in IO.lift(() => {
                 PointObject[] points = [.. target.Objects.GetObjectList(ObjectType.Point).OfType<PointObject>().OrderBy(static point => point.PointGeometry.Location.X)];
                 Assert.Equal(positions, points.Select(static point => point.PointGeometry.Location.X));
-                Assert.Equal(states, points.Select(static point => BakeKey.HarvestFromObject(point, out _)));
+                Assert.Equal(states, points.Select(static point => BakeTarget.Harvest(point).State));
                 Assert.Equal(id, points[0].Id);
                 Assert.Equal(mode is StashOverwriteMode.Skip ? [] : new[] { points[^1].Id }, written);
                 Assert.Equal(mode is StashOverwriteMode.Overwrite, written.Exists(row => row == id));
@@ -146,7 +149,7 @@ public sealed class BakeTests(Fixtures fixtures) {
             from extra in new Bake("stock", process, Points(7)) { Mode = BakeUpdateMode.Add }.Into(file)
             from added in IO.lift(() => {
                 Assert.DoesNotContain(Assert.Single(extra), first);
-                Assert.Equal([3d, 5d, 7d], file.Objects.Select(static row => Assert.IsType<Point>(row.Geometry).Location.X).Order());
+                Assert.Equal([3d, 5d, 7d], Conversions.Rows(file.Objects).Map(static row => Assert.IsType<Point>(row.Geometry).Location.X).Order());
             })
             from updated in new Bake("stock", process, Points(11)).Into(file)
             from reopened in use(() => Assert.IsType<File3dm>(File3dm.FromByteArray(file.ToByteArray())))

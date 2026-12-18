@@ -222,8 +222,10 @@ public closed partial record StateShape {
                 Indexed = new DictionaryForm<TDictionary, TKey, TValue>(dictionaryShape),
             };
 
-        public override object? VisitSurrogate<T, TSurrogate>(ISurrogateTypeShape<T, TSurrogate> surrogateShape, object? state = null)
-            => Of(surrogateShape.SurrogateType) with { Source = surrogateShape };
+        public override object? VisitSurrogate<T, TSurrogate>(ISurrogateTypeShape<T, TSurrogate> surrogateShape, object? state = null) {
+            Option<StateShape> key = KeyOf<T>();
+            return key.IfNone(() => Of(surrogateShape.SurrogateType)) with { Source = surrogateShape, Key = key };
+        }
 
         public override object? VisitUnion<TUnion>(IUnionTypeShape<TUnion> unionShape, object? state = null) {
             Marshaling marshaling = new Marshaling<TUnion>(unionShape.GetGetUnionCaseIndex(),
@@ -361,8 +363,11 @@ public closed partial record StateShape {
             => shape with {
                 Member = facts.Member,
                 Factories = facts.Factories.Map(static Making (make) => make),
-                Key = Optional(MetadataLookup.FindMetadataForConversion(typeof(T), static _ => true, static _ => true)).Map(static held => Of(held.KeyType)),
+                Key = KeyOf<T>(),
             };
+
+        private static Option<StateShape> KeyOf<T>()
+            => Optional(MetadataLookup.FindMetadataForConversion(typeof(T), static _ => true, static _ => true)).Map(static held => Of(held.KeyType));
 
         private static Fin<TDeclaringType> Ran<TDeclaringType, TArgumentState, TResult>(MethodInvoker<TDeclaringType?, TArgumentState, TResult> invoke, TArgumentState args)
             where TArgumentState : IArgumentState {
@@ -656,13 +661,13 @@ public sealed record DictionaryForm<TDictionary, TKey, TValue> : Indexed where T
     public override Fin<object> FromEntries(Seq<(object Key, object Value)> entries)
         => from make in Made().ToFin(Fault.Of(UIReason.Missing, typeof(TDictionary)))
            from pairs in entries
-               .Traverse(static entry => entry switch {
-                   (TKey key, TValue value) => Fin.Succ(KeyValuePair.Create(key, value)),
-                   (TKey key, null) when default(TValue) is null => Fin.Succ(KeyValuePair.Create(key, default(TValue)!)),
-                   var (key, value) => Fault.Of(UIReason.Unfit, (key.GetType(), value?.GetType(), typeof(TDictionary))),
-               })
+               .Traverse(static entry => entry.Key is TKey key && Fits(entry.Value)
+                   ? Fin.Succ(KeyValuePair.Create(key, (TValue)entry.Value))
+                   : Fault.Of(UIReason.Unfit, (entry.Key.GetType(), entry.Value?.GetType(), typeof(TDictionary))))
                .As()
            select (object)make(pairs)!;
+
+    private static bool Fits(object? value) => value is TValue || (value is null && default(TValue) is null);
 
     private static Func<TDictionary, TComparer?> Held<TComparer>() where TComparer : class
         => toSeq(typeof(TDictionary).GetProperties(BindingFlags.Public | BindingFlags.Instance))

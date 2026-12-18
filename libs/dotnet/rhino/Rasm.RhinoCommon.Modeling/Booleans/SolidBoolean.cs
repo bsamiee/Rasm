@@ -88,7 +88,7 @@ public sealed record SolidBoolean(SetOperation Operation) : IOperation<Operands<
     private static Fin<Shapes<Brep>> Covered(double tolerance, Seq<Brep> inputs, Seq<Brep> regions) {
         Seq<(int Index, Brep Brep, BoundingBox Bounds)> candidates = regions
             .Map(static (region, index) => (Index: index, Brep: region, Bounds: region.GetBoundingBox(accurate: true))).Strict();
-        return from owners in Calls.Each(inputs, (operand, input) => Calls.Each(toSeq(operand.Faces), (face, _) =>
+        return from owners in Calls.Each(inputs, (operand, input) => Calls.Each(toSeq(operand.Faces), (face, index) =>
                    face.InteriorPoint().Bind(point => candidates.Find(row =>
                            row.Bounds.ClosestPoint(point).DistanceTo(point) <= tolerance && row.Brep.ClosestPoint(point, out _, out _, out _, out _, tolerance, out _))
                        .Map(row => (Region: row.Index, Input: input))

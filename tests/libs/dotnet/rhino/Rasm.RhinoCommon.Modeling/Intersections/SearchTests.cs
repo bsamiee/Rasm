@@ -93,7 +93,9 @@ public sealed class SearchTests {
             Optional(index is 1 ? stop : null).Iter(static source => source.Cancel());
             return new Point3d(index, 0, 0);
         }));
-        _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Search.Neighbors(Seq(Point3d.Origin), queries, new Proximity.Nearest(1)).RunAsync(stop.Token).AsTask());
+        using EnvIO scope = EnvIO.New(token: stop.Token);
+        Fin<Seq<Seq<int>>> result = await RhinoHost.RunSafeAsync(IO.liftVAsync(() => Search.Neighbors(Seq(Point3d.Origin), queries, new Proximity.Nearest(1)).RunAsync(scope)));
+        Assert.True(result.RequireFailure().Is(Errors.Cancelled));
         Assert.Equal([0, 1], read);
     }
 }

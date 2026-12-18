@@ -69,7 +69,7 @@ public sealed class ParameterTests(Fixtures fixtures) {
 
     [Fact]
     public Task MovingAParameterBetweenDefinitionsReleasesEachAttachmentExactlyOnce()
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunAsync(RhinoHost.Bound(
             from left in GrasshopperHost.Inert
             from right in GrasshopperHost.Inert
             from observed in IO.lift(() => {
@@ -84,7 +84,7 @@ public sealed class ParameterTests(Fixtures fixtures) {
                 right.Objects.Remove(parameter);
                 Assert.Equal([true, false, true, false], events.Value);
             })
-            select unit).Bracket().OnMainThread);
+            select unit));
 
     [Fact]
     public Task UndoingAParameterModifierRestoresBranchBoundariesWithoutCollectingTheValuesTwice()

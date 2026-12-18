@@ -46,8 +46,9 @@ internal sealed class GripHost<TState> : CustomObjectGrips where TState : notnul
                : Fault.Of(RhinoReason.Mismatched, source.Host)).OnMainThread
            from enabled in IO.lift(static () => s_enabled.Value).OnMainThread
            let key = (typeof(WidgetHost.Grips), owner.Id)
-           let attach = fun((RhinoObject held) => Session.Run(defined.Map(row => new GripHost<TState>(source, document, defined, painted.Shown, row.Widget))).ThrowIfFail() switch {
-               var grips => held.EnableCustomGrips(grips) || ignore(fun(grips.Dispose)()).Return(false),
+           let attach = fun((RhinoObject held) => {
+               GripHost<TState> grips = Session.Run(defined.Map(row => new GripHost<TState>(source, document, defined, painted.Shown, row.Widget))).ThrowIfFail();
+               return held.EnableCustomGrips(grips) || ignore(fun(grips.Dispose)()).Return(anything: false);
            })
            from registered in Scopes.Acquired(
                IO.lift(() => Fault.Unless(document.RuntimeData.TryAdd(key, attach), RhinoReason.Taken, key.Id)).OnMainThread,

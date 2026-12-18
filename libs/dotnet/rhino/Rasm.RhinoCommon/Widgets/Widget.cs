@@ -296,17 +296,14 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
         => from window in IO.lift(() => Rhino.UI.RhinoEtoApp.MainWindowForDocument(document))
            let pressed = (HostEvent.Of<Eto.Forms.KeyMonitorEventArgs>(handler => window.PreviewKeyDown += handler, handler => window.PreviewKeyDown -= handler)
                    + HostEvent.Of<Eto.Forms.KeyMonitorEventArgs>(handler => window.PreviewKeyUp += handler, handler => window.PreviewKeyUp -= handler))
-               .Choose(args => Inspected(key, args))
+               .Choose(args => args.KeyEventType switch {
+                   Eto.Forms.KeyEventType.KeyDown when args.KeyData == key => Some(value: true),
+                   Eto.Forms.KeyEventType.KeyUp when args.Key == (key & Eto.Forms.Keys.KeyMask) => Some(value: false),
+                   _ => None,
+               })
            let away = HostEvent.Of<EventArgs>(handler => window.LostFocus += handler, handler => window.LostFocus -= handler).Choose(static _ => Some(value: false))
            from changing in (pressed + away).Distinct(static _ => unit, static held => held).Within(held => inspecting.SwapIO(_ => held).Map(unit))
            select unit;
-
-    internal static Option<bool> Inspected(Eto.Forms.Keys key, Eto.Forms.KeyMonitorEventArgs args)
-        => args.KeyEventType switch {
-            Eto.Forms.KeyEventType.KeyDown when args.KeyData == key => Some(value: true),
-            Eto.Forms.KeyEventType.KeyUp when args.Key == (key & Eto.Forms.Keys.KeyMask) => Some(value: false),
-            _ => None,
-        };
 
     private static IO<Unit> Following(RhinoDoc document, Guid owner, Atom<Option<(RhinoViewport View, Transform Motion)>> motion)
         => HostEvent.Of<DrawEventArgs>(static handler => DisplayPipeline.PostDrawObjects += handler, static handler => DisplayPipeline.PostDrawObjects -= handler)
@@ -355,7 +352,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
 
     // --- [COMMANDS]
 
-    internal static unsafe bool Accepts(RhinoDoc document)
+    private static unsafe bool Accepts(RhinoDoc document)
         => RhinoDoc.ActiveDoc?.RuntimeSerialNumber == document.RuntimeSerialNumber && (!Native.Available || Native.Value<rhino_input_state_flags>(document, state => HostNative.rhino_input_state_read(document.RuntimeSerialNumber, state))
             .ToOption().Exists(static state =>
                 (state & (rhino_input_state_flags.overlay_entering | rhino_input_state_flags.in_command | rhino_input_state_flags.prompt_active)) is rhino_input_state_flags.none));
@@ -363,7 +360,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
     private IO<Unit> Answered(RhinoDoc document, StateSource<TState> source, Store<TState> store)
         => Commands.IsEmpty
             ? unitIO
-            : atomIO(Seq<(Command<TState> Command, Shortcut.Pressed Rest)>()).Bind(armed => HeldKeys.Pressed.Within(key =>
+            : atomIO(Seq<(Command<TState> Command, Shortcut.Pressed Remaining)>()).Bind(armed => HeldKeys.Pressed.Within(key =>
                 from held in HeldKeys.Read
                 from snapshot in store.Now
                 let ready = snapshot.Targets.Head.Filter(_ => snapshot.Held.IsNone && Accepts(document))
@@ -378,16 +375,16 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                     .IfNone(unitIO)
                 select ran));
 
-    internal static (Seq<Command<TState>> Fired, Seq<(Command<TState> Command, Shortcut.Pressed Rest)> Armed) Stroked(
-        Seq<Command<TState>> commands, Seq<(Command<TState> Command, Shortcut.Pressed Rest)> armed, KeyName key, KeyModifiers modifiers)
-        => (armed.Filter(row => row.Rest with { Key = key, Modifiers = modifiers } == row.Rest).Map(static row => (row.Command, Keys: (Shortcut)row.Rest)) switch {
-                { IsEmpty: true } => commands.Choose(command => command.Keys.Filter(keys => keys with { Key = key, Modifiers = modifiers } == keys).Map(keys => (Command: command, Keys: keys))),
-                var continued => continued,
-            }) switch {
-            var struck => (
-                struck.Filter(static row => row.Keys is not Shortcut.Pressed { Then.IsSome: true }).Map(static row => row.Command),
-                struck.Choose(static row => row.Keys is Shortcut.Pressed { Then: var then } ? then.Map(rest => (row.Command, rest)) : None)),
+    internal static (Seq<Command<TState>> Fired, Seq<(Command<TState> Command, Shortcut.Pressed Remaining)> Armed) Stroked(
+        Seq<Command<TState>> commands, Seq<(Command<TState> Command, Shortcut.Pressed Remaining)> armed, KeyName key, KeyModifiers modifiers) {
+        Seq<(Command<TState> Command, Shortcut Keys)> struck = armed.Filter(row => row.Remaining with { Key = key, Modifiers = modifiers } == row.Remaining).Map(static row => (row.Command, Keys: (Shortcut)row.Remaining)) switch {
+            { IsEmpty: true } => commands.Choose(command => command.Keys.Filter(keys => keys with { Key = key, Modifiers = modifiers } == keys).Map(keys => (Command: command, Keys: keys))),
+            var continued => continued,
         };
+        return (
+            struck.Filter(static row => row.Keys is not Shortcut.Pressed { Then.IsSome: true }).Map(static row => row.Command),
+            struck.Choose(static row => row.Keys is Shortcut.Pressed { Then: var then } ? then.Map(rest => (row.Command, rest)) : None));
+    }
 
     private static readonly Seq<(HeldKey Key, KeyModifiers Modifier)> s_modifiers = [
         (HeldKey.Command, KeyModifiers.Primary), (HeldKey.Option, KeyModifiers.Option), (HeldKey.Shift, KeyModifiers.Shift), (HeldKey.Control, KeyModifiers.Control),

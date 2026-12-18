@@ -24,8 +24,7 @@ public sealed record MassReport<T>(Seq<Seq<T>> Parts, Option<T> Total) : IDispos
 
 public sealed record MassProperties<T> where T : class, IDisposable {
     internal MassProperties(Func<MassProperties<T>, Tolerances, GeometryBase, int, IO<T>> compute, Func<IEnumerable<T>, IEnumerable<double>, T> weighted,
-        Option<Func<T, Transform, bool>> moved)
-        => (_compute, _weighted, _moved) = (compute, weighted, moved);
+        Option<Func<T, Transform, bool>> moved) => (_compute, _weighted, _moved) = (compute, weighted, moved);
 
     private readonly Func<MassProperties<T>, Tolerances, GeometryBase, int, IO<T>> _compute;
     private readonly Func<IEnumerable<T>, IEnumerable<double>, T> _weighted;

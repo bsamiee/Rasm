@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using Grasshopper2.Components;
+using Grasshopper2.Data;
 using Grasshopper2.Doc;
 using Grasshopper2.Extensions;
 using Grasshopper2.Parallel;
@@ -78,6 +79,12 @@ public sealed class Solving : IProgress<double> {
     internal Fin<int> Located(Port port, Side side) => _host.Indices.Find((side, port.Key)).ToFin(Fault.Of(RhinoReason.Missing, (port.Key, side)));
 
     internal Seq<int> Repeated(GrasshopperIO.Name key) => _host.Series.Find(key).IfNone([]);
+
+    internal Unit Written(int index, ITree tree) {
+        Access.SetTree(index, tree);
+        // The stencil prefixes every tree to separate iterations, even when there is only one.
+        return Count is 1 ? ignore(_host.OutputPaths.Swap(paths => paths.AddOrUpdate(index, tree.Paths))) : unit;
+    }
 
     internal Option<T> Pinned<T>(Guid id) where T : notnull
         => Conversions.Present(Access.GetItem(id, out T value), value).Match(

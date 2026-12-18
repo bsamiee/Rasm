@@ -1,7 +1,6 @@
 using CsCheck;
 using Rasm.RhinoCommon.Documents.Annotation;
 using Rasm.RhinoCommon.Documents.Host;
-using Rhino.PlugIns;
 using Rhino.Runtime;
 using Xunit;
 
@@ -11,13 +10,8 @@ namespace Rasm.RhinoCommon.Documents.Tests.Annotation;
 
 [CollectionDefinition]
 public sealed class FieldEvaluation : ICollectionFixture<FieldEvaluation>, IAsyncLifetime {
-    private const string Engine = "RhinoDLR_Python.rhp";
-
     public async ValueTask InitializeAsync()
-        => _ = await RhinoHost.RunAsync(when(OperatingSystem.IsMacOS(), Calls.Accepted(static () => {
-            _ = PlugIn.LoadPlugIn(Path.Combine(HostUtils.RhinoAssemblyDirectory, "ManagedPlugIns", Engine, Engine), out Guid id);
-            return id != Guid.Empty;
-        }).OnMainThread).As()).ConfigureAwait(false);
+        => _ = await RhinoHost.RunAsync(when(OperatingSystem.IsMacOS(), Calls.Of(PythonScript.Create).OnMainThread.Map(unit)).As()).ConfigureAwait(false);
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }

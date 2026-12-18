@@ -89,8 +89,7 @@ internal static class DerivedConversions {
     }
 
     private static Seq<Conversion> Pair<T, TCarrier>(Func<TCarrier, Fin<T>> read, Func<T, Fin<TCarrier>> write)
-        where T : notnull where TCarrier : notnull
-        => [new Conversion<TCarrier, T>(Merit.Direct, read), new Conversion<T, TCarrier>(Merit.Direct, write)];
+        where T : notnull where TCarrier : notnull => [new Conversion<TCarrier, T>(Merit.Direct, read), new Conversion<T, TCarrier>(Merit.Direct, write)];
 
     private sealed record Keys<T> : IShapeReader<Seq<Conversion>> where T : notnull {
         public Seq<Conversion> Read<TKey>() where TKey : notnull

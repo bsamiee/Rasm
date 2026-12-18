@@ -33,7 +33,7 @@ public sealed class NamedStatesTests(Fixtures fixtures) {
                     reached.SetResult();
                     return [objects.FindId(replacement)];
                 }), SelectionChange.Replaced),
-            ]).RunSafeAsync(scope))
+            ]).RunAsync(scope)).Try().Run().As()
             from observed in IO.lift(() => {
                 Assert.True(attempt.RequireFailure().Is(Errors.Cancelled));
                 Assert.False(reached.Task.IsCompleted);

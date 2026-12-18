@@ -1,6 +1,5 @@
 using CsCheck;
 using Rasm.RhinoCommon.Documents.Editing;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
 using Rhino.DocObjects;
 using Xunit;
@@ -54,7 +53,7 @@ public sealed class UndoRecordsTests {
         => await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
                 from retained in Commits.Commit(doc, "Keep", IO.lift(() => doc.Objects.AddPoint(Point3d.Origin)), new Redraw.Silent())
                 from dropped in Commits.Commit(doc, "Discard", IO.lift(() => doc.Objects.AddPoint(new Point3d(1, 0, 0))), new Redraw.Silent())
-                from reverted in Calls.Accepted(doc.Undo)
+                from reverted in UndoRecords.Undo(doc)
                 from cleared in UndoRecords.Purge(doc, new UndoPurge.Redo())
                 from observed in IO.lift(() => {
                     Assert.Equal(1, cleared.Removed);
@@ -62,7 +61,7 @@ public sealed class UndoRecordsTests {
                     Assert.Empty(doc.GetRedoRecords());
                     Assert.Equal(retained.Value, Assert.Single(doc.Objects).Id);
                 })
-                from undone in Calls.Accepted(doc.Undo)
+                from undone in UndoRecords.Undo(doc)
                 from absent in IO.lift(() => Assert.Empty(doc.Objects))
                 select unit));
 }

@@ -38,13 +38,13 @@ public sealed class DictionariesTests(Fixtures fixtures) {
     [MemberData(nameof(Payloads), DisableDiscoveryEnumeration = true)]
     public async Task ReopenedGeometryPreservesTheEncodingAndTimestampAlongsideUnrelatedData(CodecKind kind, string key, byte[] bytes) {
         string path = await fixtures.PathAsync("survey.3dm");
-        using Point owner = new(Point3d.Origin);
+        using LineCurve owner = new(Point3d.Origin, new Point3d(1, 0, 0));
         Assert.True(owner.UserDictionary.Set("Custodian", "Design"));
         await RhinoHost.RunAsync(new AttachmentAddress.Entries(owner, "Schedules").Use(s_now,
             store => store.Run(Document.Put("Doors", "West", new EncodedBytes(kind, bytes), schemaVersion: 3))));
         using File3dm model = new();
         using ObjectAttributes attributes = new();
-        Guid id = model.Objects.Add(owner, attributes);
+        Guid id = model.Objects.AddCurve(owner, attributes);
         Assert.True(model.Write(path, new File3dmWriteOptions { SaveUserData = true }));
 
         using File3dm saved = Assert.IsType<File3dm>(File3dm.Read(path));
@@ -67,10 +67,10 @@ public sealed class DictionariesTests(Fixtures fixtures) {
     public async Task RevisingACopiedAttachmentCannotChangeTheOriginalsArchivedRecord() {
         string path = await fixtures.PathAsync("copies.3dm");
         (Guid kept, Guid revised) = await RhinoHost.RunAsync(RhinoHost.Bound(
-            from original in use(static () => new Point(Point3d.Origin))
+            from original in use(static () => new LineCurve(Point3d.Origin, new Point3d(1, 0, 0)))
             from placed in new AttachmentAddress.Attached(original, "Schedules", static () => new SurveyData()).Use(s_now,
                 static store => store.Run(Document.Put("Doors", "West", 37, s_integer)))
-            from copy in use(() => original.Duplicate())
+            from copy in use(() => original.DuplicateCurve())
             from inherited in new AttachmentAddress.Attached(copy, "Schedules", static () => new SurveyData()).Use(s_now,
                 static store => store.Run(Document.Get("Doors", "West", s_integer)))
             from preserved in IO.lift(() => Assert.Equal(placed, Assert.Single(inherited.Present.ToSeq()).Revision))
@@ -78,8 +78,8 @@ public sealed class DictionariesTests(Fixtures fixtures) {
                 static store => store.Run(Document.Put("Doors", "West", 41, s_integer)))
             from file in use(static () => new File3dm())
             from attributes in use(static () => new ObjectAttributes())
-            from first in IO.lift(() => file.Objects.Add(original, attributes))
-            from second in IO.lift(() => file.Objects.Add(copy, attributes))
+            from first in IO.lift(() => file.Objects.AddCurve(original, attributes))
+            from second in IO.lift(() => file.Objects.AddCurve(copy, attributes))
             from saved in Calls.Accepted(() => file.Write(path, new File3dmWriteOptions { SaveUserData = true }))
             select (first, second)));
 

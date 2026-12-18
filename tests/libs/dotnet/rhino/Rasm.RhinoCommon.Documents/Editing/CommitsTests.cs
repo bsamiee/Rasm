@@ -43,10 +43,10 @@ public sealed class CommitsTests {
                 from attempt in Commits.Commit(doc, "Add mark", IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
                     .Bind(_ => IO.fail<Unit>(failure))).Try().Run().As()
                 let current = doc.CurrentUndoRecordSerialNumber
-                let pending = doc.Objects.Count
+                let pending = doc.Objects.GetObjectList(ObjectType.AnyObject).Count()
                 from ended in Calls.Accepted(() => doc.EndUndoRecord(record))
-                from undone in Calls.Accepted(doc.Undo)
-                select (record, current, attempt, pending, doc.Objects.Count)));
+                from undone in UndoRecords.Undo(doc)
+                select (record, current, attempt, pending, doc.Objects.GetObjectList(ObjectType.AnyObject).Count())));
 
         Assert.Same(failure, result.RequireFailure());
         Assert.Equal((record, 1, 0), (current, pending, remaining));

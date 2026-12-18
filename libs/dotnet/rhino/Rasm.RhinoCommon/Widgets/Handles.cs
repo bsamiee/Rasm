@@ -460,6 +460,11 @@ public static class Handles {
                             select (View)new View.Flex(PhysicalAxis.Vertical, lines.Flatten().Add(Cell(caption, across, below))) {
                                 Key = strip, BoxSizing = new BoxSizing(new Sizing.Fixed(across), Sizing.Content), Style = Spaced(new Metric.Points(0f)),
                             };
+        double Horizontal(double x, double above) {
+            double beside = x < room / 2d ? x + clearance : x - clearance - width;
+            return double.Clamp(above < 0d && double.Max(x, room - x) > width + clearance ? beside : x - width / 2d, padding.X, room - width - padding.X);
+        }
+
         return inside <= 0d
             ? Widget.Empty
             : content.Bind(view => Mount.Over(new Stage(SKRect.Create((float)inside, (float)tall), 1f), theme, theme.Host.Shaping)
@@ -472,8 +477,7 @@ public static class Handles {
                     Point2d origin = viewport.WorldToClient(at);
                     (double x, double y) = (origin.X / dpi, origin.Y / dpi);
                     double above = y - clearance - height;
-                    double beside = x < room / 2d ? x + clearance : x - clearance - width;
-                    double left = double.Clamp(above < 0d && double.Max(x, room - x) > width + clearance ? beside : x - width / 2d, padding.X, room - width - padding.X);
+                    double left = Horizontal(x, above);
                     double top = double.Clamp(above, padding.Y, double.Max(padding.Y, tall - height - padding.Y));
                     Vector2d center = new(left - x + width / 2d, y - top);
                     Func<SKRect, Vector2d> placed = frame => new(center.X - inside / 2d + frame.MidX - whole.Left, center.Y - padding.Y - (frame.MidY - whole.Top));

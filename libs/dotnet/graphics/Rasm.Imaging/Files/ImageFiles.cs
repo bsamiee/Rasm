@@ -36,10 +36,10 @@ public sealed record FileMetadata(Option<string> Software, Option<DateTimeOffset
     public Option<string> Zone => Created.Map(static created => created.ToString(ZoneForm, CultureInfo.InvariantCulture));
     public Fin<Option<string>> Description
         => Fields.ToSeq().Find(static row => row.Key.Length is 0 || row.Key.Contains(FieldBreak, StringComparison.Ordinal)
-                || !string.Equals(row.Key + row.Value, (row.Key + row.Value).ReplaceLineEndings(string.Empty), StringComparison.Ordinal))
-            .Match(
-                Some: static row => Fin.Fail<Option<string>>(Fault.Of(ImagingReason.Malformed, row.Key)),
-                None: () => Fin.Succ(Some(string.Join('\n', Fields.ToSeq().Map(static row => row.Key + FieldBreak + row.Value))).Filter(static text => text.Length > 0)));
+                || !string.Equals(row.Key + row.Value, (row.Key + row.Value).ReplaceLineEndings(""), StringComparison.Ordinal))
+            .Match<Fin<Option<string>>>(
+                Some: static row => Fault.Of(ImagingReason.Malformed, row.Key),
+                None: () => Some(string.Join('\n', Fields.ToSeq().Map(static row => row.Key + FieldBreak + row.Value))).Filter(static text => text.Length > 0));
 
     public static Option<DateTimeOffset> Stamped(string stamp, TimeSpan offset)
         => DateTime.TryParseExact(stamp, StampForm, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime local)

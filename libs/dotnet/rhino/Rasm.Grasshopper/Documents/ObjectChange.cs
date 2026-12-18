@@ -139,7 +139,7 @@ public closed record ObjectChange {
                 new GestureAction(new CustomValueAction(member, stored.Key, stored.Response), stored.Gesture))),
             Set set => set.Binding.Bind(binding => Each(member => binding.Owner.IsInstanceOfType(member)
                 ? Record(() => binding.Assign(member), new PropertyAction(member, binding.Property.Name, set.Response, set.AutoExtend))
-                : Fault.Of(RhinoReason.Mismatched, (member.InstanceId, binding.Owner)))),
+                : Fault.Of(RhinoReason.Mismatched, member.Nomen.Name))),
         };
     }
 

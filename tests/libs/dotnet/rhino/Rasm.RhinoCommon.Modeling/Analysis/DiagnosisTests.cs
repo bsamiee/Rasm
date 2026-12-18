@@ -41,7 +41,7 @@ public sealed class DiagnosisTests {
 
     [Fact]
     public async Task AnInvalidBrepReportsItsValidityLogAloneAndNoEdgeOrOrientationDefect() {
-        using NurbsSurface unset = NurbsSurface.Create(3, false, 2, 2, 2, 2);
+        using NurbsSurface unset = NurbsSurface.Create(3, isRational: false, 2, 2, 2, 2);
         using Brep broken = new();
         _ = broken.Faces.Add(broken.AddSurface(unset));
         Assert.False(broken.IsValidTopology(out _));
