@@ -75,11 +75,14 @@ public abstract class CompilationStartAnalyzer(params DiagnosticDescriptor[] rul
             start.RegisterOperationBlockAction(block => Report(action.Find(block), block.ReportDiagnostic));
         foreach (AnalyzerAction.SyntaxTree action in actions.OfType<AnalyzerAction.SyntaxTree>())
             start.RegisterSyntaxTreeAction(tree => Report(action.Find(tree), tree.ReportDiagnostic));
-        foreach ((AnalyzerAction.NamedType action, ConcurrentDictionary<ISymbol, ImmutableArray<ScopeAnalyzer<SymbolAnalysisContext>>> scopes) in actions
-            .OfType<AnalyzerAction.NamedType>().Select(static action => (action, new ConcurrentDictionary<ISymbol, ImmutableArray<ScopeAnalyzer<SymbolAnalysisContext>>>(SymbolEqualityComparer.Default))))
-            start.RegisterSymbolStartAction(type => Register(type, action, scopes), SymbolKind.NamedType);
+        foreach (AnalyzerAction.NamedType action in actions.OfType<AnalyzerAction.NamedType>()) Register(start, action);
 
         foreach (AnalyzerAction.CompilationEnd action in actions.OfType<AnalyzerAction.CompilationEnd>()) Register(start, action.Open());
+    }
+
+    private static void Register(CompilationStartAnalysisContext start, AnalyzerAction.NamedType action) {
+        ConcurrentDictionary<ISymbol, ImmutableArray<ScopeAnalyzer<SymbolAnalysisContext>>> scopes = new(SymbolEqualityComparer.Default);
+        start.RegisterSymbolStartAction(type => Register(type, action, scopes), SymbolKind.NamedType);
     }
 
     private static void Register(CompilationStartAnalysisContext start, ScopeAnalyzer<CompilationAnalysisContext> scope) {
