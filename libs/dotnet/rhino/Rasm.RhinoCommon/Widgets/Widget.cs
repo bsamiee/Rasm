@@ -305,7 +305,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
     // --- [MOTION]
 
     private static IO<Unit> Inspect(RhinoDoc document, Eto.Forms.Keys key, Atom<bool> inspecting)
-        => from window in IO.lift(() => Rhino.UI.RhinoEtoApp.MainWindowForDocument(document))
+        => from window in IO.lift(() => RhinoEtoApp.MainWindowForDocument(document))
            let pressed = (HostEvent.Of<Eto.Forms.KeyMonitorEventArgs>(handler => window.PreviewKeyDown += handler, handler => window.PreviewKeyDown -= handler)
                    + HostEvent.Of<Eto.Forms.KeyMonitorEventArgs>(handler => window.PreviewKeyUp += handler, handler => window.PreviewKeyUp -= handler))
                .Choose(args => args.KeyEventType switch {
