@@ -146,6 +146,14 @@ public enum ResourceAccess: Sendable {
         }
     }
 
+    func staged(in stages: MTLStages) -> Self {
+        switch self {
+        case .read: .read(stages: stages)
+        case .write: .write(stages: stages)
+        case .readWrite: .readWrite(stages: stages)
+        }
+    }
+
     var writeStages: MTLStages {
         switch self {
         case .write(let stages), .readWrite(let stages): stages
@@ -173,23 +181,22 @@ public struct PassResourceUsage: Sendable {
         }
     }
 
-    public init(resource: any MTLAllocation, access: ResourceAccess) {
+    private init(resource: any MTLAllocation, access: ResourceAccess, subresources: StorageIdentity.Subresources?, bytes: Range<Int>?) {
         self.resource = resource
         self.access = access
-        subresources = nil
-        bytes = nil
-    }
-
-    fileprivate init(buffer: any MTLBuffer, bytes: Range<Int>, access: ResourceAccess) {
-        resource = buffer
-        self.access = access
-        subresources = nil
+        self.subresources = subresources
         self.bytes = bytes
     }
 
-    init(buffer: any MTLBuffer, offset: Int, length: Int, access: ResourceAccess, alignment: Int = 1) throws(RenderingError) {
-        switch (offset, length) {
-        case (0...buffer.length, 0...) where length <= buffer.length - offset && (buffer.gpuAddress + UInt64(offset)).isMultiple(of: UInt64(alignment)) && length.isMultiple(of: alignment):
+    public init(resource: any MTLAllocation, access: ResourceAccess) { self.init(resource: resource, access: access, subresources: nil, bytes: nil) }
+
+    fileprivate init(buffer: any MTLBuffer, bytes: Range<Int>, access: ResourceAccess) { self.init(resource: buffer, access: access, subresources: nil, bytes: bytes) }
+
+    func staged(in stages: MTLStages) -> Self { Self(resource: resource, access: access.staged(in: stages), subresources: subresources, bytes: bytes) }
+
+    public init(buffer: any MTLBuffer, offset: Int, length: Int, access: ResourceAccess, alignment: Int = 1) throws(RenderingError) {
+        switch (offset, length, alignment) {
+        case (0...buffer.length, 0..., 1...) where length <= buffer.length - offset && (buffer.gpuAddress + UInt64(offset)).isMultiple(of: UInt64(alignment)) && length.isMultiple(of: alignment):
             self.init(buffer: buffer, bytes: offset..<(offset + length), access: access)
         default: throw .init(.unmet(.region))
         }
@@ -211,10 +218,7 @@ public struct PassResourceUsage: Sendable {
             let baseSlice = region.slices.lowerBound + slice
             region.slices = baseSlice..<(baseSlice + layers)
         }
-        subresources = region
-        resource = texture
-        self.access = access
-        bytes = nil
+        self.init(resource: texture, access: access, subresources: region, bytes: nil)
     }
 }
 

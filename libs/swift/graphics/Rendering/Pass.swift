@@ -529,18 +529,14 @@ struct ReflectedArguments: Sendable {
             let resource = entry.resource
             switch resource.owningDevice {
             case let owner? where owner === device:
-                let narrowed: ResourceAccess =
-                    switch entry.access {
-                    case .read: .read(stages: stages)
-                    case .write: .write(stages: stages)
-                    case .readWrite: .readWrite(stages: stages)
-                    }
+                let usage = entry.staged(in: stages)
+                let narrowed = usage.access
                 let textureUsage: MTLTextureUsage = [narrowed.readStages.isEmpty ? [] : .shaderRead, narrowed.writeStages.isEmpty ? [] : .shaderWrite]
                 switch resource as? any MTLTexture {
                 case let texture? where !Self.canBind(texture, for: textureUsage): throw .init(.unmet(.textureUsage(textureUsage)))
                 default: ()
                 }
-                return PassResourceUsage(resource: resource, access: narrowed)
+                return usage
             default: throw .init(.unmet(.sameDevice))
             }
         }
