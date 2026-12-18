@@ -55,8 +55,8 @@ internal sealed record StripLayout(float Width, float Scale, float Height, float
     public static Option<StripLayout> Of(SessionView session)
         => session.Stage.Regions.Head.Map(static region => region.Frame.Size).IfNone(session.Stage.Bounds.Size) switch {
             not { Width: > 0f and < float.PositiveInfinity, Height: >= 330f and < float.PositiveInfinity } => None,
-            ({ Width: < 600f } or { Height: < 420f }) and var picture => Some(new StripLayout(picture.Width, session.Stage.Scale, 44f, 40f, 112f, 14f, 10f, 8f)),
-            var picture => Some(new StripLayout(picture.Width, session.Stage.Scale, 56f, 50f, 150f, 18f, 70f, 14f)),
+            ({ Width: < 600f } or { Height: < 420f }) and var picture => Some(new StripLayout(picture.Width, session.Stage.Scale, 44f, 40f, 112f, 28f, 10f, 8f)),
+            var picture => Some(new StripLayout(picture.Width, session.Stage.Scale, 56f, 50f, 150f, 36f, 70f, 14f)),
         };
 
     public Metric Margin(SolvedTheme theme) => new Metric.Points(float.Max(0f, Bottom - theme.Points(Gap.Float)));
@@ -74,14 +74,16 @@ internal sealed record StripLayout(float Width, float Scale, float Height, float
             .Exists(key => items.Exists(item => collection.Identity(item) == key));
         bool gallery = collection.Weight.IsNone && controls > 0f;
         int count = gallery ? int.Min(items.Count, ComparisonPage.Length) : items.Count;
-        float ideal = items.IsEmpty ? 0f : (selected ? Chosen : Rest + Hovered) + (count - 1) * (Rest + Spacing);
+        float expansion = gallery && (count > 1 || !selected) ? Hovered : 0f;
+        float ideal = items.IsEmpty ? 0f : (selected ? Chosen : Rest) + (count - 1) * (Rest + Spacing) + expansion;
         float room = gallery ? float.Min(Available - controls, ideal) : Available - controls;
         return collection with {
             Arrangement = new Arrangement.Frames {
                 Height = DarkroomInterface.Fixed(Height),
                 Rest = DarkroomInterface.Fixed(Rest) with { Limits = new Limits(new Metric.Points(gallery ? Rest : 1f), None) },
                 Chosen = new Metric.Points(float.Clamp(room - Rest, Rest, Chosen)),
-                Hovered = new Metric.Points(selected ? 0f : Hovered),
+                PreserveWidths = gallery,
+                Hovered = new Metric.Points(gallery ? expansion : selected ? 0f : Hovered),
                 Magnified = new Metric.Points(63f),
                 Neighbours = [new Metric.Points(35f), new Metric.Points(20f)],
                 Spacing = new Metric.Points(Spacing),
