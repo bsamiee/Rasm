@@ -21,7 +21,6 @@ public class SolidBooleanBenchmarks {
     private Shapes<Brep>? _cut;
     private BoundingBox _wallBounds;
     private double _volume;
-    private int _expectedFaces;
 
     [Params(4, 16, 64)]
     public int Openings { get; init; }
@@ -44,13 +43,6 @@ public class SolidBooleanBenchmarks {
         _volume = (Openings * Bay * Height - widths.Sum() * 1.8d) * Thickness;
         _difference = new SolidBoolean(SetOperation.Difference) { Prepare = Preparation is BooleanPreparation.Prepared }
             .Run(ModelGrid.Model, new Operands<Brep>([_wall], _voids));
-        try {
-            using Shapes<Brep> probe = RhinoBenchHost.Run(_difference);
-            _expectedFaces = Validate(probe, expectedFaces: None);
-        } catch {
-            Release();
-            throw;
-        }
     }
 
     [Benchmark]
@@ -60,7 +52,13 @@ public class SolidBooleanBenchmarks {
     public void Verify() {
         using Shapes<Brep> cut = DigestValidator.Required(_cut);
         _cut = null;
-        _ = Validate(cut, Some(_expectedFaces));
+        double tolerance = ModelGrid.Model.Absolute;
+        DigestValidator.Require(nameof(Difference), cut.Values is [var wall] && wall.IsSolid && cut.Sources is [[0]]
+            && double.Abs(wall.GetVolume() - _volume) <= _volume * 1e-6d
+            && wall.Faces.Count >= 6 + Openings * 4
+            && wall.GetBoundingBox(accurate: true) is var bounds
+            && bounds.Min.DistanceTo(_wallBounds.Min) <= tolerance && bounds.Max.DistanceTo(_wallBounds.Max) <= tolerance
+            && _voids.ForAll(cutter => !wall.IsPointInside(cutter.GetBoundingBox(accurate: false).Center, tolerance, strictlyIn: true)));
     }
 
     [GlobalCleanup]
@@ -68,16 +66,5 @@ public class SolidBooleanBenchmarks {
         using Brep? wall = Interlocked.Exchange(ref _wall, value: null);
         _voids.Iter(static cutter => cutter.Dispose());
         _voids = [];
-    }
-
-    private int Validate(Shapes<Brep> cut, Option<int> expectedFaces) {
-        DigestValidator.Require(nameof(Difference), cut.Values is [var wall] && wall.IsSolid && cut.Sources is [[0]]
-            && double.Abs(wall.GetVolume() - _volume) <= _volume * 1e-6d
-            && wall.Faces.Count >= 6 + Openings * 4
-            && expectedFaces.ForAll(expected => wall.Faces.Count == expected));
-        BoundingBox actual = cut.Values[0].GetBoundingBox(accurate: true);
-        DigestValidator.Require(nameof(Difference), actual.Min.DistanceTo(_wallBounds.Min) <= ModelGrid.Model.Absolute
-            && actual.Max.DistanceTo(_wallBounds.Max) <= ModelGrid.Model.Absolute);
-        return cut.Values[0].Faces.Count;
     }
 }

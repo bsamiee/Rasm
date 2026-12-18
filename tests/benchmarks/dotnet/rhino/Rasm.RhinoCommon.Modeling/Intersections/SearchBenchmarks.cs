@@ -18,7 +18,7 @@ public class SearchBenchmarks {
     private const int Queries = 512;
 
     private IO<Seq<Seq<int>>>? _search;
-    private ulong _expected;
+    private Seq<Seq<int>> _expected;
 
     [Params(1_024, 4_096, 16_384, 65_536)]
     public int Elements { get; init; }
@@ -39,29 +39,21 @@ public class SearchBenchmarks {
             }, next);
         }).Items;
         _search = Search.Within(boxes, toSeq(regions));
-        Seq<Seq<int>> hits = Within();
-        DigestValidator.Require(nameof(Within), hits.Count == Queries && hits.ForAll(static row => !row.IsEmpty));
-        toSeq(Range(0, 16)).Iter(sample => {
-            int index = sample * Queries / 16;
-            Seq<int> expected = toSeq(from box in boxes.Index()
-                                      where regions[index] switch {
-                                          BoundingBox query => BoundingBox.Intersection(box.Item, query).IsValid,
-                                          Sphere query => box.Item.MinimumDistanceTo(query.Center) <= query.Radius,
-                                      }
-                                      select box.Index).Strict();
-            DigestValidator.RequireEqual(nameof(Within), expected, toSeq(hits[index].Order()));
-        });
-        _expected = Digest(hits);
+        _expected = toSeq(regions.Select(region => region switch {
+            BoundingBox query => Matching(box => BoundingBox.Intersection(box, query).IsValid),
+            Sphere query => Matching(box => box.MinimumDistanceTo(query.Center) <= query.Radius),
+        })).Strict();
+
+        Seq<int> Matching(Func<BoundingBox, bool> overlaps)
+            => toSeq(from box in boxes.Index()
+                     where overlaps(box.Item)
+                     select box.Index).Strict();
     }
 
     [Benchmark]
     public Seq<Seq<int>> Within() => RhinoBenchHost.Run(DigestValidator.Required(_search));
 
     [GlobalCleanup]
-    public void Verify() => DigestValidator.RequireEqual(nameof(Within), _expected, Digest(Within()));
-
-    private static ulong Digest(Seq<Seq<int>> hits)
-        => DigestValidator.RequireNonZeroDigest(
-            nameof(Within),
-            DigestValidator.HashSpan([.. hits.Map(static row => row.Count), .. hits.Bind(static row => toSeq(row.Order()))]));
+    public void Verify()
+        => DigestValidator.RequireEqual(nameof(Within), _expected, Within().Map(static row => toSeq(row.Order()).Strict()).Strict());
 }
