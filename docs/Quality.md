@@ -323,6 +323,8 @@ Oxlint runs JavaScript rules under its own costs and limits:
 New rules enter from evidence and leave nothing correct reported:
 - Candidates come from defects the repository's history fixed by hand, which no enabled check reports
 - Host traps come from what the installed reference documentation of each SDK marks wrong
+- Rules state the false belief behind a defect (ambient document, thread affinity, unset value) and report every member holding it
+- Members a belief covers derive from SDK metadata or one data row each, never from a consumer's own types, call sites, or one member
 - Candidates reporting a correct look-alike, or whose replacement changes semantics (LINQ `Max` throwing on empty input), stay out
 - Rule cases are each rule's specification: defect forms written red before the rule, and the nearest correct look-alikes as accept cases
 - Cases run through the host's tester (`RuleTester` of `oxlint/plugins-dev`, Roslyn verifiers, Stylelint's harness), fix cases asserting output
