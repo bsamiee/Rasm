@@ -29,8 +29,8 @@ public sealed class OperationTests : IProgress<double> {
         Assert.Equal(Seq(0, 2), batch.Refused.Map(static row => row.Source));
         Assert.All(batch.Refused, static row => Assert.Equal(Some(RhinoReason.OutOfRange), row.Error.Single<Fault<RhinoReason>>().Reason));
         Assert.Equal(Seq(1, 3), batch.Made.Map(static row => row.Source));
-        Assert.All(batch.Made, row => Assert.Equal(
-            4d + (row.Source == 1 ? 3d : 7d) + 2d * double.Sqrt(2d), Assert.Single(row.Made.Values).GetLength(), ModelGrid.Model.Absolute));
+        Assert.All(batch.Made, static row => Assert.Equal(
+            4d + (row.Source is 1 ? 3d : 7d) + 2d * double.Sqrt(2d), Assert.Single(row.Made.Values).GetLength(), ModelGrid.Model.Absolute));
         Assert.Equal(Seq(0.25d, 0.5d, 0.75d, 1d), toSeq(_reports));
     }
 

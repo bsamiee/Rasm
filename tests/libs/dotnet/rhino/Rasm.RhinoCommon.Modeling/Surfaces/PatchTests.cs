@@ -18,7 +18,7 @@ public sealed class PatchTests {
         using LineCurve right = new(new Point3d(5, -2, 0), new Point3d(5, 8, 0));
         using LineCurve diagonal = new(new Point3d(-2, -2, 0), new Point3d(8, 8, 0));
         Fault<RhinoReason> fault = await Expect.FailReasonAsync(
-            new Patch.Network().Run(ModelGrid.Model, [lower, upper, left, right, diagonal]), RhinoReason.Declined);
+            new SurfacePatch.Network().Run(ModelGrid.Model, [lower, upper, left, right, diagonal]), RhinoReason.Declined);
         Finding.Code code = Assert.IsType<Finding.Code>(Assert.Single(fault.Findings));
         Assert.Equal(NetworkFailure.Sorting, Assert.IsType<NetworkFailure>(code.Value));
     }
@@ -29,7 +29,7 @@ public sealed class PatchTests {
     public async Task AVariationalPatchRefusesAnUnknownDomainConstruction() {
         using PolylineCurve boundary = new(new Rectangle3d(Plane.WorldXY, 6, 4).ToPolyline());
         const RhinoVariationalDomain Unknown = (RhinoVariationalDomain)int.MaxValue;
-        Patch.Variational patch = new() { Domain = Some(Unknown) };
+        SurfacePatch.Variational patch = new() { Domain = Some(Unknown) };
         Fault<RhinoReason> fault = await Expect.FailReasonAsync(patch.Run(ModelGrid.Model, [boundary]), RhinoReason.Unsupported);
         Assert.Equal(Unknown, Assert.IsType<RhinoVariationalDomain>(fault.Subject));
     }

@@ -50,10 +50,11 @@ public sealed class ThrustSubjectTests {
     [Fact]
     public async Task AShortParallelEdgeCannotDisplaceTheLongSpringingFace() {
         double shortEdge = ModelGrid.Model.Absolute * 0.75;
-        using Brep lower = Assert.IsType<Brep>(Brep.CreateFromBox([
+        using Brep lower = Brep.CreateFromBox([
             new Point3d(-1, -2, 0), new Point3d(-1 + shortEdge, -2, 0), new Point3d(-1 + shortEdge, 2, 0), new Point3d(-1, 2, 0),
             new Point3d(-6, -2, 4), new Point3d(6, -2, 4), new Point3d(6, 2, 4), new Point3d(-6, 2, 4),
-        ]));
+        ]);
+        Assert.NotNull(lower);
         using Brep upper = new Box(new BoundingBox(-1, -2, 4, 7, 2, 9)).ToBrep();
 
         ThrustSection section = await RhinoHost.RunAsync(new ThrustSubject.Solids([lower, upper]) { Density = 1d }.Run(ModelGrid.Model));

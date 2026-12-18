@@ -9,11 +9,13 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Solids;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class BrepEditTests {
+
     // --- [FACES]
 
     [Fact]
     public async Task ThreeSelectedFacesCannotFallBackToMergingTheEntireBrep() {
         using Brep box = new Box(new BoundingBox(0, 0, 0, 8, 6, 4)).ToBrep();
+        Assert.NotNull(box);
         BrepEdit.MergeCoplanar merge = new() { Faces = [0, 1, 2] };
         _ = await Expect.FailReasonAsync(merge.Run(ModelGrid.Model, box), RhinoReason.Mismatched);
     }
@@ -23,6 +25,7 @@ public sealed class BrepEditTests {
     [Fact]
     public async Task RemovingAnOuterLoopFailsAsMismatchedAtTheRequestedLoop() {
         using Brep box = new Box(new BoundingBox(0, 0, 0, 8, 6, 4)).ToBrep();
+        Assert.NotNull(box);
         int outer = box.Loops.First(static loop => loop.LoopType is BrepLoopType.Outer).LoopIndex;
         Fault<RhinoReason> fault = (await new BrepEdit.RemoveHoles { Loops = Some(Seq(outer)) }.Stepped(ModelGrid.Model).Run(box).RequireFailureAsync())
             .Single<Fault<RhinoReason>>();
@@ -36,11 +39,12 @@ public sealed class BrepEditTests {
         using PolylineCurve inner = new(new Rectangle3d(Plane.WorldXY, new Interval(2, 4), new Interval(1, 4)).ToPolyline());
         using PolylineCurve retained = new(new Rectangle3d(Plane.WorldXY, new Interval(5, 6), new Interval(2, 4)).ToPolyline());
         using Brep source = Assert.Single(Brep.CreatePlanarBreps([outer, inner, retained], ModelGrid.Model.Absolute));
-        int hole = Assert.Single(source.Loops, static loop => loop.LoopType == BrepLoopType.Inner && loop.Trims[0].StartVertex.Location.X < 5d).LoopIndex;
+        int hole = Assert.Single(source.Loops, static loop => loop.LoopType is BrepLoopType.Inner && loop.Trims[0].StartVertex.Location.X < 5d).LoopIndex;
         using Brep filled = await RhinoHost.RunAsync(new BrepEdit.RemoveHoles { Loops = Some(Seq(hole)) }.Run(ModelGrid.Model, source).Bind(static made => made.Only));
         Assert.Equal(46d, filled.GetArea(), ModelGrid.Model.Absolute);
-        BrepLoop remaining = Assert.Single(filled.Loops, static loop => loop.LoopType == BrepLoopType.Inner);
+        BrepLoop remaining = Assert.Single(filled.Loops, static loop => loop.LoopType is BrepLoopType.Inner);
         using Curve outline = remaining.To3dCurve();
+        Assert.NotNull(outline);
         RhinoHost.PointsClose(new Point3d(5.5, 3, 0), outline.GetBoundingBox(accurate: true).Center, ModelGrid.Model.Absolute);
         Assert.Equal(40d, source.GetArea(), ModelGrid.Model.Absolute);
     }
@@ -52,6 +56,7 @@ public sealed class BrepEditTests {
         using PlaneSurface left = new(Plane.WorldXY, new Interval(0, 8), new Interval(0, 6));
         using PlaneSurface right = new(Plane.WorldXY, new Interval(8, 16), new Interval(0, 6));
         using Brep pieces = left.ToBrep();
+        Assert.NotNull(pieces);
         using Brep neighbor = right.ToBrep();
         pieces.Append(neighbor);
         ILookup<double, int> vertical = pieces.Edges.Where(static edge => edge.PointAtStart.X == edge.PointAtEnd.X)
@@ -67,11 +72,12 @@ public sealed class BrepEditTests {
     public async Task EdgeReplacementWithADocumentGuideValidatesEdgesOnRhinosThread() {
         using PlaneSurface surface = new(Plane.WorldXY, new Interval(0, 8), new Interval(0, 6));
         using Brep piece = surface.ToBrep();
+        Assert.NotNull(piece);
         using LineCurve line = new(Point3d.Origin, new Point3d(8, 0, 0));
         int absent = piece.Edges.Count;
         Fin<Shapes<Brep>> result = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from id in IO.lift(() => doc.Objects.AddCurve(line))
-            let guide = Assert.IsAssignableFrom<Curve>(doc.Objects.FindId(id)?.Geometry)
+            let guide = Assert.IsType<Curve>(doc.Objects.FindId(id)?.Geometry, exactMatch: false)
             from controlled in IO.lift(() => Assert.True(guide.IsDocumentControlled))
             from worker in Session.Detached(IO.lift(static () => Assert.False(RhinoApp.IsOnMainThread)) >> new BrepEdit.ReplaceEdges(
                 toSeq(Enumerable.Repeat(absent, 1).Select(static edge => {

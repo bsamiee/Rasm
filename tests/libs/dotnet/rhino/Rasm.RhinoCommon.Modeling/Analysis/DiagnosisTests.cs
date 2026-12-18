@@ -21,12 +21,14 @@ public sealed class DiagnosisTests {
             Diagnosis<Curve> diagnosis = await RhinoHost.RunAsync(Diagnosis.Of(ModelGrid.Model, open));
 
             Assert.Equal(!beyond, diagnosis.Defects.Exists(static defect => defect.Kind == DefectKind.OpenCurve));
-            if (!beyond) {
-                using Curve closed = await RhinoHost.RunAsync(diagnosis.Repair.Run(ModelGrid.Model, open).Bind(static made => made.Only));
-                Assert.True(closed.IsClosed);
-                Assert.False(open.IsClosed);
-                Assert.Equal(2d * (width + depth), closed.GetLength(), 2d * ModelGrid.Model.Absolute);
-            }
+            await RhinoHost.RunAsync(when(!beyond, diagnosis.Repair.Run(ModelGrid.Model, open).Bind(static made => made.Only).Map(closed => {
+                using (closed) {
+                    Assert.True(closed.IsClosed);
+                    Assert.False(open.IsClosed);
+                    Assert.Equal(2d * (width + depth), closed.GetLength(), 2d * ModelGrid.Model.Absolute);
+                    return unit;
+                }
+            })).As());
         }, iter: 16);
 
     // --- [SHEET_BOUNDARY]
@@ -49,6 +51,7 @@ public sealed class DiagnosisTests {
     public Task RemovingUnusedVerticesPreservesEveryVertexUsedByTheFaces()
         => ModelGrid.Size.Select(ModelGrid.Size, ModelGrid.Size, ModelGrid.Point.Array[1, 12]).SampleAsync(static async (x, y, z, strays) => {
             using Mesh mesh = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, x, y, z), 1, 1, 1);
+            Assert.NotNull(mesh);
             mesh.TextureCoordinates.Clear();
             mesh.VertexColors.Clear();
             Point3d[] used = [.. mesh.Vertices.ToPoint3dArray()];

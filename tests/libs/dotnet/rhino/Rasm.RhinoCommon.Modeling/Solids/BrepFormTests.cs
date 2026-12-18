@@ -8,15 +8,18 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Solids;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class BrepFormTests {
+
     // --- [CONVERSION]
 
     [Fact]
     public async Task ConvertingABrepDoesNotHandOwnershipOfTheOriginalToTheCaller() {
         using Brep original = new Box(new BoundingBox(0, 0, 0, 2, 3, 5)).ToBrep();
+        Assert.NotNull(original);
         using (Brep converted = await RhinoHost.RunAsync(new BrepConversion().Run(ModelGrid.Model, original).Bind(static made => made.Only))) {
             Assert.True(converted.Translate(Vector3d.XAxis));
             RhinoHost.PointsClose(new Point3d(2, 1.5, 2.5), converted.GetBoundingBox(accurate: true).Center, ModelGrid.Model.Absolute);
         }
+
         RhinoHost.PointsClose(new Point3d(1, 1.5, 2.5), original.GetBoundingBox(accurate: true).Center, ModelGrid.Model.Absolute);
     }
 
@@ -32,6 +35,7 @@ public sealed class BrepFormTests {
             using Extrusion extruded = await RhinoHost.RunAsync(new ProfileExtrusion(plane, height) { Nested = true }
                 .Run(ModelGrid.Model, [outer, inner]).Bind(static made => made.Only));
             using Brep solid = extruded.ToBrep();
+            Assert.NotNull(solid);
             double fromX = plane.Origin.X + double.Min(0d, height);
             double toX = plane.Origin.X + double.Max(0d, height);
             BoundingBox bounds = solid.GetBoundingBox(accurate: true);
@@ -46,9 +50,10 @@ public sealed class BrepFormTests {
     [Fact]
     public async Task ALoopFromTheOppositeFaceCannotBeUsedForExtrusion() {
         using Brep box = new Box(new BoundingBox(0, 0, 0, 4, 3, 2)).ToBrep();
+        Assert.NotNull(box);
         using LineCurve path = new(Point3d.Origin, new Point3d(0, 0, 5));
-        BrepFace top = box.Faces.Single(static face => face.GetBoundingBox(true).Min.Z == 2d);
-        BrepFace bottom = box.Faces.Single(static face => face.GetBoundingBox(true).Max.Z == 0d);
+        BrepFace top = box.Faces.Single(static face => face.GetBoundingBox(accurate: true).Min.Z is 2d);
+        BrepFace bottom = box.Faces.Single(static face => face.GetBoundingBox(accurate: true).Max.Z is 0d);
         FaceExtrusion.Along extrusion = new(path) { Loop = Some(bottom.OuterLoop.LoopIndex) };
         _ = await Expect.FailReasonAsync(extrusion.Run(ModelGrid.Model, top), RhinoReason.Mismatched);
     }

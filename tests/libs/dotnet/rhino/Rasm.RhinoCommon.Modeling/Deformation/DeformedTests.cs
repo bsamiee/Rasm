@@ -9,12 +9,15 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Deformation;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class DeformedTests(Fixtures fixtures) {
+
     // --- [CALLBACKS]
 
     [Fact]
     public async Task ConcurrentUsesOfOneMorphKeepTheCallbackFailureWithItsOwnCurve() {
-        using NurbsCurve left = Assert.IsType<NurbsCurve>(NurbsCurve.Create(false, 3, [new(-4, 1, 0), new(-3, 2, 1), new(-2, 1, 1), new(-1, 0, 0)]));
-        using NurbsCurve right = Assert.IsType<NurbsCurve>(NurbsCurve.Create(false, 3, [new(1, 0, 0), new(2, 1, 1), new(3, 2, 1), new(4, 1, 0)]));
+        using NurbsCurve left = NurbsCurve.Create(periodic: false, 3, [new(-4, 1, 0), new(-3, 2, 1), new(-2, 1, 1), new(-1, 0, 0)]);
+        Assert.NotNull(left);
+        using NurbsCurve right = NurbsCurve.Create(periodic: false, 3, [new(1, 0, 0), new(2, 1, 1), new(3, 2, 1), new(4, 1, 0)]);
+        Assert.NotNull(right);
         Deformed<NurbsCurve> deform = new(new Morph.Function(static point =>
             point.X < 0d ? throw new FormatException() : point + 5d * Vector3d.YAxis) { PreserveStructure = true });
         Fin<Shapes<NurbsCurve>>[] results = await Fixtures.TogetherAsync(
@@ -42,7 +45,7 @@ public sealed class DeformedTests(Fixtures fixtures) {
             let replacement = new Lazy<bool>(() => doc.Objects.Replace(id, revision))
             let move = new Morph.Function(point => replacement.Value ? point + Vector3d.ZAxis : Point3d.Unset)
             from write in DeformedObjects.Apply(doc, ModelGrid.Model, id, move, rigid: true).Try().Run().As()
-            let surviving = Assert.IsAssignableFrom<Curve>(doc.Objects.FindId(id).Geometry)
+            let surviving = Assert.IsType<Curve>(doc.Objects.FindId(id)?.Geometry, exactMatch: false)
             select (id, write, surviving.PointAtStart, surviving.PointAtEnd)));
         Assert.Equal(original, Assert.IsType<Guid>(Expect.FailedReason(result, RhinoReason.Mismatched).Subject));
         Assert.Equal((revision.From, revision.To), (start, end));
@@ -52,7 +55,8 @@ public sealed class DeformedTests(Fixtures fixtures) {
     public async Task AnInPlaceDeformationKeepsTheExtrusionsIdentityGroupAndUserTextAfterReopening() {
         string path = await fixtures.PathAsync("column.3dm");
         using ArcCurve profile = new(new Circle(Plane.WorldXY, 2d));
-        using Extrusion extrusion = Assert.IsType<Extrusion>(Extrusion.Create(profile, 6d, cap: true));
+        using Extrusion extrusion = Extrusion.Create(profile, 6d, cap: true);
+        Assert.NotNull(extrusion);
         Guid section = Guid.NewGuid();
         Assert.True(extrusion.SetUserString(nameof(section), section.ToString()));
         Morph shift = new Morph.Function(static point => point + 7d * Vector3d.XAxis);
@@ -81,8 +85,8 @@ public sealed class DeformedTests(Fixtures fixtures) {
         (Guid original, Guid duplicate, Point3d start, Point3d end) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from id in IO.lift(() => doc.Objects.AddLine(source))
             from copy in DeformedObjects.Apply(doc, ModelGrid.Model, id, new Morph.Function(point => point + shift), rigid: true, copy: true)
-            let before = Assert.IsAssignableFrom<Curve>(doc.Objects.FindId(id).Geometry)
-            let after = Assert.IsAssignableFrom<Curve>(doc.Objects.FindId(copy).Geometry)
+            let before = Assert.IsType<Curve>(doc.Objects.FindId(id)?.Geometry, exactMatch: false)
+            let after = Assert.IsType<Curve>(doc.Objects.FindId(copy)?.Geometry, exactMatch: false)
             select (id, copy, before.PointAtStart, after.PointAtEnd)));
         Assert.NotEqual(original, duplicate);
         RhinoHost.PointsClose(source.From, start, ModelGrid.Model.Absolute);

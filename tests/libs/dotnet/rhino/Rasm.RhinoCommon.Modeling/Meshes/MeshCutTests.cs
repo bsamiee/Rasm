@@ -1,4 +1,3 @@
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Meshes;
 using Xunit;
 
@@ -7,6 +6,7 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Meshes;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class MeshCutTests {
+
     // --- [EXTRACTION]
 
     [Fact]

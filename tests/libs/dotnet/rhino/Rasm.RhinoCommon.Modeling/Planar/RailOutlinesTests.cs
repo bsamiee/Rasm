@@ -8,8 +8,6 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Planar;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class RailOutlinesTests {
-    // --- [CUTS]
-
     [Fact]
     public Task AdjacentRailOutlinesKeepTheSharedCutAndEncloseTheirOwnAnnularSectors()
         => Gen.Int[3, 20].Select(Gen.Int[1, 8], ModelGrid.Fraction).SampleAsync(static async (radius, width, fraction) => {
@@ -28,8 +26,9 @@ public sealed class RailOutlinesTests {
                 Assert.True(stone.IsClosed);
                 Assert.True(stone.ClosestPoint(middle.PointAt(0.5d), out double at));
                 RhinoHost.PointsClose(middle.PointAt(0.5d), stone.PointAt(at), ModelGrid.Model.Absolute);
-                double sweep = index == 0 ? joint - 0.25d : 2.5d - joint;
+                double sweep = index is 0 ? joint - 0.25d : 2.5d - joint;
                 using AreaMassProperties mass = AreaMassProperties.Compute(stone);
+                Assert.NotNull(mass);
                 Assert.Equal(0.5d * (outside * outside - radius * radius) * sweep, mass.Area, ModelGrid.Model.Absolute);
             });
             Assert.Equal(Seq(Seq(1, 2), Seq(2, 0)), stones.Sources);
@@ -57,10 +56,11 @@ public sealed class RailOutlinesTests {
         using Shapes<Curve> pieces = await RhinoHost.RunAsync(outlines.Run(ModelGrid.Model, (inner, outer)));
         Assert.Equal(Seq(Seq(3, 2), Seq(0, 1)), pieces.Sources);
         Assert.Equal(2, pieces.Values.Count);
-        Assert.All(pieces.Values, (piece, index) => {
+        Assert.All(pieces.Values, static (piece, index) => {
             using AreaMassProperties region = AreaMassProperties.Compute(piece);
-            Assert.Equal(index == 0 ? 9d : 6d, region.Area, ModelGrid.Model.Absolute);
-            RhinoHost.PointsClose(new Point3d(index == 0 ? 7.5d : 2d, 1.5d, 0), region.Centroid, ModelGrid.Model.Absolute);
+            Assert.NotNull(region);
+            Assert.Equal(index is 0 ? 9d : 6d, region.Area, ModelGrid.Model.Absolute);
+            RhinoHost.PointsClose(new Point3d(index is 0 ? 7.5d : 2d, 1.5d, 0), region.Centroid, ModelGrid.Model.Absolute);
         });
     }
 }

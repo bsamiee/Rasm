@@ -35,8 +35,8 @@ public sealed class FaceCurveTests {
         Assert.Equal(Seq(Seq(0), Seq(1), Seq(1)), sections.Sources);
         RhinoHost.PointsClose(new Point3d(2, 4, 0), sections.Values[0].PointAtNormalizedLength(0.5d), ModelGrid.Model.Absolute);
         Assert.Collection(sections.Values.Tail.OrderBy(static curve => curve.PointAtNormalizedLength(0.5d).Y),
-            lower => RhinoHost.PointsClose(new Point3d(6, 1, 0), lower.PointAtNormalizedLength(0.5d), ModelGrid.Model.Absolute),
-            upper => RhinoHost.PointsClose(new Point3d(6, 7, 0), upper.PointAtNormalizedLength(0.5d), ModelGrid.Model.Absolute));
+            static lower => RhinoHost.PointsClose(new Point3d(6, 1, 0), lower.PointAtNormalizedLength(0.5d), ModelGrid.Model.Absolute),
+            static upper => RhinoHost.PointsClose(new Point3d(6, 7, 0), upper.PointAtNormalizedLength(0.5d), ModelGrid.Model.Absolute));
     }
 
     // --- [PULLBACK]

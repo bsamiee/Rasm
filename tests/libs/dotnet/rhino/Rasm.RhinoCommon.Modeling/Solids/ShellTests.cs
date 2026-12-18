@@ -14,6 +14,7 @@ public sealed class ShellTests {
     [Fact]
     public async Task HollowingReportsWhichRequestedOpeningIsOutsideTheFaceTable() {
         using Brep box = new Box(new BoundingBox(0, 0, 0, 30, 20, 10)).ToBrep();
+        Assert.NotNull(box);
         Fault<RhinoReason> failure = await Expect.FailReasonAsync(new Shell.Hollow([0, box.Faces.Count], 1d).Run(ModelGrid.Model, box), RhinoReason.OutOfRange);
         Assert.Equal(Some(1), failure.Index);
     }

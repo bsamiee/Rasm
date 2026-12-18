@@ -3,7 +3,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Curves;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Modeling.Tests;
+namespace Rasm.RhinoCommon.Modeling.Tests.Curves;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -48,6 +48,7 @@ public sealed class CurveEditTests {
     [Fact]
     public async Task InvoluteRejectsEvenASingleKinkAtAClosedSeam() {
         using NurbsCurve loop = NurbsCurve.Create(periodic: false, 3, [Point3d.Origin, new Point3d(3d, 0d, 0d), new Point3d(0d, 3d, 0d), Point3d.Origin]);
+        Assert.NotNull(loop);
         _ = await Expect.FailReasonAsync(new CurveEdit.Involute(loop.Domain.Mid).Run(ModelGrid.Model, loop), RhinoReason.Invalid);
     }
 
@@ -61,10 +62,10 @@ public sealed class CurveEditTests {
     public Task ACircularInvoluteUnwindsSignedLengthInBothDirections()
         => Gen.Int[2, 12].Select(Gen.Int[-120, 120]).SampleAsync(static async (radius, step) => {
             double delta = step / 100d;
-            double start = double.Pi / 2d;
+            const double Start = double.Pi / 2d;
             using ArcCurve circle = new(new Circle(radius)) { Domain = new Interval(0, double.Tau) };
-            using Curve unwound = await RhinoHost.RunAsync(new CurveEdit.Involute(start).Run(ModelGrid.Model, circle).Bind(static made => made.Only));
-            (double sin, double cos) = double.SinCos(start + delta);
+            using Curve unwound = await RhinoHost.RunAsync(new CurveEdit.Involute(Start).Run(ModelGrid.Model, circle).Bind(static made => made.Only));
+            (double sin, double cos) = double.SinCos(Start + delta);
             Point3d expected = new(radius * (cos + delta * sin), radius * (sin - delta * cos), 0);
             Assert.True(unwound.ClosestPoint(expected, out double parameter));
             RhinoHost.PointsClose(expected, unwound.PointAt(parameter), ModelGrid.Model.Absolute);

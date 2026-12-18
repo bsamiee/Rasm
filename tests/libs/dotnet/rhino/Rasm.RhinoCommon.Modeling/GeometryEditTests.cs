@@ -32,18 +32,20 @@ public sealed class GeometryEditTests {
             Transform slide = Transform.Translation(7, -2, 3);
             GeometryEdit<Curve>[] edits = [new CurveEdit.Reverse(), new Transformed<Curve>(turn), new Transformed<Curve>(slide)];
             Recipe<Curve> recipe = new(toSeq(steps.Select(index => edits[index])));
-            Point3d Expected(Point3d point) => steps.Aggregate(point, static (at, step) => step switch {
-                1 => new Point3d(-at.Y, at.X, at.Z),
-                2 => new Point3d(at.X + 7d, at.Y - 2d, at.Z + 3d),
-                _ => at,
-            });
-            bool reversed = steps.Count(static step => step == 0) % 2 == 1;
+            Point3d Expected(Point3d point)
+                => steps.Aggregate(point, static (at, step) => step switch {
+                    1 => new Point3d(-at.Y, at.X, at.Z),
+                    2 => new Point3d(at.X + 7d, at.Y - 2d, at.Z + 3d),
+                    _ => at,
+                });
+            bool reversed = steps.Count(static step => step is 0) % 2 is not 0;
             Point3d end = origin + width * Vector3d.XAxis;
             using (Curve result = await RhinoHost.RunAsync(recipe.Run(ModelGrid.Model, source).Bind(static made => made.Only))) {
                 RhinoHost.PointsClose(Expected(reversed ? end : origin), result.PointAtStart, ModelGrid.Model.Absolute);
                 RhinoHost.PointsClose(Expected(reversed ? origin : end), result.PointAtEnd, ModelGrid.Model.Absolute);
                 Assert.True(result.Reverse());
             }
+
             Assert.Equal(origin, source.PointAtStart);
             Assert.Equal(end, source.PointAtEnd);
         });

@@ -17,6 +17,7 @@ public sealed class FaceFilletTests {
     [InlineData(false)]
     public async Task AnEdgeFilletRefusesUnknownBlendOrRailModes(bool invalidBlend) {
         using Brep box = new Box(new BoundingBox(0, 0, 0, 8, 6, 4)).ToBrep();
+        Assert.NotNull(box);
         EdgeFillet fillet = new(Map<int, Law>((box.Edges[0].EdgeIndex, new Law.Constant(1d)))) {
             Blend = invalidBlend ? (BlendType)int.MaxValue : BlendType.Fillet,
             Rail = invalidBlend ? RailType.RollingBall : (RailType)int.MaxValue,
@@ -28,6 +29,7 @@ public sealed class FaceFilletTests {
     public Task ChamferingOneBoxEdgeRemovesATriangularPrism()
         => Gen.Int[10, 20].Select(Gen.Int[2, 4]).SampleAsync(static async (height, setback) => {
             using Brep box = new Box(new BoundingBox(0, 0, 0, 30, 20, height)).ToBrep();
+            Assert.NotNull(box);
             BrepEdge vertical = Assert.Single(box.Edges, static edge => edge.PointAtStart.X is 0d && edge.PointAtEnd.X is 0d
                 && edge.PointAtStart.Y is 0d && edge.PointAtEnd.Y is 0d);
             EdgeFillet chamfer = new(Map<int, Law>((vertical.EdgeIndex, new Law.Constant(setback)))) {
@@ -50,6 +52,7 @@ public sealed class FaceFilletTests {
     [InlineData(false)]
     public async Task AChainedRoundFilletRefusesAnOptionItCannotApply(bool extend) {
         using Brep box = new Box(new BoundingBox(0, 0, 0, 8, 6, 4)).ToBrep();
+        Assert.NotNull(box);
         BrepFace first = box.Faces[0];
         BrepFace second = box.Faces[1];
         FilletContact.Faces contact = new(

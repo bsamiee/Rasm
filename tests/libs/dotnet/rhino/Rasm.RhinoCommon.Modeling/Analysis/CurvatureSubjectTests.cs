@@ -24,7 +24,8 @@ public sealed class CurvatureSubjectTests {
     public Task SamplingLeavesTheTrimmedStationEmptyAndKeepsTheNextStationInPlace()
         => Gen.Int[2, 12].SampleAsync(static async radius => {
             using ArcCurve boundary = new(new Circle(radius));
-            using Brep trimmed = Assert.IsType<Brep>(Brep.CreateTrimmedPlane(Plane.WorldXY, boundary));
+            using Brep trimmed = Brep.CreateTrimmedPlane(Plane.WorldXY, boundary);
+            Assert.NotNull(trimmed);
             BrepFace face = trimmed.Faces[0];
             Assert.True(face.ClosestPoint(new Point3d(0.9 * radius, 0.9 * radius, 0), out double outsideU, out double outsideV));
             Assert.True(face.ClosestPoint(Point3d.Origin, out double centerU, out double centerV));

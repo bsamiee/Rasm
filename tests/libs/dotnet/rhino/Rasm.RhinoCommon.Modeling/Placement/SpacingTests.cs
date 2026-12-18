@@ -10,6 +10,7 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Placement;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class SpacingTests {
+
     // --- [CONTOURS]
 
     [Fact]
@@ -41,7 +42,7 @@ public sealed class SpacingTests {
         Tolerances tolerances = Tolerances.Validated(withinTolerance ? 2d * separation : separation / 2d, ModelGrid.Model.Relative, ModelGrid.Model.Angle)
             .ThrowIfFail();
 
-        Assert.Equal(withinTolerance ? new[] { 7d, 13d } : [], contour.On(tolerances, rail).ThrowIfFail().AsEnumerable());
+        Assert.Equal(withinTolerance ? Seq(7d, 13d) : Seq<double>(), contour.On(tolerances, rail).ThrowIfFail().AsEnumerable());
     }
 
     [Theory]
@@ -59,7 +60,8 @@ public sealed class SpacingTests {
     [Fact]
     public void RepeatedLengthFractionsAreSortedAndMeasureTravelOnTheTrimmedRail()
         => Gen.Int[1, 99].Sample(static percent => {
-            using NurbsCurve rail = Assert.IsType<NurbsCurve>(NurbsCurve.Create(false, 2, [Point3d.Origin, new(2, 0, 0), new(12, 0, 0)]));
+            using NurbsCurve rail = NurbsCurve.Create(periodic: false, 2, [Point3d.Origin, new(2, 0, 0), new(12, 0, 0)]);
+            Assert.NotNull(rail);
             rail.Domain = new Interval(0d, 1d);
             double fraction = percent / 100d;
             Spacing.Lengths spacing = new([1d, fraction, 0d, fraction]) { Within = Some(new Interval(0.25d, 0.75d)) };

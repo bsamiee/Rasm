@@ -42,6 +42,7 @@ public sealed class MassPropertiesTests {
     public Task TheCentroidWeightsEveryInstanceByItsDensityAndScaledVolume()
         => Gen.Int[1, 9].Select(Gen.Int[2, 6], Gen.Int[2, 10], ModelGrid.Offset).SampleAsync(static async (density, scale, weight, offset) => {
             using Brep box = new Box(new BoundingBox(-1, -2, -3, 1, 2, 3)).ToBrep();
+            Assert.NotNull(box);
             Transform shift = Transform.Translation(offset);
             using MassReport<VolumeMassProperties> report = await RhinoHost.RunAsync(MassProperties.Volume.Run(ModelGrid.Model, [
                 new MassSubject(box) { Density = density, Placements = [shift, shift * Transform.Translation(6, 0, 0)] },
@@ -58,6 +59,7 @@ public sealed class MassPropertiesTests {
     [Fact]
     public async Task AWeightlessAssemblyKeepsThePartVolumesAndHasNoCenterOfMass() {
         using Brep box = new Box(new BoundingBox(0, 0, 0, 2, 3, 4)).ToBrep();
+        Assert.NotNull(box);
         using MassReport<VolumeMassProperties> report = await RhinoHost.RunAsync(MassProperties.Volume.Run(ModelGrid.Model, [new MassSubject(box) { Density = 0d }]));
         Assert.Equal(24d, Assert.Single(Assert.Single(report.Parts)).Volume, 52d * ModelGrid.Model.Absolute);
         Assert.True(report.Total.IsNone);
@@ -70,6 +72,7 @@ public sealed class MassPropertiesTests {
     [InlineData(double.NegativeInfinity)]
     public async Task InvalidDensityIdentifiesTheRejectedPart(double density) {
         using Brep box = new Box(new BoundingBox(0, 0, 0, 1, 1, 1)).ToBrep();
+        Assert.NotNull(box);
         Fault<RhinoReason> failure = await Expect.FailReasonAsync(
             MassProperties.Volume.Run(ModelGrid.Model, [new MassSubject(box), new MassSubject(box) { Density = density }]), RhinoReason.OutOfRange);
         Assert.Equal(Some(1), failure.Index);
@@ -78,6 +81,7 @@ public sealed class MassPropertiesTests {
     [Fact]
     public async Task ASolidRemainsAvailableWhenALaterPartCannotSupplyVolume() {
         using Brep box = new Box(new BoundingBox(0, 0, 0, 2, 3, 5)).ToBrep();
+        Assert.NotNull(box);
         using ArcCurve rim = new(new Circle(3d));
         Fault<RhinoReason> failure = await Expect.FailReasonAsync(
             MassProperties.Volume.Run(ModelGrid.Model, [new MassSubject(box), new MassSubject(rim)]), RhinoReason.Mismatched);

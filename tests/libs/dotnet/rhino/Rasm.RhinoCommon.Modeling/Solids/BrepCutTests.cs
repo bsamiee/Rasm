@@ -1,4 +1,3 @@
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Solids;
 using Xunit;
 
@@ -7,11 +6,10 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Solids;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class BrepCutTests {
-    // --- [PARTITIONS]
-
     [Fact]
     public async Task DisjointPiecesReturnEachSolidWithItsOwnOriginalFacesAndVolume() {
         using Brep joined = new Box(new BoundingBox(0, 0, 0, 2, 3, 4)).ToBrep();
+        Assert.NotNull(joined);
         using Brep right = new Box(new BoundingBox(10, 0, 0, 13, 4, 5)).ToBrep();
         joined.Append(right);
         using BrepPieces pieces = await RhinoHost.RunAsync(new BrepCut.IntoPieces(new BrepPartition.Disjoint()).Run(ModelGrid.Model, joined));
@@ -33,6 +31,7 @@ public sealed class BrepCutTests {
     [Fact]
     public async Task WireCutThroughAnInteriorRectanglePartitionsTheSolidIntoAnalyticVolumes() {
         using Brep source = new Box(new BoundingBox(0, 0, 0, 8, 6, 4)).ToBrep();
+        Assert.NotNull(source);
         using PolylineCurve boundary = new(new Rectangle3d(Plane.WorldXY, new Interval(2, 5), new Interval(1, 3)).ToPolyline());
         using BrepPieces pieces = await RhinoHost.RunAsync(new BrepCut.ByWire(new WireCutter.Closed(IterableNE.create<Curve>(boundary)), Vector3d.ZAxis) { SplitKinkyFaces = true }
             .Run(ModelGrid.Model, source));

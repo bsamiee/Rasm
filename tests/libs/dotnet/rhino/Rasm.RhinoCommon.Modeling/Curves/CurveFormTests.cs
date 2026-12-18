@@ -5,7 +5,7 @@ using Rasm.RhinoCommon.Modeling.Curves;
 using Rhino;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Modeling.Tests;
+namespace Rasm.RhinoCommon.Modeling.Tests.Curves;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -51,6 +51,7 @@ public sealed class CurveFormTests {
             using Curve path = await RhinoHost.RunAsync(new CurveForm.Analytic(wave).Run(ModelGrid.Model, frame).Bind(static shapes => shapes.Only));
             Assert.True(path.IsClosed);
             using NurbsCurve ellipse = new Ellipse(frame, major, minor).ToNurbsCurve();
+            Assert.NotNull(ellipse);
             Assert.Equal(ellipse.GetLength(), path.GetLength(), double.Tau * ModelGrid.Model.Absolute);
         }, iter: 12);
 
@@ -70,12 +71,13 @@ public sealed class CurveFormTests {
         Assert.Equal(Some(index), fault.Index);
     }
 
-    public static TheoryData<double, double, int> InvalidBreaks => new() {
-        { 0d, 3d, 0 },
-        { -1d, 3d, 0 },
-        { 2d, 2d, 1 },
-        { 2d, 1d, 1 },
-        { 2d, 5d, 1 },
-        { 2d, double.NaN, 1 },
-    };
+    public static TheoryData<double, double, int> InvalidBreaks
+        => new() {
+            { 0d, 3d, 0 },
+            { -1d, 3d, 0 },
+            { 2d, 2d, 1 },
+            { 2d, 1d, 1 },
+            { 2d, 5d, 1 },
+            { 2d, double.NaN, 1 },
+        };
 }

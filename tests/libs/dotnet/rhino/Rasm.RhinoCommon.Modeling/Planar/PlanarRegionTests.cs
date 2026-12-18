@@ -8,6 +8,7 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Planar;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class PlanarRegionTests {
+
     // --- [RINGS]
 
     [Theory]
@@ -33,11 +34,14 @@ public sealed class PlanarRegionTests {
             Point3d planar = plane.PointAt(7d, -3d);
             PlanarSubject input = new(plane) { Points = [planar, planar + offset * plane.ZAxis] };
             Fin<PlanarEnclosure> result = await RhinoHost.RunSafeAsync(PlanarEnclosure.LeastArea(ModelGrid.Model, input));
-            if (outside) {
-                Assert.Equal(Some(1), Expect.FailedReason(result, RhinoReason.OutOfRange).Index);
-            } else {
-                PlanarEnclosure.Single point = Assert.IsType<PlanarEnclosure.Single>(result.ThrowIfFail());
-                RhinoHost.PointsClose(planar, point.Location, ModelGrid.Model.Absolute);
-            }
+            result.Match(
+                Succ: enclosure => {
+                    Assert.False(outside);
+                    RhinoHost.PointsClose(planar, Assert.IsType<PlanarEnclosure.Single>(enclosure).Location, ModelGrid.Model.Absolute);
+                },
+                Fail: _ => {
+                    Assert.True(outside);
+                    Assert.Equal(Some(1), Expect.FailedReason(result, RhinoReason.OutOfRange).Index);
+                });
         }, iter: 24);
 }
