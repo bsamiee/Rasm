@@ -231,7 +231,7 @@ internal sealed record QueuePlan(RenderBatch Batch, RenderPlan Checked, Seq<(Gui
     private static IO<PixelExtent> Extent(RhinoDoc doc, QueuedRender entry)
         => from size in entry.Size switch {
             RenderSize.Fixed { Pixels: var pixels } => IO.pure(pixels),
-            RenderSize.Viewport => RenderSettingsSource.Within(doc, [entry.View.Chosen, entry.Size.Chosen], RenderFraming.Extent.Read(doc)).OnMainThread,
+            RenderSize.Viewport => entry.View.ViewportSize(doc),
         }
            from padded in entry.Overscan > 0d ? Padded(doc, entry, size) : IO.pure(size)
            from extent in IO.lift(PixelExtent.Validated(padded.Width, padded.Height))

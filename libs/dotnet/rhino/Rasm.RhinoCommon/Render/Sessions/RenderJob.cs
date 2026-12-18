@@ -48,7 +48,7 @@ public closed record Renderer {
         => this switch {
             Current => Chosen.Read,
             Installed { PlugIn: var plugIn } => IO.pure(plugIn),
-            Own => IO.lift(static () => Session.PlugIn.Map(static plugIn => plugIn.Id)),
+            Own => IO.lift(static () => Session.Product),
         };
 }
 
@@ -57,9 +57,11 @@ public closed record RenderStart {
 
     public sealed record Region(ViewportTarget Viewport, RenderRegion Area, RegionOutput Output = RegionOutput.Window) : RenderStart {
         public IO<T> Framed<T>(RhinoDoc doc, Func<ViewportRef, Fin<Rectangle>, IO<T>> body)
-            => Viewports.With(doc, Viewport, port => RenderSettingsSource
-                .Read(doc, settings => use(() => settings.SafeFrame).Map(frame => Area.Of(port.Viewport.Size, frame)).Bracket())
-                .Bind(area => body(port, area)));
+            => RenderSettingsSource.Read(doc, settings => Framed(doc, settings, body));
+
+        internal IO<T> Framed<T>(RhinoDoc doc, RenderSettings settings, Func<ViewportRef, Fin<Rectangle>, IO<T>> body)
+            => Viewports.With(doc, Viewport, port => use(() => settings.SafeFrame).Map(frame => Area.Of(port.Viewport.Size, frame))
+                .Bracket().Bind(area => body(port, area)));
     }
 }
 
@@ -124,6 +126,10 @@ public sealed unsafe record RenderJob {
     public Option<MaterialOverride> Material { get; init; }
 
     internal Seq<Step<RenderSettings>> Steps => [.. View.Map(static view => view.Chosen).ToSeq(), .. Size.Map(static size => size.Chosen).ToSeq(), .. Settings];
+
+    internal IO<T> Inspect<T>(RhinoDoc doc, Func<RenderSettings, IO<T>> read)
+        => use(RenderSettingsSource.Snapshot(doc)).Bind(settings => EditStage.InPlace<RenderSettings>().Apply(settings, Steps))
+            .Bind(read).Bracket();
 
     public static HostEvent<Unit> Changed { get; } = HostEvent.Of(s_running).Signal();
 

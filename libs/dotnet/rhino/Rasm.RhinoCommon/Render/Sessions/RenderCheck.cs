@@ -115,19 +115,19 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
         job.Overscan > 0d && job.View.Exists(static view => view is RenderView.Snapshot),
         Found(CheckGrade.Refusal, RhinoReason.Unsupported, (job.View, job.Overscan), index)).ToSeq()));
 
-    public static RenderCheck SizeValid { get; } = Each(static (doc, job, index) => RenderSettingsSource.Within(doc, job.Steps, job.Start switch {
-        RenderStart.Full => RenderFraming.Extent.Read(doc)
+    public static RenderCheck SizeValid { get; } = Each(static (doc, job, index) => job.Inspect(doc, settings => job.Start switch {
+        RenderStart.Full => RenderFraming.SizeOf(doc, settings)
             .Map(extent => Conversions.Present(extent is not { Width: > 0, Height: > 0 }, Found(CheckGrade.Refusal, RhinoReason.OutOfRange, extent, index)).ToSeq()),
-        RenderStart.Region region => region.Framed(doc, (port, area) => IO.pure(area.Match(
+        RenderStart.Region region => region.Framed(doc, settings, (port, area) => IO.pure(area.Match(
             Succ: static _ => Seq<RenderFinding>(),
             Fail: error => Seq(Found(CheckGrade.Refusal, RhinoReason.OutOfRange, (region.Area, port.Viewport.Size), index, error))))),
     }));
 
     public static RenderCheck Memory(double share)
         => Each((doc, job, index) =>
-            from read in RenderSettingsSource.Within(doc, job.Steps,
-                from extent in RenderFraming.Extent.Read(doc)
-                from request in ChannelRequest.Read(doc)
+            from read in job.Inspect(doc, settings =>
+                from extent in RenderFraming.SizeOf(doc, settings)
+                from request in ChannelRequest.Read(new RenderSettingsSource.Detached(settings))
                 select (Extent: extent, Request: request))
             from available in IO.lift(static () => GC.GetGCMemoryInfo().TotalAvailableMemoryBytes)
             let depth = RenderWindow.ChannelId(RenderWindow.StandardChannels.RGBA)

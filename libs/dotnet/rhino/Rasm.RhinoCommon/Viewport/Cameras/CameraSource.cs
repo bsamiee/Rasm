@@ -43,7 +43,11 @@ public closed record CameraSource {
                  from view in use(Calls.Of(source.GetViewInfo))
                  from camera in IO.lift(Viewed(view, doc.ModelUnits))
                  select camera).Bracket(),
-                (read, view) => RenderSettingsSource.Within(doc, [view.Chosen], read)),
+                (read, view) => view switch {
+                    RenderView.Active or RenderView.Specific => new Port(view.Target).Read(doc),
+                    RenderView.Named named => new Named(named.View).Read(doc),
+                    RenderView.Snapshot => RenderSettingsSource.Within(doc, [view.Chosen], read),
+                }),
         }).OnMainThread;
 
     private static Fin<CameraView> Viewed(ViewInfo view, LengthUnit unit) {

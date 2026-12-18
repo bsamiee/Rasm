@@ -103,19 +103,12 @@ internal static class QueueChecks {
 
     private static IO<Seq<CameraView>> Cameras(RhinoDoc doc, QueuedRender entry, Seq<RenderMoment> moments)
         => (moments.IsEmpty || moments.Exists(static moment => moment.Camera.IsNone)
-                ? Sample(entry.View).Read(doc).Map(static camera => Seq(camera))
+                ? new CameraSource.Rendered(Some(entry.View)).Read(doc).Map(static camera => Seq(camera))
                 : IO.pure(Seq<CameraView>()))
             .Bind(cameras => IO.lift((cameras + moments.Choose(static moment => moment.Camera)).Distinct()
                 .Traverse(camera => (entry.Size is RenderSize.Fixed fixedSize ? camera.Sized(fixedSize.Pixels) : camera)
                     .Bind(sized => entry.Overscan > 0d ? sized.Overscanned(entry.Overscan).Map(static frame => frame.Padded) : sized)).As()))
             | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), static _ => IO.pure(Seq<CameraView>()));
-
-    private static CameraSource Sample(RenderView view)
-        => view switch {
-            RenderView.Active or RenderView.Specific => new CameraSource.Port(view.Target),
-            RenderView.Named named => new CameraSource.Named(named.View),
-            RenderView.Snapshot => new CameraSource.Rendered(Some(view)),
-        };
 
     private static IO<HashMap<Guid, BoundingBox>> Bounds(RhinoDoc doc, Seq<Guid> objects)
         => IO.lift(() => toHashMap(objects.Choose(id => Optional(doc.Objects.FindId(id)?.Geometry)

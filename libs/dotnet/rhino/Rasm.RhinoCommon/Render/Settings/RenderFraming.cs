@@ -39,6 +39,9 @@ public closed record RenderView {
             Active or Named or Snapshot => new ViewportTarget.Active(),
         };
 
+    public IO<Size> ViewportSize(RhinoDoc doc)
+        => Viewports.With(doc, Target, static port => IO.pure(port.Viewport.Size)).OnMainThread;
+
     public static Fin<RenderView> Of(RenderSettings settings)
         => settings.RenderSource switch {
             RenderSettings.RenderingSources.ActiveViewport => new Active(),
@@ -167,6 +170,9 @@ public closed record RenderRegion {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class RenderFraming {
+    internal static IO<Size> SizeOf(RhinoDoc doc, RenderSettings settings)
+        => settings.UseViewportSize ? IO.lift(RenderView.Of(settings)).Bind(view => view.ViewportSize(doc)) : IO.pure(settings.ImageSize);
+
     public static ReadModel<Size> Extent { get; } = new(
         DocumentEvents.PropertiesChanged.Marks() + DocumentEvents.UndoRedone.Marks(),
         static doc => IO.lift(() => RenderPipeline.RenderSize(doc, fromRenderSources: true)));
